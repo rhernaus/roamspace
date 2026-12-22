@@ -1,0 +1,12 @@
+# Working on roamspace
+
+- `src/t3.ts` holds every assumption about T3 Code's insides. Add new ones only there, with a check in
+  `test/compat.sh` that fails without it.
+- `src/Host.ts` decides ownership. A change there needs a test in `test/Host.test.ts`, which repeats
+  scenarios with a crash at every step.
+- Run `pnpm check`, `pnpm test`, and `test/compat.sh <T3 Code version>` (needs Docker).
+- roamspace is unofficial. Use the names T3 Code and T3 Connect only to say what it works with, and never
+  their logos.
+- When a T3 Code update breaks the check: find what changed in pingdotgg/t3code, support the old and the
+  new version where possible, bump `TESTED_T3` and its hash in `src/image.ts`, and open a pull request.
+  Never publish a release or merge without the owner.

@@ -1,0 +1,35 @@
+name: CI
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with: { node-version: 26, cache: pnpm }
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm check
+      - run: pnpm test
+      - run: test/compat.sh "$(sed -n 's/.*TESTED_T3 = "\(.*\)".*/\1/p' src/t3.ts)"
+      - run: pnpm build && ./dist/roamspace --version
+      - run: cd dist && mv roamspace roamspace-linux-x64 && sha256sum roamspace-linux-x64 > SHA256SUMS
+      - uses: actions/upload-artifact@v7
+        with: { name: roamspace, path: "dist/roamspace-linux-x64\ndist/SHA256SUMS" }
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: test
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with: { name: roamspace }
+      - run: gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes roamspace-linux-x64 SHA256SUMS
+        env: { GH_TOKEN: "${{ github.token }}" }

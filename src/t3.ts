@@ -1,0 +1,80 @@
+/**
+ * Everything this tool assumes about the inside of a T3 Code home. A T3 Code update can break
+ * only what is listed here, and `test/compat.sh` checks each of these against a real server.
+ */
+import type { DatabaseSync } from "node:sqlite";
+
+/** The release `create` uses unless told otherwise. */
+export const TESTED_T3 = "0.1.17";
+
+/** Relative to the workspace's state directory. */
+export const HOME = "t3";
+export const DATABASE = ["t3", "userdata", "statev2.sqlite"] as const;
+/** Written once the server serves requests, removed when it stops. */
+export const RUNTIME = ["t3", "userdata", "server-runtime.json"] as const;
+export const SECRETS = ["t3", "userdata", "secrets"] as const;
+
+/** What makes a home answer at its T3 Connect address, each in `<secrets>/<name>.bin`. */
+export const CONNECT_SECRETS = [
+  "cloud-endpoint-runtime-config",
+  "cloud-endpoint-confirmed-origin",
+  "cloud-relay-environment-credential",
+  "cloud-linked-user-id",
+  "cloud-link-revoked",
+  "cloud-mint-ed25519-public-key",
+  "cloud-relay-url",
+  "cloud-relay-issuer",
+  "cloud-publish-agent-activity",
+  "cloud-hold-webhooks-while-offline",
+  "cloud-host-request",
+  "cloud-cli-desired-link",
+  "cloud-cli-oauth-token",
+];
+
+/** Not part of a save: built for one machine, or fetched again when missing. */
+export const NOT_SAVED = [
+  "t3/tools",
+  "t3/caches",
+  "t3/userdata/logs",
+  // An agent sign-in made inside the workspace stays on the machine where it was made.
+  "claude/.credentials.json",
+  "codex/auth.json",
+];
+
+const BUSY = ["preparing", "queued", "starting", "running", "waiting"];
+
+/** Runs that a stop would cut short, and all runs. */
+export function countRuns(db: DatabaseSync): { readonly busy: number; readonly total: number } {
+  const rows = db
+    .prepare("SELECT status, count(*) AS n FROM orchestration_v2_projection_runs GROUP BY status")
+    .all();
+  let busy = 0;
+  let total = 0;
+  for (const row of rows) {
+    total += Number(row.n);
+    if (BUSY.includes(String(row.status))) busy += Number(row.n);
+  }
+  return { busy, total };
+}
+
+/**
+ * Continues the event numbers from `next` and marks every earlier one as pruned. T3 Code cannot
+ * tell that a device's position comes from another copy (pingdotgg/t3code#63536), but it answers
+ * a pruned position with a full snapshot.
+ */
+export function startHistoryAt(db: DatabaseSync, minimum: number, now: string): void {
+  const table = "orchestration_events";
+  const last = db.prepare("SELECT seq FROM sqlite_sequence WHERE name = ?").get(table)?.seq;
+  const next = Math.max(Number(last ?? 0), minimum);
+  db.exec("BEGIN IMMEDIATE");
+  db.prepare("DELETE FROM sqlite_sequence WHERE name = ?").run(table);
+  db.prepare("INSERT INTO sqlite_sequence (name, seq) VALUES (?, ?)").run(table, next);
+  db.prepare(
+    `INSERT INTO orchestration_v2_projection_metadata
+       (projection_name, schema_version, last_sequence, updated_at)
+     VALUES ('event-log-pruned-through', 2, ?, ?)
+     ON CONFLICT(projection_name) DO UPDATE SET
+       last_sequence = excluded.last_sequence, updated_at = excluded.updated_at`,
+  ).run(next, now);
+  db.exec("COMMIT");
+}

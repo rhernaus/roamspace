@@ -1,0 +1,37 @@
+// Bundles the tool and packs it with Node into one file for Linux x64: dist/roamspace
+import { execFileSync } from "node:child_process";
+import { chmodSync, writeFileSync } from "node:fs";
+import { build } from "esbuild";
+
+await build({
+  entryPoints: ["src/main.ts"],
+  outfile: "dist/roamspace.cjs",
+  bundle: true,
+  platform: "node",
+  target: "node26",
+  format: "cjs",
+  loader: { ".sh": "text", ".md": "text" },
+  plugins: [
+    {
+      name: "dockerfile",
+      setup: (b) => {
+        b.onLoad({ filter: /Dockerfile$/ }, async ({ path }) => ({
+          contents: await (await import("node:fs/promises")).readFile(path, "utf8"),
+          loader: "text",
+        }));
+      },
+    },
+  ],
+});
+if (process.argv.includes("--bundle-only")) process.exit();
+writeFileSync(
+  "dist/sea.json",
+  JSON.stringify({
+    main: "dist/roamspace.cjs",
+    output: "dist/roamspace",
+    disableExperimentalSEAWarning: true,
+    useCodeCache: true,
+  }),
+);
+execFileSync(process.execPath, ["--build-sea", "dist/sea.json"], { stdio: "inherit" });
+chmodSync("dist/roamspace", 0o755);

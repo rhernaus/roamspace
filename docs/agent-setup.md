@@ -1,0 +1,85 @@
+# Set up roamspace: instructions for a coding agent
+
+You are setting up [roamspace](https://github.com/rhernaus/roamspace) for the user who gave you this
+page. It runs T3 Code in containers that move between the user's Linux machines. It is unofficial.
+
+## Rules
+
+- **Before you change anything**, tell the user in a few lines what you will install and where, what it
+  costs in disk space, and what you need from them. Wait for their OK.
+- **Never ask for a key, token or password in chat**, and never print one. In T3 Code, use the
+  `request_secret` tool with `delivery: "file"` and read each file only inside the command that needs it.
+  If you do not have that tool, ask the user to create the files themselves.
+- Do not touch the user's existing T3 Code install, its `~/.t3` folder or its service.
+- Do not install Docker, change group membership or use `sudo` without asking.
+- Stop and explain if a check fails. Do not work around it.
+
+## 1. Check the machine
+
+```sh
+uname -sm                                   # must be: Linux x86_64
+docker info || podman info                  # one must work for this user
+systemctl --user show-environment           # must work
+ldconfig -p | grep libatomic                # must print a line
+df -h ~                                     # at least 5 GB free
+command -v roamspace; ls -d ~/.roamspace    # already set up? Then ask what the user wants.
+```
+
+If this is not a Linux x64 machine, stop. The user can run this prompt in T3 Code on a machine that is.
+
+## 2. Ask the user
+
+- Which bucket to use. It must be private, support conditional writes, and be used for nothing else under
+  the chosen prefix. Cloudflare R2 works. They need its endpoint, name, region (`auto` for R2) and a key
+  that can only read and write that bucket. Endpoint, name and region are not secret. The key is.
+- How the agents in the workspace sign in: an API key or token as `NAME=value`, such as
+  `ANTHROPIC_API_KEY`. This is a secret too. They may skip it and sign in later inside the workspace.
+- A name for the first workspace: lowercase letters, digits and dashes.
+- How to reach it: **T3 Connect**, which needs the email address of their T3 account and a free tunnel, or
+  **Tailscale**, which needs a tailnet with MagicDNS and HTTPS certificates turned on.
+
+## 3. Install
+
+```sh
+mkdir -p ~/.local/bin && cd "$(mktemp -d)"
+base=https://github.com/rhernaus/roamspace/releases/latest/download
+curl -fsSLO $base/roamspace-linux-x64 && curl -fsSLO $base/SHA256SUMS
+sha256sum --check SHA256SUMS && install -m 755 roamspace-linux-x64 ~/.local/bin/roamspace
+~/.local/bin/roamspace --version
+```
+
+## 4. Set up
+
+Write `bucket.json` and `agents.env` in a new folder that only this user can read, without showing the
+secrets, for example with `umask 077` and `jq -n --rawfile`. The fields are in the
+[guide](https://github.com/rhernaus/roamspace/blob/main/docs/guide.md#set-up-the-first-machine). Then:
+
+```sh
+~/.local/bin/roamspace setup --storage bucket.json --login agents.env   # leave out --login if skipped
+```
+
+Remove both files when it succeeds. Setup says where the save key is. **Do not open that file.** Tell the
+user to copy it somewhere safe themselves, because without it nobody can open the saves.
+
+## 5. Create and connect
+
+```sh
+~/.local/bin/roamspace create <name>        # the first time takes a few minutes
+```
+
+- **T3 Connect:** run `~/.local/bin/roamspace connect <name> --for <email>`. Give the user the verification
+  code it prints. They approve it in T3 Code under **Settings → account picture → Manage account →
+  T3 Connect**.
+- **Tailscale:** ask the user to run `~/.local/bin/roamspace connect <name> --tailscale` in their own
+  terminal. It prints a sign-in link and a pairing link that should not be in a chat.
+
+## 6. Check and hand over
+
+Run `~/.local/bin/roamspace list`. It should say `here (running)`, and show a last save within five
+minutes. Then tell the user:
+
+- where the workspace shows up: as a new environment next to their existing ones
+- to copy the save key, if they have not yet
+- how to add a machine and move: `roamspace machine add <ssh-host> --share-login`, then
+  `roamspace move <name> <machine>`. Every machine they add can read all their workspaces.
+- that this is an early preview, so work they care about should also go to Git

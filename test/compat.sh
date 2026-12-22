@@ -1,0 +1,75 @@
+#!/bin/bash
+# Checks everything src/t3.ts assumes against a real T3 Code release, in a container like the ones
+# roamspace runs. Needs Docker and Node. Usage: test/compat.sh <version>
+set -euo pipefail
+cd "$(dirname "$0")/.."
+version=$1
+work=$(mktemp -d)
+name=roamspace-compat-$$
+tag=roamspace-compat:$version
+ok() { echo "ok    $1"; }
+fail() { echo "FAIL  $1"; docker logs "$name" 2>&1 | grep -E 'WARN|ERROR' | tail -n 20 || true; exit 1; }
+trap 'docker rm -f "$name" > /dev/null 2>&1 || true; rm -rf "$work"' EXIT
+
+docker build -q --build-arg T3_VERSION="$version" -t "$tag" image > /dev/null || fail "the image builds"
+ok "the image builds with T3 Code $version"
+
+# An agent's provider that accepts a request and never answers, so a turn stays busy.
+printf 'ANTHROPIC_BASE_URL=http://127.0.0.1:9099\nANTHROPIC_AUTH_TOKEN=none\n' > "$work/login.env"
+mkdir "$work/state"
+start() {
+  docker rm -f "$name" > /dev/null 2>&1 || true
+  rm -f "$work/state/t3/userdata/server-runtime.json"
+  docker run -d --name "$name" --user "$(id -u):$(id -g)" --cap-drop=ALL --security-opt=no-new-privileges \
+    --tmpfs /tmp:rw,exec,mode=1777 --env-file "$work/login.env" -v "$work/state:/state" "$tag" > /dev/null
+  for _ in $(seq 240); do
+    [ -e "$work/state/t3/userdata/server-runtime.json" ] && return
+    sleep 0.5
+  done
+  fail "the server reports that it is ready"
+}
+inside() { docker exec "$name" "$@"; }
+probe() { node test/compat.ts "$1" "$work/state" "${@:2}"; }
+
+start
+ok "the server reports that it is ready"
+docker exec -d "$name" node -e 'require("net").createServer(() => {}).listen(9099, "127.0.0.1")'
+
+inside sh -c 'mkdir -p /state/workspaces/demo && cd /state/workspaces/demo && git init -q -b main && git -c user.name=C -c user.email=c@example.invalid commit -q --allow-empty -m Start'
+inside t3 project add /state/workspaces/demo --title Demo > /dev/null || fail "t3 project add"
+sleep 3
+inside timeout 60 t3 thread start /state/workspaces/demo "Hello" --provider claudeAgent --model claude-sonnet-5-5 > "$work/thread.log" 2>&1 || true
+for _ in $(seq 60); do probe busy && break; sleep 0.5; done
+probe busy || { cat "$work/thread.log"; fail "a running turn counts as busy"; }
+ok "a running turn counts as busy"
+
+token() { inside t3 auth session issue --token-only; }
+server=http://127.0.0.1:3773
+protocol=$(inside curl -sS "$server/.well-known/t3/environment" | node -pe 'JSON.parse(require("fs").readFileSync(0)).orchestrationProtocolVersion')
+shell() {
+  inside curl -sSf -H "authorization: Bearer $1" -H "x-t3-orchestration-protocol: $protocol" "$server/api/orchestration/shell${2:-}"
+}
+head=$(shell "$(token)" | node -pe 'JSON.parse(require("fs").readFileSync(0)).snapshotSequence')
+[ "$head" -gt 0 ] || fail "the server tells its position"
+shell "$(token)" "?resumeFrom=$head" | grep -q '"resumable":true' || fail "a current position resumes"
+ok "a device resumes from the server's own position"
+
+docker stop -t 30 "$name" > /dev/null
+probe continue
+start
+inside t3 project add /state/workspaces --title Second > /dev/null
+# The lost copy went on past the save, so its devices hold later positions than the save has.
+for position in $((head - 1)) $((head + 50)); do
+  shell "$(token)" "?resumeFrom=$position" | grep -q '"snapshotSequence"' || fail "position $position gets a full snapshot"
+done
+probe renumbered || fail "a continued copy starts its own event numbers"
+ok "after a takeover, devices of the lost copy get a full snapshot"
+
+inside t3 connect --help | grep -q -- --for || fail "t3 connect --for exists"
+inside t3 pair --help | grep -q -- --tailscale || fail "t3 pair --tailscale exists"
+ok "the connect commands exist"
+for secret in $(probe secrets); do
+  inside sh -c "grep -qaF '$secret' /opt/t3-*/t3 || grep -rqaF '$secret' /opt/t3-*" || fail "T3 Code still stores $secret"
+done
+ok "T3 Code still stores its T3 Connect link under the same names"
+echo "T3 Code $version works."

@@ -1,0 +1,48 @@
+# Tests src/t3.ts against the newest T3 Code nightly and release. A failure opens one issue, or adds to
+# the open one. The next success closes it.
+name: T3 Code compatibility
+on:
+  schedule:
+    - cron: "17 5 * * *"
+  workflow_dispatch:
+permissions:
+  contents: read
+  issues: write
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    env: { GH_TOKEN: "${{ github.token }}" }
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with: { node-version: 26 }
+      - name: Find the newest T3 Code versions
+        id: t3
+        run: |
+          gh release list --repo pingdotgg/t3code --limit 30 --json tagName,isPrerelease > releases.json
+          echo "versions=$(jq -r '[(map(select(.isPrerelease))[0]), (map(select(.isPrerelease | not))[0])] | map(select(. != null) | .tagName | ltrimstr("v")) | join(" ")' releases.json)" >> "$GITHUB_OUTPUT"
+      - name: Check them
+        id: check
+        env: { VERSIONS: "${{ steps.t3.outputs.versions }}" }
+        run: |
+          set -o pipefail
+          test -n "$VERSIONS"
+          for version in $VERSIONS; do
+            echo "## T3 Code $version"
+            test/compat.sh "$version" || echo "FAIL  T3 Code $version"
+          done 2>&1 | tee report.txt
+          ! grep -q '^FAIL' report.txt
+      - name: Report
+        if: always() && steps.check.outcome != 'skipped'
+        env: { OUTCOME: "${{ steps.check.outcome }}" }
+        run: |
+          gh label create t3-update --description "A T3 Code update changed something roamspace depends on" --color B60205 2> /dev/null || true
+          open=$(gh issue list --label t3-update --state open --json number --jq '.[0].number // empty')
+          run="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+          if [ "$OUTCOME" = success ]; then
+            if [ -n "$open" ]; then gh issue close "$open" --comment "The check passes again: $run"; fi
+            exit
+          fi
+          { echo "The daily check failed: $run"; echo; echo '```'; tail -c 6000 report.txt 2> /dev/null; echo '```'; } > body.md
+          if [ -n "$open" ]; then gh issue comment "$open" --body-file body.md
+          else gh issue create --label t3-update --title "A T3 Code update breaks roamspace" --body-file body.md; fi

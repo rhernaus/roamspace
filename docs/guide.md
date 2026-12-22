@@ -1,0 +1,177 @@
+# Guide
+
+## What you need
+
+- One or more **Linux x64** machines with Docker or Podman and a systemd user session. For more than
+  one machine: SSH access between them, without a password prompt.
+- `libatomic1` on each machine. Most have it. On Debian or Ubuntu: `sudo apt install libatomic1`.
+- A **private S3 bucket** that supports conditional writes. Setup checks this and refuses a bucket that
+  does not. Cloudflare R2 works.
+- About 3 GB of disk for the workspace image, which roamspace builds on each machine.
+
+## Set up the first machine
+
+Put the bucket's details in `bucket.json`. Use a key that can only reach this bucket.
+
+```json
+{
+  "endpoint": "https://<account>.r2.cloudflarestorage.com",
+  "bucket": "my-workspaces",
+  "prefix": "home",
+  "region": "auto",
+  "accessKeyId": "…",
+  "secretAccessKey": "…"
+}
+```
+
+Put your agents' sign-in in `agents.env`, one `NAME=value` per line, such as `ANTHROPIC_API_KEY=…`.
+It stays on the machine and out of the saves. You can also sign an agent in inside the workspace,
+but then you do that again after each move.
+
+```sh
+roamspace setup --storage bucket.json --login agents.env
+roamspace create demo
+```
+
+**Keep the save key that setup shows.** Saves are encrypted with it, and nobody can recover it for you.
+If you ever lose every machine, set up a new one with `--save-key <file>`.
+
+You can delete `bucket.json` and `agents.env` afterwards. roamspace keeps its own copies in
+`~/.roamspace`, readable only by you.
+
+## Reach a workspace
+
+A workspace keeps its address when it moves, so your devices stay paired.
+
+**T3 Connect** works from anywhere. Each workspace uses one of your T3 Connect tunnels.
+
+```sh
+roamspace connect demo --for you@example.com
+```
+
+Then open T3 Code, go to **Settings**, click your account picture, choose
+**Manage account → T3 Connect**, check the code and add the machine.
+
+**Tailscale** works for devices on your tailnet, and needs no T3 account. Turn on
+[MagicDNS and HTTPS certificates](https://tailscale.com/docs/how-to/set-up-https-certificates) first.
+
+```sh
+roamspace connect demo --tailscale
+```
+
+Sign in with the link it shows, or pass a [Tailscale auth key](https://login.tailscale.com/admin/settings/keys)
+in a file with `--auth-key`. Do not use an *ephemeral* key: Tailscale forgets those devices while they
+are offline. The workspace joins as its own device, and you get a link to pair T3 Code with. The first
+request can take half a minute while Tailscale makes the certificate.
+
+If the device's Tailscale key expires, run the same command again, or turn off key expiry for it.
+
+A workspace can hold many projects, and they share its address. Add projects to one workspace rather
+than making a workspace for each.
+
+## Add a machine, move a workspace
+
+```sh
+roamspace machine add my-server --share-login
+roamspace move demo my-server
+```
+
+`my-server` is a host from your SSH config. `machine add` copies roamspace there and gives it the bucket
+and the save key, so **it can read and change all your workspaces**. `--share-login` also copies the
+agents' sign-in file. Each machine needs its own hostname.
+
+A move is refused while a turn runs or waits for your answer. Commits, uncommitted changes, untracked
+files and agent memory move. Running programs, such as a dev server, stop.
+
+Without SSH between the machines, run `roamspace release demo` on one and `roamspace start demo` on the
+other.
+
+## Threads on a laptop
+
+roamspace runs on Linux x64 only, so it cannot move the threads of T3 Code on a Mac. Two ways to close the
+lid without stopping the work:
+
+- **Start long work in a workspace on a server**, and use the laptop as the screen.
+- **Move a thread that is already on the laptop** with T3 Code's own
+  [Continue on another machine](https://github.com/pingdotgg/t3code/blob/main/docs/user/remote-access.md#continue-a-thread-on-another-machine),
+  and pick the workspace. The conversation and the code go along, uncommitted edits included. The agent
+  starts a fresh session there with the recent conversation. `.env` files and running programs stay behind.
+
+From then on, `roamspace move` moves the workspace with everything in it, the agent's own memory included.
+
+## Saves
+
+A workspace is saved after each turn, and at least every five minutes while it changes. A save freezes
+it briefly, usually for well under a second. Above 1 GB, expect a few seconds. `roamspace list` shows
+the last save and any problem. Old saves stay in the bucket. If the bucket cannot be reached, work
+continues and saves resume later.
+
+## When a machine is lost
+
+Nothing takes over by itself, because a silent machine may still be working. If it is really gone, run
+this on another machine:
+
+```sh
+roamspace start demo --continue-from-last-save
+```
+
+Work after the last save is not included. If the lost machine returns, it stops its copy and keeps those
+files. `roamspace list` there shows where they are.
+
+The new copy has no address yet, because the old machine may still answer there:
+
+1. Remove the old address. For T3 Connect: **Settings → your account picture → Manage account →
+   T3 Connect → Deregister**. For Tailscale: remove the device under
+   [Machines](https://login.tailscale.com/admin/machines).
+2. Run `roamspace connect` again.
+3. If a device still shows the workspace as offline, press **Reconnect**.
+
+If a machine was stolen rather than broken, also replace the bucket's keys and your agents' sign-in, and
+revoke its devices under **Settings → Sharing & access**.
+
+## Update
+
+T3 Code in a workspace, to the release this roamspace version was tested with or another one:
+
+```sh
+roamspace start demo --t3 0.1.17
+```
+
+roamspace itself: download the new version, run `systemctl --user restart roamspace`, and run
+`roamspace machine add` again for each other machine.
+
+## Your own image
+
+To add a toolchain, start from the image roamspace built (`docker images localhost/roamspace`), push yours
+to a registry that all your machines can pull from, and use `--image`:
+
+```dockerfile
+FROM localhost/roamspace:<tag>
+RUN apt-get update && apt-get install -y golang
+```
+
+```sh
+roamspace start demo --image registry.example.com/my-workspace:1
+```
+
+## Delete
+
+```sh
+roamspace delete demo
+```
+
+This deletes its threads, its code and all its saves, and cannot be undone. It asks first. Run it on the
+machine that has the workspace, or on any of them if it is released. If it is interrupted, run it again.
+Add `--force` if the machine that has it is lost.
+
+Two things stay: its entry in T3 Connect or Tailscale, and old files on other machines that ran it. Run
+the same command there to remove those.
+
+## Remove roamspace
+
+```sh
+systemctl --user disable --now roamspace
+rm -r ~/.roamspace ~/.local/bin/roamspace ~/.config/systemd/user/roamspace.service
+```
+
+Containers named `roamspace-…` keep running until you remove them. Your bucket is not touched.

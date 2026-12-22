@@ -1,0 +1,65 @@
+# How it works
+
+A workspace is an ordinary T3 Code server in a container. Everything it must keep is one folder: the T3
+home, your code and the agents' own state. roamspace decides which machine runs that folder and copies it
+to your bucket. There is no central server.
+
+| Part | How many | What it does |
+| --- | --- | --- |
+| Workspace | Any number | A container with T3 Code and the agent CLIs, plus its folder |
+| S3 bucket | One | One small ownership record per workspace, and the encrypted saves |
+| roamspace service | One per machine | Starts, saves and restarts the workspaces there, and stops a copy it no longer owns |
+
+## Moving
+
+![Eight steps: roamspace on machine A stops the workspace, uploads the save and releases ownership, then asks machine B over SSH to start it. Machine B downloads the save, claims ownership and starts it.](images/move.svg)
+
+Machine B builds or pulls the image before step 2, so the workspace keeps running during that wait. If
+machine B cannot start it, machine A does.
+
+## Losing a machine
+
+![You continue from the last save on machine B and connect the new copy. If machine A returns, its service sees that it lost ownership and stops the old copy, keeping its files.](images/lost-machine.svg)
+
+## The rules it keeps
+
+- **One conditional write decides who runs a workspace.** The bucket accepts a change of the ownership
+  record only from someone who saw its current version. Two machines cannot both win.
+- **Every start first wins a new claim.** Work that already runs continues when the bucket is
+  unreachable, but nothing new starts.
+- **A copy older than the last save is refused.** This includes a disk restored from a backup. Two copies
+  made *after* that save look the same, and the first to start wins.
+- **A copy that lost ownership is stopped, never deleted.** Its later work stays on that machine.
+- **A continued copy gets no address.** The lost machine may still hold the T3 Connect tunnel or the
+  Tailscale key. If both used it, your devices could reach either copy.
+- **A continued copy numbers its events anew.** Devices remember a position in the event log, and T3 Code
+  cannot tell that a position came from another copy
+  ([pingdotgg/t3code#63536](https://github.com/pingdotgg/t3code/issues/63536)). roamspace starts at a
+  number no other copy has used, so every device loads the full, correct list.
+- **A deletion leaves a mark.** The record stays as `deleted`, so a machine that was away does not bring
+  the workspace back.
+
+## What it does not promise
+
+- A message sent in the last moments before a crash can be missing or, after a takeover, run twice. There
+  is no way to undo what an agent did outside the workspace.
+- It is for one owner. There are no users or permissions between machines.
+- Two machines with the same hostname can break each other's uploads. roamspace refuses a duplicate only
+  among machines added from the same one.
+
+## Security
+
+- Every machine holds the bucket's keys and the save key, so each can read, change or delete every
+  workspace.
+- Saves are encrypted by [restic](https://restic.net) before upload. They contain the T3 home's own keys
+  and sessions and the workspace's Tailscale key, but not the agents' sign-ins.
+- Containers run as your user, without extra privileges or capabilities. They are not a boundary against
+  a hostile agent: it can use your agent sign-in and the network.
+- T3 Code's browser runs without Chrome's own sandbox, which needs privileges the container does not have.
+  A malicious page that breaks out of the browser can reach what is in that workspace.
+- With Tailscale, devices on your tailnet can open the workspace's address. T3 Code still asks each one
+  to pair.
+
+## Diagrams
+
+`python3 scripts/diagrams.py` draws them.

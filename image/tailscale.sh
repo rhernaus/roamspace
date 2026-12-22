@@ -1,0 +1,34 @@
+#!/bin/bash
+# T3 Code finds Tailscale through this name. The container may not create a network interface,
+# so the daemon runs in userspace, with its socket where this user can write.
+set -euo pipefail
+umask 077
+socket=/tmp/tailscaled.sock
+daemon() {
+  if [ -S "$socket" ] && /opt/tailscale/tailscale --socket="$socket" status --json > /dev/null 2>&1; then return; fi
+  mkdir -p /state/tailscale
+  setsid /opt/tailscale/tailscaled --tun=userspace-networking --statedir=/state/tailscale \
+    --socket="$socket" --port=0 > /tmp/tailscaled.log 2>&1 < /dev/null &
+  for _ in $(seq 100); do
+    [ -S "$socket" ] && return
+    sleep 0.1
+  done
+  tail -n 3 /tmp/tailscaled.log >&2
+  return 1
+}
+case "${1:-}" in
+  workspace-daemon) daemon ;;
+  # workspace-join <device name>, with an auth key on standard input or nothing to sign in by link.
+  workspace-join)
+    daemon
+    key=$(cat)
+    if [ -n "$key" ]; then
+      printf %s "$key" > /tmp/tailscale-key
+      trap 'rm -f /tmp/tailscale-key' EXIT
+      /opt/tailscale/tailscale --socket="$socket" up --hostname="$2" --auth-key=file:/tmp/tailscale-key --timeout=60s
+    else
+      /opt/tailscale/tailscale --socket="$socket" up --hostname="$2"
+    fi
+    ;;
+  *) exec /opt/tailscale/tailscale --socket="$socket" "$@" ;;
+esac

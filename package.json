@@ -1,0 +1,30 @@
+{
+  "name": "roamspace",
+  "version": "0.1.0",
+  "description": "Run T3 Code in containers that move between your own machines. Unofficial.",
+  "license": "MIT",
+  "private": true,
+  "type": "module",
+  "repository": "github:rhernaus/roamspace",
+  "engines": {
+    "node": ">=26.0.0"
+  },
+  "scripts": {
+    "check": "tsc --noEmit",
+    "test": "vitest run",
+    "build": "node scripts/build.mjs"
+  },
+  "dependencies": {
+    "@effect/platform-node": "4.2.0",
+    "aws4fetch": "1.0.20",
+    "effect": "4.2.0"
+  },
+  "devDependencies": {
+    "@effect/vitest": "4.2.0",
+    "@types/node": "26.6.12",
+    "esbuild": "0.28.2",
+    "typescript": "5.9.3",
+    "vitest": "5.1.2"
+  },
+  "packageManager": "pnpm@12.26.0"
+}

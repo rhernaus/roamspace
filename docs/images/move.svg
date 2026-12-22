@@ -1,0 +1,101 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="720" height="545" viewBox="0 0 720 545" role="img" aria-labelledby="title desc">
+  <title id="title">How a workspace moves between machines</title>
+  <desc id="desc">You run the move on machine A. The command there stops the workspace, uploads the save, releases ownership and asks machine B over SSH to start it. The command on machine B downloads the save, claims ownership and starts the workspace.</desc>
+  <style>
+    text { font-family: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", system-ui, sans-serif; fill: #f5f5f5; }
+    .label { font-size: 16px; font-weight: 600; }
+    .note { font-size: 13px; fill: #a3a3a3; }
+    .num { font-size: 12px; font-weight: 600; text-anchor: middle; }
+    .card { fill: #141414; stroke: #3a3a3a; }
+    .space { fill: #10201d; stroke: #2dd4bf; }
+    .off { fill: #080808; stroke: #3a3a3a; stroke-dasharray: 4 4; }
+    .host { fill: #080808; stroke: #2a2a2a; }
+    .lost { fill: #080808; stroke: #4a4a4a; stroke-dasharray: 4 4; }
+    .step { fill: #000; stroke: #737373; }
+    .line { fill: none; stroke: #737373; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
+    .later { fill: none; stroke: #737373; stroke-width: 1.5; stroke-dasharray: 4 5; stroke-linecap: round; }
+  </style>
+  <rect width="720" height="545" rx="16" fill="#000"/>
+  <rect x="16.5" y="16.5" width="200" height="400" rx="14" class="host"/>
+  <text x="32.5" y="41" class="note">Machine A</text>
+  <rect x="32.5" y="56.5" width="168" height="236" rx="10" class="card"/>
+  <text x="46" y="82.5" class="label">roamspace</text>
+  <text x="46" y="102.5" class="note">Command</text>
+  <rect x="32.5" y="336.5" width="168" height="64" rx="10" class="off"/>
+  <text x="46" y="362.5" class="label">Workspace</text>
+  <text x="46" y="382.5" class="note">Stopped by the move</text>
+  <rect x="503.5" y="16.5" width="200" height="400" rx="14" class="host"/>
+  <text x="519.5" y="41" class="note">Machine B</text>
+  <rect x="519.5" y="56.5" width="168" height="236" rx="10" class="card"/>
+  <text x="533" y="82.5" class="label">roamspace</text>
+  <text x="533" y="102.5" class="note">Command</text>
+  <rect x="519.5" y="336.5" width="168" height="64" rx="10" class="space"/>
+  <text x="533" y="362.5" class="label">Workspace</text>
+  <text x="533" y="382.5" class="note">Running again</text>
+  <rect x="268.5" y="100.5" width="183" height="200" rx="14" class="host"/>
+  <text x="284.5" y="125" class="note">Your S3 bucket</text>
+  <rect x="284.5" y="140.5" width="151" height="64" rx="10" class="card"/>
+  <text x="298" y="166.5" class="label">Ownership</text>
+  <text x="298" y="186.5" class="note">Who runs what</text>
+  <rect x="284.5" y="220.5" width="151" height="64" rx="10" class="card"/>
+  <text x="298" y="246.5" class="label">Last save</text>
+  <text x="298" y="266.5" class="note">Encrypted</text>
+  <rect x="284.5" y="336.5" width="151" height="64" rx="10" class="card"/>
+  <text x="298" y="374.5" class="label">You</text>
+  <path d="M283.5 368.5 L250.5 368.5 Q242.5 368.5 242.5 360.5 L242.5 286.5 Q242.5 278.5 234.5 278.5 L201.5 278.5" class="line"/>
+  <path d="M207 284 L201.5 278.5 L207 273" class="line"/>
+  <circle cx="242.5" cy="326" r="10" class="step"/>
+  <text x="242.5" y="330.2" class="num">1</text>
+  <path d="M116.5 293.5 L116.5 335.5" class="line"/>
+  <path d="M111 330 L116.5 335.5 L122 330" class="line"/>
+  <circle cx="116.5" cy="312" r="10" class="step"/>
+  <text x="116.5" y="316.2" class="num">2</text>
+  <path d="M201.5 252.5 L283.5 252.5" class="line"/>
+  <path d="M278 247 L283.5 252.5 L278 258" class="line"/>
+  <circle cx="242.5" cy="252.5" r="10" class="step"/>
+  <text x="242.5" y="256.7" class="num">3</text>
+  <path d="M201.5 172.5 L283.5 172.5" class="line"/>
+  <path d="M278 167 L283.5 172.5 L278 178" class="line"/>
+  <circle cx="242.5" cy="172.5" r="10" class="step"/>
+  <text x="242.5" y="176.7" class="num">4</text>
+  <path d="M201.5 76.5 L518.5 76.5" class="line"/>
+  <path d="M513 71 L518.5 76.5 L513 82" class="line"/>
+  <circle cx="360" cy="76.5" r="10" class="step"/>
+  <text x="360" y="80.7" class="num">5</text>
+  <path d="M518.5 252.5 L436.5 252.5" class="line"/>
+  <path d="M442 258 L436.5 252.5 L442 247" class="line"/>
+  <circle cx="477.5" cy="252.5" r="10" class="step"/>
+  <text x="477.5" y="256.7" class="num">6</text>
+  <path d="M518.5 172.5 L436.5 172.5" class="line"/>
+  <path d="M442 178 L436.5 172.5 L442 167" class="line"/>
+  <circle cx="477.5" cy="172.5" r="10" class="step"/>
+  <text x="477.5" y="176.7" class="num">7</text>
+  <path d="M603.5 293.5 L603.5 335.5" class="line"/>
+  <path d="M598 330 L603.5 335.5 L609 330" class="line"/>
+  <circle cx="603.5" cy="312" r="10" class="step"/>
+  <text x="603.5" y="316.2" class="num">8</text>
+  <circle cx="26.5" cy="444" r="10" class="step"/>
+  <text x="26.5" y="448.2" class="num">1</text>
+  <text x="46.5" y="448.5" class="note">You run the move</text>
+  <circle cx="26.5" cy="469" r="10" class="step"/>
+  <text x="26.5" y="473.2" class="num">2</text>
+  <text x="46.5" y="473.5" class="note">Stops the workspace</text>
+  <circle cx="26.5" cy="494" r="10" class="step"/>
+  <text x="26.5" y="498.2" class="num">3</text>
+  <text x="46.5" y="498.5" class="note">Uploads the save</text>
+  <circle cx="26.5" cy="519" r="10" class="step"/>
+  <text x="26.5" y="523.2" class="num">4</text>
+  <text x="46.5" y="523.5" class="note">Releases ownership</text>
+  <circle cx="370" cy="444" r="10" class="step"/>
+  <text x="370" y="448.2" class="num">5</text>
+  <text x="390" y="448.5" class="note">Asks machine B to start it, over SSH</text>
+  <circle cx="370" cy="469" r="10" class="step"/>
+  <text x="370" y="473.2" class="num">6</text>
+  <text x="390" y="473.5" class="note">Downloads the save</text>
+  <circle cx="370" cy="494" r="10" class="step"/>
+  <text x="370" y="498.2" class="num">7</text>
+  <text x="390" y="498.5" class="note">Claims ownership</text>
+  <circle cx="370" cy="519" r="10" class="step"/>
+  <text x="370" y="523.2" class="num">8</text>
+  <text x="390" y="523.5" class="note">Starts the workspace</text>
+</svg>
