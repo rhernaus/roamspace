@@ -7,6 +7,7 @@ to your bucket. There is no central server.
 | Part | How many | What it does |
 | --- | --- | --- |
 | Workspace | Any number | A container with T3 Code and the agent CLIs, plus its folder |
+| Docker helper | One per workspace, if you turn it on | A container with its own rootless Docker, for the agents in the workspace |
 | S3 bucket | One | One small ownership record per workspace, and the encrypted saves |
 | roamspace service | One per machine | Starts, saves and restarts the workspaces there, and stops a copy it no longer owns |
 
@@ -66,6 +67,10 @@ machine B cannot start it, machine A does.
   own sign-ins are left out.
 - Containers run as your user, without extra privileges or capabilities. They are not a boundary against
   a hostile agent: it can use your agent sign-in and the network.
+- The Docker helper has fewer locks than the workspace: no system call filter, no AppArmor profile, and
+  the two capabilities that map users. It is not privileged, runs as your user and sees only the
+  workspace's folder and network. A bug in the kernel is easier to reach from there, so turn it on only
+  where you need it.
 - T3 Code's browser runs without Chrome's own sandbox, which needs privileges the container does not have.
   A malicious page that breaks out of the browser can reach what is in that workspace.
 - With Tailscale, devices on your tailnet can open the workspace's address. T3 Code still asks each one

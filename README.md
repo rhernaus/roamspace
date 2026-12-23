@@ -48,7 +48,8 @@ roamspace move demo my-server
 - **Moving** takes a small workspace offline for about 12 seconds in our tests. A larger one takes as long
   as its changes need to upload. A move is refused while an agent works.
 - **Agents get a full toolbox:** compilers, Postgres, Redis, `gh`, T3 Code's built-in browser, and `mise` to
-  install any language without root. There is no Docker inside, and no Linux desktop to control.
+  install any language without root. `docker compose` works with [one option](docs/guide.md#docker-in-a-workspace).
+  There is no Linux desktop to control.
 - **Saves** happen after each turn and at least every five minutes while things change. They are
   encrypted on your machine.
 - **Nothing takes over by itself.** A silent machine may still be working, so you decide.

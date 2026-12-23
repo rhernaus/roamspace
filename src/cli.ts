@@ -33,6 +33,7 @@ const homeFlag = {
 };
 const t3Flag = Flag.String("t3").pipe(Flag.withMetavar("version"));
 const CONTINUE_FLAG = "continue-from-last-save";
+const dockerFlag = Flag.Boolean("docker");
 const OVERDUE_MS = 15 * 60_000;
 
 const usage = (message: string) =>
@@ -139,6 +140,10 @@ const createCommand = Command.make("create", {
     ),
     Flag.optional,
   ),
+  docker: dockerFlag.pipe(
+    Flag.withDescription("Let agents run containers in it, with docker and docker compose."),
+    Flag.withDefault(false),
+  ),
 }).pipe(
   Command.withDescription("Create an empty workspace and run it on this machine."),
   Command.withHandler((flags) =>
@@ -150,7 +155,10 @@ const createCommand = Command.make("create", {
         const host = yield* machine.host;
         yield* host.start({
           name: flags.name,
-          create: { image: Option.getOrElse(flags.image, () => imageForT3(flags.t3)) },
+          create: {
+            image: Option.getOrElse(flags.image, () => imageForT3(flags.t3)),
+            docker: flags.docker,
+          },
         });
         yield* Console.log(
           `✓ ${flags.name} is running here.\n\nReach it from your devices with:\n  roamspace connect ${flags.name} --for you@example.com   (T3 Connect)\n  roamspace connect ${flags.name} --tailscale             (your tailnet)`,
@@ -177,6 +185,10 @@ const startCommand = Command.make("start", {
     Flag.withDescription("Switch to another T3 Code release, for example to update it."),
     Flag.optional,
   ),
+  docker: dockerFlag.pipe(
+    Flag.withDescription("Turn containers inside it on, or off with --no-docker."),
+    Flag.optional,
+  ),
 }).pipe(
   Command.withDescription("Run a saved workspace on this machine."),
   Command.withHandler((flags) =>
@@ -192,6 +204,7 @@ const startCommand = Command.make("start", {
           image: Option.getOrUndefined(
             Option.orElse(flags.image, () => Option.map(flags.t3, imageForT3)),
           ),
+          docker: Option.getOrUndefined(flags.docker),
         });
         yield* Console.log(`✓ ${flags.name} is running here.`);
         if (started.continuedFrom !== null)
@@ -203,6 +216,14 @@ const startCommand = Command.make("start", {
   ),
 );
 
+/** They stay listed as unsaved work on this machine. */
+const tellLeftBehind = (without: ReadonlyArray<string>) =>
+  without.length === 0
+    ? Effect.void
+    : Console.log(
+        `\nContainers made these files, and you cannot read them. They are in no save and stay on this machine:\n${without.map((file) => `  ${file}`).join("\n")}`,
+      );
+
 const releaseCommand = Command.make("release", {
   ...homeFlag,
   name: nameArgument,
@@ -213,8 +234,9 @@ const releaseCommand = Command.make("release", {
       flags,
       Effect.fnUntraced(function* (machine) {
         yield* checkName(flags.name);
-        yield* (yield* machine.host).release(flags.name);
+        const without = yield* (yield* machine.host).release(flags.name);
         yield* Console.log(`✓ ${flags.name} is saved and released.`);
+        yield* tellLeftBehind(without);
       }),
     ),
   ),
@@ -319,8 +341,8 @@ const moveCommand = Command.make("move", {
         const host = yield* machine.host;
         const { record } = yield* host.status(flags.name);
         // Building an image takes minutes. Do it while the workspace still runs here.
-        if (record) yield* runOn(peer.target, `${peer.command} prepare ${quote(record.image)}`);
-        yield* host.release(flags.name);
+        if (record) yield* runOn(peer.target, `${peer.command} prepare ${record.docker === true ? "--docker " : ""}${quote(record.image)}`);
+        const without = yield* host.release(flags.name);
         yield* Console.log(`✓ Saved. Starting on ${flags.machine}…`);
         yield* runOn(peer.target, `${peer.command} start ${flags.name}`).pipe(
           Effect.tapError(() =>
@@ -335,6 +357,7 @@ const moveCommand = Command.make("move", {
           ),
         );
         yield* Console.log(`✓ ${flags.name} is running on ${flags.machine}.`);
+        yield* tellLeftBehind(without);
       }),
     ),
   ),
@@ -383,7 +406,7 @@ const listCommand = Command.make("list", homeFlag).pipe(
                 ? []
                 : [`  last save: ${record?.savedAt ?? "never"}`]),
               ...(problem === undefined ? [] : [`  problem: ${problem}`]),
-              ...kept.map((directory) => `  unsaved work from before a takeover: ${directory}`),
+              ...kept.map((directory) => `  unsaved work: ${directory}`),
             ].join("\n"),
           );
         }
@@ -538,9 +561,12 @@ const joinCommand = Command.make("join", homeFlag).pipe(
 const prepareCommand = Command.make("prepare", {
   ...homeFlag,
   image: Argument.String("image"),
+  docker: dockerFlag.pipe(Flag.withDefault(false)),
 }).pipe(
   Command.unlisted,
-  Command.withHandler((flags) => withMachine(flags, (machine) => machine.prepareImage(flags.image))),
+  Command.withHandler((flags) =>
+    withMachine(flags, (machine) => machine.prepareImage(flags.image, flags.docker)),
+  ),
 );
 
 const runCommand = Command.make("run", homeFlag).pipe(

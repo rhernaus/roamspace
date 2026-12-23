@@ -32,6 +32,8 @@ const makeWorld = Effect.gen(function* () {
   let backups = 0;
   let messageDuringStop = false;
   let size = 1;
+  let unreadable: ReadonlyArray<string> = [];
+  const docker = new Set<string>();
   // Writes that left this machine without an answer and may still arrive.
   let holdWrites = false;
   const held: Array<() => boolean> = [];
@@ -127,6 +129,14 @@ const makeWorld = Effect.gen(function* () {
               containers.get(id)!.status = "running";
             }),
           ),
+        attachDocker: (spec) =>
+          engine(
+            Effect.sync(() => {
+              docker.add(spec.id);
+            }),
+          ),
+        forgetDocker: () => Effect.void,
+        erase: () => Effect.void,
         stop: (id) => engine(Effect.sync(() => void containers.delete(id))),
         exec: () => Effect.succeed(""),
         extract: () => Effect.void,
@@ -171,6 +181,7 @@ const makeWorld = Effect.gen(function* () {
             return { busy, total: (yield* readWork(state)).split("\n").length };
           }),
         check: () => Effect.void,
+        unreadable: () => Effect.sync(() => unreadable),
         bytes: () => Effect.sync(() => size),
         copy: (source, target) =>
           external(Effect.orDie(fs.copy(source, target, { overwrite: true }))),
@@ -243,6 +254,10 @@ const makeWorld = Effect.gen(function* () {
     engineDown,
     snapshots,
     containers,
+    docker,
+    makeUnreadable: (files: ReadonlyArray<string>) => {
+      unreadable = files;
+    },
     grow: (bytes: number) => {
       size = bytes;
     },
@@ -884,8 +899,8 @@ it.effect("a running turn blocks a release and an image change", () =>
     const a = world.machine("a");
     yield* a.start({ create: { image } });
     world.setBusy(1);
-    for (const attempt of [a.release, a.start({ image: "image:2" })]) {
-      const refused = yield* Effect.flip(Effect.asVoid(attempt));
+    for (const attempt of [Effect.asVoid(a.release), Effect.asVoid(a.start({ image: "image:2" }))]) {
+      const refused = yield* Effect.flip(attempt);
       assert.strictEqual(refused._tag === "WorkspaceRefusedError" && refused.reason, "busy");
     }
     assert.lengthOf(yield* a.running, 1);
@@ -899,3 +914,73 @@ it("saves when a turn ends, although a save during that turn already counted it"
   assert.isFalse(isSaveDue(saved, { busy: 0, total: 3 }, 2000));
   assert.isTrue(isSaveDue(saved, { busy: 1, total: 4 }, 1000 + 5 * 60_000));
 });
+
+it.effect("Docker moves along and can be switched, which restarts the workspace once", () =>
+  Effect.gen(function* () {
+    const world = yield* makeWorld;
+    const [a, b] = [world.machine("a"), world.machine("b")];
+    const epoch = () => world.objects.get(NAME)!.record.epoch;
+    yield* a.start({ create: { image, docker: true } });
+    assert.isTrue(world.objects.get(NAME)!.record.docker);
+    world.docker.clear();
+    assert.strictEqual(yield* a.supervise, "running");
+    assert.strictEqual(world.docker.size, 1, "the supervisor keeps the helper running");
+
+    yield* a.write("one");
+    yield* a.release;
+    yield* b.start();
+    assert.isTrue(world.objects.get(NAME)!.record.docker);
+
+    const before = epoch();
+    yield* b.start({ docker: true });
+    assert.strictEqual(epoch(), before, "already on");
+    yield* b.start({ docker: false });
+    assert.strictEqual(epoch(), before + 1);
+    assert.isUndefined(world.objects.get(NAME)!.record.docker);
+    world.docker.clear();
+    yield* b.supervise;
+    assert.strictEqual(world.docker.size, 0);
+    assert.strictEqual(yield* b.work, "one\n");
+  }).pipe(Effect.scoped, provide),
+);
+
+it.effect("files that no save can hold stay on their machine, whatever happens later", () =>
+  Effect.gen(function* () {
+    const world = yield* makeWorld;
+    const [a, b] = [world.machine("a"), world.machine("b")];
+    yield* a.start({ create: { image, docker: true } });
+    yield* a.write("one");
+    world.makeUnreadable(["/state/workspaces/app/db"]);
+    assert.deepEqual((yield* a.save).without, ["/state/workspaces/app/db"]);
+    assert.lengthOf((yield* a.status).kept, 0, "nothing is left behind while it runs here");
+
+    assert.deepEqual(yield* a.release, ["/state/workspaces/app/db"]);
+    const [left] = (yield* a.status).kept;
+    assert.isDefined(left);
+
+    world.makeUnreadable([]);
+    yield* b.start();
+    yield* b.write("two");
+    yield* b.release;
+    yield* a.start();
+    assert.strictEqual(yield* a.work, "one\ntwo\n");
+    assert.deepEqual((yield* a.status).kept, [left]);
+    const fs = yield* FileSystem.FileSystem;
+    assert.isTrue(yield* fs.exists(left!));
+  }).pipe(Effect.scoped, provide),
+);
+
+it.effect("a workspace that comes straight back uses the files that stayed", () =>
+  Effect.gen(function* () {
+    const world = yield* makeWorld;
+    const a = world.machine("a");
+    yield* a.start({ create: { image, docker: true } });
+    world.makeUnreadable(["/state/workspaces/app/db"]);
+    yield* a.release;
+    const [left] = (yield* a.status).kept;
+    yield* a.start();
+    const [running] = yield* a.running;
+    assert.strictEqual(running!.directory, left);
+    assert.lengthOf((yield* a.status).kept, 0);
+  }).pipe(Effect.scoped, provide),
+);

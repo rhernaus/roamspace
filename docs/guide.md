@@ -8,7 +8,7 @@
 - A **private S3 bucket** that supports conditional writes. Setup checks this and refuses a bucket that
   does not. Cloudflare R2 works.
 - About 6 GB of disk for the workspace image, which roamspace builds on each machine. The first build takes
-  several minutes.
+  several minutes and keeps the disk busy, so do it when little else runs on that machine.
 
 ## Set up the first machine
 
@@ -139,7 +139,7 @@ roamspace start demo --t3 0.1.17
 ```
 
 roamspace itself: download the new version, run `systemctl --user restart roamspace`, and run
-`roamspace machine add` again for each other machine.
+`roamspace machine add` again for each other machine. Keep all machines on the same version.
 
 ## What agents can use
 
@@ -151,8 +151,30 @@ themselves with [mise](https://mise.jdx.dev), `uv` and `npm`, and those move alo
 The home folder moves along too, so sign `gh` or `glab` in once, inside a T3 Code terminal. That sign-in is
 part of the encrypted saves. Caches, such as downloaded packages, stay behind and are fetched again.
 
-Docker does not work inside a workspace. For very large projects, raise the file watcher limit on each
+For very large projects, raise the file watcher limit on each
 machine: `echo fs.inotify.max_user_watches=524288 | sudo tee /etc/sysctl.d/60-watches.conf && sudo sysctl --system`.
+
+## Docker in a workspace
+
+```sh
+roamspace create demo --docker     # a new workspace
+roamspace start demo --docker      # one that exists; it restarts
+```
+
+Agents can then use `docker` and `docker compose`, and published ports are on the workspace's `localhost`.
+Turn it off with `--no-docker`.
+
+This starts a second container beside the workspace with
+[rootless Docker](https://docs.docker.com/engine/security/rootless/). The workspace itself stays as locked
+down as before, and neither can reach the machine's own Docker or Podman. It takes about 140 MB of memory. [What the second container may do](how-it-works.md#security).
+
+Containers stop in a move. Images, containers and volumes stay on the machine and are not in the saves, so
+**do not keep a database you care about in one**. The Postgres in the image does move along. A container
+that runs as another user can also write files into your project that you cannot read. Those are not saved
+either: `roamspace list` names them, and they stay on the machine that has them.
+
+The machine needs `/dev/net/tun` and unprivileged user namespaces. roamspace checks both before it starts or
+moves the workspace.
 
 ## Your own image
 
