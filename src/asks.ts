@@ -47,6 +47,8 @@ export interface Answer {
     readonly hours?: number;
     readonly offers?: ReadonlyArray<Offer>;
     readonly provider?: string | null;
+    /** The owner's other machines. They are free, and need no budget. */
+    readonly own?: ReadonlyArray<Offer>;
   };
 }
 

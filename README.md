@@ -46,7 +46,8 @@ roamspace cloud add boat --key boat.key        # or rent a machine for heavy com
 roamspace burst demo
 ```
 
-Agents can also [rent by themselves](docs/guide.md#let-agents-rent-by-themselves), within a monthly budget that you set.
+Heavy commands can also run on [your own other machines](docs/guide.md#use-your-own-other-machines), for free. And
+agents can [rent by themselves](docs/guide.md#let-agents-rent-by-themselves), within a monthly budget that you set.
 
 ## What to expect
 

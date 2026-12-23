@@ -72,4 +72,7 @@ for secret in $(probe secrets); do
   inside sh -c "grep -qaF '$secret' /opt/t3-*/t3 || grep -rqaF '$secret' /opt/t3-*" || fail "T3 Code still stores $secret"
 done
 ok "T3 Code still stores its T3 Connect link under the same names"
+
+LENT_IMAGE=$tag npx vitest run test/lent.test.ts || fail "a lent container keeps others out of the machine"
+ok "a lent container keeps others out of the machine, and ends by itself"
 echo "T3 Code $version works."

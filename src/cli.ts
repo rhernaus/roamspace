@@ -20,6 +20,7 @@ import { money } from "./agents.ts";
 import { spentIn } from "./budget.ts";
 import { CLOUDS } from "./clouds.ts";
 import { imageForT3 } from "./image.ts";
+import { OWN } from "./pool.ts";
 import * as ProcessRunner from "./ProcessRunner.ts";
 import * as WorkspaceMachine from "./Machine.ts";
 import { WorkspaceStorage } from "./Records.ts";
@@ -414,9 +415,16 @@ const listCommand = Command.make("list", homeFlag).pipe(
             ].join("\n"),
           );
         }
+        const lending = yield* machine.lending;
+        if (lending !== undefined) {
+          const loan = lending === "unknown" ? null : lending.loan;
+          yield* Console.log(
+            `This machine lends${lending === "unknown" ? ". The bucket does not say to whom." : loan === null ? ", and nobody uses it." : ` to ${loan.name} on ${loan.from}, until ${clockTime(loan.until)} at the latest.${loan.problem === null ? "" : `\n  problem: ${loan.problem}`}`}`,
+          );
+        }
         for (const { machine: rented, cloud, name, until, access, stop, ending, problem, agent } of rentals)
           yield* Console.log(
-            `${rented}: ${agent === undefined ? "" : `${agent.size}, `}rented from ${cloud} ${agent === undefined ? "" : "by an agent "}for ${name}, ${ending || stop ? "is being deleted" : access === null ? "is getting ready" : `until ${clockTime(until)} at the latest`}${problem === null ? "" : `\n  problem: ${problem}`}`,
+            `${rented}: ${(agent?.size ?? access?.own) === undefined ? "" : `${agent?.size ?? access?.own}, `}${cloud === OWN ? "your own machine, used" : `rented from ${cloud}`} ${agent === undefined ? "" : "by an agent "}for ${name}, ${ending || stop ? "is being deleted" : access === null ? "is getting ready" : `until ${clockTime(until)} at the latest`}${problem === null ? "" : `\n  problem: ${problem}`}`,
           );
       }),
     ),
@@ -588,6 +596,11 @@ const burstCommand = Command.make("burst", {
     Flag.withDescription("The provider's name for a machine size, such as large."),
     Flag.optional,
   ),
+  on: Flag.String("on").pipe(
+    Flag.withMetavar("machine"),
+    Flag.withDescription("Use another machine of yours, for free. Run `roamspace machine lend` on it first."),
+    Flag.optional,
+  ),
   hours: Flag.Int("hours").pipe(
     Flag.withDescription("The machine is gone after this long, whatever happens. 1 to 72."),
     Flag.withDefault(4),
@@ -626,18 +639,23 @@ const burstCommand = Command.make("burst", {
         }
         if (flags.hours < 1 || flags.hours > 72) return yield* usage("Use 1 to 72 for --hours.");
         if (flags.idle < 1) return yield* usage("Use 1 or more for --idle.");
+        const own = Option.getOrUndefined(flags.on);
+        if (own !== undefined && (Option.isSome(flags.cloud) || Option.isSome(flags.size)))
+          return yield* usage("Use --on without --cloud and --size.");
+        if (Option.getOrUndefined(flags.cloud) === OWN)
+          return yield* usage("Name one of your own machines with --on.");
         // It watches the rented machine and deletes it.
         yield* machine.ensureService;
         const rental = yield* machine.burst({
           name,
-          cloud: Option.getOrNull(flags.cloud),
-          size: Option.getOrUndefined(flags.size),
+          cloud: own === undefined ? Option.getOrNull(flags.cloud) : OWN,
+          size: own ?? Option.getOrUndefined(flags.size),
           hours: flags.hours,
           idleMinutes: flags.idle,
           tell: Console.log,
         });
         yield* Console.log(
-          `✓ ${name} can use ${rental.machine}, rented from ${rental.cloud}.\n\nAgents run heavy commands there with \`away <command>\`. The rest stays here.\nThe machine is deleted after ${flags.idle} min without such a command, and at ${clockTime(rental.until)} at the latest. End it earlier with:\n  roamspace burst ${name} --stop`,
+          `✓ ${name} can use ${own !== undefined ? `your own machine ${own}` : `${rental.machine}, rented from ${rental.cloud}`}.\n\nAgents run heavy commands there with \`away <command>\`. The rest stays here.\n${own === undefined ? "The machine" : "The container there"} is deleted after ${flags.idle} min without such a command, and at ${clockTime(rental.until)} at the latest. End it earlier with:\n  roamspace burst ${name} --stop`,
         );
       }),
     ),
@@ -718,9 +736,46 @@ const machineAddCommand = Command.make("add", {
   ),
 );
 
+const machineLendCommand = Command.make("lend", {
+  ...homeFlag,
+  address: Flag.String("address").pipe(
+    Flag.withDescription("An IPv4 address of this machine that your others can reach. Default: the one on Tailscale."),
+    Flag.optional,
+  ),
+  off: Flag.Boolean("off").pipe(
+    Flag.withDescription("End that, also during a command."),
+    Flag.withDefault(false),
+  ),
+}).pipe(
+  Command.withDescription(
+    "Let workspaces on your other machines run heavy commands on this one, in an empty container. Your own work here goes first.",
+  ),
+  Command.withHandler((flags) =>
+    withMachine(
+      flags,
+      Effect.fnUntraced(function* (machine) {
+        if (flags.off) {
+          const done = yield* machine.stopLending;
+          return yield* Console.log(
+            done
+              ? "✓ This machine does not lend anymore, and nothing of others is left on it."
+              : "This machine does not lend anymore. The service still deletes what is here. See `journalctl --user -u roamspace`.",
+          );
+        }
+        // It starts and deletes the containers.
+        yield* machine.ensureService;
+        const address = yield* machine.lend(Option.getOrUndefined(flags.address));
+        yield* Console.log(
+          `✓ Your other machines can run commands here, for one workspace at a time, at ${address}.\n\nIn such a workspace:\n  away --status\n  away --rent ${NodeOS.hostname()}\n\nEnd it with:\n  roamspace machine lend --off`,
+        );
+      }),
+    ),
+  ),
+);
+
 const machineCommand = Command.make("machine").pipe(
   Command.withDescription("Manage the machines that run your workspaces."),
-  Command.withSubcommands([machineAddCommand]),
+  Command.withSubcommands([machineAddCommand, machineLendCommand]),
 );
 
 const joinCommand = Command.make("join", homeFlag).pipe(

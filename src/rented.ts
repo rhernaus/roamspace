@@ -55,11 +55,17 @@ export const Access = Schema.Struct({
   /** Made for this rental. */
   key: Schema.NonEmptyString,
   hostKey: Schema.String.check(Schema.isPattern(/^ssh-ed25519 [A-Za-z0-9+/=]+$/u)),
+  /** The owner's own machine. Its name, and the SSH server is in the container already. */
+  own: Schema.optionalKey(Schema.NonEmptyString),
 });
 export type Access = typeof Access.Type;
 
+/** What comes before a command to run it in the container. */
+export const enter = ({ own }: Access) => (own === undefined ? "docker exec -i away " : "");
+
 /** The files that ssh needs. `folder` is where the one who uses them finds them. */
-export const sshFiles = ({ address, key, hostKey }: Access, folder: string) => ({
+export const sshFiles = ({ address, key, hostKey, own }: Access, folder: string) => ({
+  ...(own === undefined ? {} : { own }),
   id: key,
   known_hosts: `there ${hostKey}\n`,
   ssh_config: `Host there

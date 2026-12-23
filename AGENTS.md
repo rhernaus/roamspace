@@ -4,6 +4,8 @@
   `test/compat.sh` that fails without it.
 - `src/Host.ts` decides ownership. A change there needs a test in `test/Host.test.ts`, which repeats
   scenarios with a crash at every step.
+- `src/Containers.ts` (`lend`) and `image/lent.sh` keep others out of a machine that lends. A change there needs a
+  check in `test/lent.test.ts`, which `test/compat.sh` runs with a real container.
 - Run `pnpm check`, `pnpm test`, and `test/compat.sh <T3 Code version>` (needs Docker).
 - roamspace is unofficial. Use the names T3 Code and T3 Connect only to say what it works with, and never
   their logos.

@@ -30,14 +30,14 @@ const makeBucket = () => {
   };
   const down = () => new StorageUnavailableError({ detail: "no answer", rejected: false });
   const budgets = makeBudgets({
-    readBudget: () =>
+    readShared: () =>
       Effect.suspend(() => {
         if (bucket.lose[0] === "down") return Effect.fail(down());
         return Effect.succeed(
           bucket.text === undefined ? undefined : { text: bucket.text, etag: String(bucket.version) },
         );
       }),
-    writeBudget: (_cloud, text, etag) =>
+    writeShared: (_cloud, text, etag) =>
       Effect.suspend(() => {
         bucket.before?.();
         const lost = bucket.lose[0] === "down" ? "before" : bucket.lose.shift();

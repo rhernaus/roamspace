@@ -144,6 +144,33 @@ minute, a command fails and says so, and nothing at home has changed.
 
 You pay the provider for the time. Check its dashboard now and then.
 
+### Use your own other machines
+
+Another machine of yours can do the same for free. On that machine:
+
+```sh
+roamspace machine lend
+```
+
+Agents on your other machines then see it in `away --status`, with how busy it is, and use it with
+`away --rent <its name>`. They need no budget for that, and are told to tell you. You can do it for a workspace
+too: `roamspace burst demo --on <its name>`.
+
+- **One workspace at a time.** Its commands run in an empty container, on a copy of the project. For an agent it
+  ends after an hour without a command, and after 12 hours at the latest unless the agent names another number with
+  `--hours`. For your own `burst`, `--idle` and `--hours` work as with a rented machine. Then the container and the
+  copy are deleted. The first time takes some minutes, if that machine does not have the workspace image yet.
+- **Your own work there keeps going.** If both want all processors, your programs get about two thirds. If you do
+  nothing there, the container gets them all. It gets at most half of the memory. A machine that is overloaded is
+  not lent, nor one with less than 20 GB of free disk. Below 5 GB, it ends.
+- **The machines must reach each other.** The container listens on the machine's Tailscale address. Without
+  Tailscale, name an address that the others can reach, with `--address`. SSH between them is not needed.
+- **All machines need the same roamspace version.**
+
+`roamspace list` on that machine shows who uses it. `roamspace machine lend --off` ends it, also during a command.
+A machine that lends does about 300,000 small reads and 45,000 small writes a month in the bucket. One that does
+not lend asks it nothing for this.
+
 ### Let agents rent by themselves
 
 Agents see when the machine is overloaded, and what they could rent, with `away --status`. They can only rent
@@ -246,6 +273,9 @@ subscription, replace it with an API key, or sign in inside the workspace instea
 Before you update to 0.5.0, end what is rented: `roamspace burst demo --stop`. From then on, `burst` and agents need
 a workspace that was restarted once. If it has [your own image](#your-own-image), first build that again from the
 new version's image.
+
+From 0.6.0 on, workspaces can use [your other machines](#use-your-own-other-machines). That needs the new version
+on all of them, and a restart of the workspace. If it has your own image, build that again from the new version's.
 
 After each update, restart each workspace once: `roamspace release demo && roamspace start demo`. That gives it the
 new image, with the newest `away`. Until then, a rented machine has to build that image itself.

@@ -41,10 +41,12 @@ const makeWorld = Effect.gen(function* () {
   const ports: Rentals.RentalPorts = {
     // See test/agents.test.ts for what agents rent.
     budget: { reserve: () => Effect.void, raise: () => Effect.void, settle: () => Effect.void, allows: () => Effect.succeed(true) },
+    ready: Rentals.reported(
+      { report: () => Effect.suspend(() => world.report) },
+      { address: () => answer(Effect.succeed({ host: "h", port: 22, user: "u" })) },
+    ),
+    forgetReport: () => Effect.void,
     cloud: {
-      offers: Effect.die("not used"),
-      create: () => answer(Effect.suspend(() => world.create)),
-      address: () => answer(Effect.succeed({ host: "h", port: 22, user: "u" })),
       find: (name) => answer(Effect.sync(() => [...machines].find(([, one]) => one === name)?.[0])),
       remove: (id) => answer(Effect.sync(() => void machines.delete(id))),
     },
@@ -58,7 +60,6 @@ const makeWorld = Effect.gen(function* () {
             }) as unknown as WorkspaceStatus,
         ),
     },
-    records: { report: () => Effect.suspend(() => world.report), forgetReport: () => Effect.void },
     files: {
       ...files,
       // While the command waits, the service works.
@@ -92,7 +93,7 @@ const makeWorld = Effect.gen(function* () {
   const rent = Effect.gen(function* () {
     const rental = yield* asked;
     assert.isTrue(yield* files.write(rental));
-    const request = { size: undefined, seconds: 3600, boot: "" };
+    const request = { seconds: 3600, create: answer(Effect.suspend(() => world.create)) };
     const renting = yield* Effect.forkChild(
       Effect.exit(Rentals.rent(ports, rental, request, "KEY", () => Effect.void)),
     );

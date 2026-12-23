@@ -15,6 +15,7 @@ import { ASKS, type Asks, USED } from "./asks.ts";
 import { Bill, type BudgetError, costOf, LATE_MS } from "./budget.ts";
 import type { WorkspaceHost } from "./Host.ts";
 import { acquireLock } from "./lock.ts";
+import { OWN } from "./pool.ts";
 import type { WorkspaceRecords } from "./Records.ts";
 import { Access, READY, sshFiles } from "./rented.ts";
 
@@ -229,9 +230,15 @@ export const makeDoor = (fs: FileSystem.FileSystem, folders: Asks["folders"]) =>
 
 /** What a rental needs from this machine. */
 export interface RentalPorts {
-  readonly cloud: Cloud;
+  readonly cloud: Pick<Cloud, "find" | "remove">;
+  /** How to reach it. Undefined until it can take commands. */
+  readonly ready: (
+    machine: string,
+    id: string,
+  ) => Effect.Effect<Omit<Access, "key"> | undefined, CloudError>;
   readonly workspaces: Pick<WorkspaceHost["Service"], "status">;
-  readonly records: Pick<WorkspaceRecords["Service"], "report" | "forgetReport">;
+  /** Tidies up what the machine itself wrote. */
+  readonly forgetReport: (machine: string) => Effect.Effect<void, unknown>;
   readonly files: Pick<ReturnType<typeof makeFiles>, "change" | "current" | "unlessEnded" | "write" | "forget">;
   readonly door: ReturnType<typeof makeDoor>;
   /** Whether the machine answers, and is the one that reported. */
@@ -251,6 +258,19 @@ export interface RentalPorts {
 export const isOver = ({ ending, stop, until }: Rental, now: number) =>
   ending || stop || now > until - LAST_CALL_MS;
 
+/** A machine of a provider writes to the bucket that it is ready, or what went wrong. */
+export const reported =
+  (records: Pick<WorkspaceRecords["Service"], "report">, cloud: Pick<Cloud, "address">): RentalPorts["ready"] =>
+  (machine, id) =>
+    Effect.gen(function* () {
+      const report = yield* Effect.orElseSucceed(records.report(machine), () => undefined);
+      if (report === undefined) return undefined;
+      const hostKey = READY.exec(report.trim())?.[1];
+      if (hostKey === undefined)
+        return yield* new CloudError({ detail: `${machine} could not get ready: ${report}` });
+      return { address: yield* cloud.address(id), hostKey };
+    });
+
 /** What a machine that an agent asked for costs, if it is gone now. A minute at least. */
 export const billOf = ({ agent, until, ranMs = 0 }: Rental, now: number) => {
   if (agent === undefined) return { cost: 0, until };
@@ -263,7 +283,7 @@ export const billOf = ({ agent, until, ranMs = 0 }: Rental, now: number) => {
 
 /** Deletes a rented machine. Safe to repeat until it succeeds. */
 export const end = Effect.fn("Rentals.end")(function* (ports: RentalPorts, rental: Rental) {
-  const { cloud, files, records, door } = ports;
+  const { cloud, files, door } = ports;
   // First, so that a try that fails halfway does not open the door again.
   if (!rental.ending) yield* files.change(rental, { ending: true });
   const finish = Effect.fnUntraced(function* (bill?: Bill) {
@@ -287,7 +307,7 @@ export const end = Effect.fn("Rentals.end")(function* (ports: RentalPorts, renta
       return yield* new CloudError({ detail: `${rental.cloud} still has ${rental.machine}.` });
     yield* Effect.sleep("2 seconds");
   }
-  yield* Effect.ignore(records.forgetReport(rental.machine));
+  yield* Effect.ignore(ports.forgetReport(rental.machine));
   if (rental.agent === undefined) return yield* finish();
   const now = yield* Clock.currentTimeMillis;
   // One that was still there after its end did not keep to it.
@@ -367,11 +387,14 @@ export const stop = Effect.fn("Rentals.stop")(function* (
 export const rent = (
   ports: RentalPorts,
   asked: Rental,
-  request: { readonly size: string | undefined; readonly seconds: number; readonly boot: string },
+  request: {
+    readonly seconds: number;
+    readonly create: ReturnType<Cloud["create"]>;
+  },
   key: string,
   tell: (text: string) => Effect.Effect<void>,
 ) => {
-  const { cloud, files, records, door } = ports;
+  const { files, door } = ports;
   const { name, machine } = asked;
   let rental = asked;
   /** The provider said no, so there is nothing to delete. */
@@ -397,15 +420,6 @@ export const rent = (
     }
     return yield* new CloudError({ detail: `${machine} did not ${what} in time.` });
   });
-  const hostKey = Effect.gen(function* () {
-    const report = yield* Effect.orElseSucceed(records.report(machine), () => undefined);
-    if (report === undefined) return undefined;
-    const ready = READY.exec(report.trim())?.[1];
-    if (ready === undefined)
-      return yield* new CloudError({ detail: `${machine} could not get ready: ${report}` });
-    return ready;
-  });
-
   /** Waits for the service. */
   const ended = Effect.gen(function* () {
     let problem: string | null = null;
@@ -426,8 +440,10 @@ export const rent = (
       yield* ports.budget.reserve(rental);
       refused = false;
     }
-    yield* tell(`Renting a machine from ${rental.cloud}…`);
-    const made = yield* cloud.create({ name: machine, ...request }).pipe(
+    yield* tell(
+      rental.cloud === OWN ? "Asking for a container there…" : `Renting a machine from ${rental.cloud}…`,
+    );
+    const made = yield* request.create.pipe(
       Effect.tapError((error) =>
         Effect.sync(() => {
           refused = error.refused === true;
@@ -450,8 +466,7 @@ export const rent = (
       });
     }
     yield* tell("It gets the workspace image. This takes a minute or more.");
-    const reported = yield* waitFor("get ready", hostKey);
-    const access = { address: yield* cloud.address(made.id), key, hostKey: reported };
+    const access = { ...(yield* waitFor("get ready", ports.ready(machine, made.id))), key };
     yield* waitFor(
       "answer over SSH",
       Effect.map(ports.answers(access), (yes) => (yes ? true : undefined)),
@@ -474,7 +489,7 @@ export const rent = (
           }
           return yield* files.forget(rental);
         }
-        yield* tell("That did not work. Deleting the rented machine…");
+        yield* tell("That did not work. Deleting what there is…");
         // Also if the service gave up on it: the provider can have answered after that.
         yield* files.write({ ...rental, ...(yield* files.current(rental)), ending: true });
         yield* ended;
