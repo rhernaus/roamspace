@@ -144,6 +144,34 @@ minute, a command fails and says so, and nothing at home has changed.
 
 You pay the provider for the time. Check its dashboard now and then.
 
+### Let agents rent by themselves
+
+Agents see when the machine is overloaded, and what they could rent, with `away --status`. They can only rent
+after you set a budget:
+
+```sh
+roamspace cloud budget boat --month 5 --sizes small,default --hours 2 --for demo
+```
+
+- **`--month`** is what they may spend per calendar month, in the provider's currency, on all your machines
+  together. The full price of a rental is set aside first. If it does not fit, the agent gets no machine.
+- **`--sizes` and `--hours`** limit each rental. Agents can also not rent more than ten times in a day.
+- **`--for`** names the workspaces whose agents may rent. **The project that such an agent works on goes to the
+  provider, with its Git history, without asking you.** Only commands of that project use the machine.
+
+Agents then use `away --rent default --hours 1`, and are told to tell you. A machine that an agent rented is
+deleted after 15 minutes without a command. An agent can end it earlier with `away --stop-renting`.
+
+Without options, `roamspace cloud budget boat` shows what agents rented and what it cost. With `--off`, they may
+not rent anymore, and what they rented is deleted, also during a command. The machine that rented it does that,
+normally within a minute. If it is off, or cannot reach the bucket or the provider, it takes longer. At the latest,
+the provider ends it at the end of the hours that the agent asked for.
+
+The budget is about the price per hour of the machines that agents rent. Taxes, the provider's plan and your own
+`burst` are not in it. If you want the provider to stop at an amount too, set that at the provider. Boat can also
+charge for starting many machines. Agents only rent there while Boat says that it cannot. If it can,
+`boat billing extra-starts fail` turns that off.
+
 **What it does not do:** projects without Git, Git submodules, files that a Git filter changes, as with Git LFS or
 git-crypt, programs that ask for input, Docker over there, and threads in T3 Code without full access, whose
 commands cannot use the network.
@@ -214,6 +242,10 @@ again.
 From 0.4.0 on, `burst` runs single commands on a rented machine instead of moving the workspace there. End
 rentals that 0.3.0 made with 0.3.0, before you update. If your `agents.env` has the token of a Claude
 subscription, replace it with an API key, or sign in inside the workspace instead.
+
+Before you update to 0.5.0, end what is rented: `roamspace burst demo --stop`. From then on, `burst` and agents need
+a workspace that was restarted once. If it has [your own image](#your-own-image), first build that again from the
+new version's image.
 
 After each update, restart each workspace once: `roamspace release demo && roamspace start demo`. That gives it the
 new image, with the newest `away`. Until then, a rented machine has to build that image itself.

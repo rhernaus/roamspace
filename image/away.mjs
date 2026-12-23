@@ -11,6 +11,7 @@ import * as os from "node:os";
 import * as path from "node:path";
 
 const USAGE = `Usage: away [--send <path>]... [--back <path>]... <command>
+       away --status | --rent <size> [--hours <n>] | --stop-renting
 
 Runs a command on the rented machine, or here if there is none. It gets a copy of this Git project.
 Files outside the project and files that Git ignores do not go along, and nothing comes back but the output.
@@ -23,17 +24,31 @@ Files outside the project and files that Git ignores do not go along, and nothin
 Use quotes for more than one command: away 'pnpm build && pnpm test'
 Variables go behind it: away CI=1 pnpm test
 
-The rented machine has the tools of the workspace image. Install a project's own ones with: away mise install`;
+The rented machine has the tools of the workspace image. Install a project's own ones with: away mise install
 
-/** What the service on the owner's machine writes while a machine is rented. */
-const DIR = process.env.AWAY_DIR ?? "/state/cache/away";
-const DOOR = path.join(DIR, "ssh_config");
+  --status       show how busy this machine is, and what is rented or can be
+  --rent <size>  rent a machine for this project, within the owner's budget. Tell the user when you do.
+  --hours <n>    for so many hours at most, instead of 1. It ends after 15 minutes without a command.
+  --stop-renting end that earlier`;
+
+/** Where the service on the owner's machine answers questions. */
+const ASKS = process.env.AWAY_ASKS ?? "/run/away";
+/** What the service writes while a machine is rented. Nobody can change it here. */
+const DOOR = process.env.AWAY_DOOR ?? path.join(ASKS, "out/door");
+/** What this program keeps about the rented machine, in a folder of its own for each machine. */
+const WORK = process.env.AWAY_DIR ?? "/state/cache/away";
+let DIR;
 /** A copy, because the service closes the door before the last commands are done. */
-const SSH_CONFIG = path.join(DIR, `ssh_config-${process.pid}`);
+let SSH_CONFIG;
 /** On the rented machine. */
 const STORE = process.env.AWAY_STORE ?? "/state/cache/away-there";
 /** Only the tests put the copies elsewhere: there, both ends share one disk. */
 const placed = (root) => path.join(process.env.AWAY_PREFIX ?? "/", root);
+
+const ANSWER_MS = 20_000;
+/** Agents stop a command that takes longer than two minutes. */
+const READY_MS = Number(process.env.AWAY_READY_MS ?? 90_000);
+const HINT_EVERY_MS = 10 * 60_000;
 
 const RECONNECT_MS = 60_000;
 const SHOW_USE_MS = 5000;
@@ -92,6 +107,17 @@ const call = (command, args, { env = {}, raw = false, ok = [0], name, input, std
   });
 const lines = (raw) => raw.toString().split("\0").filter(Boolean);
 
+/** The options that run no command. */
+const parseQuestion = (args) => {
+  const values = args.flatMap((arg) => (/^--(rent|hours)=/u.test(arg) ? arg.split(/=(.*)/su, 2) : [arg]));
+  const [flag, ...rest] = values;
+  if (flag !== "--status" && flag !== "--rent" && flag !== "--stop-renting") return {};
+  const size = flag === "--rent" ? rest.shift() : undefined;
+  const hours = flag === "--rent" && rest[0] === "--hours" ? rest.splice(0, 2)[1] : "1";
+  if (rest.length > 0) throw new Failure(USAGE);
+  return { flag, size, hours: hours ?? "" };
+};
+
 const parse = (args) => {
   const wanted = { send: [], back: [], command: "" };
   let at = 0;
@@ -122,16 +148,166 @@ const runHere = (command) =>
     child.on("exit", (code, signal) => resolve(code ?? 128 + os.constants.signals[signal]));
   });
 
+// ---------------------------------------------------------------- what there is
+
+/** How busy this machine is, with all that runs on it. */
+const loadHere = () => {
+  const cpus = os.cpus().length;
+  const [load] = os.loadavg();
+  let waiting = null;
+  try {
+    // How much of the last minute some work waited for a CPU.
+    waiting = Number(/^some .*avg60=([\d.]+)/mu.exec(fs.readFileSync(process.env.AWAY_PRESSURE ?? "/proc/pressure/cpu", "utf8"))[1]);
+  } catch {}
+  // One waiting task is enough for that, so the CPUs must all have work too.
+  const busy = Number(process.env.AWAY_LOAD ?? load);
+  return {
+    cpus,
+    overloaded: busy >= cpus && (waiting === null || waiting >= 25),
+    // What work that can use all CPUs gets next to the rest, if everything gets its fair share.
+    share: Math.max(Math.round((cpus * cpus) / (cpus + busy)), 1),
+  };
+};
+
+const ask = async (question) => {
+  const id = randomUUID();
+  const file = path.join(ASKS, "in", `${id}.json`);
+  try {
+    fs.writeFileSync(`${file}.new`, JSON.stringify({ at: Date.now(), ...question }));
+    fs.renameSync(`${file}.new`, file);
+  } catch (error) {
+    throw new Failure(
+      error.code === "ENOENT"
+        ? "this workspace cannot ask for machines yet. The owner has to restart it once."
+        : `cannot ask for machines from here (${error.code}). A thread without full access cannot.`,
+    );
+  }
+  const answer = path.join(ASKS, "out", `${id}.json`);
+  const read = () => {
+    try {
+      return JSON.parse(fs.readFileSync(answer, "utf8"));
+    } catch {
+      return undefined;
+    }
+  };
+  for (const end = Date.now() + ANSWER_MS; read() === undefined; await sleep(200))
+    if (Date.now() > end) {
+      const waiting = fs.existsSync(file);
+      fs.rmSync(file, { force: true });
+      throw new Failure(
+        waiting
+          ? "the service on the owner's machine does not answer. Nothing happened."
+          : "the service on the owner's machine takes long to answer. See `away --status` before you ask again.",
+      );
+    }
+  return read;
+};
+
+const amount = (millionths, currency) => `${currency}${(Math.ceil(millionths / 1000) / 1000).toFixed(3).replace(/0$/u, "")}`;
+
+const showStatus = async (project) => {
+  const { cpus, overloaded, share } = loadHere();
+  const print = (text) => console.log(text);
+  const here = (name) =>
+    print(
+      `This machine${name}: ${overloaded ? `overloaded. Work here gets about ${share} of its ${cpus} CPUs` : `not overloaded, ${cpus} CPUs`}. ${Math.round(os.freemem() / 1024 ** 3)} of ${Math.round(os.totalmem() / 1024 ** 3)} GB memory is free.`,
+    );
+  let status;
+  try {
+    const { state, text, status: known } = (await ask({ ask: "status", ...(project ? { project } : {}) }))();
+    if (state !== "done") throw new Failure(text ?? "the service could not answer.");
+    status = known;
+  } catch (error) {
+    if (!(error instanceof Failure)) throw error;
+    here("");
+    print(`Rented machines: ${error.message}`);
+    return 0;
+  }
+  const { machine, rented, closed, currency, left, month, hours, offers = [], provider } = status;
+  here(` (${machine})`);
+  if (rented !== null) {
+    print(`Rented: ${rented}`);
+    return 0;
+  }
+  print("Rented: nothing.");
+  if (closed !== null) print(closed);
+  else print(`You may rent for this project. ${amount(left, currency)} of ${amount(month, currency)} is left this month, ${hours} h at a time at most.`);
+  if (offers.length > 0) {
+    if (closed !== null) print("The owner can rent one with `roamspace burst`:");
+    for (const { size, cpus: there, memoryGb, price, unavailable } of offers)
+      print(
+        `  ${size.padEnd(10)}${String(there).padStart(3)} CPUs ${String(memoryGb).padStart(4)} GB  ${price === null ? "price unknown" : `${amount(price, currency)} per hour`}${unavailable === null ? "" : `  (not now: ${unavailable})`}`,
+      );
+    if (provider) print(`  ${provider}.`);
+    const best = Math.max(0, ...offers.filter((one) => one.unavailable === null).map((one) => one.cpus));
+    if (best > 0 && best <= (overloaded ? share : cpus))
+      print(`Work here gets ${overloaded ? `about ${share}` : cpus} CPUs, so none of these is faster. Renting then only takes work off this machine.`);
+    if (closed === null && best > 0)
+      print("Rent with `away --rent <size> --hours 1`. It takes 1 to 3 minutes to get ready, and the first command sends the project. Tell the user when you rent, and what it costs.");
+  }
+  return 0;
+};
+
+const rent = async (size, hours, project) => {
+  if (!/^\w[\w.-]{0,39}$/u.test(size ?? "")) throw new Failure("name a size. `away --status` shows them.");
+  if (!/^\d+$/u.test(hours) || Number(hours) < 1 || Number(hours) > 72) throw new Failure("--hours needs a whole number from 1 to 72.");
+  if (!project) throw new Failure("this is not a Git project, so `away` cannot use a rented machine for it.");
+  const read = await ask({ ask: "rent", size, hours: Number(hours), project });
+  let told = false;
+  for (const end = Date.now() + READY_MS; ; await sleep(500)) {
+    const { state, text } = read();
+    const about = text ? ` ${text}` : "";
+    if (state === "refused" || state === "failed") throw new Failure(text ?? "that did not work.");
+    if (state === "ready") {
+      say(`the machine is ready.${about} Commands of this project with \`away\` in front run there now. Tell the user.`);
+      return 0;
+    }
+    // First it only says that it got the question.
+    if (!told && text) say(`renting a ${size} machine. This takes 1 to 3 minutes.${about}`);
+    told ||= text !== undefined;
+    if (Date.now() > end) {
+      // The service forgets who asked when it restarts, and then also ends what was not ready.
+      const { status } = (await ask({ ask: "status", project }))();
+      if (status?.rented === null) throw new Failure("the machine did not get ready, and is gone. Try again.");
+      say(`this takes longer than usual. Rented: ${status?.rented ?? "nobody knows."} You can go on: when a machine is ready, \`away\` uses it. \`away --status\` shows it.`);
+      return NOT_RUN;
+    }
+  }
+};
+
+const stopRenting = async (project) => {
+  const read = await ask({ ask: "stop", ...(project ? { project } : {}) });
+  for (const end = Date.now() + 2 * ANSWER_MS; read().state === "working" && Date.now() < end; ) await sleep(200);
+  const { state, text } = read();
+  if (state === "working") throw new Failure("the machine is being ended, but that takes long. See `away --status`.");
+  if (state !== "done") throw new Failure(text ?? "that did not work.");
+  say(text);
+  return 0;
+};
+
+/** Agents should know when this machine is the reason that everything is slow. Not all the time. */
+const hint = () => {
+  if (!loadHere().overloaded) return;
+  const stamp = path.join(path.dirname(WORK), "away-hint");
+  try {
+    if (Date.now() - (fs.statSync(stamp, { throwIfNoEntry: false })?.mtimeMs ?? 0) < HINT_EVERY_MS) return;
+    fs.writeFileSync(stamp, "");
+  } catch {
+    return;
+  }
+  say("this machine is overloaded, so everything here is slow now. `away --status` shows what else you can use.");
+};
+
 // ---------------------------------------------------------------- here
 
-const sshArgs = ["-F", SSH_CONFIG, "there"];
+const sshArgs = () => ["-F", SSH_CONFIG, "there"];
 const thereCommand = (mode, input) =>
   `docker exec -i away away --there ${mode} ${Buffer.from(JSON.stringify(input)).toString("base64")}`;
 /** ssh itself ends with 255. A `there` that answers never does. */
 const LOST = 255;
 
 const askThere = (mode, input, options) =>
-  call("ssh", [...sshArgs, thereCommand(mode, input)], { name: "the rented machine", ...options });
+  call("ssh", [...sshArgs(), thereCommand(mode, input)], { name: "the rented machine", ...options });
 
 /** Repeats what is safe to repeat while the connection is down. */
 const withConnection = async (attempt) => {
@@ -302,7 +478,7 @@ const send = async (project, snapshot) => {
 const runThere = (input) =>
   new Promise((resolve) => {
     // The other end stops the command when its input ends, so also when this program is killed.
-    const child = spawn("ssh", [...sshArgs, thereCommand("run", input)], { stdio: ["pipe", "inherit", "inherit"] });
+    const child = spawn("ssh", [...sshArgs(), thereCommand("run", input)], { stdio: ["pipe", "inherit", "inherit"] });
     child.stdin.on("error", () => {});
     let stopped = null;
     const stop = (signal) => {
@@ -470,15 +646,30 @@ const main = async (args) => {
     console.log(USAGE);
     return 0;
   }
+  const { flag, ...options } = parseQuestion(args);
+  if (flag !== undefined) {
+    const project = await findProject().then(({ common }) => common, () => undefined);
+    if (flag === "--status") return showStatus(project);
+    if (flag === "--rent") return rent(options.size, options.hours, project);
+    return stopRenting(project);
+  }
   const { command, ...wanted } = parse(args);
   try {
-    fs.copyFileSync(DOOR, SSH_CONFIG);
+    const config = fs.readFileSync(path.join(DOOR, "ssh_config"));
+    DIR = path.join(WORK, hash(fs.readFileSync(path.join(DOOR, "known_hosts"), "utf8")));
+    fs.mkdirSync(DIR, { recursive: true, mode: 0o700 });
+    // What an earlier machine got says nothing about this one.
+    for (const old of fs.readdirSync(WORK))
+      if (old !== path.basename(DIR)) fs.rmSync(path.join(WORK, old), { recursive: true, force: true });
+    SSH_CONFIG = path.join(DIR, `ssh_config-${process.pid}`);
+    fs.writeFileSync(SSH_CONFIG, config, { mode: 0o600 });
   } catch (error) {
     if (error.code !== "ENOENT")
       throw new Failure(
         `cannot use the rented machine from here (${error.code}). A thread without full access cannot. Nothing ran. Run the command without away.`,
       );
     say("no machine is rented, so this runs here.");
+    hint();
     return runHere(command);
   }
   process.on("exit", () => fs.rmSync(SSH_CONFIG, { force: true }));
@@ -487,6 +678,16 @@ const main = async (args) => {
     project = await findProject();
   } catch {
     say("this is not a Git project, so this runs here.");
+    return runHere(command);
+  }
+  // An agent rented it for one project. The code of others stays here.
+  let only;
+  try {
+    only = fs.readFileSync(path.join(DOOR, "project"), "utf8");
+  } catch {}
+  if (only !== undefined && only !== project.common) {
+    say("the rented machine is for another project, so this runs here.");
+    hint();
     return runHere(command);
   }
   const [extra, back] = ["send", "back"].map((flag) =>
@@ -508,7 +709,7 @@ const main = async (args) => {
   // The service ends the rental when nobody uses it.
   const use = () => {
     try {
-      fs.writeFileSync(path.join(DIR, "used"), "");
+      fs.writeFileSync(path.join(ASKS, "in/used"), "");
     } catch {}
   };
   use();
@@ -526,7 +727,7 @@ const main = async (args) => {
   } catch (error) {
     if (!(error instanceof Failure)) throw error;
     // The rental can have ended meanwhile.
-    if (!fs.existsSync(DOOR)) {
+    if (!fs.existsSync(path.join(DOOR, "ssh_config"))) {
       say("the rented machine is gone, so this runs here.");
       return runHere(command);
     }

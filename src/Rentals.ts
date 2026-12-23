@@ -2,6 +2,7 @@
  * The life of one rented machine, from the request to the deletion. The command rents it. Only the
  * service ends it. The workspace stays at home: `away` in its container runs single commands there.
  */
+import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 
 import * as Clock from "effect/Clock";
@@ -10,6 +11,8 @@ import type * as FileSystem from "effect/FileSystem";
 import * as Schema from "effect/Schema";
 
 import { type Cloud, CloudError } from "./clouds.ts";
+import { ASKS, type Asks, USED } from "./asks.ts";
+import { Bill, type BudgetError, costOf, LATE_MS } from "./budget.ts";
 import type { WorkspaceHost } from "./Host.ts";
 import { acquireLock } from "./lock.ts";
 import type { WorkspaceRecords } from "./Records.ts";
@@ -38,6 +41,21 @@ export const Rental = Schema.Struct({
   seenAt: Schema.Finite,
   /** Why it is not deleted yet. */
   problem: Schema.NullOr(Schema.String),
+  /** An agent asked for it, within the owner's budget. */
+  agent: Schema.optionalKey(
+    Schema.Struct({
+      /** The Git project that it is for. It does not get the code of others. */
+      project: Schema.NonEmptyString,
+      size: Schema.NonEmptyString,
+      /** Per hour. See src/budget.ts. */
+      price: Schema.Int,
+      from: Schema.Finite,
+    }),
+  ),
+  /** For an agent's: the longest that it was seen to exist. A clock can be set back. */
+  ranMs: Schema.optionalKey(Schema.Finite),
+  /** For an agent's: it is gone, and only the owner's budget may not know yet. */
+  bill: Schema.optionalKey(Bill),
 });
 export type Rental = typeof Rental.Type;
 
@@ -48,7 +66,11 @@ const GRACE_MS = 2 * 60_000;
 const LAST_CALL_MS = 2 * 60_000;
 /** `away` shows every 5 seconds that a command still runs. */
 const QUIET_MS = 60_000;
+/** A file cannot be newer than now. This is for the time between two looks at the clock. */
+const AHEAD_MS = 60_000;
 const LOOK_EVERY_MS = 60_000;
+/** A machine without an end. */
+const FOREVER_MS = 365 * 24 * 3_600_000;
 
 export class RentalFileError extends Schema.TaggedError<RentalFileError>()("RentalFileError", {
   detail: Schema.String,
@@ -144,52 +166,64 @@ export const makeFiles = (fs: FileSystem.FileSystem, directory: string) => {
   };
 };
 
-/** Relative to a workspace's folder, and what its container calls it. No save holds it. */
-const DOOR = ["cache", "away"] as const;
-const INSIDE = "/state/cache/away";
-
-/** What `away` in a workspace finds. With an SSH configuration, commands go to the rented machine. */
-export const makeDoor = (fs: FileSystem.FileSystem) => {
-  const at = (directory: string, file = "") => NodePath.join(directory, ...DOOR, file);
+/**
+ * What `away` in a workspace finds. With an SSH configuration, commands go to the rented machine. A
+ * workspace can only read this folder: what it could change, could also lead the service elsewhere.
+ */
+export const makeDoor = (fs: FileSystem.FileSystem, folders: Asks["folders"]) => {
+  const at = (name: string, file = "") => NodePath.join(folders(name).out, "door", file);
   const run = <A>(effect: Effect.Effect<A, unknown>) => Effect.mapError(effect, trouble);
+  const timeOf = (file: string) =>
+    Effect.sync(() => {
+      try {
+        return NodeFS.lstatSync(file).mtimeMs;
+      } catch {
+        return undefined;
+      }
+    });
   return {
-    /** Safe to repeat. The workspace can have got another folder, after a restore. */
-    open: (directory: string, access: Access) =>
+    /** Safe to repeat. Only commands of `project` use it, if there is one. */
+    open: (name: string, access: Access, project?: string) =>
       run(
         Effect.gen(function* () {
-          const { ssh_config, ...rest } = sshFiles(access, INSIDE);
-          const now = yield* Effect.orElseSucceed(
-            fs.readFileString(at(directory, "ssh_config")),
-            () => "",
-          );
+          const { ssh_config, ...rest } = sshFiles(access, `${ASKS}/out/door`);
+          const now = yield* Effect.orElseSucceed(fs.readFileString(at(name, "ssh_config")), () => "");
           if (now === ssh_config) return;
-          // What an earlier machine knew says nothing about this one.
-          yield* fs.remove(at(directory), { recursive: true, force: true });
-          yield* fs.makeDirectory(at(directory), { recursive: true, mode: 0o700 });
-          yield* fs.writeFileString(at(directory, "used"), "");
-          for (const [name, text] of Object.entries(rest))
-            yield* fs.writeFileString(at(directory, name), text, { mode: 0o600 });
+          yield* fs.remove(at(name), { recursive: true, force: true });
+          yield* fs.makeDirectory(at(name), { recursive: true, mode: 0o700 });
+          const files = { ...rest, ...(project === undefined ? {} : { project }) };
+          for (const [file, text] of Object.entries(files))
+            yield* fs.writeFileString(at(name, file), text, { mode: 0o600 });
           // Last: from here on it is used.
-          yield* fs.writeFileString(at(directory, "next"), ssh_config, { mode: 0o600 });
-          yield* fs.rename(at(directory, "next"), at(directory, "ssh_config"));
+          yield* fs.writeFileString(at(name, "next"), ssh_config, { mode: 0o600 });
+          yield* fs.rename(at(name, "next"), at(name, "ssh_config"));
         }),
       ),
     /** New commands run at home. Those under way go on. */
-    close: (directory: string) => run(fs.remove(at(directory, "ssh_config"), { force: true })),
-    isOpen: (directory: string) => run(fs.exists(at(directory, "ssh_config"))),
-    clear: (directory: string) =>
+    close: (name: string) => run(fs.remove(at(name, "ssh_config"), { force: true })),
+    isOpen: (name: string) => run(fs.exists(at(name, "ssh_config"))),
+    clear: (name: string) =>
       run(
         Effect.andThen(
-          fs.remove(at(directory, "ssh_config"), { force: true }),
-          fs.remove(at(directory), { recursive: true, force: true }),
+          fs.remove(at(name, "ssh_config"), { force: true }),
+          fs.remove(at(name), { recursive: true, force: true }),
         ),
       ),
-    /** When a command last ran there, in milliseconds since 1970. Undefined if none could. */
-    usedAt: (directory: string) =>
-      fs.stat(at(directory, "used")).pipe(
-        Effect.map(({ mtime }) => (mtime._tag === "Some" ? mtime.value.getTime() : undefined)),
-        Effect.orElseSucceed(() => undefined),
-      ),
+    /**
+     * When a command last ran there, or it was opened, in milliseconds since 1970. Undefined if none
+     * could. `away` in the workspace sets the first one, so it can be anything. A time that is still
+     * to come would keep the machine until then.
+     */
+    usedAt: (name: string) =>
+      Effect.gen(function* () {
+        const latest = (yield* Clock.currentTimeMillis) + AHEAD_MS;
+        const [used, opened] = [
+          yield* timeOf(NodePath.join(folders(name).in, USED)),
+          yield* timeOf(at(name, "known_hosts")),
+        ];
+        if (opened === undefined) return undefined;
+        return used === undefined || used > latest ? opened : Math.max(used, opened);
+      }),
   };
 };
 
@@ -202,16 +236,46 @@ export interface RentalPorts {
   readonly door: ReturnType<typeof makeDoor>;
   /** Whether the machine answers, and is the one that reported. */
   readonly answers: (access: Access) => Effect.Effect<boolean>;
+  /** The owner's budget, for machines that agents asked for. */
+  readonly budget: {
+    /** Sets the full price aside. */
+    readonly reserve: (rental: Rental) => Effect.Effect<void, BudgetError>;
+    /** Sets more aside, because it lasts longer than was asked. */
+    readonly raise: (rental: Rental) => Effect.Effect<void, BudgetError>;
+    readonly settle: (rental: Rental, bill: Bill) => Effect.Effect<void, BudgetError>;
+    readonly allows: (rental: Rental) => Effect.Effect<boolean, BudgetError>;
+  };
 }
+
+/** New commands do not go there anymore. */
+export const isOver = ({ ending, stop, until }: Rental, now: number) =>
+  ending || stop || now > until - LAST_CALL_MS;
+
+/** What a machine that an agent asked for costs, if it is gone now. A minute at least. */
+export const billOf = ({ agent, until, ranMs = 0 }: Rental, now: number) => {
+  if (agent === undefined) return { cost: 0, until };
+  const { from, price } = agent;
+  // If the clock was set back, nobody knows how long it was there. So it was there until its end,
+  // which is a little later than planned, because the provider counts from when it was made.
+  const gone = now - from < ranMs ? until + LATE_MS : Math.min(now, until + LATE_MS);
+  return { cost: costOf(price, Math.max(Math.min(gone, until) - from, 1)), until: gone };
+};
 
 /** Deletes a rented machine. Safe to repeat until it succeeds. */
 export const end = Effect.fn("Rentals.end")(function* (ports: RentalPorts, rental: Rental) {
-  const { cloud, files, workspaces, records, door } = ports;
+  const { cloud, files, records, door } = ports;
   // First, so that a try that fails halfway does not open the door again.
   if (!rental.ending) yield* files.change(rental, { ending: true });
-  const { directory } = yield* workspaces.status(rental.name);
-  if (directory !== null) yield* door.clear(directory);
-  const id = rental.id ?? (yield* cloud.find(rental.machine));
+  const finish = Effect.fnUntraced(function* (bill?: Bill) {
+    if (bill !== undefined) yield* ports.budget.settle(rental, bill);
+    yield* door.clear(rental.name);
+    yield* files.forget(rental);
+  });
+  if (rental.bill !== undefined) return yield* finish(rental.bill);
+  // Trouble with files here must not keep a machine that costs money.
+  yield* Effect.ignore(door.clear(rental.name));
+  const found = yield* cloud.find(rental.machine);
+  const id = rental.id ?? found;
   if (id !== undefined) yield* cloud.remove(id);
   else if ((yield* Clock.currentTimeMillis) < rental.startBy)
     return yield* new CloudError({
@@ -224,48 +288,76 @@ export const end = Effect.fn("Rentals.end")(function* (ports: RentalPorts, renta
     yield* Effect.sleep("2 seconds");
   }
   yield* Effect.ignore(records.forgetReport(rental.machine));
-  yield* files.forget(rental);
+  if (rental.agent === undefined) return yield* finish();
+  const now = yield* Clock.currentTimeMillis;
+  // One that was still there after its end did not keep to it.
+  const until = found === undefined ? rental.until : Math.max(rental.until, now);
+  // One that never showed up can still do so.
+  const bill = id === undefined ? "unknown" : billOf({ ...rental, until }, now);
+  // Kept first, so that it stays the same however long the bucket does not answer.
+  yield* files.change(rental, { bill });
+  yield* finish(bill);
 });
 
 /** One look at a rented machine. The service repeats it. */
-export const tend = Effect.fn("Rentals.tend")(function* (ports: RentalPorts, rental: Rental) {
+export const tend = Effect.fn("Rentals.tend")(function* (ports: RentalPorts, before: Rental) {
   const { cloud, files, workspaces, door } = ports;
   const now = yield* Clock.currentTimeMillis;
+  let rental = before;
+  if (rental.agent !== undefined) {
+    const { ranMs = 0 } = rental;
+    const { from } = rental.agent;
+    const all = rental.until + LATE_MS - from;
+    // If the clock was set back, it stays unknown how long this machine exists.
+    const ran = now - from < ranMs ? Math.max(ranMs, all) : now - from;
+    if (ran - ranMs >= LOOK_EVERY_MS)
+      rental = (yield* files.change(rental, { ranMs: ran })) ?? rental;
+  }
   if (rental.ending || now > rental.until) return yield* end(ports, rental);
+  // The owner can take the permission away on any machine. Without an answer, the time limit holds.
+  if (
+    rental.agent !== undefined &&
+    !(yield* Effect.orElseSucceed(ports.budget.allows(rental), () => true))
+  )
+    return yield* end(ports, rental);
   if (rental.access === null) {
     if (rental.stop || now > rental.startBy + GRACE_MS) yield* end(ports, rental);
     return;
   }
-  const { record, owned, directory } = yield* workspaces.status(rental.name);
+  const { record, owned } = yield* workspaces.status(rental.name);
   // Without an answer from the bucket, it runs on here, and so do its commands there.
   const moved =
     record !== undefined &&
     !(record?.state === "active" && owned && record.workspace === rental.workspace);
-  if (moved || directory === null) return yield* end(ports, rental);
-  const used = yield* door.usedAt(directory);
-  if (rental.stop || now > rental.until - LAST_CALL_MS) {
-    yield* door.close(directory);
+  if (moved) return yield* end(ports, rental);
+  const used = yield* door.usedAt(rental.name);
+  if (isOver(rental, now)) {
+    yield* door.close(rental.name);
     // Commands under way may finish.
     if (used === undefined || now - used > QUIET_MS) yield* end(ports, rental);
     return;
   }
   if (used !== undefined && now - used > rental.idleMs) return yield* end(ports, rental);
-  // Without an answer from the bucket, this can be the folder of another workspace.
-  if (record !== undefined) yield* files.unlessEnded(rental, door.open(directory, rental.access));
-  if (now - rental.seenAt < LOOK_EVERY_MS) return;
+  // Without an answer from the bucket, this can be another workspace with the same name.
+  if (record !== undefined)
+    yield* files.unlessEnded(
+      rental,
+      door.open(rental.name, rental.access, rental.agent?.project),
+    );
+  // Also after the clock was set back.
+  if (Math.abs(now - rental.seenAt) < LOOK_EVERY_MS) return;
   if ((yield* cloud.find(rental.machine)) === undefined) return yield* end(ports, rental);
   yield* files.change(rental, { seenAt: now, problem: null });
 });
 
 /** Asks the service to end it. True once new commands run at home again. */
 export const stop = Effect.fn("Rentals.stop")(function* (
-  { files, door, workspaces }: Pick<RentalPorts, "files" | "door" | "workspaces">,
+  { files, door }: Pick<RentalPorts, "files" | "door">,
   rental: Rental,
 ) {
   yield* files.change(rental, { stop: true });
   for (let attempt = 0; attempt < 15; attempt += 1) {
-    const { directory } = yield* workspaces.status(rental.name);
-    if (directory === null || !(yield* door.isOpen(directory))) return true;
+    if (!(yield* door.isOpen(rental.name))) return true;
     yield* Effect.sleep("2 seconds");
   }
   return false;
@@ -279,7 +371,7 @@ export const rent = (
   key: string,
   tell: (text: string) => Effect.Effect<void>,
 ) => {
-  const { cloud, files, workspaces, records, door } = ports;
+  const { cloud, files, records, door } = ports;
   const { name, machine } = asked;
   let rental = asked;
   /** The provider said no, so there is nothing to delete. */
@@ -329,6 +421,11 @@ export const rent = (
   });
 
   return Effect.gen(function* () {
+    if (rental.agent !== undefined) {
+      refused = true;
+      yield* ports.budget.reserve(rental);
+      refused = false;
+    }
     yield* tell(`Renting a machine from ${rental.cloud}…`);
     const made = yield* cloud.create({ name: machine, ...request }).pipe(
       Effect.tapError((error) =>
@@ -337,14 +434,21 @@ export const rent = (
         }),
       ),
     );
+    const asAsked = made.seconds === request.seconds;
+    const madeAt = yield* Clock.currentTimeMillis;
+    const lasts = made.seconds > 0 ? made.seconds * 1000 : FOREVER_MS;
     yield* update({
       id: made.id,
-      startBy: (yield* Clock.currentTimeMillis) + PREPARED_WITHIN_MS,
+      startBy: madeAt + PREPARED_WITHIN_MS,
+      ...(asAsked ? {} : { until: madeAt + lasts }),
     });
-    if (made.seconds < request.seconds)
+    // A longer one could cost more, if nobody is there to end it.
+    if (!asAsked) {
+      if (rental.agent !== undefined) yield* Effect.ignore(ports.budget.raise(rental));
       return yield* new CloudError({
-        detail: `${rental.cloud} does not keep to the time that was asked for. It says ${Math.floor(made.seconds / 60)} minutes. Try less with --hours.`,
+        detail: `${rental.cloud} does not keep to the time that was asked for. It says ${Math.floor(made.seconds / 60)} minutes. Try another number of hours.`,
       });
+    }
     yield* tell("It gets the workspace image. This takes a minute or more.");
     const reported = yield* waitFor("get ready", hostKey);
     const access = { address: yield* cloud.address(made.id), key, hostKey: reported };
@@ -356,19 +460,23 @@ export const rent = (
     // The service opens the door, if the workspace is still here and nobody ended it meanwhile.
     yield* waitFor(
       "take commands",
-      Effect.gen(function* () {
-        const { directory } = yield* workspaces.status(name);
-        return directory !== null && (yield* door.isOpen(directory)) ? true : undefined;
-      }),
+      Effect.map(door.isOpen(name), (open) => (open ? true : undefined)),
     );
     return rental;
   }).pipe(
     Effect.onError(() =>
       Effect.gen(function* () {
-        if (refused) return yield* files.forget(rental);
+        if (refused) {
+          if (rental.agent !== undefined) {
+            // If the bucket does not answer now, the service repeats it.
+            yield* files.write({ ...rental, ending: true, bill: "free" });
+            yield* ports.budget.settle(rental, "free");
+          }
+          return yield* files.forget(rental);
+        }
         yield* tell("That did not work. Deleting the rented machine…");
         // Also if the service gave up on it: the provider can have answered after that.
-        yield* files.write({ ...rental, ending: true });
+        yield* files.write({ ...rental, ...(yield* files.current(rental)), ending: true });
         yield* ended;
       }).pipe(Effect.catch((error) => tell(error.message))),
     ),

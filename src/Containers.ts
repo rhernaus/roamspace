@@ -5,6 +5,7 @@ import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 
+import { ASKS, type Asks } from "./asks.ts";
 import { HELPER_IMAGE, HELPER_RECIPE, localImage, RECIPE } from "./image.ts";
 import * as ProcessRunner from "./ProcessRunner.ts";
 import * as T3 from "./t3.ts";
@@ -95,6 +96,7 @@ export interface ContainerOptions {
   readonly dns: ReadonlyArray<string>;
   /** Provider sign-in for this machine. Never part of a save. */
   readonly loginFile: string;
+  readonly asks: Asks;
   /** Where image builds get their files. */
   readonly buildDir: string;
   /** Where the Docker helper gets its user and group files. */
@@ -352,6 +354,8 @@ const make = Effect.fn("WorkspaceContainers.make")(function* (options: Container
             new ContainerError({ operation: "start the workspace", detail: cause.message, cause }),
         ),
       );
+    yield* options.asks.prepare(spec.name);
+    const asks = options.asks.folders(spec.name);
     // Created first: that can take a while, and a created container does not run.
     yield* call(
       "create the workspace's container",
@@ -382,6 +386,11 @@ const make = Effect.fn("WorkspaceContainers.make")(function* (options: Container
         ...(spec.docker ? ["-e", "TESTCONTAINERS_HOST_OVERRIDE=localhost"] : []),
         "-v",
         `${spec.directory}:/state`,
+        // `away` asks the service here. It can only read the answers.
+        "-v",
+        `${asks.in}:${ASKS}/in`,
+        "-v",
+        `${asks.out}:${ASKS}/out:ro`,
         localImage(spec.image).tag,
       ],
       "2 minutes",

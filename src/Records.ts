@@ -93,6 +93,16 @@ export class WorkspaceRecords extends Context.Service<
     ) => Effect.Effect<string, StorageUnavailableError>;
     readonly report: (machine: string) => Effect.Effect<string | undefined, StorageUnavailableError>;
     readonly forgetReport: (machine: string) => Effect.Effect<void, StorageUnavailableError>;
+    /** What agents may rent from this provider, and what they rented. */
+    readonly readBudget: (
+      cloud: string,
+    ) => Effect.Effect<{ readonly text: string; readonly etag: string } | undefined, StorageUnavailableError>;
+    /** Like `write`. */
+    readonly writeBudget: (
+      cloud: string,
+      text: string,
+      etag: string | null,
+    ) => Effect.Effect<boolean, StorageUnavailableError>;
   }
 >()("roamspace/WorkspaceRecords") {}
 
@@ -160,14 +170,20 @@ const make = Effect.fn("WorkspaceRecords.make")(function* (storage: WorkspaceSto
       ({ status }) => status === 200 || status === 204,
     );
 
-  const read = Effect.fn("WorkspaceRecords.read")(function* (name: string) {
-    const reply = yield* request("GET", recordKey(name));
+  const get = Effect.fn("WorkspaceRecords.get")(function* (key: string) {
+    const reply = yield* request("GET", key);
     if (reply.status === 404) return undefined;
     if (reply.status !== 200 || !reply.etag)
       return yield* new StorageUnavailableError({
         detail: `unusable reply, HTTP ${reply.status}`,
         rejected: false,
       });
+    return { text: reply.text, etag: reply.etag };
+  });
+
+  const read = Effect.fn("WorkspaceRecords.read")(function* (name: string) {
+    const reply = yield* get(recordKey(name));
+    if (reply === undefined) return undefined;
     const record = yield* decodeRecord(reply.text).pipe(
       Effect.mapError(
         (cause) =>
@@ -236,7 +252,18 @@ const make = Effect.fn("WorkspaceRecords.make")(function* (storage: WorkspaceSto
     );
   const forgetReport = (machine: string) => Effect.asVoid(request("DELETE", reportKey(machine)));
 
-  return WorkspaceRecords.of({ read, write, verify, reportLink, report, forgetReport });
+  const budgetKey = (cloud: string) => `budgets/${cloud}.json`;
+
+  return WorkspaceRecords.of({
+    read,
+    write,
+    verify,
+    reportLink,
+    report,
+    forgetReport,
+    readBudget: (cloud) => get(budgetKey(cloud)),
+    writeBudget: (cloud, text, etag) => put(budgetKey(cloud), text, etag),
+  });
 });
 
 export const layer = (storage: WorkspaceStorage) => Layer.effect(WorkspaceRecords, make(storage));

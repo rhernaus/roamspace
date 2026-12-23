@@ -101,6 +101,8 @@ const makeWorld = Effect.gen(function* () {
         reportLink: () => Effect.succeed(""),
         report: () => Effect.succeed(undefined),
         forgetReport: () => Effect.void,
+        readBudget: () => Effect.succeed(undefined),
+        writeBudget: () => Effect.succeed(true),
       }),
       Layer.succeed(WorkspaceContainers.WorkspaceContainers, {
         status: (id) => engine(Effect.sync(() => containers.get(id)?.status ?? "absent")),

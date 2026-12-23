@@ -136,8 +136,6 @@ export type SupervisedState =
 export interface WorkspaceStatus {
   readonly name: string;
   readonly phase: Lease["phase"];
-  /** What it runs here, or ran last. */
-  readonly directory: string | null;
   readonly kept: ReadonlyArray<string>;
   readonly container: WorkspaceContainers.ContainerStatus | "unknown";
   /** Null when the bucket has none, undefined when the bucket did not answer. */
@@ -899,7 +897,6 @@ const make = Effect.fn("WorkspaceHost.make")(function* (options: {
     return {
       name,
       phase: lease?.phase ?? "idle",
-      directory: lease?.current ? stateDir(name, lease.current.state) : null,
       kept: (lease?.kept ?? []).map((state) => stateDir(name, state)),
       container,
       record:
