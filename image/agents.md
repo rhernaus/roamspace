@@ -15,6 +15,10 @@ You work in an unprivileged container that can stop between turns and continue o
   The project there has its own `node_modules` and such, so install there too. It has this image's tools, so for
   others start with `away mise install`. Variables go behind: `away CI=1 pnpm test`.
   Everything else, such as Git, dev servers and small commands, runs here as usual. More: `away --help`.
+- **Is this machine slow?** `away` says so when it is overloaded. `away --status` shows how busy it is, and which
+  machines you may rent within the owner's budget. Rent one only if that helps: for long, heavy work while this
+  machine is overloaded, not for a quick test. **When you rent, tell the user in your reply**, with the size and
+  what it costs at most. It is only for this project. When you are done with it: `away --stop-renting`.
 - **Installing tools:** no root and no `apt`. Use `mise use -g <tool>@<version>` for languages and command
   line tools, `uv` for Python and `npm install -g` for Node tools. For Java, run builds with
   `mise x -- <command>`. If a system library is missing, tell the user which apt package the image needs.

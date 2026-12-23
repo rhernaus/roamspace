@@ -38,8 +38,9 @@ during that wait. If machine B cannot start it, machine A does.
 
 `roamspace burst` asks a cloud provider for a machine and gives it a script to run at its first start. The
 script gets the workspace image, starts one empty container from it, and reports the machine's own SSH key
-through a link that can write one object in your bucket. The service at home then puts an SSH configuration in the
-workspace, with a key made for this rental. That is all that `away` needs to find the machine.
+through a link that can write one object in your bucket. The service at home then puts an SSH configuration in a
+folder that the workspace can only read, with a key made for this rental. That is all that `away` needs to find
+the machine.
 
 `away` makes a Git commit of the project as it is now. The commit is in no branch, and its objects are not in
 the project's repository. It pushes that commit over SSH, checks it out there, runs the command, and streams
@@ -47,12 +48,18 @@ the output. A second command sends only what changed. It joins one that still ru
 files and those are unchanged there. Otherwise it waits, so that none starts with what another one changed, or
 brings that back.
 
-A provider needs only four functions, in [`src/clouds.ts`](../src/clouds.ts): create a machine that runs a
-script and ends by itself, tell its address, find one by name, and delete one. A provider without a time limit of
-its own does not fit yet, nor one whose machines cannot be reached from outside.
+**Agents never get your provider's key.** `away --rent` puts a small file in a folder that the service reads once a
+second. The service checks it against your budget, and rents. Its answer is in a folder that the workspace can
+only read. The budget, and what was rented, are one object in your bucket. Each change replaces exactly the
+version that it was based on, so two machines cannot both spend the last dollar. The full price is written there
+before a machine is made, and becomes the real one only after the provider says that the machine is gone.
 
-Three things can end it: the owner's word or half an hour without a command, the service at home that then
-deletes it, and the provider's own time limit, which works even if both fail.
+A provider needs only five functions, in [`src/clouds.ts`](../src/clouds.ts): tell which sizes it has and what they
+cost, create a machine that runs a script and ends by itself, tell its address, find one by name, and delete one.
+A provider without a time limit of its own does not fit yet, nor one whose machines cannot be reached from outside.
+
+The service at home deletes it when the owner says so, or after half an hour without a command. For a machine
+that an agent rented, that is 15 minutes. If the service cannot, the provider's own time limit ends it.
 
 ## The rules it keeps
 
@@ -87,6 +94,9 @@ deletes it, and the provider's own time limit, which works even if both fail.
 - A rented machine gets no sign-in, no key of yours, and nothing of the workspace but the projects in which
   someone uses `away`. On Cloudflare R2 it gets one bucket key, which only reads the workspace images and ends
   after an hour. On another bucket it builds the image itself.
+- A budget lets agents send a project to the provider without asking you, and spend up to that amount. An agent
+  that is misled by something it reads can do so too. An agent that runs on the machine itself, outside a
+  workspace, can read the provider's key like any program of yours.
 - The provider can see the code that you send, and what commands print. Do not keep secrets in tracked files.
   `away` leaves out what Git ignores, and new files with names such as `.env` or `*.pem`.
 - Nothing from a rented machine is written at home, except files that someone names with `--back`. Files at home

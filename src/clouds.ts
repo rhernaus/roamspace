@@ -22,6 +22,24 @@ export const Address = Schema.Struct({
 });
 export type Address = typeof Address.Type;
 
+/** A machine size that a provider rents out, in the provider's own words. */
+export interface Offer {
+  readonly size: string;
+  readonly cpus: number;
+  readonly memoryGb: number;
+  /** The most that an hour can cost, in millionths of the currency. Null if nobody knows. */
+  readonly price: number | null;
+  /** Why the owner's account cannot rent it now. */
+  readonly unavailable: string | null;
+}
+export interface Offers {
+  /** What prices are in, such as "$". Budgets are in the same currency. */
+  readonly currency: string;
+  readonly offers: ReadonlyArray<Offer>;
+  /** What is left at the provider, in words. */
+  readonly left: string | null;
+}
+
 /** All that a provider has to offer. The machine sets itself up, so an adapter needs no image of ours. */
 export interface Cloud {
   /**
@@ -38,6 +56,8 @@ export interface Cloud {
     readonly seconds: number;
     readonly boot: string;
   }) => Effect.Effect<{ readonly id: string; readonly seconds: number }, CloudError>;
+  /** Agents rent only what has a price here. That price must include everything that a rental can cost. */
+  readonly offers: Effect.Effect<Offers, CloudError>;
   /** Where its SSH server answers, as the user that ran `boot`. */
   readonly address: (id: string) => Effect.Effect<Address, CloudError>;
   /** Finds a machine that can still do something. One that stopped for good does not count. */
@@ -113,6 +133,32 @@ const BoatCreated = Schema.Struct({
   sandbox: BoatSandbox,
 });
 
+/** Its API has only the price of `default`. The rest is from https://docs.boat.dev/pricing, 2026-12-23. */
+const BOAT_SIZES = [
+  { size: "small", cpus: 2, memoryGb: 4, factor: 0.5 },
+  { size: "default", cpus: 4, memoryGb: 8, factor: 1 },
+  { size: "large", cpus: 8, memoryGb: 16, factor: 2 },
+  { size: "xlarge", cpus: 16, memoryGb: 32, factor: 50 / 9 },
+];
+const BoatLimits = Schema.Struct({
+  canStart: Schema.Boolean,
+  /** Null if starts above the plan's number fail. Otherwise they cost money. */
+  startLimitsWithWallet: Schema.optionalKey(Schema.NullOr(Schema.Unknown)),
+  overagePrices: Schema.optionalKey(
+    Schema.NullOr(Schema.Struct({ vmHourDollars: Schema.Finite })),
+  ),
+  planIncluded: Schema.optionalKey(
+    Schema.NullOr(Schema.Struct({ vmHours: Schema.Finite, vmHoursRemaining: Schema.Finite })),
+  ),
+  machineTypes: Schema.Array(
+    Schema.Struct({
+      type: Schema.String,
+      available: Schema.Boolean,
+      reason: Schema.NullOr(Schema.String),
+    }),
+  ),
+});
+
 const boat = Effect.fn("clouds.boat")(function* (key: string) {
   const http = yield* HttpClient.HttpClient;
   const call = api("Boat", "https://boat.dev/api/v1", { authorization: `Bearer ${key}` });
@@ -155,6 +201,38 @@ const boat = Effect.fn("clouds.boat")(function* (key: string) {
         provide,
       );
     },
+    offers: call("GET", "/limits", BoatLimits).pipe(
+      Effect.map((reply) => {
+        const { canStart, startLimitsWithWallet, overagePrices, planIncluded, machineTypes } = reply!;
+        const now = !canStart
+          ? "Boat starts no machine for this account now."
+          : startLimitsWithWallet !== null
+            ? "Boat could charge extra for a start. The owner can turn that off with `boat billing extra-starts fail`."
+            : null;
+        return {
+          currency: "$",
+          offers: BOAT_SIZES.map(({ size, cpus, memoryGb, factor }) => {
+            const type = machineTypes.find((one) => one.type === size);
+            return {
+              size,
+              cpus,
+              memoryGb,
+              // Also when hours are included in the plan: the next ones are not.
+              price:
+                overagePrices
+                  ? Math.ceil(overagePrices.vmHourDollars * factor * 1_000_000 - 1e-6)
+                  : null,
+              unavailable:
+                type?.available === true ? now : (type?.reason ?? "Boat does not offer it."),
+            };
+          }),
+          left: planIncluded
+            ? `${Math.floor(planIncluded.vmHoursRemaining)} of ${Math.floor(planIncluded.vmHours)} hours of default are left in the plan`
+            : null,
+        };
+      }),
+      provide,
+    ),
     address: (id) =>
       call(
         "GET",

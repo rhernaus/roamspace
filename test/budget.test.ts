@@ -1,0 +1,223 @@
+import { assert, it } from "@effect/vitest";
+import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
+import * as TestClock from "effect/testing/TestClock";
+
+import { type Budget, costOf, makeBudgets, spentIn, whyNot } from "../src/budget.ts";
+import { StorageUnavailableError } from "../src/Records.ts";
+
+const HOUR = 3_600_000;
+const NOW = Date.UTC(2026, 11, 10, 12);
+const PRICE = 36_000;
+const POLICY = {
+  month: 5_000_000,
+  sizes: ["small", "default"],
+  hours: 2,
+  for: [{ name: "demo", workspace: "w1" }],
+};
+const entry = (machine: string, more: object = {}) => ({
+  ...{ machine, name: "demo", workspace: "w1", host: "home", size: "default" },
+  ...{ price: PRICE, from: NOW, hours: 2, ...more },
+});
+
+/** A bucket with conditional writes. `lose` makes the next ones break off, before or after they count. */
+const makeBucket = () => {
+  const bucket = {
+    text: undefined as string | undefined,
+    version: 0,
+    lose: [] as Array<"before" | "after" | "down">,
+    before: undefined as (() => void) | undefined,
+  };
+  const down = () => new StorageUnavailableError({ detail: "no answer", rejected: false });
+  const budgets = makeBudgets({
+    readBudget: () =>
+      Effect.suspend(() => {
+        if (bucket.lose[0] === "down") return Effect.fail(down());
+        return Effect.succeed(
+          bucket.text === undefined ? undefined : { text: bucket.text, etag: String(bucket.version) },
+        );
+      }),
+    writeBudget: (_cloud, text, etag) =>
+      Effect.suspend(() => {
+        bucket.before?.();
+        const lost = bucket.lose[0] === "down" ? "before" : bucket.lose.shift();
+        if (lost === "before") return Effect.fail(down());
+        if (etag !== (bucket.text === undefined ? null : String(bucket.version)))
+          return Effect.succeed(false);
+        bucket.text = text;
+        bucket.version += 1;
+        return lost === "after" ? Effect.fail(down()) : Effect.succeed(true);
+      }),
+  });
+  return Object.assign(bucket, { budgets });
+};
+/** Time is not real in the tests, so it has to be moved for everything that waits. */
+const settled = <A, E>(effect: Effect.Effect<A, E>) =>
+  Effect.gen(function* () {
+    const fiber = yield* Effect.forkChild(Effect.result(effect));
+    while (fiber.pollUnsafe() === undefined) {
+      yield* Effect.promise(() => new Promise((resolve) => setTimeout(resolve, 1)));
+      yield* TestClock.adjust("1 second");
+    }
+    return yield* Fiber.join(fiber);
+  });
+
+it("costs are rounded up, never down", () => {
+  assert.strictEqual(costOf(PRICE, 2 * HOUR), 72_000);
+  assert.strictEqual(costOf(PRICE, 1), 600);
+  assert.strictEqual(costOf(1, 60_000), 1);
+  assert.strictEqual(costOf(PRICE, -5), 0);
+});
+
+it("refuses what the owner did not allow", () => {
+  const budget: Budget = { policy: POLICY, rentals: [] };
+  const check = (more: object, from: Budget = budget) => whyNot(from, entry("m", more));
+  assert.isUndefined(check({}));
+  assert.include(check({}, { policy: null, rentals: [] }), "not set a budget");
+  // Deleted and made again under the same name.
+  assert.include(check({ workspace: "w2" }), "not for this workspace");
+  assert.include(check({ size: "large" }), "only these sizes: small, default");
+  for (const hours of [0, -1, 1.5, 3, Number.NaN, Infinity])
+    assert.include(check({ hours }), "whole hours", String(hours));
+  assert.include(check({ price: 2_500_001 }), "left of the budget for 2026-12");
+  assert.isUndefined(check({ price: 2_500_000 }));
+});
+
+it("counts a rental that crosses into the next month in both", () => {
+  const from = Date.UTC(2026, 11, 31, 23);
+  const made = (machine: string, at: number, hours: number, cost: number) => {
+    const { hours: _, ...rest } = entry(machine, { from: at });
+    return { ...rest, until: at + hours * HOUR, cost, settled: false };
+  };
+  const crossing = made("m", from, 2, 4_990_000);
+  const budget: Budget = { policy: POLICY, rentals: [crossing] };
+  assert.strictEqual(spentIn(budget, from), 4_990_000);
+  assert.strictEqual(spentIn(budget, from + 5 * HOUR), 4_990_000);
+  assert.strictEqual(spentIn(budget, from - 40 * 24 * HOUR), 0);
+  const next = Date.UTC(2027, 0, 5);
+  assert.include(whyNot(budget, entry("n", { from: next, hours: 1 })), "2027-01");
+  // The other way around: what is left in December does not help when January is full.
+  const january = { policy: POLICY, rentals: [made("j", next, 1, 5_000_000)] };
+  assert.include(whyNot(january, entry("n", { from, hours: 2 })), "2027-01");
+  // Its hour begins when the provider has made it, which can be a while later.
+  const midnight = Date.UTC(2027, 0, 1);
+  assert.include(whyNot(january, entry("n", { from: midnight - HOUR - 1000, hours: 1 })), "2027-01");
+  assert.isUndefined(whyNot(january, entry("n", { from: midnight - 2 * HOUR, hours: 1 })));
+});
+
+it("stops an agent that rents again and again", () => {
+  const rentals = Array.from({ length: 10 }, (_, i) => {
+    const { hours: _hours, ...rest } = entry(`m${i}`, { from: NOW - HOUR });
+    return { ...rest, until: NOW, cost: 1, settled: true };
+  });
+  assert.include(whyNot({ policy: POLICY, rentals }, entry("m")), "10 machines");
+  assert.isUndefined(whyNot({ policy: POLICY, rentals: rentals.slice(1) }, entry("m")));
+  const later = NOW + 24 * HOUR;
+  assert.isUndefined(whyNot({ policy: POLICY, rentals }, entry("m", { from: later })));
+});
+
+it.effect("two machines cannot both spend the last of it", () =>
+  Effect.gen(function* () {
+    const bucket = makeBucket();
+    const { budgets } = bucket;
+    yield* budgets.setPolicy("c", NOW, { ...POLICY, month: 100_000 });
+    // Between the look and the write of the first one, the second one is done.
+    let raced = false;
+    bucket.before = () => {
+      if (raced) return;
+      raced = true;
+      const other = JSON.parse(bucket.text!);
+      const { hours: _, ...rest } = entry("other");
+      other.rentals.push({ ...rest, until: NOW + 2 * HOUR, cost: 72_000, settled: false });
+      bucket.text = JSON.stringify(other);
+      bucket.version += 1;
+    };
+    const result = yield* settled(budgets.reserve("c", entry("mine")));
+    assert.strictEqual(result._tag, "Failure");
+    assert.deepStrictEqual((yield* budgets.read("c")).rentals.map(({ machine }) => machine), ["other"]);
+  }),
+);
+
+it.effect("a write without an answer sets the price aside once", () =>
+  Effect.gen(function* () {
+    for (const lost of ["before", "after"] as const) {
+      const bucket = makeBucket();
+      yield* bucket.budgets.setPolicy("c", NOW, POLICY);
+      bucket.lose = [lost];
+      assert.strictEqual((yield* settled(bucket.budgets.reserve("c", entry("m"))))._tag, "Success", lost);
+      const { rentals } = yield* bucket.budgets.read("c");
+      assert.deepStrictEqual(rentals.map(({ machine, cost }) => [machine, cost]), [["m", 72_000]]);
+    }
+    // Nobody rents without the bucket.
+    const bucket = makeBucket();
+    yield* bucket.budgets.setPolicy("c", NOW, POLICY);
+    bucket.lose = ["down"];
+    const result = yield* settled(bucket.budgets.reserve("c", entry("m")));
+    assert.isTrue(result._tag === "Failure" && !result.failure.refused);
+  }),
+);
+
+it.effect("settles once, and keeps the full price when nobody knows", () =>
+  Effect.gen(function* () {
+    const { budgets } = makeBucket();
+    yield* budgets.setPolicy("c", NOW, POLICY);
+    for (const machine of ["a", "b", "c"]) yield* budgets.reserve("c", entry(machine));
+    yield* budgets.settle("c", NOW + HOUR / 2, "a", { cost: 18_000, until: NOW + HOUR / 2 });
+    yield* budgets.settle("c", NOW + HOUR, "a", { cost: 99_000, until: NOW + HOUR });
+    const { until } = (yield* budgets.read("c")).rentals[1]!;
+    // The provider's two hours start a little later.
+    assert.strictEqual(until, NOW + 2 * HOUR + HOUR / 4);
+    yield* budgets.settle("c", NOW + HOUR, "b", "unknown");
+    // It can still be there, also in the next month.
+    assert.strictEqual((yield* budgets.read("c")).rentals[1]!.until, until);
+    // It was never made.
+    yield* budgets.settle("c", NOW + HOUR, "c", "free");
+    yield* budgets.settle("c", NOW + HOUR, "never-heard-of", "unknown");
+    const budget = yield* budgets.read("c");
+    assert.deepStrictEqual(budget.rentals.map(({ machine, cost, settled }) => [machine, cost, settled]), [
+      ["a", 18_000, true],
+      ["b", 72_000, true],
+    ]);
+    assert.strictEqual(spentIn(budget, NOW), 90_000);
+    // Ending the permission forgets nothing.
+    yield* budgets.setPolicy("c", NOW, null);
+    assert.strictEqual(spentIn(yield* budgets.read("c"), NOW), 90_000);
+  }),
+);
+
+it.effect("sets more aside for a machine that lasts longer, never less", () =>
+  Effect.gen(function* () {
+    const { budgets } = makeBucket();
+    yield* budgets.setPolicy("c", NOW, POLICY);
+    yield* budgets.reserve("c", entry("m1"));
+    const now = Effect.map(budgets.read("c"), ({ rentals }) => rentals.map(({ cost, until, settled }) => [cost, until, settled]));
+    const before = yield* now;
+    yield* budgets.raise("c", NOW, "m1", { cost: PRICE, until: NOW });
+    yield* budgets.raise("c", NOW, "other", { cost: 9 * PRICE, until: NOW });
+    assert.deepStrictEqual(yield* now, before);
+    yield* budgets.raise("c", NOW, "m1", { cost: 9 * PRICE, until: NOW + 9 * HOUR });
+    assert.deepStrictEqual(yield* now, [[9 * PRICE, NOW + 9 * HOUR, false]]);
+    // What it did cost is final.
+    yield* budgets.settle("c", NOW, "m1", { cost: PRICE, until: NOW + HOUR });
+    yield* budgets.raise("c", NOW, "m1", { cost: 9 * PRICE, until: NOW + 9 * HOUR });
+    assert.deepStrictEqual(yield* now, [[PRICE, NOW + HOUR, true]]);
+  }),
+);
+
+it.effect("ending what was never allowed writes nothing", () =>
+  Effect.gen(function* () {
+    const bucket = makeBucket();
+    yield* bucket.budgets.setPolicy("c", NOW, null);
+    assert.isUndefined(bucket.text);
+  }),
+);
+
+it.effect("an unreadable budget is never replaced by an empty one", () =>
+  Effect.gen(function* () {
+    const bucket = makeBucket();
+    bucket.text = '{"policy":{"month":-1}}';
+    for (const effect of [bucket.budgets.setPolicy("c", NOW, POLICY), bucket.budgets.reserve("c", entry("m"))])
+      assert.strictEqual((yield* settled(effect))._tag, "Failure");
+    assert.strictEqual(bucket.text, '{"policy":{"month":-1}}');
+  }),
+);

@@ -3,6 +3,7 @@ import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import { isSea } from "node:sea";
 
+import * as Cache from "effect/Cache";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
@@ -14,7 +15,7 @@ import * as Schema from "effect/Schema";
 import { HttpClient } from "effect/http";
 
 import packageJson from "../package.json" with { type: "json" };
-import { type Cloud, type CloudError, CLOUDS } from "./clouds.ts";
+import { type Cloud, type CloudError, CLOUDS, type Offers } from "./clouds.ts";
 import * as ProcessRunner from "./ProcessRunner.ts";
 import * as WorkspaceContainers from "./Containers.ts";
 import * as WorkspaceContents from "./Contents.ts";
@@ -23,6 +24,9 @@ import * as WorkspaceHost from "./Host.ts";
 import * as WorkspaceRecords from "./Records.ts";
 import * as Rentals from "./Rentals.ts";
 import { PREPARED_WITHIN_MS, type Rental } from "./Rentals.ts";
+import { type AgentPorts, answerAsk, endUnready, forbid, makeBudgetPort } from "./agents.ts";
+import { type Answer, ASKS, makeAsks } from "./asks.ts";
+import { type Budget, type BudgetError, makeBudgets, type Policy } from "./budget.ts";
 import { localImage } from "./image.ts";
 import { type Access, bootScript, imagesOnly, sshFiles } from "./rented.ts";
 import * as WorkspaceSaves from "./Saves.ts";
@@ -71,6 +75,8 @@ export interface BurstInput {
   readonly hours: number;
   readonly idleMinutes: number;
   readonly tell: (text: string) => Effect.Effect<void>;
+  /** An agent asked for it. The size then has this price per hour. */
+  readonly agent?: { readonly project: string; readonly size: string; readonly price: number };
 }
 
 /** What the supervisor last ran into, for `roamspace list`. */
@@ -80,6 +86,8 @@ const SERVICE = "roamspace.service";
 const SHARE_IMAGES_EVERY_MS = 60_000;
 const SHARE_IMAGES_RETRY_MS = 2 * 60 * 60_000;
 const SUPERVISE_EVERY = "10 seconds";
+/** Of one workspace at the same time. Each one asks the bucket and the provider. */
+const MOST_QUESTIONS = 5;
 const SAVE_AT_LEAST_EVERY_MS = 5 * 60_000;
 const SAVE_RETRY_MAX_MS = 5 * 60_000;
 const SLOW_SAVE_MS = 15 * 60_000;
@@ -128,12 +136,35 @@ export class WorkspaceMachine extends Context.Service<
       cloud: string,
       key: string,
     ) => Effect.Effect<void, WorkspaceSetupError | CloudError>;
+    /** What agents may rent from a provider that was added, and what they rented. */
+    readonly budget: (
+      cloud: string,
+    ) => Effect.Effect<Budget & Offers, WorkspaceSetupError | CloudError | BudgetError>;
+    /**
+     * Lets agents rent by themselves, on all machines of the owner. Null ends that, and what they
+     * rented.
+     */
+    readonly setBudget: (
+      cloud: string,
+      policy: (Omit<Policy, "for"> & { readonly for: ReadonlyArray<string> }) | null,
+    ) => Effect.Effect<
+      void,
+      | WorkspaceSetupError
+      | CloudError
+      | BudgetError
+      | Rentals.RentalFileError
+      | WorkspaceHost.WorkspaceHostError
+    >;
     /** Rents a machine for a workspace's heavy commands. If that fails, nothing stays rented. */
     readonly burst: (
       input: BurstInput,
     ) => Effect.Effect<
       Rental,
-      WorkspaceSetupError | CloudError | Rentals.RentalFileError | WorkspaceHost.WorkspaceHostError
+      | WorkspaceSetupError
+      | CloudError
+      | BudgetError
+      | Rentals.RentalFileError
+      | WorkspaceHost.WorkspaceHostError
     >;
     /** Ends a rental after the commands that run there. False if the service does not react. */
     readonly stopBurst: (
@@ -197,7 +228,9 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
     images: path.join(root, "images.json"),
     clouds: path.join(root, "clouds.json"),
     rentals: path.join(root, "rentals"),
+    asks: path.join(root, "asks"),
   };
+  const asks = makeAsks(files.asks);
   const program = isSea()
     ? [process.execPath]
     : [process.execPath, path.resolve(process.argv[1] ?? "")];
@@ -252,6 +285,7 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
       engine: machine.engine,
       dns: machine.dns,
       loginFile: files.login,
+      asks,
       buildDir: path.join(root, "image"),
       helperDir: path.join(root, "docker"),
       user,
@@ -490,13 +524,53 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
       Effect.scoped,
       Effect.orElseSucceed(() => false),
     );
-  const rentalPorts = (ports: Effect.Success<typeof built>, cloud: Cloud) => ({
-    cloud,
-    workspaces: Context.get(ports, WorkspaceHost.WorkspaceHost),
-    records: Context.get(ports, WorkspaceRecords.WorkspaceRecords),
-    files: rentalFiles,
-    door: Rentals.makeDoor(fs),
-    answers,
+  const budgetsOf = (ports: Effect.Success<typeof built>) =>
+    makeBudgets(Context.get(ports, WorkspaceRecords.WorkspaceRecords));
+  const rentalPorts = (ports: Effect.Success<typeof built>, cloud: Cloud) => {
+    return {
+      cloud,
+      workspaces: Context.get(ports, WorkspaceHost.WorkspaceHost),
+      records: Context.get(ports, WorkspaceRecords.WorkspaceRecords),
+      files: rentalFiles,
+      door: Rentals.makeDoor(fs, asks.folders),
+      answers,
+      budget: makeBudgetPort(budgetsOf(ports), NodeOS.hostname()),
+    };
+  };
+  const budget: WorkspaceMachine["Service"]["budget"] = Effect.fn("WorkspaceMachine.budget")(
+    function* (name) {
+      const cloud = yield* cloudOf(name);
+      const known = yield* budgetsOf(yield* built).read(name);
+      return { ...known, ...(yield* cloud.offers) };
+    },
+  );
+  const setBudget: WorkspaceMachine["Service"]["setBudget"] = Effect.fn(
+    "WorkspaceMachine.setBudget",
+  )(function* (name, policy) {
+    const refuse = (detail: string) => new WorkspaceSetupError({ detail });
+    // Also to end it. A key is not needed for that.
+    if (CLOUDS[name] === undefined)
+      return yield* refuse(`roamspace does not know ${name}. Known: ${Object.keys(CLOUDS).join(", ")}.`);
+    const ports = yield* built;
+    const budgets = budgetsOf(ports);
+    const now = yield* Clock.currentTimeMillis;
+    if (policy === null) return yield* forbid(budgets, rentalFiles, name);
+    const { offers } = yield* (yield* cloudOf(name)).offers;
+    for (const size of policy.sizes)
+      if (!offers.some((one) => one.size === size && one.price !== null))
+        return yield* refuse(
+          `${name} has no size ${size} with a known price. Choose from: ${offers.flatMap((one) => (one.price === null ? [] : [one.size])).join(", ")}.`,
+        );
+    const workspaces = Context.get(ports, WorkspaceHost.WorkspaceHost);
+    const chosen: Array<Policy["for"][number]> = [];
+    for (const one of policy.for) {
+      const { record } = yield* workspaces.status(one);
+      if (record === undefined) return yield* refuse("The bucket cannot be reached.");
+      if (record === null || record.state === "deleted" || record.state === "deleting")
+        return yield* refuse(`There is no workspace ${one}.`);
+      chosen.push({ name: one, workspace: record.workspace });
+    }
+    yield* budgets.setPolicy(name, now, { ...policy, for: chosen });
   });
   const makeKey = Effect.gen(function* () {
     const folder = yield* fs.makeTempDirectoryScoped({ prefix: "roamspace-" });
@@ -537,10 +611,12 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
             ? `${name} is on ${record.machine}. Run this there.`
             : `${name} does not run here. Start it first with \`roamspace start ${name}\`.`,
         );
-      yield* workspaces.exec(name, ["away", "--help"]).pipe(
+      // An older `away` looks elsewhere, and would run everything at home.
+      const ready = `test -d ${ASKS}/out && away --help | grep -q -e --stop-renting`;
+      yield* workspaces.exec(name, ["sh", "-c", ready]).pipe(
         Effect.mapError(() =>
           refuse(
-            `${name} still runs an older image, without the \`away\` command. Restart it with \`roamspace release ${name} && roamspace start ${name}\`.`,
+            `${name} still runs an older version. Restart it with \`roamspace release ${name} && roamspace start ${name}\`. If it has an image of your own, first build that again from the newest workspace image.`,
           ),
         ),
       );
@@ -604,6 +680,7 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
         stop: false,
         seenAt: now,
         problem: null,
+        ...(input.agent === undefined ? {} : { agent: { ...input.agent, from: now } }),
       };
       // Before it exists, so that the service finds it if this command dies.
       if (!(yield* rentalFiles.write(rental)))
@@ -760,6 +837,55 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
     yield* Effect.forkDetach(shareImages);
 
     const tending = new Set<string>();
+    yield* Effect.ignore(endUnready(rentalFiles));
+    const offersOf = yield* Cache.make({
+      capacity: 10,
+      // Agents can ask every second.
+      timeToLive: "1 minute",
+      lookup: (name: string) => Effect.flatMap(cloudOf(name), (cloud) => cloud.offers),
+    });
+    const agentPorts: AgentPorts = {
+      machine: NodeOS.hostname(),
+      workspaces,
+      rentals: rentalFiles.all,
+      clouds: Effect.map(
+        Effect.orElseSucceed(load(files.clouds, Clouds), () => undefined),
+        (added) => Object.keys(added ?? {}),
+      ),
+      offers: (name) => Cache.get(offersOf, name),
+      renting: new Set(),
+      budgets: budgetsOf(ports),
+      burst,
+      isOpen: Rentals.makeDoor(fs, asks.folders).isOpen,
+      stop: (rental) =>
+        Rentals.stop({ files: rentalFiles, door: Rentals.makeDoor(fs, asks.folders) }, rental),
+    };
+    /** How many questions of a workspace are being answered. */
+    const open = new Map<string, number>();
+    const count = (name: string, change: number) => open.set(name, (open.get(name) ?? 0) + change);
+    yield* Effect.gen(function* () {
+      const now = yield* Clock.currentTimeMillis;
+      for (const name of yield* workspaces.local)
+        for (const { id, ask } of yield* asks.take(name, now)) {
+          const reply = (answer: Answer) => asks.answer(name, id, answer);
+          if ((open.get(name) ?? 0) >= MOST_QUESTIONS) {
+            yield* reply({ state: "refused", text: "Too many questions at once. Try again." });
+            continue;
+          }
+          count(name, 1);
+          yield* Effect.forkDetach(
+            Effect.ensuring(
+              answerAsk(agentPorts, name, ask, reply),
+              Effect.sync(() => count(name, -1)),
+            ),
+          );
+        }
+      yield* Effect.sleep("1 second");
+    }).pipe(
+      Effect.catchCause((cause) => Effect.logWarning(cause)),
+      Effect.forever,
+      Effect.forkDetach,
+    );
     return yield* Effect.gen(function* () {
       for (const rental of yield* rentalFiles.all) {
         if (tending.has(rental.name)) continue;
@@ -824,11 +950,11 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
     run,
     problem,
     addCloud,
+    budget,
+    setBudget,
     burst,
     stopBurst: (rental) =>
-      Effect.flatMap(host, (workspaces) =>
-        Rentals.stop({ files: rentalFiles, door: Rentals.makeDoor(fs), workspaces }, rental),
-      ),
+      Rentals.stop({ files: rentalFiles, door: Rentals.makeDoor(fs, asks.folders) }, rental),
     rentals: rentalFiles.all,
     command,
     executable: isSea() ? process.execPath : null,

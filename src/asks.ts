@@ -1,0 +1,151 @@
+/**
+ * How `away` in a workspace asks the service for something. It writes a small file into a folder that
+ * both can reach. The answer comes in a second folder that the workspace can only read, so nothing in a
+ * workspace decides where the service writes.
+ */
+import * as NodeFS from "node:fs";
+import * as NodePath from "node:path";
+
+import * as Effect from "effect/Effect";
+import * as Schema from "effect/Schema";
+
+import type { Offer } from "./clouds.ts";
+
+/** Where the container finds the folders. */
+export const ASKS = "/run/away";
+/** `away` touches this in the first folder while a command runs on a rented machine. */
+export const USED = "used";
+
+const Ask = Schema.Struct({
+  at: Schema.Finite,
+  ask: Schema.Literals(["status", "rent", "stop"]),
+  size: Schema.optionalKey(Schema.String.check(Schema.isPattern(/^[\w.-]{1,40}$/u))),
+  hours: Schema.optionalKey(
+    Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 72 })),
+  ),
+  /** The folder with the project's Git data. */
+  project: Schema.optionalKey(Schema.String.check(Schema.isPattern(/^\/[^\n\0]{1,1000}$/u))),
+});
+export type Ask = typeof Ask.Type;
+const decode = Schema.decodeUnknownSync(Schema.fromJsonString(Ask));
+
+/** What `away` prints from. An older one ignores what it does not know. */
+export interface Answer {
+  /** `working` is followed by one of the others. */
+  readonly state: "done" | "working" | "ready" | "refused" | "failed";
+  readonly text?: string;
+  readonly status?: {
+    readonly machine: string;
+    /** In words, or null. */
+    readonly rented: string | null;
+    /** Why agents may not rent, or null if they may. */
+    readonly closed: string | null;
+    readonly currency?: string;
+    /** In millionths of the currency. */
+    readonly left?: number;
+    readonly month?: number;
+    readonly hours?: number;
+    readonly offers?: ReadonlyArray<Offer>;
+    readonly provider?: string | null;
+  };
+}
+
+const NAME = /^([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})\.json$/u;
+const LARGEST = 4096;
+/** After this, whoever asked is gone. */
+const FRESH_MS = 60_000;
+const KEEP_ANSWERS_MS = 3 * 60_000;
+/** Each one can lead to requests that cost the owner a little. */
+const AT_ONCE = 5;
+
+/** Everything in the first folder can be anything: a link, a pipe that never ends, or a million files. */
+const readOne = (file: string): string | undefined => {
+  let handle: number | undefined;
+  try {
+    const { O_RDONLY, O_NOFOLLOW, O_NONBLOCK } = NodeFS.constants;
+    handle = NodeFS.openSync(file, O_RDONLY | O_NOFOLLOW | O_NONBLOCK);
+    const stat = NodeFS.fstatSync(handle);
+    if (!stat.isFile() || stat.size > LARGEST) return undefined;
+    const buffer = Buffer.alloc(LARGEST);
+    return buffer.toString("utf8", 0, NodeFS.readSync(handle, buffer, 0, LARGEST, 0));
+  } catch {
+    return undefined;
+  } finally {
+    if (handle !== undefined) NodeFS.closeSync(handle);
+  }
+};
+
+/** Not a folder with all that is in it: a link could take its place meanwhile. */
+const discard = (file: string, isFolder: boolean) => {
+  try {
+    if (isFolder) NodeFS.rmdirSync(file);
+    else NodeFS.unlinkSync(file);
+  } catch {}
+};
+
+/** The two folders of one workspace, which only this machine keeps. */
+export const makeAsks = (root: string) => {
+  const at = (name: string, side: "in" | "out") => NodePath.join(root, name, side);
+  return {
+    folders: (name: string) => ({ in: at(name, "in"), out: at(name, "out") }),
+    /** Before the container starts. What an earlier one left would trouble this one too. */
+    prepare: (name: string) =>
+      Effect.sync(() => {
+        for (const side of ["in", "out"] as const)
+          NodeFS.mkdirSync(at(name, side), { recursive: true, mode: 0o700 });
+        for (const left of NodeFS.readdirSync(at(name, "in"), { withFileTypes: true }))
+          discard(NodePath.join(at(name, "in"), left.name), left.isDirectory());
+      }),
+    /** New questions, once. Null for one that makes no sense. */
+    take: (
+      name: string,
+      now: number,
+    ): Effect.Effect<ReadonlyArray<{ readonly id: string; readonly ask: Ask | null }>> =>
+      Effect.sync(() => {
+        const found: Array<{ id: string; ask: Ask | null }> = [];
+        let folder: NodeFS.Dir;
+        try {
+          folder = NodeFS.opendirSync(at(name, "in"));
+        } catch {
+          return found;
+        }
+        try {
+          for (let i = 0, entry; i < AT_ONCE && (entry = folder.readSync()) !== null; i += 1) {
+            if (entry.name === USED) continue;
+            const file = NodePath.join(at(name, "in"), entry.name);
+            const id = NAME.exec(entry.name)?.[1];
+            // `away` writes under another name first, and that one may still be growing.
+            if (entry.name.endsWith(".new") && now - NodeFS.lstatSync(file).mtimeMs < FRESH_MS) continue;
+            const text = id === undefined ? undefined : readOne(file);
+            discard(file, entry.isDirectory());
+            if (id === undefined || text === undefined) continue;
+            try {
+              const ask = decode(text);
+              if (Math.abs(now - ask.at) < FRESH_MS) found.push({ id, ask });
+            } catch {
+              found.push({ id, ask: null });
+            }
+          }
+        } catch {
+        } finally {
+          folder.closeSync();
+        }
+        return found;
+      }),
+    answer: (name: string, id: string, answer: Answer) =>
+      Effect.sync(() => {
+        const folder = at(name, "out");
+        try {
+          for (const old of NodeFS.readdirSync(folder)) {
+            const file = NodePath.join(folder, old);
+            // This leaves the folder with the connection to a rented machine alone.
+            if (Date.now() - NodeFS.statSync(file).mtimeMs > KEEP_ANSWERS_MS) discard(file, false);
+          }
+          const next = NodePath.join(folder, `${id}.new`);
+          NodeFS.writeFileSync(next, JSON.stringify(answer), { mode: 0o600 });
+          NodeFS.renameSync(next, NodePath.join(folder, `${id}.json`));
+        } catch {}
+      }),
+  };
+};
+export type Asks = ReturnType<typeof makeAsks>;

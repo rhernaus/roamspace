@@ -88,6 +88,54 @@ it.effect("a refusal after no answer leaves open whether there is a machine", ()
   }),
 );
 
+it.effect("Boat offers what the owner's plan allows, for the price above the plan", () =>
+  Effect.gen(function* () {
+    // As it answered on 2026-12-23.
+    const limits = {
+      ok: true,
+      canStart: true,
+      nextStartDollars: 0,
+      startLimitsWithWallet: null,
+      overagePrices: { vmHourDollars: 0.036, savedSnapshotDayDollars: 0.0448 },
+      planIncluded: { vmHours: 555.56, vmHoursRemaining: 552.52, periodEnd: "2027-01-01T00:00:00.000Z" },
+      machineTypes: [
+        { type: "small", available: true, reason: null },
+        { type: "default", available: true, reason: null },
+        { type: "large", available: false, reason: "needs the $100/month plan or higher" },
+      ],
+    };
+    const { cloud } = boat([
+      { status: 200, body: limits },
+      { status: 200, body: { ...limits, startLimitsWithWallet: { perMinute: 30 } } },
+      { status: 200, body: { ...limits, canStart: false } },
+      { status: 200, body: { ...limits, overagePrices: null, planIncluded: null } },
+      { status: 200, body: { canStart: true, machineTypes: limits.machineTypes } },
+      { status: 200, body: { ok: true } },
+    ]);
+    const { offers } = yield* cloud;
+    const known = yield* offers;
+    assert.deepStrictEqual(
+      known.offers.map(({ size, cpus, price, unavailable }) => [size, cpus, price, unavailable]),
+      [
+        ["small", 2, 18_000, null],
+        ["default", 4, 36_000, null],
+        ["large", 8, 72_000, "needs the $100/month plan or higher"],
+        ["xlarge", 16, 200_000, "Boat does not offer it."],
+      ],
+    );
+    assert.strictEqual(known.left, "552 of 555 hours of default are left in the plan");
+    // A start that can cost money is not in the price.
+    assert.include((yield* offers).offers[0]!.unavailable, "boat billing extra-starts fail");
+    assert.include((yield* offers).offers[0]!.unavailable, "starts no machine");
+    assert.isNull((yield* offers).offers[0]!.price);
+    // Not knowing whether a start costs extra is not the same as knowing that it does not.
+    const unsaid = (yield* offers).offers[0]!;
+    assert.isNull(unsaid.price);
+    assert.include(unsaid.unavailable, "boat billing extra-starts fail");
+    yield* Effect.flip(offers);
+  }),
+);
+
 it.effect("Boat says where the machine answers", () =>
   Effect.gen(function* () {
     const at = (ip: string | null, sshEndpoint?: string | null) => ({

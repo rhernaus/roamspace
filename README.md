@@ -46,6 +46,8 @@ roamspace cloud add boat --key boat.key        # or rent a machine for heavy com
 roamspace burst demo
 ```
 
+Agents can also [rent by themselves](docs/guide.md#let-agents-rent-by-themselves), within a monthly budget that you set.
+
 ## What to expect
 
 - **Moving** takes a small workspace offline for about 12 seconds in our tests. A larger one takes as long

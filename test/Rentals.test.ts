@@ -8,6 +8,7 @@ import * as TestClock from "effect/testing/TestClock";
 
 import { type Cloud, CloudError } from "../src/clouds.ts";
 import type { WorkspaceStatus } from "../src/Host.ts";
+import { makeAsks } from "../src/asks.ts";
 import * as Rentals from "../src/Rentals.ts";
 
 const HOUR = 3_600_000;
@@ -22,7 +23,6 @@ const makeWorld = Effect.gen(function* () {
     machines,
     down: false,
     record: { state: "active", workspace: "w1", machine: "home" } as Record<string, string> | undefined,
-    directory: `${root}/one`,
     report: Effect.succeed(READY) as Effect.Effect<string | undefined>,
     answers: true,
     create: Effect.sync(() => {
@@ -34,9 +34,15 @@ const makeWorld = Effect.gen(function* () {
   const answer = <A>(effect: Effect.Effect<A, CloudError>) =>
     Effect.suspend(() => (world.down ? Effect.fail(new CloudError({ detail: "down" })) : effect));
   const files = Rentals.makeFiles(fs, `${root}/rentals`);
-  const door = Rentals.makeDoor(fs);
+  const asks = makeAsks(`${root}/asks`);
+  yield* asks.prepare("demo");
+  const { in: into, out } = asks.folders("demo");
+  const door = Rentals.makeDoor(fs, asks.folders);
   const ports: Rentals.RentalPorts = {
+    // See test/agents.test.ts for what agents rent.
+    budget: { reserve: () => Effect.void, raise: () => Effect.void, settle: () => Effect.void, allows: () => Effect.succeed(true) },
     cloud: {
+      offers: Effect.die("not used"),
       create: () => answer(Effect.suspend(() => world.create)),
       address: () => answer(Effect.succeed({ host: "h", port: 22, user: "u" })),
       find: (name) => answer(Effect.sync(() => [...machines].find(([, one]) => one === name)?.[0])),
@@ -49,7 +55,6 @@ const makeWorld = Effect.gen(function* () {
             ({
               record: world.record,
               owned: world.record?.machine === "home",
-              directory: world.directory,
             }) as unknown as WorkspaceStatus,
         ),
     },
@@ -99,14 +104,15 @@ const makeWorld = Effect.gen(function* () {
     return (yield* Fiber.join(renting))._tag;
   });
   /** What `away` would do: here or there. */
-  const goesThere = (directory = world.directory) =>
-    Effect.orDie(fs.exists(`${directory}/cache/away/ssh_config`));
+  const goesThere = () => Effect.orDie(fs.exists(`${out}/door/ssh_config`));
   /** The clock of the files is the real one, so a use is a time that the test sets. */
   const use = Effect.gen(function* () {
     const now = new Date(yield* Clock.currentTimeMillis);
-    yield* Effect.orDie(fs.utimes(`${world.directory}/cache/away/used`, now, now));
+    yield* Effect.orDie(fs.writeFileString(`${into}/used`, ""));
+    for (const file of [`${into}/used`, `${out}/door/known_hosts`])
+      yield* Effect.orDie(fs.utimes(file, now, now));
   });
-  return Object.assign(world, { root, ports, files, door, file, tend, rent, goesThere, use });
+  return Object.assign(world, { into, out, ports, files, door, file, tend, rent, goesThere, use });
 });
 
 type World = Effect.Success<typeof makeWorld>;
@@ -126,6 +132,45 @@ it.effect("a rented machine takes commands as long as someone uses it", () =>
         assert.strictEqual(machines.size, 1);
         assert.isNull((yield* file)!.problem);
       }
+    }),
+  ),
+);
+
+it.effect("a wrong time on a file of the workspace does not keep a machine", () =>
+  withWorld(({ machines, files, file, tend, rent, use, into }) =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const later = new Date("2099-01-01");
+      yield* rent;
+      yield* use;
+      yield* fs.utimes(`${into}/used`, later, later);
+      yield* TestClock.adjust("20 minutes");
+      yield* tend;
+      assert.strictEqual(machines.size, 1);
+      yield* files.change((yield* file)!, { stop: true });
+      yield* tend;
+      assert.strictEqual(machines.size, 0);
+      // The next one starts with the same file.
+      yield* rent;
+      yield* use;
+      yield* fs.utimes(`${into}/used`, later, later);
+      yield* TestClock.adjust("31 minutes");
+      yield* tend;
+      assert.strictEqual(machines.size, 0);
+    }),
+  ),
+);
+
+it.effect("a machine that is gone is noticed, also after the clock was set back", () =>
+  withWorld(({ machines, file, tend, rent, use }) =>
+    Effect.gen(function* () {
+      yield* TestClock.adjust("2 hours");
+      yield* rent;
+      yield* TestClock.setTime((yield* Clock.currentTimeMillis) - 90 * 60_000);
+      yield* use;
+      machines.clear();
+      yield* tend;
+      assert.isUndefined(yield* file);
     }),
   ),
 );
@@ -211,18 +256,31 @@ it.effect("commands run here again when the machine or the workspace is gone", (
   ),
 );
 
-it.effect("a workspace that got another folder finds the machine again", () =>
+it.effect("the service writes only where the workspace cannot, whatever that puts in its own folder", () =>
   withWorld((world) =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
-      yield* world.rent;
-      world.directory = `${world.root}/two`;
-      yield* fs.makeDirectory(world.directory);
-      assert.isFalse(yield* world.goesThere());
-      yield* world.tend;
-      assert.isTrue(yield* world.goesThere());
+      const { into, out, rent, tend, goesThere, use } = world;
+      yield* fs.writeFileString(`${into}/../mine`, "mine");
+      for (const file of ["used", "ssh_config", "door", "project"]) yield* fs.symlink("../mine", `${into}/${file}`);
+      yield* rent;
+      yield* tend;
+      assert.isTrue(yield* goesThere());
+      assert.strictEqual(yield* fs.readFileString(`${into}/../mine`), "mine");
+      assert.deepStrictEqual((yield* fs.readDirectory(into)).sort(), ["door", "project", "ssh_config", "used"]);
       // Only this user may read the key.
-      assert.strictEqual((yield* fs.stat(`${world.directory}/cache/away/id`)).mode & 0o077, 0);
+      assert.strictEqual((yield* fs.stat(`${out}/door/id`)).mode & 0o077, 0);
+      assert.isFalse(yield* fs.exists(`${out}/door/project`));
+
+      // Closed by accident, or after a restore: the next look opens it again.
+      yield* world.door.clear("demo");
+      yield* fs.remove(`${into}/used`);
+      const rental = (yield* world.file)!;
+      const agent = { project: "/state/p/.git", size: "small", price: 1, from: 0 };
+      yield* world.files.change(rental, { agent });
+      yield* tend;
+      yield* use;
+      assert.strictEqual(yield* fs.readFileString(`${out}/door/project`), "/state/p/.git");
     }),
   ),
 );
@@ -360,7 +418,7 @@ it.effect("a look that began before the owner stopped it does not open the door"
       const { ports, files, door, file, rent, goesThere } = world;
       yield* rent;
       const seen = (yield* file)!;
-      yield* door.close(world.directory);
+      yield* door.close("demo");
       yield* files.change(seen, { stop: true });
       yield* Rentals.tend(ports, seen);
       assert.isFalse(yield* goesThere());
