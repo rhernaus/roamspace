@@ -14,18 +14,22 @@ export class CloudError extends Schema.TaggedError<CloudError>()("CloudError", {
   }
 }
 
-/**
- * All that a provider has to offer. The machine sets itself up and talks to the bucket only, so an
- * adapter needs no way in, no snapshots and no image of ours.
- */
+export const Address = Schema.Struct({
+  // They end up in an SSH configuration.
+  host: Schema.String.check(Schema.isPattern(/^[\w.:-]+$/u)),
+  port: Schema.Int,
+  user: Schema.String.check(Schema.isPattern(/^[\w-]+$/u)),
+});
+export type Address = typeof Address.Type;
+
+/** All that a provider has to offer. The machine sets itself up, so an adapter needs no image of ours. */
 export interface Cloud {
   /**
    * Rents an x86_64 Linux machine that only the owner of the key can enter. It runs `boot` once with
    * bash, as a user who can use systemd, `sudo` without a password, and Docker. The provider ends it
    * after `seconds`, also when nobody asks, or after the number that this returns.
    *
-   * `boot` holds keys. A provider that lets every process on the machine read it back, as many do at
-   * 169.254.169.254, needs another way to pass them.
+   * `boot` can hold a key that reads the workspace images for an hour or so, and no other secret.
    */
   readonly create: (input: {
     readonly name: string;
@@ -34,6 +38,8 @@ export interface Cloud {
     readonly seconds: number;
     readonly boot: string;
   }) => Effect.Effect<{ readonly id: string; readonly seconds: number }, CloudError>;
+  /** Where its SSH server answers, as the user that ran `boot`. */
+  readonly address: (id: string) => Effect.Effect<Address, CloudError>;
   /** Finds a machine that can still do something. One that stopped for good does not count. */
   readonly find: (name: string) => Effect.Effect<string | undefined, CloudError>;
   /** Deletes the machine and its disk. Also succeeds if it is gone already. */
@@ -149,6 +155,30 @@ const boat = Effect.fn("clouds.boat")(function* (key: string) {
         provide,
       );
     },
+    address: (id) =>
+      call(
+        "GET",
+        `/sandboxes/${encodeURIComponent(id)}`,
+        Schema.Struct({
+          sandbox: Schema.Struct({
+            ip: Schema.NullOr(Schema.String),
+            sshEndpoint: Schema.optionalKey(Schema.NullOr(Schema.String)),
+          }),
+        }),
+      ).pipe(
+        Effect.flatMap((reply) => {
+          const { ip, sshEndpoint } = reply!.sandbox;
+          // IPv4 for a machine that has only IPv6. Not every owner has that.
+          const [host, port] = sshEndpoint?.split(":") ?? [ip, "22"];
+          return Schema.decodeUnknownEffect(Address)({ host, port: Number(port), user: "user" });
+        }),
+        Effect.mapError((cause) =>
+          cause instanceof CloudError
+            ? cause
+            : new CloudError({ detail: "Boat did not say where the machine is.", cause }),
+        ),
+        provide,
+      ),
     find: (name) =>
       call(
         "GET",

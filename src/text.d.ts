@@ -10,6 +10,10 @@ declare module "*/Dockerfile" {
   const text: string;
   export default text;
 }
+declare module "*/away.mjs" {
+  const text: string;
+  export default text;
+}
 declare module "*.sh" {
   const text: string;
   export default text;

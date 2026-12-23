@@ -6,6 +6,13 @@ You work in an unprivileged container that can stop between turns and continue o
   programs, `/tmp` and `/state/cache` do not. If a dev server is gone, start it again.
 - **Do not break the workspace:** T3 Code itself runs here, on port 3773. Never kill programs by name, such
   as `pkill node`. Stop only what you started. Leave `/state/t3` alone.
+- **Heavy commands:** put `away` in front of builds, tests, type-checks and installs: `away pnpm test`. It runs them on
+  a bigger machine if the owner rented one, and here if not. That machine gets a copy of this Git project, without
+  the files that Git ignores, and only the output comes back. To also get back what the command changed in a file
+  or folder, name it: `away --back pnpm-lock.yaml pnpm install`. Nothing here is ever removed.
+  The copy has its own `node_modules` and such, so install there too. It has this image's tools, so for others start
+  with `away mise install`. Variables go behind: `away CI=1 pnpm test`.
+  Everything else, such as Git, dev servers and small commands, runs here as usual. More: `away --help`.
 - **Installing tools:** no root and no `apt`. Use `mise use -g <tool>@<version>` for languages and command
   line tools, `uv` for Python and `npm install -g` for Node tools. For Java, run builds with
   `mise x -- <command>`. If a system library is missing, tell the user which apt package the image needs.

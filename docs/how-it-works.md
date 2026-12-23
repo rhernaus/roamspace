@@ -34,18 +34,25 @@ during that wait. If machine B cannot start it, machine A does.
 
 ## Renting a machine
 
+![The workspace with its agents and their sign-in stays on your machine. roamspace rents a machine. A command with away in front runs there on a copy of the project. Its output comes back, and what changed in the files that you name. roamspace deletes the machine when nobody uses it.](images/burst.svg)
+
 `roamspace burst` asks a cloud provider for a machine and gives it a script to run at its first start. The
-script installs this same roamspace, gets the image, and reports that it is ready through a link that can
-write one object in your bucket. Only then is the workspace released and started there. Nothing connects to
-the rented machine, and it has no key of the provider.
+script gets the workspace image, starts one empty container from it, and reports the machine's own SSH key
+through a link that can write one object in your bucket. The service at home then puts an SSH configuration in the
+workspace, with a key made for this rental. That is all that `away` needs to find the machine.
 
-A provider needs only three functions, in [`src/clouds.ts`](../src/clouds.ts): create a machine that runs a
-script and ends by itself, find one by name, and delete one. A provider without a time limit of its own does
-not fit yet.
+`away` makes a Git commit of the project as it is now. The commit is in no branch, and its objects are not in
+the project's repository. It pushes that commit over SSH, checks it out there, runs the command, and streams
+the output. A second command sends only what changed. It joins one that still runs only if it needs the same
+files and those are unchanged there. Otherwise it waits, so that none starts with what another one changed, or
+brings that back.
 
-Three things can end it: the machine gives the workspace back when it is idle or almost out of time, the
-service of the machine that rented it then deletes it, and the provider's own time limit works even if both
-fail.
+A provider needs only four functions, in [`src/clouds.ts`](../src/clouds.ts): create a machine that runs a
+script and ends by itself, tell its address, find one by name, and delete one. A provider without a time limit of
+its own does not fit yet, nor one whose machines cannot be reached from outside.
+
+Three things can end it: the owner's word or half an hour without a command, the service at home that then
+deletes it, and the provider's own time limit, which works even if both fail.
 
 ## The rules it keeps
 
@@ -55,8 +62,6 @@ fail.
   unreachable, but nothing new starts.
 - **A copy older than the last save is refused.** This includes a disk restored from a backup. Two copies
   made *after* that save look the same, and the first to start wins.
-- **Only a rented machine is replaced without asking.** Its provider confirms that it no longer exists, so
-  nothing can still be working there or answer at its address.
 - **A copy that lost ownership is stopped, never deleted.** Its later work stays on that machine.
 - **A continued copy gets no address.** The lost machine may still hold the T3 Connect tunnel or the
   Tailscale key. If both used it, your devices could reach either copy.
@@ -79,15 +84,16 @@ fail.
 
 - Every machine you add holds the bucket's keys and the save key, so each can read, change or delete every
   workspace.
-- A rented machine gets a bucket key that reaches only the record and the saves of its own workspace, until
-  the end of `--hours`. It cannot be withdrawn sooner, except by replacing your bucket's key. Each workspace
-  has its own save repository, with a password made from your save key that opens no other. The machine can
-  read the workspace images but not change them, because your other machines run them too.
-- The provider can see what is on a rented machine, and the agents' sign-in if you share it. It could also
-  change the workspace: its files, its saves and its record. When a workspace comes back by itself, your
-  machine uses the image and the Docker setting that it left with. It does run the workspace's own files, in
-  its container and with your agents' sign-in, as always. If you suspect a rented machine, do not start the
-  workspace yourself before `--hours` is over, and name the image and Docker setting when you do.
+- A rented machine gets no sign-in, no key of yours, and nothing of the workspace but the projects in which
+  someone uses `away`. On Cloudflare R2 it gets one bucket key, which only reads the workspace images and ends
+  after an hour. On another bucket it builds the image itself.
+- The provider can see the code that you send, and what commands print. Do not keep secrets in tracked files.
+  `away` leaves out what Git ignores, and new files with names such as `.env` or `*.pem`.
+- Nothing from a rented machine is written at home, except files that someone names with `--back`. Files at home
+  that it did not get, or that changed meanwhile, are never replaced, and none are ever removed. Files that
+  can start programs or hold secrets, such as `.husky` or `.env`, must be named themselves, and Git's own never
+  come back. Neither does anything from a command that was cut off.
+  Still, a file that comes back is as trustworthy as the machine it came from. So is the output, which agents read.
 - Saves are encrypted by [restic](https://restic.net) before upload. They contain the T3 home's own keys
   and sessions, the workspace's Tailscale key, and its home folder with sign-ins such as `gh`'s. The agents'
   own sign-ins are left out.

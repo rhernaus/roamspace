@@ -69,8 +69,6 @@ export class WorkspaceContainers extends Context.Service<
     readonly attachDocker: (spec: ContainerSpec) => Effect.Effect<void, ContainerError>;
     /** Deletes the images, containers and volumes that a workspace's helper kept here. */
     readonly forgetDocker: (id: string) => Effect.Effect<void, ContainerError>;
-    /** Gives the owner the files that a container made there as another user. */
-    readonly own: (directory: string) => Effect.Effect<void, ContainerError>;
     /** Removes a directory with files that a container made as another user. */
     readonly erase: (directory: string) => Effect.Effect<void, ContainerError>;
     readonly pause: (id: string) => Effect.Effect<void, ContainerError>;
@@ -332,12 +330,6 @@ const make = Effect.fn("WorkspaceContainers.make")(function* (options: Container
   const forgetDocker = (id: string) =>
     Effect.asVoid(call("remove Docker's files", ["volume", "rm", "-f", helperName(id)]));
 
-  const own = (directory: string) =>
-    asRoot(
-      "take over files",
-      ["-v", `${directory}:/own`],
-      `chown -R ${options.user} /own && chmod -R u+rwX /own`,
-    );
   const erase = (directory: string) =>
     asRoot("remove files", ["-v", `${directory}:/erase`], "find /erase -mindepth 1 -delete").pipe(
       Effect.andThen(
@@ -544,7 +536,6 @@ const make = Effect.fn("WorkspaceContainers.make")(function* (options: Container
     launch,
     attachDocker,
     forgetDocker,
-    own,
     erase,
     pause,
     unpause,

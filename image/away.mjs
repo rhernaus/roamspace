@@ -1,0 +1,782 @@
+#!/usr/local/bin/node
+// Runs a command on the machine that `roamspace burst` rented, on a copy of this project.
+//
+// The project goes there as a Git commit that no branch here knows about: tracked files as they are now, and
+// new ones that Git does not ignore. Only output comes back, and the files that the caller names.
+// `away --there` is the other end of it, in a container of the same image on the rented machine.
+import { spawn } from "node:child_process";
+import { createHash, randomUUID } from "node:crypto";
+import * as fs from "node:fs";
+import * as os from "node:os";
+import * as path from "node:path";
+
+const USAGE = `Usage: away [--send <path>]... [--back <path>]... <command>
+
+Runs a command on the rented machine, or here if there is none. It gets a copy of this Git project.
+Files that Git ignores do not go along, and nothing comes back but the output.
+
+  --send <path>  also send a file that Git ignores, such as .env.test
+  --back <path>  bring back what changed there in this file or folder, such as pnpm-lock.yaml
+
+Use quotes for more than one command: away 'pnpm build && pnpm test'
+Variables go behind it: away CI=1 pnpm test
+
+The rented machine has the tools of the workspace image. Install a project's own ones with: away mise install`;
+
+/** What the service on the owner's machine writes while a machine is rented. */
+const DIR = process.env.AWAY_DIR ?? "/state/cache/away";
+const DOOR = path.join(DIR, "ssh_config");
+/** A copy, because the service closes the door before the last commands are done. */
+const SSH_CONFIG = path.join(DIR, `ssh_config-${process.pid}`);
+/** On the rented machine. */
+const STORE = process.env.AWAY_STORE ?? "/state/cache/away-there";
+/** Only the tests put the copies elsewhere: there, both ends share one disk. */
+const placed = (root) => path.join(process.env.AWAY_PREFIX ?? "/", root);
+
+const RECONNECT_MS = 60_000;
+const SHOW_USE_MS = 5000;
+const NOT_RUN = 75;
+/** These can start programs here, so they come back only when they are named themselves. */
+const STARTERS = new Set([
+  ".claude", ".codex", ".mcp.json", ".envrc", ".husky", ".vscode", "t3.json",
+  ".mise", ".mise.toml", ".mise.local.toml", "mise.toml", "mise.local.toml", ".tool-versions",
+]);
+/** Files that tend to hold secrets. New ones go there, and others come back, only when named themselves. */
+const isPrivate = (name) =>
+  (/^\.env(\..+)?$/u.test(name) && !/^\.env\.(example|sample)$/u.test(name)) ||
+  /\.(pem|key)$|^id_(rsa|ed25519)$/u.test(name);
+
+const say = (text) => process.stderr.write(`away: ${text}\n`);
+const hash = (text) => createHash("sha256").update(text).digest("hex").slice(0, 16);
+const quote = (text) => `'${text.replaceAll("'", `'\\''`)}'`;
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+class Failure extends Error {}
+
+// In a Git hook these point at the commit being made. The copy is about the files.
+const { GIT_DIR, GIT_WORK_TREE, GIT_INDEX_FILE, GIT_COMMON_DIR, GIT_PREFIX, ...plainEnv } = process.env;
+
+/** Runs a program to its end. Its output is text, unless `raw`. With `log`, it goes on if this one is killed. */
+const call = (command, args, { env = {}, raw = false, ok = [0], name, input, stdio, cwd, log } = {}) =>
+  new Promise((resolve, reject) => {
+    // A pipe that nobody reads would end it.
+    const errorsTo = log === undefined ? "pipe" : fs.openSync(log, "w");
+    const child = spawn(command, args, {
+      cwd,
+      detached: log !== undefined,
+      stdio: stdio ?? [input === undefined ? "ignore" : "pipe", log === undefined ? "pipe" : "ignore", errorsTo],
+      env: { ...plainEnv, ...env },
+    });
+    const [out, errors] = [[], []];
+    child.stdout?.on("data", (data) => out.push(data));
+    child.stderr?.on("data", (data) => errors.push(data));
+    child.stdin?.on("error", () => {}).end(input);
+    child.on("error", (error) => reject(new Failure(`${command} does not run: ${error.message}`)));
+    child.on("close", (status) => {
+      if (log !== undefined) {
+        fs.closeSync(errorsTo);
+        errors.push(fs.readFileSync(log));
+        fs.rmSync(log);
+      }
+      if (ok.includes(status)) {
+        const all = Buffer.concat(out);
+        return resolve(raw ? all : all.toString().trim());
+      }
+      const what = name ?? `${command} ${args.find((arg) => !arg.startsWith("-") && !arg.includes("="))}`;
+      const failure = new Failure(`${what} failed: ${Buffer.concat(errors).toString().trim().slice(-600)}`);
+      failure.status = status;
+      reject(failure);
+    });
+  });
+const lines = (raw) => raw.toString().split("\0").filter(Boolean);
+
+const parse = (args) => {
+  const wanted = { send: [], back: [], command: "" };
+  let at = 0;
+  for (; at < args.length; at += 1) {
+    const [flag, value] = args[at].split(/=(.*)/su);
+    if (flag === "--send" || flag === "--back") {
+      const given = value ?? args[(at += 1)];
+      if (!given) throw new Failure(`${flag} needs a path.`);
+      wanted[flag.slice(2)].push(given);
+    } else break;
+  }
+  if (args[at] === "--") at += 1;
+  const words = args.slice(at);
+  if (words.length === 0 || words[0].startsWith("-")) throw new Failure(USAGE);
+  // One word is a line for the shell. More are a command and its arguments, as with sudo.
+  const first = words.findIndex((word) => !/^[a-z_]\w*=/iu.test(word));
+  const asWord = (word, i) =>
+    i < first ? word.replace(/=(.*)$/su, (_, value) => `=${quote(value)}`) : quote(word);
+  wanted.command = words.length === 1 ? words[0] : words.map(asWord).join(" ");
+  return wanted;
+};
+
+/** Runs it on this machine, in place of this program as far as anyone can tell. */
+const runHere = (command) =>
+  new Promise((resolve) => {
+    const child = spawn("bash", ["-c", command], { stdio: "inherit" });
+    for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"]) process.on(signal, () => child.kill(signal));
+    child.on("exit", (code, signal) => resolve(code ?? 128 + os.constants.signals[signal]));
+  });
+
+// ---------------------------------------------------------------- here
+
+const sshArgs = ["-F", SSH_CONFIG, "there"];
+const thereCommand = (mode, input) =>
+  `docker exec -i away away --there ${mode} ${Buffer.from(JSON.stringify(input)).toString("base64")}`;
+/** ssh itself ends with 255. A `there` that answers never does. */
+const LOST = 255;
+
+const askThere = (mode, input, options) =>
+  call("ssh", [...sshArgs, thereCommand(mode, input)], { name: "the rented machine", ...options });
+
+/** Repeats what is safe to repeat while the connection is down. */
+const withConnection = async (attempt) => {
+  const end = Date.now() + RECONNECT_MS;
+  for (;;) {
+    try {
+      return await attempt();
+    } catch (error) {
+      const lost = error.status === LOST || /ssh: |Connection (closed|reset|refused|timed out)|Broken pipe|mux_client/u.test(error.message);
+      if (!(error instanceof Failure) || !lost || Date.now() > end) throw error;
+      await sleep(2000);
+    }
+  }
+};
+
+const findProject = async () => {
+  const ask = async (...what) => fs.realpathSync(await call("git", ["rev-parse", ...what]));
+  return {
+    root: await ask("--show-toplevel"),
+    common: await ask("--git-common-dir"),
+    objects: await ask("--git-path", "objects"),
+  };
+};
+
+// Nothing of the project runs or changes because of this.
+const QUIET = ["gc.auto=0", "core.hooksPath=/dev/null", "core.fsmonitor=false", "core.splitIndex=false"].flatMap(
+  (setting) => ["-c", setting],
+);
+
+/** Which of these Git ignores by name. */
+const ignoredOf = async (root, files) =>
+  lines(
+    await call("git", ["-C", root, "check-ignore", "--no-index", "-z", "--stdin"], {
+      input: files.join("\0"),
+      raw: true,
+      ok: [0, 1],
+    }),
+  );
+
+/** Which of these names Git ignores itself, or as a folder that need not exist yet, such as with `dist/`. */
+const ignoredNames = async (root, names) => {
+  const child = (one) => path.join(one, "x");
+  // Git refuses to say anything about a file behind a link.
+  const folders = names.filter((one) => !statOf(path.join(root, one))?.isSymbolicLink());
+  const ignored = new Set(await ignoredOf(root, [...names, ...folders.map(child)]));
+  return names.filter((one) => ignored.has(one) || ignored.has(child(one)));
+};
+
+/** Makes a commit of the files as they are now, without a trace in the project's own repository. */
+const takeSnapshot = async (project, send) => {
+  const index = path.join(DIR, `index-${process.pid}`);
+  const objects = path.join(DIR, "objects");
+  fs.mkdirSync(objects, { recursive: true });
+  const env = {
+    GIT_INDEX_FILE: index,
+    GIT_OBJECT_DIRECTORY: objects,
+    GIT_ALTERNATE_OBJECT_DIRECTORIES: project.objects,
+    // A file can be called `file[1].txt`.
+    GIT_LITERAL_PATHSPECS: "1",
+    // The same files always make the same commit, so they are sent once.
+    ...Object.fromEntries(
+      ["AUTHOR", "COMMITTER"].flatMap((who) => [
+        [`GIT_${who}_NAME`, "away"],
+        [`GIT_${who}_EMAIL`, "away@localhost"],
+        [`GIT_${who}_DATE`, "1700000000 +0000"],
+      ]),
+    ),
+  };
+  // With this setting, Git sees changes in files that it was told to skip.
+  const git = (args, options) =>
+    call("git", [...QUIET, "-c", "core.sparseCheckout=true", ...args], { cwd: project.root, ...options, env });
+  const ask = async (...args) => (await call("git", args, { cwd: project.root, ok: [0, 1] })) || null;
+  try {
+    const own = path.resolve(project.root, await ask("rev-parse", "--git-path", "index"));
+    // Its file times save Git from reading every file.
+    if (fs.existsSync(own)) {
+      fs.copyFileSync(own, index);
+      // Git distrusts the times of files that are as new as the index.
+      const written = Math.floor(fs.statSync(own).mtimeMs / 1000);
+      fs.utimesSync(index, written, written);
+    }
+    // Marked in lower case: files that Git was told to assume unchanged.
+    const assumed = lines(await git(["ls-files", "-v", "-z"], { raw: true })).filter((line) => /^[a-z]/u.test(line));
+    if (assumed.length > 0)
+      await git(["update-index", "--no-assume-unchanged", "-z", "--stdin"], { input: assumed.map((line) => line.slice(2)).join("\0") });
+    await git(["add", "--update"]);
+    const staying = [];
+    const goes = (file) => {
+      // Another repository in this one.
+      if (file.endsWith("/")) return false;
+      try {
+        if (isPrivate(path.basename(file))) throw new Error("private");
+        if (!fs.lstatSync(path.join(project.root, file)).isSymbolicLink())
+          fs.accessSync(path.join(project.root, file), fs.constants.R_OK);
+        return true;
+      } catch (error) {
+        if (error.code !== "ENOENT") staying.push(file);
+        return false;
+      }
+    };
+    const added = lines(await git(["ls-files", "--others", "--exclude-standard", "-z"], { raw: true })).filter(goes);
+    await git(["update-index", "--add", "--remove", "-z", "--stdin"], { input: added.join("\0") });
+    if (send.length > 0) await git(["add", "--force", "--", ...send]);
+    const unnamed = staying.filter((file) => !within(file, send));
+    if (unnamed.length > 0)
+      say(`not sent, because they are private or unreadable: ${unnamed.slice(0, 5).join(", ")}${unnamed.length > 5 ? ", …" : ""}`);
+    const tree = await git(["write-tree"]);
+    const head = await ask("rev-parse", "--verify", "--quiet", "HEAD^{commit}");
+    const commit = await git(["commit-tree", tree, ...(head === null ? [] : ["-p", head]), "-m", "away"]);
+    const branch = await ask("symbolic-ref", "--quiet", "--short", "HEAD");
+    // Tools that look for changed files compare with this one.
+    const ref = await ask("symbolic-ref", "--quiet", "refs/remotes/origin/HEAD");
+    const base = ref && (await ask("rev-parse", "--verify", "--quiet", ref));
+    return { git, env, commit, head, branch, upstream: base ? { ref, commit: base } : null };
+  } finally {
+    fs.rmSync(index, { force: true });
+  }
+};
+
+const send = async (project, snapshot) => {
+  const store = `${STORE}/${hash(project.common)}.git`;
+  const sent = path.join(DIR, "sent");
+  fs.mkdirSync(sent, { recursive: true });
+  const mark = path.join(sent, `${hash(project.common)}-${snapshot.commit}-${snapshot.upstream?.commit ?? "none"}`);
+  if (!fs.existsSync(mark)) {
+    if (!fs.readdirSync(sent).some((one) => one.startsWith(hash(project.common)))) {
+      say("sending this project to the rented machine for the first time. If you stop this, sending goes on, so try again.");
+      await withConnection(() => askThere("store", { store }));
+    }
+    const refs = [`+${snapshot.commit}:refs/away/${hash(project.root)}`];
+    if (snapshot.upstream) refs.push(`+${snapshot.upstream.commit}:${snapshot.upstream.ref}`);
+    // Another command may be sending the same.
+    const push = [
+      path.join(DIR, `lock-${hash(project.common)}`), "git", ...QUIET, "-c", `core.sshCommand=ssh -F ${SSH_CONFIG}`,
+      "push", "--quiet", "--force", "--no-verify", "--no-signed", "--no-follow-tags", "--recurse-submodules=no",
+      "--receive-pack=docker exec -i away git-receive-pack", `there:${store}`,
+    ];
+    // One by one: together they fail from a shallow clone. On their own: agents stop a command that takes
+    // minutes, and the next one would have to start all over.
+    for (const ref of refs)
+      await withConnection(() =>
+        call("flock", [...push, ref], { cwd: project.root, env: snapshot.env, name: "sending the project", log: path.join(DIR, `sending-${process.pid}`) }),
+      );
+    fs.writeFileSync(mark, "");
+  }
+  return store;
+};
+
+/** Streams the command's output. The code is undefined if the connection broke. */
+const runThere = (input) =>
+  new Promise((resolve) => {
+    // The other end stops the command when its input ends, so also when this program is killed.
+    const child = spawn("ssh", [...sshArgs, thereCommand("run", input)], { stdio: ["pipe", "inherit", "inherit"] });
+    child.stdin.on("error", () => {});
+    let stopped = null;
+    const stop = (signal) => {
+      stopped = signal;
+      child.stdin.end();
+      setTimeout(() => child.kill("SIGKILL"), 8000).unref();
+    };
+    const signals = ["SIGINT", "SIGTERM", "SIGHUP"];
+    for (const signal of signals) process.on(signal, stop);
+    child.on("error", () => resolve({}));
+    child.on("close", (code) => {
+      // From here on they end this program as usual.
+      for (const signal of signals) process.off(signal, stop);
+      resolve(
+        stopped !== null
+          ? { stopped: true, code: 128 + os.constants.signals[stopped] }
+          : { code: code === LOST || code === null ? undefined : code },
+      );
+    });
+  });
+
+const inside = (root, file) => {
+  const relative = path.relative(root, file);
+  return relative !== "" && relative.split(path.sep)[0] !== ".." && !path.isAbsolute(relative);
+};
+/** Whether a file is one of these, or in one of these. All are relative to the project. */
+const within = (file, named) => named.some((one) => file === one || file.startsWith(`${one}${path.sep}`));
+
+/** What is at this place itself, also if it is a link. */
+const statOf = (file, options) => {
+  try {
+    return fs.lstatSync(file, options);
+  } catch (error) {
+    if (error.code === "ENOENT" || error.code === "ENOTDIR") return undefined;
+    throw error;
+  }
+};
+/** The nearest folder above it that exists. */
+const parentOf = (file) => {
+  const parent = path.dirname(file);
+  return statOf(parent) ? parent : parentOf(parent);
+};
+/** Whether a link leads there. It can also be a broken one. */
+const isLinked = (folder) => {
+  try {
+    return fs.realpathSync(folder) !== folder;
+  } catch {
+    return true;
+  }
+};
+/** Calls `see` for every file, link and such at these paths. */
+const walk = (root, paths, see) => {
+  for (const one of paths) {
+    const stat = statOf(path.join(root, one), { bigint: true });
+    if (stat?.isDirectory()) {
+      let entries = [];
+      try {
+        entries = fs.readdirSync(path.join(root, one));
+      } catch (error) {
+        // Such as a folder that a container made as another user. Nothing can be written there either.
+        if (error.code !== "EACCES") throw error;
+      }
+      walk(root, entries.map((entry) => path.join(one, entry)), see);
+    } else if (stat) see(one, stat);
+  }
+};
+const stateOf = (stat) => stat && [stat.ino, stat.size, stat.mtimeNs, stat.ctimeNs].join();
+/** To see later whether they changed, also if Git ignores them. */
+const statesOf = (project, paths) => {
+  const states = new Map();
+  walk(project.root, paths, (file, stat) => states.set(file, stateOf(stat)));
+  return states;
+};
+
+/** Puts changed files where they belong, unless they changed here too or could do harm here. Removes nothing. */
+const bringBack = async (project, snapshot, wanted, extra, states, id) => {
+  const box = fs.mkdtempSync(path.join(DIR, "back-"));
+  try {
+    const archive = path.join(box, "files.tar.gz");
+    await withConnection(async () => {
+      const out = fs.openSync(archive, "w");
+      try {
+        await askThere("fetch", { id }, { stdio: ["ignore", out, "pipe"] });
+      } finally {
+        fs.closeSync(out);
+      }
+    });
+    const files = path.join(box, "files");
+    fs.mkdirSync(files);
+    await call("tar", ["-xzf", archive, "-C", files, "--no-same-owner"]);
+    await call("chmod", ["-R", "u+rwX", files]);
+    const came = new Set();
+    const others = new Set();
+    walk(files, fs.readdirSync(files), (file, stat) => (stat.isFile() ? came : others).add(file));
+    const sent = new Set(
+      lines(await snapshot.git(["ls-tree", "-r", "-z", "--name-only", snapshot.commit, "--", ...wanted], { raw: true })),
+    );
+    const ignored = await ignoredNames(project.root, wanted);
+    /** Git here cannot restore it, or would not show it. So naming its folder is not enough. */
+    const unknown = (file) =>
+      (!sent.has(file) || within(file, extra)) && !wanted.includes(file) && !within(file, ignored);
+
+    const refused = [];
+    const whyNot = (file) => {
+      if (!within(file, wanted)) return "was not asked for.";
+      const parts = file.split(path.sep);
+      if (parts.includes(".git")) return "belongs to Git.";
+      const risky = parts.findLastIndex((part) => STARTERS.has(part) || isPrivate(part));
+      const named = parts.slice(0, risky + 1).join(path.sep);
+      if (risky !== -1 && !wanted.some((one) => within(one, [named])))
+        return `can start programs or hold secrets. Name ${named} itself to get it.`;
+      const now = statOf(path.join(project.root, file), { bigint: true });
+      if (now?.isDirectory()) return "is a folder here.";
+      if (stateOf(now) !== states.get(file)) return "changed here meanwhile.";
+      if (now && unknown(file) && !within(file, extra)) return "was not sent, so it stays. Name it itself to get it.";
+      // A link can lead out of the project, or to its Git hooks.
+      const parent = parentOf(path.join(project.root, file));
+      if (isLinked(parent)) return "is behind a link here.";
+      return fs.statSync(parent).isDirectory() ? undefined : "needs a folder where a file is.";
+    };
+    const allowed = (file) => {
+      const reason = whyNot(file);
+      if (reason !== undefined) refused.push(`${file} ${reason}`);
+      return reason === undefined;
+    };
+    // Not for those behind links: Git refuses to say anything then.
+    const unseen = [...came].filter((file) => unknown(file) && whyNot(file) === undefined);
+    for (const file of await ignoredOf(project.root, unseen)) {
+      came.delete(file);
+      refused.push(`${file} is ignored by Git here. Name it itself to get it.`);
+    }
+    let written = 0;
+    for (const file of came) {
+      const [source, target] = [path.join(files, file), path.join(project.root, file)];
+      const [old, next] = [target, source].map((one) => statOf(one));
+      const runs = (next.mode & 0o100) !== 0;
+      const same = old?.isFile() && old.size === next.size && ((old.mode & 0o100) !== 0) === runs;
+      if (same && fs.readFileSync(source).equals(fs.readFileSync(target))) continue;
+      if (!allowed(file)) continue;
+      fs.mkdirSync(path.dirname(target), { recursive: true });
+      // A new file takes the place of the old one, or of a link. Who may read it stays the same.
+      const beside = path.join(path.dirname(target), `.away-${randomUUID()}`);
+      fs.copyFileSync(source, beside, fs.constants.COPYFILE_EXCL);
+      if (old?.isFile()) fs.chmodSync(beside, (old.mode & 0o666) | (runs ? (old.mode & 0o444) >> 2 : 0));
+      // Someone can have changed it during the copying.
+      if (allowed(file)) {
+        fs.renameSync(beside, target);
+        written += 1;
+      } else fs.rmSync(beside);
+    }
+    for (const file of others) refused.push(`${file} is a link.`);
+    for (const one of wanted)
+      if (![...came, ...others, ...sent].some((file) => within(file, [one]))) refused.push(`${one} does not exist there.`);
+    say(`brought back ${written} changed ${written === 1 ? "file" : "files"}.`);
+    for (const reason of refused.slice(0, 20)) say(`not brought back: ${reason}`);
+    if (refused.length > 20) say(`not brought back: ${refused.length - 20} more.`);
+    return refused.length === 0;
+  } finally {
+    fs.rmSync(box, { recursive: true, force: true });
+  }
+};
+
+const main = async (args) => {
+  if (["--help", "-h", "help"].includes(args[0])) {
+    console.log(USAGE);
+    return 0;
+  }
+  const { command, ...wanted } = parse(args);
+  try {
+    fs.copyFileSync(DOOR, SSH_CONFIG);
+  } catch (error) {
+    if (error.code !== "ENOENT")
+      throw new Failure(
+        `cannot use the rented machine from here (${error.code}). A thread without full access cannot. Nothing ran. Run the command without away.`,
+      );
+    say("no machine is rented, so this runs here.");
+    return runHere(command);
+  }
+  process.on("exit", () => fs.rmSync(SSH_CONFIG, { force: true }));
+  let project;
+  try {
+    project = await findProject();
+  } catch {
+    say("this is not a Git project, so this runs here.");
+    return runHere(command);
+  }
+  const [extra, back] = [wanted.send, wanted.back].map((paths) =>
+    paths.map((one) => {
+      const file = path.join(fs.realpathSync(process.cwd()), one);
+      const full = path.isAbsolute(one) ? path.resolve(one) : file;
+      if (!inside(project.root, full)) throw new Failure(`${one} is not in this project.`);
+      return path.relative(project.root, full);
+    }),
+  );
+  for (const one of back) {
+    if (isLinked(parentOf(path.join(project.root, one)))) throw new Failure(`${one} is behind a link here. Nothing ran.`);
+  }
+  // The service ends the rental when nobody uses it.
+  const use = () => {
+    try {
+      fs.writeFileSync(path.join(DIR, "used"), "");
+    } catch {}
+  };
+  use();
+  setInterval(use, SHOW_USE_MS).unref();
+
+  const started = Date.now();
+  // Before the files are read, so that no later change is missed.
+  const states = statesOf(project, back);
+  let snapshot;
+  let store;
+  const id = randomUUID();
+  try {
+    snapshot = await takeSnapshot(project, extra);
+    store = await send(project, snapshot);
+  } catch (error) {
+    if (!(error instanceof Failure)) throw error;
+    // The rental can have ended meanwhile.
+    if (!fs.existsSync(DOOR)) {
+      say("the rented machine is gone, so this runs here.");
+      return runHere(command);
+    }
+    throw new Failure(
+      `${error.message}\naway: nothing ran. If this keeps happening, run the command without away.${/not permitted|denied/iu.test(error.message) ? " A thread without full access cannot use the network." : ""}`,
+    );
+  }
+  const input = {
+    id,
+    store,
+    root: project.root,
+    cwd: fs.realpathSync(process.cwd()),
+    commit: snapshot.commit,
+    head: snapshot.head,
+    branch: snapshot.branch,
+    upstream: snapshot.upstream,
+    command,
+    back,
+    // Another command would change what comes back, or see what is not for it.
+    alone: back.length > 0 || extra.length > 0,
+  };
+  let { code, stopped } = await runThere(input);
+  if (stopped) return code;
+  if (code !== 0) {
+    // This can also be the code of ssh, Docker or the other end. That one knows, and stops what nobody sees.
+    const lost = code === undefined;
+    if (lost) say("lost the connection to the rented machine.");
+    const answer = await withConnection(() => askThere("result", { id })).catch(() => "unknown");
+    if (answer === "") {
+      say("nothing ran there, and nothing here changed.");
+      return NOT_RUN;
+    }
+    if (!/^\d+$/u.test(answer)) {
+      say("it is not known how far the command got there. Nothing here changed. Run it again if that is safe.");
+      return NOT_RUN;
+    }
+    code = Number(answer);
+    if (lost) say("the command had ended. Part of its output may be missing.");
+  }
+  let complete = true;
+  if (back.length > 0)
+    complete = await bringBack(project, snapshot, back, extra, states, id).catch((error) => {
+      if (!(error instanceof Failure)) throw error;
+      say(`nothing came back: ${error.message}`);
+      return false;
+    });
+  use();
+  if (code === 127)
+    say("the rented machine has the tools of the workspace image. Install others there with `away mise install` or `away mise use -g <tool>`.");
+  say(`ran on the rented machine for ${Math.round((Date.now() - started) / 1000)} s, exit code ${code}.`);
+  return code === 0 && !complete ? NOT_RUN : code;
+};
+
+// ---------------------------------------------------------------- there
+
+const resultOf = (id) => path.join(STORE, "results", id);
+/** Who uses a copy now. Not on the disk: after a restart, the numbers mean other programs. */
+const runningIn = (root) => path.join(os.tmpdir(), "away-running", hash(root));
+const isAlive = (pid) => {
+  try {
+    return process.kill(Number(pid), 0);
+  } catch {
+    return false;
+  }
+};
+
+const there = {
+  /** One for all worktrees of a project, so that history goes there once. */
+  store: async ({ store }) => {
+    if (fs.existsSync(store)) return 0;
+    fs.mkdirSync(path.dirname(store), { recursive: true });
+    const next = `${store}.${process.pid}`;
+    await call("git", ["init", "--quiet", "--bare", next]);
+    await call("git", ["-C", next, "config", "receive.shallowUpdate", "true"]);
+    await call("git", ["-C", next, "config", "gc.auto", "0"]);
+    try {
+      fs.renameSync(next, store);
+    } catch (error) {
+      // Another command was first.
+      if (!fs.existsSync(store)) throw error;
+      fs.rmSync(next, { recursive: true });
+    }
+    return 0;
+  },
+
+  /** Makes the copy equal to the project at home. Ignored files, such as installed packages, stay. */
+  update: async ({ store, root: wanted, commit, head, branch, upstream, alone, runner }) => {
+    const root = placed(wanted);
+    const own = path.join(STORE, hash(wanted));
+    const running = runningIn(wanted);
+    const current = path.join(own, "commit");
+    const others = () =>
+      fs.readdirSync(running).filter((pid) => {
+        if (!isAlive(pid)) fs.rmSync(path.join(running, pid), { force: true });
+        return isAlive(pid);
+      });
+    const dot = path.join(root, ".git");
+    // What was sent has an index of its own. The commands there use the usual one.
+    const sent = path.join(own, "index");
+    const git = (args, index = sent) =>
+      call("git", ["-C", root, "-c", "gc.auto=0", ...args], { env: { GIT_INDEX_FILE: index } });
+    /** Every command starts with exactly the files that are at home. */
+    const mayJoin = async () =>
+      !alone &&
+      fs.readFileSync(current, "utf8") === commit &&
+      !others().some((pid) => fs.readFileSync(path.join(running, pid), "utf8") === "alone") &&
+      (await git(["ls-files", "--modified", "--others", "--exclude-standard"])) === "";
+    const join = () => fs.writeFileSync(path.join(running, String(runner)), alone ? "alone" : "");
+    if (others().length > 0 && !(await mayJoin())) {
+      say("waiting for another command in this project to finish there…");
+      while (isAlive(runner) && others().length > 0) await sleep(200);
+    }
+    // Cancelled meanwhile.
+    if (!isAlive(runner)) return 0;
+    if (others().length > 0) return join(), 0;
+
+    // A new one each time, so that nothing which an earlier command did to it can matter.
+    fs.rmSync(dot, { recursive: true, force: true });
+    fs.rmSync(`${sent}.lock`, { force: true });
+    await call("git", ["init", "--quiet", "--template=", root]);
+    fs.mkdirSync(path.join(dot, "objects/info"), { recursive: true });
+    fs.writeFileSync(path.join(dot, "objects/info/alternates"), `${store}/objects\n`);
+    if (fs.existsSync(`${store}/shallow`)) fs.copyFileSync(`${store}/shallow`, path.join(dot, "shallow"));
+    await git(["read-tree", "--reset", "-u", commit]);
+    await git(["clean", "-fdq"]);
+    fs.writeFileSync(current, commit);
+    await git(["symbolic-ref", "HEAD", `refs/heads/${branch ?? "away"}`]);
+    if (head !== null) await git(["update-ref", "HEAD", head]);
+    if (upstream) await git(["update-ref", upstream.ref, upstream.commit]);
+    // Uncommitted work at home is uncommitted here too. The file times stay known, which saves Git much reading.
+    if (head !== null) {
+      fs.copyFileSync(sent, path.join(dot, "index"));
+      await git(["read-tree", "-m", "HEAD"], path.join(dot, "index"));
+    }
+    join();
+    return 0;
+  },
+
+  run: async (input) => {
+    const own = path.join(STORE, hash(input.root));
+    const cwd = placed(input.cwd);
+    for (const folder of [own, runningIn(input.root), path.join(STORE, "results"), placed(input.root)])
+      fs.mkdirSync(folder, { recursive: true });
+    // From here on `result` can stop it. If that came first, the connection broke before this began.
+    const result = resultOf(input.id);
+    try {
+      fs.writeFileSync(result, `runs ${process.pid}`, { flag: "wx" });
+    } catch {
+      return NOT_RUN;
+    }
+    let cancelled = false;
+    let cancel = () => {};
+    const onEnd = () => {
+      cancelled = true;
+      cancel();
+    };
+    process.stdin.on("end", onEnd).on("error", onEnd).resume();
+    for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"]) process.on(signal, onEnd);
+
+    // One after the other. Then, commands that need the same files run at the same time.
+    const payload = Buffer.from(JSON.stringify({ ...input, runner: process.pid })).toString("base64");
+    const updating = [path.join(own, "lock"), process.execPath, process.argv[1], "--there", "update", payload];
+    const marker = path.join(runningIn(input.root), String(process.pid));
+    const end = (text, code) => {
+      fs.writeFileSync(result, text);
+      fs.rmSync(marker, { force: true });
+      return code;
+    };
+    try {
+      const prepared = call("flock", updating, { stdio: ["ignore", "ignore", "inherit"], name: "preparing the copy" });
+      // It can have to wait for others.
+      await Promise.race([prepared, new Promise((resolve) => (cancel = resolve))]);
+      if (cancelled) return end("", NOT_RUN);
+    } catch (error) {
+      end("", NOT_RUN);
+      throw error;
+    }
+
+    fs.mkdirSync(cwd, { recursive: true });
+    // Otherwise it would run with another version than at home, and nobody would know.
+    const missing = await call("mise", ["ls", "--current", "--missing", "--no-header"], { cwd }).catch(() => "");
+    if (missing !== "") {
+      const tools = missing.split("\n").map((line) => line.split(/\s+/u, 2).join(" "));
+      say(`this project asks for tools that are not there: ${tools.join(", ")}. Install them with \`away mise install\`.`);
+    }
+    if (cancelled) return end("", NOT_RUN);
+    // Its own group, so that all of it can be stopped.
+    const child = spawn("bash", ["-c", input.command], { cwd, detached: true, stdio: ["ignore", "inherit", "inherit"] });
+    /** False if there is nothing left to get the signal. */
+    const signalAll = (signal) => {
+      try {
+        return process.kill(-child.pid, signal);
+      } catch {
+        return false;
+      }
+    };
+    cancel = () => {
+      signalAll("SIGTERM");
+      setTimeout(() => signalAll("SIGKILL"), 5000);
+    };
+    const [ended, signal] = await new Promise((resolve) => {
+      child.on("error", () => resolve([127, null]));
+      child.on("exit", (code, signal) => resolve([code ?? 128 + os.constants.signals[signal], signal]));
+    });
+    const cut = cancelled;
+    // What it left in the background would run on unseen.
+    signalAll("SIGTERM");
+    for (let i = 0; i < 20 && signalAll(0); i += 1) await sleep(100);
+    signalAll("SIGKILL");
+    if (cut) return end("cut off", NOT_RUN);
+    if (input.back.length > 0 && signal === null) {
+      const archive = `${result}.tar.gz`;
+      const root = placed(input.root);
+      const env = { GIT_INDEX_FILE: path.join(own, "index"), GIT_LITERAL_PATHSPECS: "1" };
+      const list = async (...what) =>
+        lines(await call("git", ["-C", root, "ls-files", "-z", ...what], { env, raw: true }));
+      try {
+        // What Git ignores, such as installed packages, only if it is named itself.
+        const files = (await ignoredNames(root, input.back)).filter((one) => statOf(path.join(root, one)));
+        const rest = input.back.filter((one) => !files.includes(one));
+        if (rest.length > 0) {
+          const changed = await list("--modified", "--others", "--exclude-standard", "--", ...rest);
+          files.push(...changed.filter((one) => statOf(path.join(root, one))?.isDirectory() === false));
+          const gone = await list("--deleted", "--", ...rest);
+          if (gone.length > 0) say(`gone there, but kept here: ${gone.slice(0, 20).join(", ")}${gone.length > 20 ? ", …" : ""}`);
+        }
+        await call("tar", ["-czf", archive, "-C", root, "--exclude=.git", "--null", "--files-from=-"], {
+          input: files.map((one) => `./${one}\0`).join(""),
+        });
+      } catch (error) {
+        fs.rmSync(archive, { force: true });
+        say(error.message);
+      }
+    }
+    // 255 means a lost connection at home.
+    const code = Math.min(ended, LOST - 1);
+    return end(String(code), code);
+  },
+
+  /** Its exit code, nothing if it never began, or else other text. It then stops it, or never lets it begin. */
+  result: ({ id }) => {
+    const file = resultOf(id);
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    try {
+      fs.writeFileSync(file, "", { flag: "wx" });
+    } catch {}
+    const text = fs.readFileSync(file, "utf8");
+    const pid = /^runs (\d+)$/u.exec(text)?.[1];
+    if (pid !== undefined)
+      try {
+        process.kill(Number(pid), "SIGTERM");
+      } catch {}
+    process.stdout.write(text);
+    return 0;
+  },
+
+  fetch: async ({ id }) => {
+    const archive = `${resultOf(id)}.tar.gz`;
+    if (!fs.existsSync(archive)) throw new Failure("the command was killed, or its files could not be packed.");
+    await call("cat", [archive], { stdio: ["ignore", "inherit", "pipe"] });
+    return 0;
+  },
+};
+
+try {
+  const [first, mode, payload] = process.argv.slice(2);
+  process.exitCode =
+    first === "--there"
+      ? await there[mode](JSON.parse(Buffer.from(payload, "base64").toString()))
+      : await main(process.argv.slice(2));
+  // Timers and an open input must not keep it alive.
+  process.exit();
+} catch (error) {
+  if (!(error instanceof Failure)) throw error;
+  if (error.message === USAGE) console.error(USAGE);
+  else say(error.message);
+  process.exit(error.message === USAGE ? 64 : NOT_RUN);
+}
