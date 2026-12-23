@@ -9,6 +9,9 @@ const AWAY = path.resolve(import.meta.dirname, "../image/away.mjs");
 const base = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "away-")));
 afterAll(() => fs.rmSync(base, { recursive: true, force: true }));
 
+/** macOS has none. */
+const HAS_FLOCK = spawnSync("which", ["flock"]).status === 0;
+
 /** Both ends on this disk: ssh and docker are stand-ins that run the other end here, below `there`. */
 let home: string, there: string, dir: string, bin: string, env: Record<string, string>;
 const script = (name: string, text: string) =>
@@ -46,7 +49,9 @@ beforeEach(() => {
 while [ "$1" != there ]; do shift; done; shift; echo "$*" >> "${world}/calls"; exec bash -c "$*"`);
   script("docker", `shift 3; export AWAY_PREFIX="${there}"; exec "$@"`);
   script("away", `exec "${process.execPath}" "${AWAY}" "$@"`);
-  script("flock", `until mkdir "$1.d" 2> /dev/null; do sleep 0.05; done; trap 'rmdir "$1.d"' EXIT; "\${@:2}"`);
+  // Not with mkdir: the one of Ubuntu 26.04 lets two of them win.
+  if (!HAS_FLOCK)
+    script("flock", `until (set -C; : > "$1.held") 2> /dev/null; do sleep 0.05; done; trap 'rm -f "$1.held"' EXIT; "\${@:2}"`);
   fs.writeFileSync(path.join(dir, "ssh_config"), "");
   git("init", "-q", "-b", "main");
   git("config", "user.name", "T");
