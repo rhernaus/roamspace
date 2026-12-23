@@ -110,6 +110,12 @@ it.effect("a rented machine reads the images with the key it was given", () =>
       yield* fs.writeFileString(`${directory}/images.json`, JSON.stringify({ storage, key: "images-key" }));
       yield* saves.findImage("tag");
       assert.deepInclude(calls.at(-1), { repository: "images", password: "images-key" });
+      yield* saves.loadImage(NEW, ["docker", "load"]);
+      assert.include(calls.at(-1)!.args.join(" "), "s3.connections=128 ");
+      // A machine at home has other work.
+      const home = yield* makeSaves(new Map([["images", new Set([NEW])]]));
+      yield* home.saves.loadImage(NEW, ["docker", "load"]);
+      assert.include(home.calls.at(-1)!.args.join(" "), "s3.connections=32 ");
     }),
   ).pipe(Effect.provide(NodeServices.layer)),
 );

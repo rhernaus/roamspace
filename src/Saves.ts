@@ -355,8 +355,10 @@ const make = Effect.fn("WorkspaceSaves.make")(function* (options: {
     load: ReadonlyArray<string>,
   ) {
     const operation = "read the image of";
-    // Its usual 5 connections made this almost three times slower.
-    const script = `"$1" --no-lock -o s3.connections=32 dump "$2" ${IMAGE_FILE} | "\${@:3}"`;
+    // It fetches thousands of pieces, with one request each. Its usual 5 connections made this almost three
+    // times slower than 32, and those half as fast as 128. At home, that is not worth the memory.
+    const connections = options.rented ? 128 : 32;
+    const script = `"$1" --no-lock -o s3.connections=${connections} dump "$2" ${IMAGE_FILE} | "\${@:3}"`;
     const result = yield* runner
       .run({
         command: "bash",

@@ -104,7 +104,25 @@ it("sends an ignored file only when it is named, and only for that command", () 
   write(".env.test", "TEST=1\n");
   assert.strictEqual(away(["--send", ".env.test", "cat .env.test"]).out, "TEST=1");
   assert.notStrictEqual(away(["cat .env.test"]).code, 0);
-  assert.strictEqual(away(["--send", "../dir", "true"]).code, 75);
+  const outside = away(["--send", "../dir", "true"]);
+  assert.strictEqual(outside.code, 75);
+  assert.include(outside.said, "Copy what the command needs from it");
+  assert.include(away(["--back", "../dir", "true"]).said, "../dir is not in this project. Nothing ran.");
+  for (const flag of ["--send", "--back"]) {
+    const all = away([flag, ".", "true"]);
+    assert.strictEqual(all.code, 75);
+    assert.include(all.said, `Name files or folders in the project with ${flag}, not all of it`);
+  }
+  // Git would send an empty folder.
+  write("dist/other/f", "f\n");
+  git("init", "-q", "dist/other");
+  git("-C", "dist/other", "add", "f");
+  git("-C", "dist/other", "-c", "user.name=T", "-c", "user.email=t@example.invalid", "commit", "-qm", "Start");
+  for (const one of ["dist/other", "dist/other/f", "dist"]) {
+    const nested = away(["--send", one, "ls dist/other"]);
+    assert.strictEqual(nested.code, 75, one);
+    assert.include(nested.said, `${one} is empty, or has a Git project of its own`);
+  }
 });
 
 it("sends the same files once", () => {
@@ -469,6 +487,19 @@ it("keeps new files with secrets here, whatever the project's own rules say", ()
   assert.strictEqual(out, ".env.example");
   assert.include(said, ".env.test");
   assert.strictEqual(away(["--send", ".env.test", "cat .env.test"]).out, "TEST=1");
+});
+
+it("sends secrets in a folder only when they are named themselves", () => {
+  write("conf/.env", "TRACKED=1\n");
+  git("add", "-f", "conf/.env");
+  git("commit", "-qm", "Config");
+  for (const file of ["dist/ext/.env", "dist/ext/id_rsa", "dist/ext/a", "conf/server.key"]) write(file, "x\n");
+  const { code, out, said } = away(["--send", "dist/ext", "--send", "conf", "ls -A dist/ext conf"]);
+  assert.strictEqual(code, 0, said);
+  assert.strictEqual(out, "conf:\n.env\n\ndist/ext:\na");
+  for (const file of ["dist/ext/.env", "dist/ext/id_rsa", "conf/server.key"]) assert.include(said, file);
+  assert.include(said, "Name one with --send");
+  assert.strictEqual(away(["--send", "dist/ext", "--send", "dist/ext/.env", "ls -A dist/ext"]).out, ".env\na");
 });
 
 it("takes a file name as it is, not as a pattern", () => {
