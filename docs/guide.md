@@ -116,6 +116,9 @@ T3 Code terminal too.
 - **The rented machine gets a copy** of the Git project: tracked files as they are now, and new files that Git
   does not ignore. New files such as `.env` stay at home in any case. `--send .env.test` sends one for that
   command.
+- **Files outside the project** do not go along either. If a command needs some, copy them, without a `.git`, to a
+  folder in the project that Git ignores. Then `--send` that copy, let the command use it, and delete it
+  afterwards. If there is no such folder yet, make one with a `.gitignore` that has only `*`.
 - **Only output comes back**, and what the command changed in the files and folders that you name with `--back`.
   Nothing at home is ever removed, and a file that also changed at home stays as it is. What Git ignores comes
   back only if you name it itself, such as `--back dist`.
@@ -212,7 +215,8 @@ From 0.4.0 on, `burst` runs single commands on a rented machine instead of movin
 rentals that 0.3.0 made with 0.3.0, before you update. If your `agents.env` has the token of a Claude
 subscription, replace it with an API key, or sign in inside the workspace instead.
 
-To get the `away` command, restart each workspace once: `roamspace release demo && roamspace start demo`.
+After each update, restart each workspace once: `roamspace release demo && roamspace start demo`. That gives it the
+new image, with the newest `away`. Until then, a rented machine has to build that image itself.
 
 ## What agents can use
 

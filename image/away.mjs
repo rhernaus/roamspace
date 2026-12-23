@@ -13,9 +13,11 @@ import * as path from "node:path";
 const USAGE = `Usage: away [--send <path>]... [--back <path>]... <command>
 
 Runs a command on the rented machine, or here if there is none. It gets a copy of this Git project.
-Files that Git ignores do not go along, and nothing comes back but the output.
+Files outside the project and files that Git ignores do not go along, and nothing comes back but the output.
 
-  --send <path>  also send a file that Git ignores, such as .env.test
+  --send <path>  also send a file or folder that Git ignores, such as .env.test. Secrets in a folder stay here
+                 unless you name them too. From outside the project, first copy what the command needs to a
+                 folder here that Git ignores, without a .git, and let the command use the copy.
   --back <path>  bring back what changed there in this file or folder, such as pnpm-lock.yaml
 
 Use quotes for more than one command: away 'pnpm build && pnpm test'
@@ -232,10 +234,28 @@ const takeSnapshot = async (project, send) => {
     };
     const added = lines(await git(["ls-files", "--others", "--exclude-standard", "-z"], { raw: true })).filter(goes);
     await git(["update-index", "--add", "--remove", "-z", "--stdin"], { input: added.join("\0") });
-    if (send.length > 0) await git(["add", "--force", "--", ...send]);
-    const unnamed = staying.filter((file) => !within(file, send));
+    if (send.length > 0) {
+      const known = new Set(lines(await git(["ls-files", "-z", "--", ...send], { raw: true })));
+      await git(["add", "--force", "--", ...send]);
+      const entries = lines(await git(["ls-files", "--stage", "-z", "--", ...send], { raw: true }));
+      const nameOf = (entry) => entry.slice(entry.indexOf("\t") + 1);
+      for (const one of send) {
+        const own = entries.filter((entry) => within(nameOf(entry), [one]));
+        // Git makes one entry of such a project, without its files.
+        if (own.length === 0 || own.some((entry) => entry.startsWith("160000")))
+          throw new Failure(
+            `${one} is empty, or has a Git project of its own, whose files Git does not send. Use a copy without its .git.`,
+          );
+      }
+      const secrets = entries.map(nameOf).filter((file) => isPrivate(path.basename(file)) && !known.has(file) && !send.includes(file));
+      await git(["update-index", "--force-remove", "-z", "--stdin"], { input: secrets.join("\0") });
+      staying.push(...secrets);
+    }
+    const unnamed = [...new Set(staying)].filter((file) => !send.includes(file));
     if (unnamed.length > 0)
-      say(`not sent, because they are private or unreadable: ${unnamed.slice(0, 5).join(", ")}${unnamed.length > 5 ? ", …" : ""}`);
+      say(
+        `not sent, because they are private or unreadable: ${unnamed.slice(0, 5).join(", ")}${unnamed.length > 5 ? ", …" : ""}. Name one with --send if the command needs it.`,
+      );
     const tree = await git(["write-tree"]);
     const head = await ask("rev-parse", "--verify", "--quiet", "HEAD^{commit}");
     const commit = await git(["commit-tree", tree, ...(head === null ? [] : ["-p", head]), "-m", "away"]);
@@ -469,11 +489,16 @@ const main = async (args) => {
     say("this is not a Git project, so this runs here.");
     return runHere(command);
   }
-  const [extra, back] = [wanted.send, wanted.back].map((paths) =>
-    paths.map((one) => {
+  const [extra, back] = ["send", "back"].map((flag) =>
+    wanted[flag].map((one) => {
       const file = path.join(fs.realpathSync(process.cwd()), one);
       const full = path.isAbsolute(one) ? path.resolve(one) : file;
-      if (!inside(project.root, full)) throw new Failure(`${one} is not in this project.`);
+      if (full === project.root)
+        throw new Failure(`Name files or folders in the project with --${flag}, not all of it. Nothing ran.`);
+      if (!inside(project.root, full))
+        throw new Failure(
+          `${one} is not in this project. Nothing ran.${flag === "send" ? " Copy what the command needs from it, without a .git, to a folder here that Git ignores. Then send the copy, and let the command use it." : ""}`,
+        );
       return path.relative(project.root, full);
     }),
   );

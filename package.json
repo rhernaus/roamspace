@@ -1,6 +1,6 @@
 {
   "name": "roamspace",
-  "version": "0.4.0",
+  "version": "0.4.1",
   "description": "Run T3 Code in containers that move between your own machines. Unofficial.",
   "license": "MIT",
   "private": true,
