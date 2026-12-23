@@ -792,21 +792,22 @@ it("shows how busy this machine is, and what can be rented", async () => {
 
 it("rents, and tells why not", async () => {
   const service = serve([
-    [{ state: "working", text: "It costs $0.036 at most." }, { state: "ready", text: "It costs $0.036 at most." }],
+    [{ state: "working", text: "It costs $0.036 at most." }, { state: "ready", text: "small is ready. It costs $0.036 at most." }],
     { state: "refused", text: "The owner allows only these sizes: small." },
     [{ state: "working" }, { state: "failed", text: "It did not get ready." }],
     [{ state: "working" }, { state: "done", text: "It is over." }],
   ]);
   const rented = await later(["--rent", "small", "--hours", "2"]);
   assert.strictEqual(rented.code, 0, rented.said);
-  assert.include(rented.said, "renting a small machine");
-  assert.include(rented.said, "ready. It costs $0.036 at most.");
+  assert.include(rented.said, "asking for small.");
+  assert.include(rented.said, "small is ready. It costs $0.036 at most.");
   assert.include(rented.said, "Tell the user");
   assert.deepInclude(service.asked[0], { ask: "rent", size: "small", hours: 2, project: path.join(home, ".git") });
   const refused = await later(["--rent=small"]);
   assert.strictEqual(refused.code, 75);
   assert.include(refused.said, "only these sizes");
-  assert.deepInclude(service.asked[1], { hours: 1 });
+  // The service knows what is usual.
+  assert.notProperty(service.asked[1], "hours");
   assert.include((await later(["--rent", "small"])).said, "It did not get ready.");
   assert.include((await later(["--stop-renting"])).said, "It is over.");
   service.stop();
@@ -826,6 +827,43 @@ it("rents, and tells why not", async () => {
   assert.strictEqual(service.asked.length, 4);
   // `away` is also a word that a command can start with.
   assert.strictEqual(away(["echo", "--status"]).out, "--status");
+});
+
+it("runs in the container of the owner's own machine, where no Docker is", () => {
+  script("docker", "echo no docker here >&2; exit 1");
+  // There, SSH ends in the container.
+  script("ssh", `while [ "$1" != there ]; do shift; done; shift; export AWAY_PREFIX="${there}"; exec bash -c "$*"`);
+  assert.strictEqual(away(["true"]).code, 75);
+  fs.writeFileSync(path.join(dir, "own"), "big");
+  write("a.txt", "two\n");
+  const { out, code, said } = away(["--back", "sub", "cat a.txt; echo there > sub/new.txt"]);
+  assert.deepStrictEqual([out, code], ["two", 0]);
+  assert.include(said, "sending this project to big for the first time");
+  assert.include(said, "ran on big for");
+  assert.strictEqual(read("sub/new.txt"), "there\n");
+  fs.writeFileSync(path.join(dir, "project"), "/other/.git");
+  assert.include(away(["true"]).said, "big is for another project");
+});
+
+it("shows the owner's other machines, and which work is faster there", async () => {
+  const cpus = os.cpus().length;
+  const big = { size: "big", cpus: 4 * cpus, memoryGb: 15, price: 0, busy: 1.6, unavailable: null };
+  const status = (own: object[]) => ({ state: "done", status: { ...MAY, closed: "Not allowed.", offers: [], own } });
+  const service = serve([
+    status([big, { ...big, size: "used", unavailable: "site on third uses it" }]),
+    status([{ ...big, busy: 4 * cpus - 1 }]),
+    status([{ ...big, unavailable: "it is overloaded itself" }]),
+  ]);
+  const faster = await later(["--status"]);
+  assert.include(faster.out, `big  ${4 * cpus} CPUs, ${4 * cpus - 2} without work now. 15 GB for you.`);
+  assert.include(faster.out, "(not now: site on third uses it)");
+  assert.include(faster.out, `faster there: ${4 * cpus - 2} CPUs, against ${cpus} here`);
+  assert.include(faster.out, "away --rent big");
+  assert.include(faster.out, "Not allowed.");
+  assert.include((await later(["--status"])).out, "that is not slower");
+  const none = await later(["--status"]);
+  service.stop();
+  assert.notInclude(none.out, "away --rent big");
 });
 
 it("sends a project again to the next machine", () => {

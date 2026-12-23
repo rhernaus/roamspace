@@ -101,8 +101,8 @@ const makeWorld = Effect.gen(function* () {
         reportLink: () => Effect.succeed(""),
         report: () => Effect.succeed(undefined),
         forgetReport: () => Effect.void,
-        readBudget: () => Effect.succeed(undefined),
-        writeBudget: () => Effect.succeed(true),
+        readShared: () => Effect.succeed(undefined),
+        writeShared: () => Effect.succeed(true),
       }),
       Layer.succeed(WorkspaceContainers.WorkspaceContainers, {
         status: (id) => engine(Effect.sync(() => containers.get(id)?.status ?? "absent")),
@@ -148,6 +148,9 @@ const makeWorld = Effect.gen(function* () {
         stop: (id) => engine(Effect.sync(() => void containers.delete(id))),
         exec: () => Effect.succeed(""),
         extract: () => Effect.void,
+        lend: () => Effect.succeed({ port: 1, hostKey: "" }),
+        lent: Effect.succeed([]),
+        endLent: () => Effect.void,
       }),
       Layer.succeed(WorkspaceSaves.WorkspaceSaves, {
         backup: (input) =>

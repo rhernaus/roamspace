@@ -61,6 +61,23 @@ A provider without a time limit of its own does not fit yet, nor one whose machi
 The service at home deletes it when the owner says so, or after half an hour without a command. For a machine
 that an agent rented, that is 15 minutes. If the service cannot, the provider's own time limit ends it.
 
+### Your own machines
+
+A machine that lends works like one more provider, only for free. One object in the bucket, `pool.json`, has for
+each such machine how busy it is, and who uses it. Whoever wants to use it writes that there, with a conditional
+write, so two cannot get it at the same time. The machine that lends reads the object every ten seconds, and makes
+its containers match: it starts what is asked for, and deletes what is not there anymore. So it does not matter
+where either side stopped.
+
+The container is empty and has an SSH server of its own, without root. Only the key that was made for this use
+enters, and it leads to that container, not to the machine. The key stays on the machine that borrows. The bucket
+only gets public ones. The container ends by itself when its hours are over, or when nobody was in it for as long as it may be idle, even
+if the service there is down and the machine that borrows is gone. The machine that borrows does not wait for that:
+it ends the container as soon as no command has run for that long.
+
+A container that is gone, such as after a restart of the machine, does not come back under the same name. It would
+be empty, while the other side counts on what was there.
+
 ## The rules it keeps
 
 - **One conditional write decides who runs a workspace.** The bucket accepts a change of the ownership
@@ -97,6 +114,11 @@ that an agent rented, that is 15 minutes. If the service cannot, the provider's 
 - A budget lets agents send a project to the provider without asking you, and spend up to that amount. An agent
   that is misled by something it reads can do so too. An agent that runs on the machine itself, outside a
   workspace, can read the provider's key like any program of yours.
+- A machine that lends lets agents of all your workspaces run any command in an empty container on it. It has no
+  privileges and nothing of yours. It cannot reach your other containers there directly, but it can use the network
+  of that machine, as a workspace there can. The port of its SSH server is open on one address, by default the one on
+  Tailscale, and accepts one key. Docker opens that port past `ufw`, so be careful with `--address` on a machine that
+  is reachable from the internet.
 - The provider can see the code that you send, and what commands print. Do not keep secrets in tracked files.
   `away` leaves out what Git ignores, and new files with names such as `.env` or `*.pem`.
 - Nothing from a rented machine is written at home, except files that someone names with `--back`. Files at home

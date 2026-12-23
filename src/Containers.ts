@@ -81,6 +81,25 @@ export class WorkspaceContainers extends Context.Service<
       args: ReadonlyArray<string>,
       options?: { readonly stdin?: string; readonly show?: boolean },
     ) => Effect.Effect<string, ContainerError>;
+    /**
+     * Starts an empty container that only the owner of `publicKey` can enter, over SSH. It gets
+     * nothing of this machine. Gives its port on `address`, and the key of its SSH server.
+     */
+    readonly lend: (spec: {
+      readonly machine: string;
+      readonly host: string;
+      readonly image: string;
+      readonly address: string;
+      readonly seconds: number;
+      readonly idleMinutes: number;
+      readonly publicKey: string;
+      readonly memoryBytes: number;
+    }) => Effect.Effect<{ readonly port: number; readonly hostKey: string }, ContainerError>;
+    readonly lent: Effect.Effect<
+      ReadonlyArray<{ readonly machine: string; readonly running: boolean }>,
+      ContainerError
+    >;
+    readonly endLent: (machine: string) => Effect.Effect<void, ContainerError>;
     /** Copies one file out of an image. */
     readonly extract: (
       image: string,
@@ -106,6 +125,8 @@ export interface ContainerOptions {
 
 const containerName = (id: string) => `roamspace-${id}`;
 const helperName = (id: string) => `${containerName(id)}-docker`;
+const LENT = "-lent";
+const LENT_NETWORK = "roamspace-lent";
 
 const parseContainerStatus = (states: ReadonlyArray<string>): ContainerStatus | undefined => {
   if (states.length === 0) return "absent";
@@ -526,6 +547,99 @@ const make = Effect.fn("WorkspaceContainers.make")(function* (options: Container
     },
   );
 
+  const lent = Effect.gen(function* () {
+    const args = ["ps", "-a", "--filter", "label=roamspace-lent", "--format", "{{.Names}}\t{{.State}}"];
+    return (yield* call("list containers", args)).split("\n").flatMap((line) => {
+      const [name, state] = line.trim().split("\t");
+      return name === undefined || state === undefined || !name.endsWith(LENT)
+        ? []
+        : [{ machine: name.slice(0, -LENT.length), running: parseContainerStatus([state]) === "running" }];
+    });
+  });
+  const endLent = Effect.fn("WorkspaceContainers.endLent")(function* (machine: string) {
+    const found = (yield* lent).find((one) => one.machine === machine);
+    if (found === undefined) return;
+    const name = `${machine}${LENT}`;
+    // Such as that the disk was full. Afterwards nobody can tell.
+    if (!found.running)
+      yield* Effect.logInfo("A lent container ended", { machine, log: yield* logOf(name) });
+    yield* call("delete a lent container", ["rm", "-f", "-v", name]);
+  });
+  const logOf = (name: string) =>
+    runner
+      .run({ command: command!, args: [...prefix, "logs", "--tail=5", name], timeout: "20 seconds" })
+      .pipe(
+        Effect.map(({ stdout, stderr }) => `${stdout}${stderr}`.trim().slice(-300)),
+        Effect.orElseSucceed(() => ""),
+      );
+  const lend: WorkspaceContainers["Service"]["lend"] = Effect.fn("WorkspaceContainers.lend")(
+    function* ({ machine, host, image, address, seconds, idleMinutes, publicKey, memoryBytes }) {
+      const operation = "start a container to lend";
+      yield* endLent(machine);
+      // Without this, it could reach the other containers here. With Podman, each is alone already.
+      if (!podman && (yield* Effect.result(call(operation, ["network", "inspect", LENT_NETWORK])))._tag === "Failure")
+        yield* call(operation, ["network", "create", LENT_NETWORK]);
+      const name = `${machine}${LENT}`;
+      yield* call(operation, [
+        "run",
+        "-d",
+        "--pull=never",
+        "--name",
+        name,
+        // So that commands can tell where they are.
+        "--hostname",
+        host,
+        "--label",
+        "roamspace-lent=yes",
+        "--restart=no",
+        ...(podman ? ["--userns=keep-id"] : []),
+        ...options.dns.map((server) => `--dns=${server}`),
+        "--user",
+        options.user,
+        "--cap-drop=ALL",
+        "--security-opt=no-new-privileges",
+        ...(podman ? [] : [`--network=${LENT_NETWORK}`]),
+        // The owner's own work goes first, also when memory runs out.
+        "--cpu-shares=128",
+        "--oom-score-adj=500",
+        `--memory=${memoryBytes}`,
+        `--memory-swap=${memoryBytes}`,
+        "--pids-limit=16384",
+        // What it writes to its log is on this machine's disk too.
+        `--log-driver=${podman ? "k8s-file" : "json-file"}`,
+        "--log-opt=max-size=10m",
+        "--shm-size=1g",
+        "--tmpfs",
+        "/tmp:rw,exec,mode=1777",
+        "-e",
+        `LENT_TO=${publicKey}`,
+        "-e",
+        `LENT_SECONDS=${seconds}`,
+        "-e",
+        `LENT_IDLE_SECONDS=${Math.ceil(idleMinutes * 60)}`,
+        "-p",
+        `${address}::2222`,
+        "--entrypoint",
+        "/usr/bin/tini",
+        localImage(image).tag,
+        "--",
+        "/usr/local/bin/start-lent",
+      ]);
+      for (let attempt = 0; attempt < 40; attempt += 1) {
+        const script = ": < /dev/tcp/127.0.0.1/2222 && cut -d' ' -f1,2 /state/ssh/host.pub";
+        const answer = yield* Effect.result(call(operation, ["exec", name, "bash", "-c", script]));
+        if (answer._tag === "Success") {
+          const port = /:(\d+)$/mu.exec(yield* call(operation, ["port", name, "2222"]))?.[1];
+          if (port !== undefined) return { port: Number(port), hostKey: answer.success };
+        }
+        if (!(yield* lent).some((one) => one.machine === machine && one.running)) break;
+        yield* Effect.sleep("500 millis");
+      }
+      const log = yield* logOf(name);
+      return yield* new ContainerError({ operation, detail: `it does not answer. ${log}` });
+    },
+  );
+
   const extract = Effect.fn("WorkspaceContainers.extract")(function* (
     image: string,
     source: string,
@@ -550,6 +664,9 @@ const make = Effect.fn("WorkspaceContainers.make")(function* (options: Container
     unpause,
     stop,
     exec,
+    lend,
+    lent,
+    endLent,
     extract,
   });
 });

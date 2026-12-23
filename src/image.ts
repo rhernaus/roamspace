@@ -5,6 +5,7 @@ import agents from "../image/agents.md" with { type: "text" };
 import dockerfile from "../image/Dockerfile" with { type: "text" };
 import gitconfig from "../image/gitconfig" with { type: "text" };
 import knownHosts from "../image/known_hosts" with { type: "text" };
+import lent from "../image/lent.sh" with { type: "text" };
 import profile from "../image/profile.sh" with { type: "text" };
 import start from "../image/start.sh" with { type: "text" };
 import tailscale from "../image/tailscale.sh" with { type: "text" };
@@ -16,6 +17,7 @@ export const RECIPE: Readonly<Record<string, string>> = {
   "away.mjs": away,
   gitconfig,
   known_hosts: knownHosts,
+  "lent.sh": lent,
   "profile.sh": profile,
   "start.sh": start,
   "tailscale.sh": tailscale,

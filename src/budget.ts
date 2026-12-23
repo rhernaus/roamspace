@@ -5,7 +5,7 @@
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 
-import type { StorageUnavailableError, WorkspaceRecords } from "./Records.ts";
+import { makeShared, type SharedRecords } from "./shared.ts";
 
 /** Money is in millionths of the provider's currency, so that sums are exact. */
 const Money = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0));
@@ -49,8 +49,6 @@ const Budget = Schema.Struct({
   rentals: Schema.Array(Entry),
 });
 export type Budget = typeof Budget.Type;
-const decode = Schema.decodeEffect(Schema.fromJsonString(Budget));
-const encode = Schema.encodeEffect(Schema.fromJsonString(Budget));
 
 /** What agents ask for. */
 export interface Wish extends Pick<Entry, "workspace" | "size" | "price" | "from"> {
@@ -117,40 +115,27 @@ export const whyNot = (
   return undefined;
 };
 
-export const makeBudgets = (records: Pick<WorkspaceRecords["Service"], "readBudget" | "writeBudget">) => {
-  const unknown = (cause: StorageUnavailableError) =>
-    new BudgetError({ detail: `The budget cannot be reached. ${cause.message}`, refused: false, cause });
-  const load = Effect.fn("budget.load")(function* (cloud: string) {
-    const stored = yield* Effect.mapError(records.readBudget(cloud), unknown);
-    if (stored === undefined) return { budget: { policy: null, rentals: [] } as Budget, etag: null };
-    // Never start over: what was spent would be forgotten.
-    const budget = yield* Effect.mapError(
-      decode(stored.text),
-      (cause) => new BudgetError({ detail: "The budget is unreadable.", refused: true, cause }),
-    );
-    return { budget, etag: stored.etag };
-  });
-  /** `next` gets the newest version, and must give the same result when it is repeated. */
-  const change = Effect.fn("budget.change")(function* (
-    cloud: string,
-    now: number,
-    next: (budget: Budget) => Budget | BudgetError,
-  ) {
-    for (let attempt = 0; attempt < 8; attempt += 1) {
-      const { budget, etag } = yield* load(cloud);
+export const makeBudgets = (records: SharedRecords) => {
+  const budgetOf = (cloud: string) =>
+    makeShared({
+      records,
+      key: `budgets/${cloud}`,
+      what: "budget",
+      schema: Budget,
+      empty: { policy: null, rentals: [] },
+      failed: (detail, refused, cause) => new BudgetError({ detail, refused, cause }),
+    });
+  const change = (cloud: string, now: number, next: (budget: Budget) => Budget | BudgetError) =>
+    budgetOf(cloud).change((budget) => {
       const changed = next(budget);
-      if (changed instanceof BudgetError) return yield* changed;
-      if (changed === budget) return;
+      if (changed instanceof BudgetError) return Effect.fail(changed);
+      if (changed === budget) return Effect.succeed(budget);
       const rentals = changed.rentals.filter(({ until }) => until > now - KEEP_MS);
-      const text = yield* Effect.orDie(encode({ ...changed, rentals }));
-      if (yield* Effect.mapError(records.writeBudget(cloud, text, etag), unknown)) return;
-      yield* Effect.sleep(`${50 * (attempt + 1)} millis`);
-    }
-    return yield* new BudgetError({ detail: "The budget keeps changing. Try again.", refused: true });
-  });
+      return Effect.succeed({ ...changed, rentals });
+    });
 
   return {
-    read: (cloud: string) => Effect.map(load(cloud), ({ budget }) => budget),
+    read: (cloud: string) => budgetOf(cloud).read,
     setPolicy: (cloud: string, now: number, policy: Policy | null) =>
       change(cloud, now, (budget) =>
         budget.policy === null && policy === null ? budget : { ...budget, policy },

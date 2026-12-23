@@ -93,13 +93,13 @@ export class WorkspaceRecords extends Context.Service<
     ) => Effect.Effect<string, StorageUnavailableError>;
     readonly report: (machine: string) => Effect.Effect<string | undefined, StorageUnavailableError>;
     readonly forgetReport: (machine: string) => Effect.Effect<void, StorageUnavailableError>;
-    /** What agents may rent from this provider, and what they rented. */
-    readonly readBudget: (
-      cloud: string,
+    /** See src/shared.ts. */
+    readonly readShared: (
+      key: string,
     ) => Effect.Effect<{ readonly text: string; readonly etag: string } | undefined, StorageUnavailableError>;
     /** Like `write`. */
-    readonly writeBudget: (
-      cloud: string,
+    readonly writeShared: (
+      key: string,
       text: string,
       etag: string | null,
     ) => Effect.Effect<boolean, StorageUnavailableError>;
@@ -252,8 +252,6 @@ const make = Effect.fn("WorkspaceRecords.make")(function* (storage: WorkspaceSto
     );
   const forgetReport = (machine: string) => Effect.asVoid(request("DELETE", reportKey(machine)));
 
-  const budgetKey = (cloud: string) => `budgets/${cloud}.json`;
-
   return WorkspaceRecords.of({
     read,
     write,
@@ -261,8 +259,8 @@ const make = Effect.fn("WorkspaceRecords.make")(function* (storage: WorkspaceSto
     reportLink,
     report,
     forgetReport,
-    readBudget: (cloud) => get(budgetKey(cloud)),
-    writeBudget: (cloud, text, etag) => put(budgetKey(cloud), text, etag),
+    readShared: (key) => get(`${key}.json`),
+    writeShared: (key, text, etag) => put(`${key}.json`, text, etag),
   });
 });
 

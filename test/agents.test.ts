@@ -10,7 +10,7 @@ import { type Budget, makeBudgets, spentIn, whyNot } from "../src/budget.ts";
 import { CloudError, type Offers } from "../src/clouds.ts";
 import type { WorkspaceStatus } from "../src/Host.ts";
 import { StorageUnavailableError } from "../src/Records.ts";
-import { type Rental, type RentalPorts, rent, stop, tend } from "../src/Rentals.ts";
+import { type Rental, type RentalPorts, rent, reported, stop, tend } from "../src/Rentals.ts";
 
 const MINUTE = 60_000;
 const HOUR = 60 * MINUTE;
@@ -77,7 +77,7 @@ const makeWorld = (crashAt = 0, after = false) => {
     const alive = (now: number) => world.machines.filter((one) => one.to === null && now < one.until);
     const mine = (rental: Rental) => (world.file?.machine === rental.machine ? world.file : undefined);
     const budgets = makeBudgets({
-      readBudget: () =>
+      readShared: () =>
         call(
           Effect.suspend(() =>
             world.bucketDown
@@ -85,7 +85,7 @@ const makeWorld = (crashAt = 0, after = false) => {
               : Effect.succeed({ text: JSON.stringify(world.budget), etag: String(world.etag) }),
           ),
         ),
-      writeBudget: (_cloud, text, etag) =>
+      writeShared: (_cloud, text, etag) =>
         call(
           Effect.sync(() => {
             if (etag !== String(world.etag)) return false;
@@ -103,16 +103,10 @@ const makeWorld = (crashAt = 0, after = false) => {
           ),
         ),
     };
-    const ports: RentalPorts = {
-      workspaces,
-      records: { report: () => call(Effect.sync(() => world.report)), forgetReport: () => Effect.void },
-      answers: () => call(Effect.succeed(true)),
-      cloud: {
-        offers: Effect.suspend(() =>
+    const offers = Effect.suspend(() =>
           Effect.andThen(world.slow ? Effect.sleep(world.slow) : Effect.void, provider(Effect.sync(() => world.offers))),
-        ),
-        address: () => provider(Effect.succeed({ host: "h", port: 22, user: "u" })),
-        create: ({ name, seconds }) =>
+        );
+    const create = (name: string, seconds: number) =>
           provider(
             Effect.flatMap(Effect.andThen(Effect.sleep(world.slowCreate ?? 0), Clock.currentTimeMillis), (now) => {
               if (world.create) return world.create;
@@ -122,7 +116,16 @@ const makeWorld = (crashAt = 0, after = false) => {
               world.onMade();
               return Effect.succeed({ id, seconds: lasts });
             }),
-          ),
+          );
+    const ports: RentalPorts = {
+      workspaces,
+      ready: reported(
+        { report: () => call(Effect.sync(() => world.report)) },
+        { address: () => provider(Effect.succeed({ host: "h", port: 22, user: "u" })) },
+      ),
+      forgetReport: () => Effect.void,
+      answers: () => call(Effect.succeed(true)),
+      cloud: {
         find: (name) =>
           provider(Effect.map(Clock.currentTimeMillis, (now) => alive(now).find((one) => one.name === name)?.id)),
         remove: (id) =>
@@ -160,7 +163,8 @@ const makeWorld = (crashAt = 0, after = false) => {
       rentals: all,
       renting: new Set(),
       clouds: Effect.succeed(["c"]),
-      offers: () => ports.cloud.offers,
+      offers: () => offers,
+      own: () => Effect.succeed([]),
       budgets,
       stop: (rental) => stop(ports, rental),
       isOpen: () => Effect.sync(() => world.door !== null),
@@ -176,7 +180,7 @@ const makeWorld = (crashAt = 0, after = false) => {
             ...{ ending: false, stop: false, seenAt: now, problem: null, agent: { ...agent, from: now } },
           };
           if (!(yield* ports.files.write(rental))) return yield* new CloudError({ detail: "taken" });
-          return yield* rent(ports, rental, { size: agent.size, seconds: hours * 3600, boot: "" }, "KEY", tell);
+          return yield* rent(ports, rental, { seconds: hours * 3600, create: create(rental.machine, hours * 3600) }, "KEY", tell);
         }),
     };
     const hear = (heard: Answer[]) => (answer: Answer) =>
@@ -237,7 +241,7 @@ it.effect("an agent rents, uses and ends a machine, and pays for the time", () =
     // Asking again rents no second one, and another project gets none.
     yield* service.ask({ ...RENT, size: "small" });
     assert.strictEqual(last(world).state, "ready");
-    assert.include(last(world).text, "a default machine is rented for this project already");
+    assert.include(last(world).text, "This project already has default");
     yield* service.ask({ ...RENT, project: "/other" });
     assert.include(last(world).text, "Another project");
     yield* service.ask({ at: 0, ask: "stop", project: "/other" });
@@ -688,6 +692,19 @@ it.effect("whoever shares a machine that fails hears it at once", () =>
   }),
 );
 
+it.effect("answers, also when something breaks that nobody thought of", () =>
+  Effect.gen(function* () {
+    yield* TestClock.setTime(START);
+    const world = makeWorld();
+    world.onFile = () => {
+      throw new Error("a mistake with https://secret.example in it");
+    };
+    yield* world.start().ask(RENT);
+    assert.strictEqual(last(world).state, "failed");
+    assert.notInclude(last(world).text, "secret");
+  }),
+);
+
 it.effect("the owner's own machine is not for agents to end", () =>
   Effect.gen(function* () {
     const world = makeWorld();
@@ -705,7 +722,7 @@ it.effect("the owner's own machine is not for agents to end", () =>
     world.door = { project: undefined, usedAt: START };
     yield* TestClock.setTime(START);
     yield* service.ask(RENT);
-    assert.include(last(world).text, "The owner rented a machine for this workspace already");
+    assert.include(last(world).text, "The owner chose a machine for this workspace already");
     // Near its end, it takes no new commands.
     yield* TestClock.setTime(START + 59 * MINUTE);
     yield* service.ask(RENT);

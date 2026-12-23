@@ -6,7 +6,7 @@ FROM docker.io/library/node:24.20.0-bookworm-slim@sha256:ba849c60be29959425b8734
 RUN apt-get update && apt-get install -y --no-install-recommends postgresql-common \
     && sed -i 's/^#\?create_main_cluster.*/create_main_cluster = false/' /etc/postgresql-common/createcluster.conf \
     && apt-get install -y --no-install-recommends \
-    ca-certificates curl git git-lfs gnupg jq openssh-client procps psmisc python3 ripgrep tini \
+    ca-certificates curl git git-lfs gnupg jq openssh-client openssh-server procps psmisc python3 ripgrep tini \
     bc bind9-dnsutils bzip2 fd-find file gettext-base iproute2 less lsof nano netcat-openbsd patch poppler-utils \
     python-is-python3 python3-dev python3-venv rsync shellcheck strace tmux tree unzip vim-tiny wget xz-utils zip zstd \
     build-essential autoconf bison clang cmake libclang-dev lld ninja-build pkg-config re2c \
@@ -19,7 +19,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends postgresql-comm
     libcairo2 libcups2 libdrm2 libgtk-3-0 libpango-1.0-0 xauth xvfb \
     fontconfig fonts-liberation fonts-noto-color-emoji fonts-wqy-zenhei \
     && ln -s /usr/bin/fdfind /usr/local/bin/fd && ln -s /usr/lib/postgresql/*/bin/* /usr/local/bin/ 2> /dev/null; \
-    rm -rf /var/lib/apt/lists/* && initdb --version
+    rm -rf /var/lib/apt/lists/* /etc/ssh/ssh_host_* && initdb --version
 RUN get() { curl -fsSLo /tmp/dl "$1" && echo "$2  /tmp/dl" | sha256sum -c -; } \
     && get https://github.com/cli/cli/releases/download/v2.108.0/gh_2.108.0_linux_amd64.tar.gz \
        09e70fd99387e52be0194131aafbac111d3404970ccc0a936f77654bba5f691e \
@@ -74,6 +74,7 @@ ENV HOME=/state/home SHELL=/bin/bash LANG=C.UTF-8 GIT_TERMINAL_PROMPT=0 \
     CLAUDE_CONFIG_DIR=/state/claude CODEX_HOME=/state/codex CODEX_SQLITE_HOME=/state/codex/sqlite \
     DISABLE_AUTOUPDATER=1 DOCKER_HOST=unix:///state/cache/docker.sock
 COPY --chmod=755 start.sh /usr/local/bin/start-workspace
+COPY --chmod=755 lent.sh /usr/local/bin/start-lent
 COPY --chmod=755 tailscale.sh /usr/local/bin/tailscale
 COPY --chmod=755 away.mjs /usr/local/bin/away
 ENTRYPOINT ["/usr/bin/tini", "--", "/usr/local/bin/start-workspace"]

@@ -1,0 +1,140 @@
+/**
+ * The container that a machine lends, for real: it is what keeps others out of the rest of that
+ * machine. test/compat.sh runs this with the image it built. Without one, there is nothing to test.
+ */
+import { spawn, spawnSync } from "node:child_process";
+import * as fs from "node:fs";
+import * as os from "node:os";
+import * as path from "node:path";
+
+import * as NodeServices from "@effect/platform-node/NodeServices";
+import { afterAll, assert, beforeAll, describe, it } from "@effect/vitest";
+import * as Context from "effect/Context";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+
+import { makeAsks } from "../src/asks.ts";
+import * as WorkspaceContainers from "../src/Containers.ts";
+import * as ProcessRunner from "../src/ProcessRunner.ts";
+import { sshFiles } from "../src/rented.ts";
+
+const IMAGE = process.env.LENT_IMAGE;
+const [engine = "docker", ...prefix] = (process.env.LENT_ENGINE ?? "docker").split(" ");
+const MACHINE = "roamspace-0e57ed00";
+const BYTES = 2 * 1024 ** 3;
+
+describe.skipIf(IMAGE === undefined)("a lent container", () => {
+  const folder = fs.mkdtempSync(path.join(os.tmpdir(), "lent-"));
+  const docker = (...args: string[]) => {
+    const { stdout, stderr, status } = spawnSync(engine, [...prefix, ...args], { encoding: "utf8" });
+    assert.strictEqual(status, 0, stderr);
+    return stdout.trim();
+  };
+  const use = <A, E>(what: (containers: WorkspaceContainers.WorkspaceContainers["Service"]) => Effect.Effect<A, E>) =>
+    Effect.runPromise(
+      Effect.scoped(
+        Effect.gen(function* () {
+          const built = yield* Layer.build(
+            WorkspaceContainers.layer({
+              engine: [engine, ...prefix],
+              dns: [],
+              loginFile: path.join(folder, "login.env"),
+              asks: makeAsks(path.join(folder, "asks")),
+              buildDir: folder,
+              helperDir: folder,
+              user: "1000:1000",
+            }),
+          );
+          return yield* what(Context.get(built, WorkspaceContainers.WorkspaceContainers));
+        }),
+      ).pipe(Effect.provide(Layer.provideMerge(ProcessRunner.layer, NodeServices.layer))),
+    );
+  const makeKey = (name: string) => {
+    spawnSync("ssh-keygen", ["-q", "-t", "ed25519", "-N", "", "-f", path.join(folder, name)]);
+    const read = (file: string) => fs.readFileSync(path.join(folder, file), "utf8");
+    return { key: read(name), publicKey: read(`${name}.pub`).split(" ").slice(0, 2).join(" ") };
+  };
+  const mine = makeKey("mine");
+  const other = makeKey("other");
+  const lend = async (seconds: number, idleMinutes: number, key = mine) => {
+    const { port, hostKey } = await use((containers) =>
+      containers.lend({
+        ...{ machine: MACHINE, host: "lender", image: IMAGE!, address: "127.0.0.1", seconds, idleMinutes },
+        ...{ publicKey: mine.publicKey, memoryBytes: BYTES },
+      }),
+    );
+    const access = { address: { host: "127.0.0.1", port, user: "t3" }, key: key.key, hostKey, own: "lender" };
+    const place = fs.mkdtempSync(path.join(folder, "ssh-"));
+    for (const [name, text] of Object.entries(sshFiles(access, place)))
+      fs.writeFileSync(path.join(place, name), text, { mode: 0o600 });
+    return ["-F", path.join(place, "ssh_config"), "-o", "ControlMaster=no", "-o", "ControlPath=none"];
+  };
+  const ssh = (to: string[], ...what: string[]) => spawnSync("ssh", [...to, "there", ...what], { encoding: "utf8" });
+  const isRunning = async () => (await use((containers) => containers.lent)).some((one) => one.running);
+  const until = async (seconds: number, done: () => Promise<boolean>) => {
+    for (const end = Date.now() + seconds * 1000; Date.now() < end; ) {
+      if (await done()) return true;
+      await new Promise((resolve) => setTimeout(resolve, 1000));
+    }
+    return false;
+  };
+  beforeAll(() => use((containers) => containers.endLent(MACHINE)));
+  afterAll(async () => {
+    await use((containers) => containers.endLent(MACHINE));
+    fs.rmSync(folder, { recursive: true, force: true });
+  });
+
+  it("lets one key in, to an empty container without any rights", { timeout: 120_000 }, async () => {
+    const to = await lend(600, 60);
+    const { stdout, status, stderr } = ssh(to, "id -u; hostname; echo $PATH; echo $MISE_DATA_DIR; grep -E '^(CapEff|NoNewPrivs)' /proc/self/status; env | grep -c LENT_; which away git node");
+    assert.strictEqual(status, 0, stderr);
+    const [uid, host, PATH, mise, caps, privileges, leaked, ...tools] = stdout.trim().split("\n");
+    assert.deepStrictEqual([uid, host, mise, leaked, tools.length], ["1000", "lender", "/state/mise", "0", 3]);
+    assert.include(PATH, "/state/mise/shims");
+    assert.match(caps!, /CapEff:\s+0+$/u);
+    assert.match(privileges!, /NoNewPrivs:\s+1$/u);
+
+    const [known] = JSON.parse(docker("inspect", `${MACHINE}-lent`));
+    assert.deepStrictEqual(known.Mounts, []);
+    assert.deepStrictEqual(known.HostConfig.PortBindings["2222/tcp"].map((one: { HostIp: string }) => one.HostIp), ["127.0.0.1"]);
+    assert.strictEqual(known.HostConfig.Privileged, false);
+    assert.strictEqual(known.HostConfig.Memory, BYTES);
+    assert.isAbove(known.HostConfig.PidsLimit, 0);
+    assert.include(["no", ""], known.HostConfig.RestartPolicy.Name);
+    assert.deepStrictEqual(Object.keys(known.NetworkSettings.Networks), ["roamspace-lent"]);
+
+    // Nobody else, and no way further.
+    const wrong = to.map((one) => one.replace(/ssh_config$/u, "wrong"));
+    fs.writeFileSync(wrong[1]!, fs.readFileSync(to[1]!, "utf8").replace(/IdentityFile .*/u, `IdentityFile ${path.join(folder, "other")}`));
+    const refused = ssh(wrong, "true");
+    assert.strictEqual(refused.status, 255);
+    assert.include(refused.stderr, "Permission denied");
+    assert.isNotEmpty(other.publicKey);
+    const tunnel = ssh([...to, "-o", "ExitOnForwardFailure=yes", "-R", "127.0.0.1:0:127.0.0.1:22"], "true");
+    assert.notStrictEqual(tunnel.status, 0);
+
+    // Whatever is in it, all of it goes.
+    ssh(to, "mkdir -p /state/a/b && touch /state/a/b/c && chmod -R a-w /state/a");
+    await use((containers) => containers.endLent(MACHINE));
+    assert.deepStrictEqual(await use((containers) => containers.lent), []);
+  });
+
+  it("ends by itself when nobody is in it, and not before", { timeout: 120_000 }, async () => {
+    const to = await lend(600, 0.25);
+    // Scripts do this, and it is none of their business what else runs there.
+    ssh(to, "pkill sleep; pkill node");
+    const inside = spawn("ssh", [...to, "there", "timeout 40 tail -f /dev/null; true"], { stdio: "ignore" });
+    const left = new Promise((resolve) => inside.on("close", resolve));
+    assert.strictEqual(await left, 0);
+    assert.isTrue(await isRunning());
+    assert.isTrue(await until(40, async () => !(await isRunning())));
+  });
+
+  it("ends by itself after its time, also during a command", { timeout: 120_000 }, async () => {
+    const to = await lend(15, 60);
+    const began = Date.now();
+    assert.notStrictEqual(ssh(to, "sleep 100").status, 0);
+    assert.isBelow(Date.now() - began, 40_000);
+    assert.isTrue(await until(20, async () => !(await isRunning())));
+  });
+});

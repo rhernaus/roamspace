@@ -11,7 +11,7 @@ import * as os from "node:os";
 import * as path from "node:path";
 
 const USAGE = `Usage: away [--send <path>]... [--back <path>]... <command>
-       away --status | --rent <size> [--hours <n>] | --stop-renting
+       away --status | --rent <size or machine> [--hours <n>] | --stop-renting
 
 Runs a command on the rented machine, or here if there is none. It gets a copy of this Git project.
 Files outside the project and files that Git ignores do not go along, and nothing comes back but the output.
@@ -26,9 +26,11 @@ Variables go behind it: away CI=1 pnpm test
 
 The rented machine has the tools of the workspace image. Install a project's own ones with: away mise install
 
-  --status       show how busy this machine is, and what is rented or can be
-  --rent <size>  rent a machine for this project, within the owner's budget. Tell the user when you do.
-  --hours <n>    for so many hours at most, instead of 1. It ends after 15 minutes without a command.
+  --status       show how busy this machine and the owner's other ones are, and what is rented or can be
+  --rent <name>  use another machine of the owner, which is free, or rent a size within the owner's budget. Tell
+                 the user when you do. It is for this project only, and starts without its installed packages.
+  --hours <n>    for so many hours at most, instead of 1, or 12 on a machine of the owner. Without a command it
+                 ends after 15 minutes, or an hour on a machine of the owner.
   --stop-renting end that earlier`;
 
 /** Where the service on the owner's machine answers questions. */
@@ -40,6 +42,10 @@ const WORK = process.env.AWAY_DIR ?? "/state/cache/away";
 let DIR;
 /** A copy, because the service closes the door before the last commands are done. */
 let SSH_CONFIG;
+/** What the commands run on, in words. */
+let place = "the rented machine";
+/** What gets a command into the container there. On a machine of the owner, SSH ends in it. */
+let enter = "docker exec -i away ";
 /** On the rented machine. */
 const STORE = process.env.AWAY_STORE ?? "/state/cache/away-there";
 /** Only the tests put the copies elsewhere: there, both ends share one disk. */
@@ -113,9 +119,9 @@ const parseQuestion = (args) => {
   const [flag, ...rest] = values;
   if (flag !== "--status" && flag !== "--rent" && flag !== "--stop-renting") return {};
   const size = flag === "--rent" ? rest.shift() : undefined;
-  const hours = flag === "--rent" && rest[0] === "--hours" ? rest.splice(0, 2)[1] : "1";
+  const hours = flag === "--rent" && rest[0] === "--hours" ? (rest.splice(0, 2)[1] ?? "") : undefined;
   if (rest.length > 0) throw new Failure(USAGE);
-  return { flag, size, hours: hours ?? "" };
+  return { flag, size, hours };
 };
 
 const parse = (args) => {
@@ -223,13 +229,29 @@ const showStatus = async (project) => {
     print(`Rented machines: ${error.message}`);
     return 0;
   }
-  const { machine, rented, closed, currency, left, month, hours, offers = [], provider } = status;
+  const { machine, rented, closed, currency, left, month, hours, offers = [], provider, own = [] } = status;
   here(` (${machine})`);
   if (rented !== null) {
     print(`Rented: ${rented}`);
     return 0;
   }
   print("Rented: nothing.");
+  /** Commands of others get what the owner's own work leaves there. */
+  const restOf = ({ cpus: there, busy = 0 }) => Math.max(Math.round(there - busy), 0);
+  if (own.length > 0) print("The owner's other machines, which are free to use:");
+  for (const one of own)
+    print(
+      `  ${one.size}  ${one.cpus} CPUs, ${restOf(one)} without work now. ${one.memoryGb} GB for you.${one.unavailable === null ? "" : `  (not now: ${one.unavailable})`}`,
+    );
+  const [free] = own.filter((one) => one.unavailable === null).sort((a, b) => restOf(b) - restOf(a));
+  if (free) {
+    const here = overloaded ? share : cpus;
+    print(
+      restOf(free) > here
+        ? `Heavy work goes faster there: ${restOf(free)} CPUs, against ${overloaded ? "about " : ""}${here} here. Use it with \`away --rent ${free.size}\`, install the project's packages there with \`away\`, and tell the user.`
+        : `Work here gets ${overloaded ? "about " : ""}${here} CPUs, so that is not slower. \`away --rent ${free.size}\` only takes work off this machine.`,
+    );
+  }
   if (closed !== null) print(closed);
   else print(`You may rent for this project. ${amount(left, currency)} of ${amount(month, currency)} is left this month, ${hours} h at a time at most.`);
   if (offers.length > 0) {
@@ -241,7 +263,7 @@ const showStatus = async (project) => {
     if (provider) print(`  ${provider}.`);
     const best = Math.max(0, ...offers.filter((one) => one.unavailable === null).map((one) => one.cpus));
     if (best > 0 && best <= (overloaded ? share : cpus))
-      print(`Work here gets ${overloaded ? `about ${share}` : cpus} CPUs, so none of these is faster. Renting then only takes work off this machine.`);
+      print(`For those: work here gets ${overloaded ? `about ${share}` : cpus} CPUs, so none of these is faster. Renting then only takes work off this machine.`);
     if (closed === null && best > 0)
       print("Rent with `away --rent <size> --hours 1`. It takes 1 to 3 minutes to get ready, and the first command sends the project. Tell the user when you rent, and what it costs.");
   }
@@ -250,20 +272,20 @@ const showStatus = async (project) => {
 
 const rent = async (size, hours, project) => {
   if (!/^\w[\w.-]{0,39}$/u.test(size ?? "")) throw new Failure("name a size. `away --status` shows them.");
-  if (!/^\d+$/u.test(hours) || Number(hours) < 1 || Number(hours) > 72) throw new Failure("--hours needs a whole number from 1 to 72.");
+  if (hours !== undefined && !(/^\d+$/u.test(hours) && Number(hours) >= 1 && Number(hours) <= 72)) throw new Failure("--hours needs a whole number from 1 to 72.");
   if (!project) throw new Failure("this is not a Git project, so `away` cannot use a rented machine for it.");
-  const read = await ask({ ask: "rent", size, hours: Number(hours), project });
+  const read = await ask({ ask: "rent", size, ...(hours ? { hours: Number(hours) } : {}), project });
   let told = false;
   for (const end = Date.now() + READY_MS; ; await sleep(500)) {
     const { state, text } = read();
     const about = text ? ` ${text}` : "";
     if (state === "refused" || state === "failed") throw new Failure(text ?? "that did not work.");
     if (state === "ready") {
-      say(`the machine is ready.${about} Commands of this project with \`away\` in front run there now. Tell the user.`);
+      say(`${text ?? "the machine is ready."} Commands of this project with \`away\` in front run there now. Tell the user.`);
       return 0;
     }
     // First it only says that it got the question.
-    if (!told && text) say(`renting a ${size} machine. This takes 1 to 3 minutes.${about}`);
+    if (!told && text) say(`asking for ${size}. This takes 1 to 3 minutes.${about}`);
     told ||= text !== undefined;
     if (Date.now() > end) {
       // The service forgets who asked when it restarts, and then also ends what was not ready.
@@ -302,12 +324,12 @@ const hint = () => {
 
 const sshArgs = () => ["-F", SSH_CONFIG, "there"];
 const thereCommand = (mode, input) =>
-  `docker exec -i away away --there ${mode} ${Buffer.from(JSON.stringify(input)).toString("base64")}`;
+  `${enter}away --there ${mode} ${Buffer.from(JSON.stringify(input)).toString("base64")}`;
 /** ssh itself ends with 255. A `there` that answers never does. */
 const LOST = 255;
 
 const askThere = (mode, input, options) =>
-  call("ssh", [...sshArgs(), thereCommand(mode, input)], { name: "the rented machine", ...options });
+  call("ssh", [...sshArgs(), thereCommand(mode, input)], { name: place, ...options });
 
 /** Repeats what is safe to repeat while the connection is down. */
 const withConnection = async (attempt) => {
@@ -452,7 +474,7 @@ const send = async (project, snapshot) => {
   const mark = path.join(sent, `${hash(project.common)}-${snapshot.commit}-${snapshot.upstream?.commit ?? "none"}`);
   if (!fs.existsSync(mark)) {
     if (!fs.readdirSync(sent).some((one) => one.startsWith(hash(project.common)))) {
-      say("sending this project to the rented machine for the first time. If you stop this, sending goes on, so try again.");
+      say(`sending this project to ${place} for the first time. If you stop this, sending goes on, so try again.`);
       await withConnection(() => askThere("store", { store }));
     }
     const refs = [`+${snapshot.commit}:refs/away/${hash(project.root)}`];
@@ -461,7 +483,7 @@ const send = async (project, snapshot) => {
     const push = [
       path.join(DIR, `lock-${hash(project.common)}`), "git", ...QUIET, "-c", `core.sshCommand=ssh -F ${SSH_CONFIG}`,
       "push", "--quiet", "--force", "--no-verify", "--no-signed", "--no-follow-tags", "--recurse-submodules=no",
-      "--receive-pack=docker exec -i away git-receive-pack", `there:${store}`,
+      `--receive-pack=${enter}git-receive-pack`, `there:${store}`,
     ];
     // One by one: together they fail from a shallow clone. On their own: agents stop a command that takes
     // minutes, and the next one would have to start all over.
@@ -663,6 +685,8 @@ const main = async (args) => {
       if (old !== path.basename(DIR)) fs.rmSync(path.join(WORK, old), { recursive: true, force: true });
     SSH_CONFIG = path.join(DIR, `ssh_config-${process.pid}`);
     fs.writeFileSync(SSH_CONFIG, config, { mode: 0o600 });
+    const own = path.join(DOOR, "own");
+    if (fs.existsSync(own)) [place, enter] = [fs.readFileSync(own, "utf8"), ""];
   } catch (error) {
     if (error.code !== "ENOENT")
       throw new Failure(
@@ -686,7 +710,7 @@ const main = async (args) => {
     only = fs.readFileSync(path.join(DOOR, "project"), "utf8");
   } catch {}
   if (only !== undefined && only !== project.common) {
-    say("the rented machine is for another project, so this runs here.");
+    say(`${place} is for another project, so this runs here.`);
     hint();
     return runHere(command);
   }
@@ -728,7 +752,7 @@ const main = async (args) => {
     if (!(error instanceof Failure)) throw error;
     // The rental can have ended meanwhile.
     if (!fs.existsSync(path.join(DOOR, "ssh_config"))) {
-      say("the rented machine is gone, so this runs here.");
+      say(`${place} is gone, so this runs here.`);
       return runHere(command);
     }
     throw new Failure(
@@ -754,7 +778,7 @@ const main = async (args) => {
   if (code !== 0) {
     // This can also be the code of ssh, Docker or the other end. That one knows, and stops what nobody sees.
     const lost = code === undefined;
-    if (lost) say("lost the connection to the rented machine.");
+    if (lost) say(`lost the connection to ${place}.`);
     const answer = await withConnection(() => askThere("result", { id })).catch(() => "unknown");
     if (answer === "") {
       say("nothing ran there, and nothing here changed.");
@@ -776,8 +800,8 @@ const main = async (args) => {
     });
   use();
   if (code === 127)
-    say("the rented machine has the tools of the workspace image. Install others there with `away mise install` or `away mise use -g <tool>`.");
-  say(`ran on the rented machine for ${Math.round((Date.now() - started) / 1000)} s, exit code ${code}.`);
+    say(`${place} has the tools of the workspace image. Install others there with \`away mise install\` or \`away mise use -g <tool>\`.`);
+  say(`ran on ${place} for ${Math.round((Date.now() - started) / 1000)} s, exit code ${code}.`);
   return code === 0 && !complete ? NOT_RUN : code;
 };
 
