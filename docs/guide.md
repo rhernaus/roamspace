@@ -178,7 +178,8 @@ roamspace itself, on all machines at the same time: download the new version, ru
 
 From 0.3.0 on, each workspace has its own place for saves in the bucket. The first save after the update
 therefore uploads everything once. Wait for it before you move a large workspace, because a move does that
-upload while the workspace is stopped. The older saves stay until you delete the workspace.
+upload while the workspace is stopped. The older saves stay until you delete the workspace. After that first
+save, 0.2.0 can no longer save, start or fully delete the workspace. If you did go back, install 0.3.0 again.
 
 ## What agents can use
 

@@ -17,6 +17,17 @@ export type Rented = typeof Rented.Type;
 /** A rented machine gives the workspace back this long before its end. */
 export const GIVE_BACK_MS = 10 * 60_000;
 
+/** Whether a rented machine gives the workspace back now. `cut` does not wait for a turn. */
+export const giveBackNow = (
+  rented: Rented,
+  seen: { readonly recall: boolean; readonly busy: boolean; readonly activeAt: number },
+  now: number,
+): { readonly cut: boolean } | undefined => {
+  if (now >= rented.until - GIVE_BACK_MS) return { cut: true };
+  if (seen.busy) return undefined;
+  return seen.recall || now - seen.activeAt >= rented.idleMs ? { cut: false } : undefined;
+};
+
 const base64url = (text: string) => Buffer.from(text).toString("base64url");
 const R2 = /^([0-9a-f]{32})\.(?:\w+\.)?r2\.cloudflarestorage\.com$/u;
 
@@ -128,5 +139,7 @@ until "$program" start ${input.name}; do
   if [ $failures = 5 ] || [ $SECONDS -gt ${input.giveUpAfterSeconds} ]; then exit 1; fi
   sleep 3
 done
+# From here someone can work in it, so nothing may look like a failed start.
+trap - EXIT
 report ${RUNNING}
 `;

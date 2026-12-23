@@ -112,8 +112,9 @@ const boat = Effect.fn("clouds.boat")(function* (key: string) {
   const call = api("Boat", "https://boat.dev/api/v1", { authorization: `Bearer ${key}` });
   const provide = Effect.provideService(HttpClient.HttpClient, http);
   return {
-    create: ({ name, size, seconds, boot }) =>
-      call("POST", "/sandboxes", BoatCreated, {
+    create: ({ name, size, seconds, boot }) => {
+      let unclear = false;
+      return call("POST", "/sandboxes", BoatCreated, {
         // The same key returns the same machine, so asking again is safe.
         headers: { "idempotency-key": name },
         body: {
@@ -129,14 +130,25 @@ const boat = Effect.fn("clouds.boat")(function* (key: string) {
           monitoring: false,
         },
       }).pipe(
+        Effect.tapError((error) =>
+          Effect.sync(() => {
+            unclear ||= error.refused !== true;
+          }),
+        ),
         Effect.retry({
           times: 5,
           schedule: Schedule.spaced("5 seconds"),
           while: (error) => error.refused !== true,
         }),
-        Effect.map((reply) => ({ id: reply!.sandbox.id, seconds: reply!.ttlSeconds ?? seconds })),
+        // A later refusal says nothing about the first try.
+        Effect.mapError((error) =>
+          unclear ? new CloudError({ detail: error.detail, refused: false }) : error,
+        ),
+        // Null means that it never ends.
+        Effect.map((reply) => ({ id: reply!.sandbox.id, seconds: reply!.ttlSeconds ?? 0 })),
         provide,
-      ),
+      );
+    },
     find: (name) =>
       call(
         "GET",

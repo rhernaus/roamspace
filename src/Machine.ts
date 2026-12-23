@@ -22,10 +22,15 @@ import type { WorkspaceRuns } from "./Contents.ts";
 import * as WorkspaceHost from "./Host.ts";
 import * as WorkspaceRecords from "./Records.ts";
 import * as Rentals from "./Rentals.ts";
-import { PREPARED_WITHIN_MS, Rental, STARTED_WITHIN_MS } from "./Rentals.ts";
+import {
+  PREPARED_WITHIN_MS,
+  RELEASED_WITHIN_MS,
+  Rental,
+  STARTED_WITHIN_MS,
+} from "./Rentals.ts";
 import {
   bootScript,
-  GIVE_BACK_MS,
+  giveBackNow,
   limitStorage,
   REACH_IMAGES,
   reachWorkspace,
@@ -86,6 +91,7 @@ const Problem = Schema.Struct({ detail: Schema.String });
 const SERVICE = "roamspace.service";
 const SHARE_IMAGES_EVERY_MS = 60_000;
 const SHARE_IMAGES_RETRY_MS = 2 * 60 * 60_000;
+const GIVE_BACK_RETRY_MS = 2 * 60_000;
 const SUPERVISE_EVERY = "10 seconds";
 const SAVE_AT_LEAST_EVERY_MS = 5 * 60_000;
 const SAVE_RETRY_MAX_MS = 5 * 60_000;
@@ -140,7 +146,7 @@ export class WorkspaceMachine extends Context.Service<
       input: BurstInput,
     ) => Effect.Effect<
       Rental,
-      WorkspaceSetupError | CloudError | WorkspaceHost.WorkspaceHostError
+      WorkspaceSetupError | CloudError | Rentals.RentalFileError | WorkspaceHost.WorkspaceHostError
     >;
     /** Machines this one rented that are not deleted yet. */
     readonly rentals: Effect.Effect<ReadonlyArray<Rental>>;
@@ -464,30 +470,12 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
     yield* store(files.clouds, Clouds, { ...(yield* load(files.clouds, Clouds)), [name]: { key } });
   });
 
-  // One per workspace, so there is never a second machine for it.
-  const rentalFile = (name: string) => path.join(files.rentals, `${name}.json`);
-  const keepRental = (rental: Rental) => store(rentalFile(rental.name), Rental, rental);
-  const forgetRental = (rental: Rental) =>
-    fs
-      .remove(rentalFile(rental.name), { force: true })
-      .pipe(Effect.mapError(failed("Could not forget a rented machine.")));
-  const rentals = Effect.gen(function* () {
-    const entries = yield* fs.readDirectory(files.rentals).pipe(Effect.orElseSucceed(() => []));
-    const found: Rental[] = [];
-    for (const entry of entries.filter((file) => file.endsWith(".json"))) {
-      const rental = yield* load(path.join(files.rentals, entry), Rental).pipe(
-        Effect.catch((error) => Effect.as(Effect.logWarning(error.message), undefined)),
-      );
-      if (rental !== undefined) found.push(rental);
-    }
-    return found;
-  });
+  const rentalFiles = Rentals.makeFiles(fs, files.rentals);
   const rentalPorts = (ports: Effect.Success<typeof built>, cloud: Cloud) => ({
     cloud,
     workspaces: Context.get(ports, WorkspaceHost.WorkspaceHost),
     records: Context.get(ports, WorkspaceRecords.WorkspaceRecords),
-    keep: keepRental,
-    forget: forgetRental,
+    files: rentalFiles,
   });
 
   const burst: WorkspaceMachine["Service"]["burst"] = Effect.fn("WorkspaceMachine.burst")(
@@ -539,7 +527,7 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
       // Longer than a start can take.
       const startSeconds = Math.min(
         seconds,
-        Math.floor((PREPARED_WITHIN_MS + 3 * STARTED_WITHIN_MS) / 1000),
+        Math.floor((PREPARED_WITHIN_MS + RELEASED_WITHIN_MS + STARTED_WITHIN_MS) / 1000),
       );
       const images = limitStorage(storage, REACH_IMAGES, now, startSeconds);
       if (limited === undefined || images === undefined)
@@ -595,19 +583,15 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
         startBy: now + PREPARED_WITHIN_MS,
         claimed: false,
         failed: false,
+        returned: false,
         home: record.state === "active",
         problem: null,
       };
       // Before it exists, so that the service finds it if this command dies.
-      yield* fs.makeDirectory(files.rentals, { recursive: true, mode: 0o700 }).pipe(
-        Effect.andThen(Schema.encodeEffect(Schema.fromJsonString(Rental))(rental)),
-        Effect.flatMap((text) =>
-          fs.writeFileString(rentalFile(name), text, { flag: "wx", mode: 0o600 }),
-        ),
-        Effect.mapError(() =>
-          refuse(`This machine already rented one for ${name}. See \`roamspace list\`.`),
-        ),
-      );
+      if (!(yield* rentalFiles.write(rental)))
+        return yield* refuse(
+          `This machine already rented one for ${name}. See \`roamspace list\`.`,
+        );
       return yield* Rentals.rent(
         rentalPorts(ports, cloud),
         rental,
@@ -697,14 +681,26 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
     ) {
       const { record, owned } = yield* workspaces.status(name);
       if (record?.state !== "active" || !owned) return false;
-      const runs = yield* workspaces.runs(name);
-      if (runs.busy > 0 || runs.total !== state.seenRuns)
+      // Unknown threads count as busy. That does not hold up the end of the time.
+      const runs = yield* Effect.orElseSucceed(workspaces.runs(name), () => undefined);
+      if (runs !== undefined && (runs.busy > 0 || runs.total !== state.seenRuns))
         Object.assign(state, { seenRuns: runs.total, activeAt: now });
-      const over = now >= rented.until - GIVE_BACK_MS;
-      if (!over && record.recall !== true && now - state.activeAt < rented.idleMs) return false;
-      if (!over && runs.busy > 0) return false;
+      const seen = {
+        recall: record.recall === true,
+        busy: runs === undefined || runs.busy > 0,
+        activeAt: state.activeAt,
+      };
+      const how = giveBackNow(rented, seen, now);
+      if (how === undefined || (!how.cut && now < state.retryAt)) return false;
       yield* Effect.logInfo("Giving the workspace back", { name });
-      yield* workspaces.release(name, { cut: over });
+      yield* workspaces.release(name, { rented: how }).pipe(
+        Effect.tapError(() =>
+          Effect.sync(() => {
+            // Every attempt stops the workspace for a moment.
+            state.retryAt = now + GIVE_BACK_RETRY_MS;
+          }),
+        ),
+      );
       return true;
     });
 
@@ -783,9 +779,9 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
 
     const tending = new Set<string>();
     return yield* Effect.gen(function* () {
-      for (const rental of yield* rentals) {
-        if (tending.has(rental.machine)) continue;
-        tending.add(rental.machine);
+      for (const rental of yield* rentalFiles.all) {
+        if (tending.has(rental.name)) continue;
+        tending.add(rental.name);
         yield* Effect.forkDetach(
           cloudOf(rental.cloud).pipe(
             Effect.flatMap((cloud) => Rentals.tend(rentalPorts(ports, cloud), rental)),
@@ -794,10 +790,10 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
                 ? Effect.void
                 : Effect.andThen(
                     Effect.logWarning(error.message, { rented: rental.machine }),
-                    Effect.ignore(keepRental({ ...rental, problem: error.message })),
+                    Effect.ignore(rentalFiles.change(rental, { problem: error.message })),
                   ),
             ),
-            Effect.ensuring(Effect.sync(() => tending.delete(rental.machine))),
+            Effect.ensuring(Effect.sync(() => tending.delete(rental.name))),
           ),
         );
       }
@@ -849,7 +845,7 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
     problem,
     addCloud,
     burst,
-    rentals,
+    rentals: rentalFiles.all,
     command,
     executable: isSea() ? process.execPath : null,
     saveKeyFile: files.saveKey,

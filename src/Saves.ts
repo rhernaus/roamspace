@@ -266,13 +266,12 @@ const make = Effect.fn("WorkspaceSaves.make")(function* (options: {
       Effect.catch((error) => (error.missing === true ? Effect.succeed([]) : Effect.fail(error))),
     );
   });
-  // A save never moves, so each answer stays true.
-  const whereabouts = new Map<string, boolean>();
+  // A save never moves. "Not there" is asked again: restic also says it when it could not look.
+  const known = new Set<string>();
   const isOwn = Effect.fn("WorkspaceSaves.isOwn")(function* (workspace: string, snapshot: string) {
-    const known = whereabouts.get(snapshot);
-    if (known !== undefined) return known;
+    if (known.has(snapshot)) return true;
     const own = (yield* list({ workspace }, ["--", snapshot])).length > 0;
-    whereabouts.set(snapshot, own);
+    if (own) known.add(snapshot);
     return own;
   });
   const backup: WorkspaceSaves["Service"]["backup"] = Effect.fn("WorkspaceSaves.backup")(
@@ -319,7 +318,7 @@ const make = Effect.fn("WorkspaceSaves.make")(function* (options: {
       const saved = summary.snapshot_id || parent;
       if (saved === null)
         return yield* new SaveError({ operation: "save", detail: "restic named no save" });
-      whereabouts.set(saved, true);
+      known.add(saved);
       return saved;
     },
   );

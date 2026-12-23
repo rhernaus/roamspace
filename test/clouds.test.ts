@@ -9,7 +9,7 @@ import { HttpClient, HttpClientResponse } from "effect/http";
 
 import { CLOUDS } from "../src/clouds.ts";
 import { WorkspaceRecord } from "../src/Records.ts";
-import { limitStorage, REACH_IMAGES, reachWorkspace } from "../src/rented.ts";
+import { giveBackNow, limitStorage, REACH_IMAGES, reachWorkspace } from "../src/rented.ts";
 
 const request = { name: "roamspace-1", size: undefined, seconds: 3600, boot: "echo hi" };
 const sandbox = (state: string) => ({ id: "bx_1", name: "roamspace-1", state });
@@ -71,6 +71,35 @@ it.effect("Boat's refusal is final, and a stopped machine is gone", () =>
     assert.strictEqual(yield* find("roamspace-1"), "bx_1");
   }),
 );
+
+it.effect("a refusal after no answer leaves open whether there is a machine", () =>
+  Effect.gen(function* () {
+    const { cloud } = boat([
+      { status: 504, body: {} },
+      { status: 429, body: { message: "Too many." } },
+      { status: 202, body: { ttlSeconds: null, sandbox: sandbox("provisioning") } },
+    ]);
+    const { create } = yield* cloud;
+    const asking = yield* Effect.forkChild(Effect.flip(create(request)));
+    yield* TestClock.adjust("1 minute");
+    assert.isFalse((yield* Fiber.join(asking)).refused);
+    // Without an end, it does not keep to any time.
+    assert.strictEqual((yield* create(request)).seconds, 0);
+  }),
+);
+
+it("a rented machine gives back when it is asked, idle or out of time", () => {
+  const rented = { until: 100 * 60_000, idleMs: 30 * 60_000 };
+  const at = (minute: number, seen: Partial<Parameters<typeof giveBackNow>[1]>) =>
+    giveBackNow(rented, { recall: false, busy: false, activeAt: 0, ...seen }, minute * 60_000);
+  assert.isUndefined(at(29, {}));
+  assert.deepStrictEqual(at(30, {}), { cut: false });
+  assert.isUndefined(at(30, { busy: true }));
+  assert.deepStrictEqual(at(1, { recall: true }), { cut: false });
+  assert.isUndefined(at(1, { recall: true, busy: true }));
+  assert.isUndefined(at(89, { busy: true }));
+  assert.deepStrictEqual(at(90, { busy: true }), { cut: true });
+});
 
 it("a rented machine's key names only its own workspace", () => {
   const storage = {

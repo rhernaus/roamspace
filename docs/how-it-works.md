@@ -84,9 +84,10 @@ fail.
   has its own save repository, with a password made from your save key that opens no other. The machine can
   read the workspace images but not change them, because your other machines run them too.
 - The provider can see what is on a rented machine, and the agents' sign-in if you share it. It could also
-  change the workspace: its files, its saves and its record. Your machine does not follow what the record says
-  about the image or Docker when a workspace comes back, but it does run the workspace's own files, in its
-  container and with your agents' sign-in, as always.
+  change the workspace: its files, its saves and its record. When a workspace comes back by itself, your
+  machine uses the image and the Docker setting that it left with. It does run the workspace's own files, in
+  its container and with your agents' sign-in, as always. If you suspect a rented machine, do not start the
+  workspace yourself before `--hours` is over, and name the image and Docker setting when you do.
 - Saves are encrypted by [restic](https://restic.net) before upload. They contain the T3 home's own keys
   and sessions, the workspace's Tailscale key, and its home folder with sign-ins such as `gh`'s. The agents'
   own sign-ins are left out.
