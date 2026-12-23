@@ -26,9 +26,12 @@ Put the bucket's details in `bucket.json`. Use a key that can only reach this bu
 }
 ```
 
-Put your agents' sign-in in `agents.env`, one `NAME=value` per line, such as `ANTHROPIC_API_KEY=…`.
-It stays on the machine and out of the saves. You can also sign an agent in inside the workspace,
-but then you do that again after each move.
+Put your agents' API keys in `agents.env`, one `NAME=value` per line, such as `ANTHROPIC_API_KEY=…`.
+They stay on the machine and out of the saves.
+
+To use a **subscription**, sign the agent in inside the workspace, in T3 Code under **Settings → Providers**, and
+again after each move. roamspace never keeps, copies or saves that sign-in:
+[Anthropic does not allow it](https://code.claude.com/docs/en/legal-and-compliance#authentication-and-credential-use).
 
 ```sh
 roamspace setup --storage bucket.json --login agents.env
@@ -79,8 +82,8 @@ roamspace move demo my-server
 ```
 
 `my-server` is a host from your SSH config. `machine add` copies roamspace there and gives it the bucket
-and the save key, so **it can read and change all your workspaces**. `--share-login` also copies the
-agents' sign-in file. Each machine needs its own hostname.
+and the save key, so **it can read and change all your workspaces**. `--share-login` also copies the file
+with your agents' API keys. Each machine needs its own hostname.
 
 A move is refused while a turn runs or waits for your answer. Commits, uncommitted changes, untracked
 files and agent memory move. Running programs, such as a dev server, stop.
@@ -90,37 +93,60 @@ other.
 
 ## Rent a machine
 
-When your own machines are too small or busy, move a workspace to a rented one for a few hours. This needs
-a bucket on Cloudflare R2 with a permanent key, and an API key of a cloud provider. For now that is
-[Boat](https://boat.dev), where the key preset `ci` is enough.
+When your own machine is too small or busy, rent one for the heavy work. The workspace stays where it is, with
+its agents and their sign-in. Only the commands that agents mark with `away` run on the rented machine:
+
+```sh
+away pnpm test
+away --back pnpm-lock.yaml pnpm install
+away 'pnpm build && pnpm test'
+```
+
+This needs an API key of a cloud provider. For now that is [Boat](https://boat.dev), where the key preset `ci`
+is enough, and a machine lasts two hours at most in the free trial.
 
 ```sh
 roamspace cloud add boat --key boat.key
-roamspace burst demo --hours 4 --share-login
+roamspace burst demo --hours 2
 ```
 
-The workspace keeps running here until the rented machine is ready. It keeps its address, so your devices
-follow it. `--share-login` gives that machine your agents' sign-in file. Without it, sign the agents in there.
-`--size` takes the provider's own name for a size.
+From then on, agents in `demo` can use it. The workspace tells them about `away`, and you can type it in a
+T3 Code terminal too.
 
-The workspace comes back, and the machine is deleted:
+- **The rented machine gets a copy** of the Git project: tracked files as they are now, and new files that Git
+  does not ignore. New files such as `.env` stay at home in any case. `--send .env.test` sends one for that
+  command.
+- **Only output comes back**, and what the command changed in the files and folders that you name with `--back`.
+  Nothing at home is ever removed, and a file that also changed at home stays as it is. What Git ignores comes
+  back only if you name it itself, such as `--back dist`.
+- **The first command in a project sends its whole Git history**, which takes minutes for a very large one.
+  After that, only changes go along.
+- **Installed packages stay there** between commands, so run the install with `away` too. The same goes for
+  languages that are not in the workspace image: `away mise install`.
+- **Every command starts with the project as it is at home**, not with what an earlier command changed. Commands
+  in one project run at the same time if they can. If files changed in between, and with `--back` or `--send`,
+  they wait for each other. Git worktrees have a copy each, so they do not wait.
+- **Git, dev servers and small commands** run at home as always.
+- **Without a rented machine**, `away` runs the command at home. So agents need no other habits.
 
-- after 30 minutes without a turn, or what you choose with `--idle <minutes>`. Work in a terminal or a dev
-  server does not count as a turn.
-- when you run `roamspace recall demo`, after the current turn. Run it on the machine where you ran `burst`.
-- ten minutes before the end of `--hours`. A turn that still runs is cut off, as in a power failure.
+`--size` takes the provider's own name for a size. The machine is deleted:
 
-The machine that you ran `burst` on does the deleting, so leave it on. If it is off, the workspace is still
-saved in time, and the provider ends the rented machine at the end of `--hours`. `roamspace list` shows what
-is rented. If a rented machine dies, the workspace comes back from its last save.
+- after 30 minutes without a command there, or what you choose with `--idle <minutes>`
+- when you run `roamspace burst demo --stop`, after the commands that still run
+- at the end of `--hours`, whatever happens. New commands run at home for the last two minutes.
 
-You pay the provider for the time. Check its dashboard now and then. Boat's free trial allows two hours at
-most, so add `--hours 2` there.
+The machine that you ran `burst` on does the deleting. If it is off, the provider still ends the rented machine
+at the end of `--hours`. `roamspace list` shows what is rented. If the connection breaks for more than a
+minute, a command fails and says so, and nothing at home has changed.
 
-Rent only from a provider you trust with this workspace. Whoever controls the rented machine can change what
-is in it, and it comes back to your machine with those changes. The machine's bucket key works until the end
-of `--hours`, also when the workspace is back sooner, so do not ask for more hours than you need.
-[What it can and cannot reach](how-it-works.md#security).
+You pay the provider for the time. Check its dashboard now and then.
+
+**What it does not do:** projects without Git, Git submodules, files that a Git filter changes, as with Git LFS or
+git-crypt, programs that ask for input, Docker over there, and threads in T3 Code without full access, whose
+commands cannot use the network.
+
+**What leaves home** is the project's code, and whatever its commands print. Rent only from a provider that may
+see that. [More on security](how-it-works.md#security).
 
 ## Threads on a laptop
 
@@ -179,7 +205,14 @@ roamspace itself, on all machines at the same time: download the new version, ru
 From 0.3.0 on, each workspace has its own place for saves in the bucket. The first save after the update
 therefore uploads everything once. Wait for it before you move a large workspace, because a move does that
 upload while the workspace is stopped. The older saves stay until you delete the workspace. After that first
-save, 0.2.0 can no longer save, start or fully delete the workspace. If you did go back, install 0.3.0 again.
+save, 0.2.0 can no longer save, start or fully delete the workspace. If you did go back, install a newer one
+again.
+
+From 0.4.0 on, `burst` runs single commands on a rented machine instead of moving the workspace there. End
+rentals that 0.3.0 made with 0.3.0, before you update. If your `agents.env` has the token of a Claude
+subscription, replace it with an API key, or sign in inside the workspace instead.
+
+To get the `away` command, restart each workspace once: `roamspace release demo && roamspace start demo`.
 
 ## What agents can use
 

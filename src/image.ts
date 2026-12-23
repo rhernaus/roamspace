@@ -1,5 +1,6 @@
 import * as NodeCrypto from "node:crypto";
 
+import away from "../image/away.mjs" with { type: "text" };
 import agents from "../image/agents.md" with { type: "text" };
 import dockerfile from "../image/Dockerfile" with { type: "text" };
 import gitconfig from "../image/gitconfig" with { type: "text" };
@@ -12,6 +13,7 @@ import { TESTED_T3 } from "./t3.ts";
 export const RECIPE: Readonly<Record<string, string>> = {
   Dockerfile: dockerfile,
   "agents.md": agents,
+  "away.mjs": away,
   gitconfig,
   known_hosts: knownHosts,
   "profile.sh": profile,

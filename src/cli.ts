@@ -79,7 +79,7 @@ const setupCommand = Command.make("setup", {
   ),
   login: Flag.String("login").pipe(
     Flag.withDescription(
-      "File of NAME=value lines that sign agents in, such as ANTHROPIC_AUTH_TOKEN. Stays on this machine and out of saves.",
+      "File of NAME=value lines with your agents' API keys, such as ANTHROPIC_API_KEY. Stays on this machine and out of saves.",
     ),
     Flag.optional,
   ),
@@ -412,9 +412,9 @@ const listCommand = Command.make("list", homeFlag).pipe(
             ].join("\n"),
           );
         }
-        for (const { machine: rented, cloud, name, until, problem } of rentals)
+        for (const { machine: rented, cloud, name, until, access, stop, ending, problem } of rentals)
           yield* Console.log(
-            `${rented}: rented from ${cloud} for ${name}, until ${clockTime(until)} at the latest${problem === null ? "" : `\n  problem: ${problem}`}`,
+            `${rented}: rented from ${cloud} for ${name}, ${ending || stop ? "is being deleted" : access === null ? "is getting ready" : `until ${clockTime(until)} at the latest`}${problem === null ? "" : `\n  problem: ${problem}`}`,
           );
       }),
     ),
@@ -473,7 +473,7 @@ const cloudAddCommand = Command.make("add", {
       Effect.fnUntraced(function* (machine) {
         yield* machine.addCloud(flags.cloud, (yield* readFile(flags.key)).trim());
         yield* Console.log(
-          `✓ This machine can rent from ${flags.cloud}.\n\nMove a workspace to a rented machine with:\n  roamspace burst <name>`,
+          `✓ This machine can rent from ${flags.cloud}.\n\nRent one for a workspace's heavy commands with:\n  roamspace burst <name>`,
         );
       }),
     ),
@@ -505,58 +505,50 @@ const burstCommand = Command.make("burst", {
   ),
   idle: Flag.Int("idle").pipe(
     Flag.withMetavar("minutes"),
-    Flag.withDescription("Give the workspace back after this long without a turn."),
+    Flag.withDescription("Delete the machine after this long without a command there."),
     Flag.withDefault(30),
   ),
-  shareLogin: Flag.Boolean("share-login").pipe(
-    Flag.withDescription("Also give it this machine's agent sign-in file."),
+  stop: Flag.Boolean("stop").pipe(
+    Flag.withDescription("End it now, after the commands that run there."),
     Flag.withDefault(false),
   ),
 }).pipe(
   Command.withDescription(
-    "Move a workspace to a rented machine, for a limited time. It then comes back and the machine is deleted.",
+    "Rent a machine for a workspace's heavy commands, for a limited time. Agents use it with `away <command>`.",
   ),
   Command.withHandler((flags) =>
     withMachine(
       flags,
       Effect.fnUntraced(function* (machine) {
-        yield* checkName(flags.name);
+        const { name } = flags;
+        yield* checkName(name);
+        if (flags.stop) {
+          const rental = (yield* machine.rentals).find((one) => one.name === name);
+          if (rental === undefined)
+            return yield* usage(`This machine rented none for ${name}.`);
+          yield* machine.ensureService;
+          if (!(yield* machine.stopBurst(rental)))
+            return yield* Console.log(
+              `The service on this machine will end ${rental.machine}, but it does not react yet. Follow it with \`roamspace list\`.`,
+            );
+          return yield* Console.log(
+            `✓ New commands of ${name} run here again. ${rental.machine} is deleted when the ones under way are done. Follow it with \`roamspace list\`.`,
+          );
+        }
         if (flags.hours < 1 || flags.hours > 72) return yield* usage("Use 1 to 72 for --hours.");
         if (flags.idle < 1) return yield* usage("Use 1 or more for --idle.");
         // It watches the rented machine and deletes it.
         yield* machine.ensureService;
         const rental = yield* machine.burst({
-          name: flags.name,
+          name,
           cloud: Option.getOrNull(flags.cloud),
           size: Option.getOrUndefined(flags.size),
           hours: flags.hours,
           idleMinutes: flags.idle,
-          shareLogin: flags.shareLogin,
           tell: Console.log,
         });
         yield* Console.log(
-          `✓ ${flags.name} is running on ${rental.machine}, rented from ${rental.cloud}.\n\nIt ${rental.home ? "comes back here" : "is saved, and the machine deleted,"} after ${flags.idle} min without a turn, or ten minutes before ${clockTime(rental.until)}. A turn that runs then is cut off.${rental.home ? "" : ` Start it again with \`roamspace start ${flags.name}\`.`}\nEnd it earlier with:\n  roamspace recall ${flags.name}`,
-        );
-      }),
-    ),
-  ),
-);
-
-const recallCommand = Command.make("recall", { ...homeFlag, name: nameArgument }).pipe(
-  Command.withDescription("Ask a rented machine to give a workspace back after the current turn."),
-  Command.withHandler((flags) =>
-    withMachine(
-      flags,
-      Effect.fnUntraced(function* (machine) {
-        yield* checkName(flags.name);
-        const rental = (yield* machine.rentals).find(({ name }) => name === flags.name);
-        if (rental === undefined)
-          return yield* usage(
-            `This machine rented none for ${flags.name}. Run it on the machine where you ran \`roamspace burst\`.`,
-          );
-        yield* (yield* machine.host).recall(flags.name, rental.machine);
-        yield* Console.log(
-          `✓ ${rental.machine} gives ${flags.name} back when no turn runs. Then it is deleted. Follow it with \`roamspace list\`.`,
+          `✓ ${name} can use ${rental.machine}, rented from ${rental.cloud}.\n\nAgents run heavy commands there with \`away <command>\`. The rest stays here.\nThe machine is deleted after ${flags.idle} min without such a command, and at ${clockTime(rental.until)} at the latest. End it earlier with:\n  roamspace burst ${name} --stop`,
         );
       }),
     ),
@@ -663,7 +655,7 @@ const joinCommand = Command.make("join", homeFlag).pipe(
           ),
         );
         const { name } = yield* machine.setup(invite);
-        yield* machine.ensureService;
+        if (invite.rented !== true) yield* machine.ensureService;
         yield* Console.log(yield* encodeJoinReply({ name, command: machine.command }));
       }),
     ),
@@ -699,7 +691,6 @@ export const command = Command.make("roamspace").pipe(
     listCommand,
     moveCommand,
     burstCommand,
-    recallCommand,
     startCommand,
     releaseCommand,
     deleteCommand,

@@ -17,7 +17,7 @@ export const WorkspaceStorage = Schema.Struct({
 });
 export type WorkspaceStorage = typeof WorkspaceStorage.Type;
 
-/** A rented machine can write the record, and these end up in commands on the owner's machine. */
+/** Whoever has the bucket's key can write the record, and these end up in commands. */
 const plain = (pattern: RegExp) => Schema.String.check(Schema.isPattern(pattern));
 
 /** Who may run a workspace. Exactly one conditional write wins each change. */
@@ -38,15 +38,13 @@ export const WorkspaceRecord = Schema.Struct({
   state: Schema.Literals(["active", "saved", "deleting", "deleted"]),
   snapshot: Schema.NullOr(plain(/^[0-9a-f]{64}$/u)),
   savedAt: Schema.NullOr(Schema.String),
-  /** Asks the rented machine that has it to give it back. */
-  recall: Schema.optionalKey(Schema.Boolean),
 });
 export type WorkspaceRecord = typeof WorkspaceRecord.Type;
 
 const decodeRecord = Schema.decodeUnknownEffect(Schema.fromJsonString(WorkspaceRecord));
 const encodeRecord = Schema.encodeEffect(Schema.fromJsonString(WorkspaceRecord));
 
-export const recordKey = (name: string) => `workspaces/${name}.json`;
+const recordKey = (name: string) => `workspaces/${name}.json`;
 
 /** The outcome of a write that fails this way is unknown. */
 export class StorageUnavailableError extends Schema.TaggedError<StorageUnavailableError>()(

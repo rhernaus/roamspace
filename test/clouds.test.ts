@@ -9,7 +9,7 @@ import { HttpClient, HttpClientResponse } from "effect/http";
 
 import { CLOUDS } from "../src/clouds.ts";
 import { WorkspaceRecord } from "../src/Records.ts";
-import { giveBackNow, limitStorage, REACH_IMAGES, reachWorkspace } from "../src/rented.ts";
+import { Access, imagesOnly, sshFiles } from "../src/rented.ts";
 
 const request = { name: "roamspace-1", size: undefined, seconds: 3600, boot: "echo hi" };
 const sandbox = (state: string) => ({ id: "bx_1", name: "roamspace-1", state });
@@ -88,20 +88,48 @@ it.effect("a refusal after no answer leaves open whether there is a machine", ()
   }),
 );
 
-it("a rented machine gives back when it is asked, idle or out of time", () => {
-  const rented = { until: 100 * 60_000, idleMs: 30 * 60_000 };
-  const at = (minute: number, seen: Partial<Parameters<typeof giveBackNow>[1]>) =>
-    giveBackNow(rented, { recall: false, busy: false, activeAt: 0, ...seen }, minute * 60_000);
-  assert.isUndefined(at(29, {}));
-  assert.deepStrictEqual(at(30, {}), { cut: false });
-  assert.isUndefined(at(30, { busy: true }));
-  assert.deepStrictEqual(at(1, { recall: true }), { cut: false });
-  assert.isUndefined(at(1, { recall: true, busy: true }));
-  assert.isUndefined(at(89, { busy: true }));
-  assert.deepStrictEqual(at(90, { busy: true }), { cut: true });
+it.effect("Boat says where the machine answers", () =>
+  Effect.gen(function* () {
+    const at = (ip: string | null, sshEndpoint?: string | null) => ({
+      status: 200,
+      body: { sandbox: { ip, ...(sshEndpoint === undefined ? {} : { sshEndpoint }) } },
+    });
+    const { cloud } = boat([
+      at("203.0.113.10"),
+      at("2001:db8::1", "203.0.113.9:22001"),
+      at(null),
+      at("1.2.3.4 -oProxyCommand=id"),
+    ]);
+    const { address } = yield* cloud;
+    assert.deepStrictEqual(yield* address("bx_1"), { host: "203.0.113.10", port: 22, user: "user" });
+    assert.deepInclude(yield* address("bx_1"), { host: "203.0.113.9", port: 22001 });
+    yield* Effect.flip(address("bx_1"));
+    yield* Effect.flip(address("bx_1"));
+  }),
+);
+
+it("what a machine reports cannot change the SSH configuration", () => {
+  const decode = Schema.decodeUnknownExit(Access);
+  const access = {
+    address: { host: "2001:db8::1", port: 22, user: "user" },
+    key: "KEY",
+    hostKey: "ssh-ed25519 AAAA+/=",
+  };
+  assert.strictEqual(decode(access)._tag, "Success");
+  for (const bad of [
+    { hostKey: "ssh-ed25519 AAAA\n  ProxyCommand id" },
+    { hostKey: "" },
+    { address: { ...access.address, host: "x\n  ProxyCommand id" } },
+    { address: { ...access.address, user: "-l" .concat(" root") } },
+  ])
+    assert.strictEqual(decode({ ...access, ...bad })._tag, "Failure", JSON.stringify(bad));
+  const { ssh_config, known_hosts } = sshFiles(access, "/f");
+  assert.include(ssh_config, "IdentityFile /f/id\n");
+  assert.include(ssh_config, "StrictHostKeyChecking yes\n");
+  assert.strictEqual(known_hosts, "there ssh-ed25519 AAAA+/=\n");
 });
 
-it("a rented machine's key names only its own workspace", () => {
+it("a rented machine's key reads the images and nothing else", () => {
   const storage = {
     endpoint: `https://${"a".repeat(32)}.eu.r2.cloudflarestorage.com`,
     bucket: "b",
@@ -110,29 +138,22 @@ it("a rented machine's key names only its own workspace", () => {
     accessKeyId: "id",
     secretAccessKey: "secret",
   };
-  const claims = (limited: ReturnType<typeof limitStorage>) => {
-    const token = Buffer.from(limited!.sessionToken!, "base64").toString().slice("jwt/".length);
-    const [head, payload, signature] = token.split(".");
-    assert.strictEqual(
-      signature,
-      NodeCrypto.createHmac("sha256", "secret").update(`${head}.${payload}`).digest("base64url"),
-    );
-    return JSON.parse(Buffer.from(payload!, "base64url").toString());
-  };
-  assert.deepInclude(claims(limitStorage(storage, reachWorkspace("demo", "w1"), 5000, 60)), {
+  const limited = imagesOnly(storage, 5000, 60)!;
+  const token = Buffer.from(limited.sessionToken!, "base64").toString().slice("jwt/".length);
+  const [head, payload, signature] = token.split(".");
+  assert.strictEqual(
+    signature,
+    NodeCrypto.createHmac("sha256", "secret").update(`${head}.${payload}`).digest("base64url"),
+  );
+  assert.deepInclude(JSON.parse(Buffer.from(payload!, "base64url").toString()), {
     bucket: "b",
-    scope: "object-read-write",
-    paths: { prefixPaths: ["home/saves-w1/"], objectPaths: ["home/workspaces/demo.json"] },
-    exp: 65,
-  });
-  assert.deepInclude(claims(limitStorage(storage, REACH_IMAGES, 0, 60)), {
     scope: "object-read-only",
     paths: { prefixPaths: ["home/images/"], objectPaths: [] },
+    exp: 65,
   });
-  assert.isUndefined(limitStorage({ ...storage, sessionToken: "t" }, REACH_IMAGES, 0, 60));
-  assert.isUndefined(
-    limitStorage({ ...storage, endpoint: "https://s3.example.com" }, REACH_IMAGES, 0, 60),
-  );
+  assert.notInclude(JSON.stringify(limited), '"secret"');
+  assert.isUndefined(imagesOnly({ ...storage, sessionToken: "t" }, 0, 60));
+  assert.isUndefined(imagesOnly({ ...storage, endpoint: "https://s3.example.com" }, 0, 60));
 });
 
 it("a record cannot carry an option for a command", () => {

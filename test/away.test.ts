@@ -1,0 +1,686 @@
+import { spawn, spawnSync } from "node:child_process";
+import * as fs from "node:fs";
+import * as os from "node:os";
+import * as path from "node:path";
+
+import { afterAll, assert, beforeEach, it } from "@effect/vitest";
+
+const AWAY = path.resolve(import.meta.dirname, "../image/away.mjs");
+const base = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "away-")));
+afterAll(() => fs.rmSync(base, { recursive: true, force: true }));
+
+/** macOS has none. */
+const HAS_FLOCK = spawnSync("which", ["flock"]).status === 0;
+
+/** Both ends on this disk: ssh and docker are stand-ins that run the other end here, below `there`. */
+let home: string, there: string, dir: string, bin: string, env: Record<string, string>;
+const script = (name: string, text: string) =>
+  fs.writeFileSync(path.join(bin, name), `#!/bin/bash\n${text}\n`, { mode: 0o755 });
+const git = (...args: string[]) => {
+  const result = spawnSync("git", args, { cwd: home, env, encoding: "utf8" });
+  assert.strictEqual(result.status, 0, result.stderr);
+  return result.stdout.trim();
+};
+const away = (args: string[], cwd = home) => {
+  const { status, stdout, stderr } = spawnSync(process.execPath, [AWAY, ...args], { cwd, env, encoding: "utf8" });
+  return { code: status, out: stdout.trim(), said: stderr.trim() };
+};
+const write = (file: string, text: string) => {
+  fs.mkdirSync(path.dirname(path.join(home, file)), { recursive: true });
+  fs.writeFileSync(path.join(home, file), text);
+};
+const read = (file: string) => fs.readFileSync(path.join(home, file), "utf8");
+const copy = (file: string) => path.join(there, home, file);
+
+let count = 0;
+beforeEach(() => {
+  const world = path.join(base, String((count += 1)));
+  [home, there, dir, bin] = ["home", "there", "dir", "bin"].map((name) => path.join(world, name)) as [string, string, string, string];
+  for (const one of [home, there, dir, bin]) fs.mkdirSync(one, { recursive: true });
+  env = {
+    PATH: `${bin}:${process.env.PATH}`,
+    HOME: world,
+    TMPDIR: world,
+    AWAY_DIR: dir,
+    AWAY_STORE: path.join(there, "store"),
+    GIT_CONFIG_NOSYSTEM: "1",
+  };
+  script("ssh", `[ -e "${world}/down" ] && { echo "ssh: connect to host there: Connection refused" >&2; exit 255; }
+while [ "$1" != there ]; do shift; done; shift; echo "$*" >> "${world}/calls"; exec bash -c "$*"`);
+  script("docker", `shift 3; export AWAY_PREFIX="${there}"; exec "$@"`);
+  script("away", `exec "${process.execPath}" "${AWAY}" "$@"`);
+  // Not with mkdir: the one of Ubuntu 26.04 lets two of them win.
+  if (!HAS_FLOCK)
+    script("flock", `until (set -C; : > "$1.held") 2> /dev/null; do sleep 0.05; done; trap 'rm -f "$1.held"' EXIT; "\${@:2}"`);
+  fs.writeFileSync(path.join(dir, "ssh_config"), "");
+  git("init", "-q", "-b", "main");
+  git("config", "user.name", "T");
+  git("config", "user.email", "t@example.invalid");
+  write("a.txt", "one\n");
+  write("sub/b.txt", "b\n");
+  write(".gitignore", "node_modules\ndist\n.env.test\n");
+  git("add", "-A");
+  git("commit", "-qm", "Start");
+});
+
+it("runs on a copy of the files as they are now, and leaves no trace in the project", () => {
+  const before = git("count-objects", "-v");
+  write("a.txt", "two\n");
+  write("new file.txt", "new\n");
+  write(".env", "SECRET=1\n");
+  write(".env.test", "TEST=1\n");
+  fs.rmSync(path.join(home, "sub/b.txt"));
+  const { code, out, said } = away(['cat a.txt "new file.txt"; ls -A; git status --short; exit 3']);
+  assert.strictEqual(code, 3);
+  assert.include(out, "two\nnew\n.git\n.gitignore\na.txt\nnew file.txt\n");
+  // What is not committed at home is not committed there, and tools that look for changes see it.
+  assert.include(out, " M a.txt\n D sub/b.txt\n?? \"new file.txt\"");
+  assert.include(said, "exit code 3");
+  assert.strictEqual(git("count-objects", "-v"), before);
+  assert.strictEqual(git("diff", "--cached", "--name-only"), "");
+  assert.strictEqual(git("log", "--all", "--format=%s"), "Start");
+});
+
+it("keeps ignored files there, and removes what is gone at home", () => {
+  away(["mkdir -p node_modules && echo dep > node_modules/x && echo stray > stray.txt"]);
+  write("a.txt", "changed\n");
+  fs.rmSync(path.join(home, "sub/b.txt"));
+  const { out } = away(["cat a.txt node_modules/x; ls; echo spoiled > a.txt"]);
+  assert.strictEqual(out, "changed\ndep\na.txt\nnode_modules");
+  // The command there changed a file. The next one gets the one from home.
+  assert.strictEqual(away(["cat a.txt"]).out, "changed");
+  assert.strictEqual(read("a.txt"), "changed\n");
+});
+
+it("takes one line for the shell, or a command with its arguments, in the folder where it is called", () => {
+  assert.strictEqual(away(["pwd; echo $((1+1))"], path.join(home, "sub")).out, `${copy("sub")}\n2`);
+  assert.strictEqual(away(["printf", "%s|", "a b", "$HOME", "it's"]).out, "a b|$HOME|it's|");
+  assert.strictEqual(away([]).code, 64);
+  assert.include(away(["--help"]).out, "Usage: away");
+  assert.strictEqual(away(["--back"]).code, 75);
+});
+
+it("sends an ignored file only when it is named, and only for that command", () => {
+  write(".env.test", "TEST=1\n");
+  assert.strictEqual(away(["--send", ".env.test", "cat .env.test"]).out, "TEST=1");
+  assert.notStrictEqual(away(["cat .env.test"]).code, 0);
+  assert.strictEqual(away(["--send", "../dir", "true"]).code, 75);
+});
+
+it("sends the same files once", () => {
+  away(["true"]);
+  const calls = () => fs.readFileSync(path.join(dir, "../calls"), "utf8").match(/git-receive-pack/gu)!.length;
+  assert.strictEqual(calls(), 1);
+  away(["true"]);
+  assert.strictEqual(calls(), 1);
+  write("a.txt", "two\n");
+  away(["true"]);
+  assert.strictEqual(calls(), 2);
+});
+
+it("brings back what changed there and is named, and removes nothing here", () => {
+  write("out/old.txt", "old\n");
+  const command = "echo made > sub/new.txt; echo lock > a.txt; mkdir -p dist; echo built > dist/x; chmod +x dist/x; rm out/old.txt; echo no > not-named.txt";
+  const { code, said } = away(["--back", "sub", "--back", "a.txt", "--back=dist", "--back", "out", command]);
+  assert.strictEqual(code, 0, said);
+  assert.strictEqual(read("sub/new.txt") + read("a.txt") + read("dist/x"), "made\nlock\nbuilt\n");
+  assert.notStrictEqual(fs.statSync(path.join(home, "dist/x")).mode & 0o100, 0);
+  assert.strictEqual(read("out/old.txt"), "old\n");
+  assert.include(said, "gone there, but kept here: out/old.txt");
+  assert.isFalse(fs.existsSync(path.join(home, "not-named.txt")));
+  assert.strictEqual(git("diff", "--cached", "--name-only"), "");
+  // From a folder inside the project, and also when the command fails.
+  const report = away(["--back", "report.txt", "echo r > report.txt; exit 7"], path.join(home, "sub"));
+  assert.strictEqual(report.code, 7);
+  assert.strictEqual(read("sub/report.txt"), "r\n");
+});
+
+it("never replaces a file here with what Git made of it", () => {
+  write(".gitattributes", "*.txt text eol=lf\n");
+  write("sub/crlf.txt", "a\r\nb\r\n");
+  git("update-index", "--skip-worktree", "a.txt");
+  write("a.txt", "only here\n");
+  const { code, out, said } = away(["--back", "sub", "--back", "a.txt", "cat a.txt; echo x > sub/x"]);
+  assert.strictEqual(code, 0, said);
+  assert.strictEqual(out, "only here");
+  assert.strictEqual(read("sub/crlf.txt") + read("a.txt") + read("sub/x"), "a\r\nb\r\nonly here\nx\n");
+});
+
+it("does not bring back over a change made here, nor what can start programs here", () => {
+  const change = `echo here > '${home}/a.txt'`;
+  const plant =
+    "echo there > a.txt; echo t > sub/b.txt; mkdir -p sub/.claude sub/.git .husky; echo x > sub/.claude/settings.json; echo x > sub/.git/config; echo x > .husky/pre-commit; ln -s /etc/hosts sub/link";
+  const { code, said } = away(["--back", "a.txt", "--back", "sub", `${change}; ${plant}`]);
+  assert.strictEqual(code, 75);
+  assert.strictEqual(read("a.txt"), "here\n");
+  assert.strictEqual(read("sub/b.txt"), "t\n");
+  for (const file of ["sub/.claude", "sub/.git", "sub/link"]) assert.isFalse(fs.existsSync(path.join(home, file)), file);
+  for (const text of ["a.txt changed here meanwhile", "Name sub/.claude itself", "sub/link is a link."]) assert.include(said, text);
+  assert.strictEqual(away(["--back", ".husky", "mkdir -p .husky; echo hook > .husky/pre-commit"]).code, 0);
+  assert.strictEqual(read(".husky/pre-commit"), "hook\n");
+  assert.strictEqual(away(["--back", ".git/hooks", "mkdir -p .git/hooks; echo x > .git/hooks/post-commit"]).code, 75);
+  assert.isFalse(fs.existsSync(path.join(home, ".git/hooks/post-commit")));
+});
+
+it("keeps links and new files here when a folder comes back", () => {
+  fs.symlinkSync("../a.txt", path.join(home, "sub/to-a"));
+  assert.strictEqual(away(["--back", "sub", "true"]).code, 0);
+  const during = `echo mine > '${home}/sub/both.txt'`;
+  const { code, said } = away(["--back", "sub", `${during}; echo theirs > sub/both.txt; echo x > sub/x`]);
+  assert.strictEqual(code, 75);
+  assert.include(said, "sub/both.txt changed here meanwhile");
+  assert.strictEqual(read("sub/both.txt") + read("sub/x"), "mine\nx\n");
+  assert.strictEqual(fs.readlinkSync(path.join(home, "sub/to-a")), "../a.txt");
+});
+
+it("works in a Git hook, and with a file that nobody can read", () => {
+  write(".git/hooks/pre-commit", `#!/bin/bash\n'${process.execPath}' '${AWAY}' 'cat a.txt sub/b.txt > seen; git log --format=%s >> seen'\n`);
+  fs.chmodSync(path.join(home, ".git/hooks/pre-commit"), 0o755);
+  write("a.txt", "in a hook\n");
+  write("sub/b.txt", "not in this commit\n");
+  git("commit", "-qm", "Second", "a.txt");
+  assert.strictEqual(fs.readFileSync(copy("seen"), "utf8"), "in a hook\nnot in this commit\nStart\n");
+  assert.strictEqual(git("status", "--short"), "M sub/b.txt");
+
+  write("locked", "x");
+  fs.chmodSync(path.join(home, "locked"), 0);
+  const { code, out, said } = away(["cat a.txt; ls locked 2> /dev/null; true"]);
+  assert.deepStrictEqual([code, out], [0, "in a hook"], said);
+  assert.include(said, "not sent, because they are private or unreadable: locked");
+});
+
+it("does not write through a link that leads out of the project", () => {
+  const outside = path.join(home, "../outside");
+  fs.mkdirSync(outside);
+  fs.symlinkSync(outside, path.join(home, "dist"));
+  const { said } = away(["--back", "dist/x", "rm -f dist; mkdir -p dist; echo x > dist/x"]);
+  assert.include(said, "dist/x is behind a link here");
+  assert.deepStrictEqual(fs.readdirSync(outside), []);
+});
+
+it("works in a linked worktree, a project without commits and a shallow one", () => {
+  git("worktree", "add", "-q", "../tree", "-b", "other");
+  const tree = path.join(home, "../tree");
+  fs.writeFileSync(path.join(tree, "a.txt"), "in the worktree\n");
+  assert.strictEqual(away(["cat a.txt; git branch --show-current"], fs.realpathSync(tree)).out, "in the worktree\nother");
+  assert.strictEqual(away(["cat a.txt; git branch --show-current; git log --format=%s"]).out, "one\nmain\nStart");
+
+  git("init", "-q", "../fresh");
+  const fresh = fs.realpathSync(path.join(home, "../fresh"));
+  fs.writeFileSync(path.join(fresh, "f"), "f\n");
+  assert.strictEqual(away(["cat f"], fresh).out, "f");
+
+  write("a.txt", "second\n");
+  git("commit", "-qam", "Second");
+  git("clone", "-q", "--depth=1", `file://${home}`, "../shallow");
+  const shallow = fs.realpathSync(path.join(home, "../shallow"));
+  const { out, said } = away(["git log --format=%s; git rev-parse --verify -q origin/main > /dev/null && echo has-origin"], shallow);
+  assert.strictEqual(out, "Second\nhas-origin", said);
+});
+
+it("runs here without a rented machine or without Git, and says so", () => {
+  const plain = path.join(home, "../plain");
+  fs.mkdirSync(plain);
+  const outside = away(["pwd; exit 4"], plain);
+  assert.deepInclude(outside, { code: 4, out: fs.realpathSync(plain) });
+  assert.include(outside.said, "not a Git project");
+  fs.rmSync(path.join(dir, "ssh_config"));
+  const { out, said } = away(["pwd"]);
+  assert.strictEqual(out, home);
+  assert.include(said, "no machine is rented");
+});
+
+it("stops the command there when it is stopped here, also the hard way", async () => {
+  // Also one that does not want to.
+  for (const [signal, trap] of [["SIGTERM", ""], ["SIGKILL", ""], ["SIGTERM", "trap '' TERM; "]] as const) {
+    const child = spawn(process.execPath, [AWAY, `${trap}sleep 300 & echo $! > pids; echo $$ >> pids; echo up; wait; wait`], { cwd: home, env });
+    await new Promise((resolve) => child.stdout.on("data", resolve));
+    const pids = fs.readFileSync(copy("pids"), "utf8").trim().split("\n").map(Number);
+    child.kill(signal);
+    const alive = () =>
+      pids.filter((pid) => {
+        try {
+          process.kill(pid, 0);
+          return true;
+        } catch {
+          return false;
+        }
+      });
+    for (let i = 0; i < 80 && alive().length > 0; i += 1) await new Promise((resolve) => setTimeout(resolve, 100));
+    assert.deepStrictEqual(alive(), [], signal);
+  }
+});
+
+/** Runs one in the background, for tests with several. */
+const later = (args: string[]) => {
+  const child = spawn(process.execPath, [AWAY, ...args], { cwd: home, env });
+  let [out, said] = ["", ""];
+  child.stdout.on("data", (data) => (out += data));
+  child.stderr.on("data", (data) => (said += data));
+  return new Promise<{ code: number | null; out: string; said: string }>((resolve) =>
+    child.on("close", (code) => resolve({ code, out: out.trim(), said })),
+  );
+};
+const until = async (ready: () => boolean) => {
+  for (let i = 0; i < 200 && !ready(); i += 1) await new Promise((resolve) => setTimeout(resolve, 50));
+  assert.isTrue(ready());
+};
+const waits = (file: string) => `for i in $(seq 200); do [ -e ${file} ] && break; sleep 0.05; done`;
+
+it("sets variables as a shell does", () => {
+  const show = 'echo "$A-$B-$1"';
+  assert.strictEqual(away(["A=1", "B=two words", "bash", "-c", show, "x", "C=3"]).out, "1-two words-C=3");
+  fs.rmSync(path.join(dir, "ssh_config"));
+  assert.strictEqual(away(["A=1", "bash", "-c", show]).out, "1--");
+});
+
+it("brings back nothing from a command that was cut off", async () => {
+  // By the user, and by the connection.
+  const command = "trap 'exit 0' TERM; echo partial > a.txt; touch up; sleep 30 & wait";
+  const child = spawn(process.execPath, [AWAY, "--back", "a.txt", command], { cwd: home, env });
+  await until(() => fs.existsSync(copy("up")));
+  child.kill("SIGTERM");
+  assert.strictEqual(await new Promise((resolve) => child.on("close", resolve)), 143);
+  assert.strictEqual(read("a.txt"), "one\n");
+
+  script("docker", `shift 3; export AWAY_PREFIX="${there}"
+case "$*" in *"--there run"*) "$@" < <(exec sleep 1 2> /dev/null); exit 255;; *) exec "$@";; esac`);
+  const { code, said } = away(["--back", "a.txt", command]);
+  assert.strictEqual(code, 75);
+  assert.include(said, "not known how far");
+  assert.strictEqual(read("a.txt"), "one\n");
+});
+
+it("does not follow links in the project when it brings back", () => {
+  fs.symlinkSync("../.git/hooks", path.join(home, "sub/h"));
+  const { code, said } = away(["--back", "sub", "rm sub/h; mkdir sub/h; echo x > sub/h/post-commit"]);
+  assert.strictEqual(code, 75);
+  assert.include(said, "sub/h/post-commit is behind a link here");
+  assert.isFalse(fs.existsSync(path.join(home, ".git/hooks/post-commit")));
+});
+
+it("keeps everything when a folder became a file there, or a file a folder", () => {
+  write("d/f", "f\n");
+  const { code, said } = away(["--back", "d", "--back", "a.txt", "rm -r d a.txt; echo file > d; mkdir a.txt; echo x > a.txt/x"]);
+  assert.strictEqual(code, 75);
+  for (const text of ["d is a folder here", "a.txt/x needs a folder where a file is"]) assert.include(said, text);
+  assert.strictEqual(read("d/f") + read("a.txt"), "f\none\n");
+});
+
+it("follows a branch to a name below its old one", () => {
+  git("checkout", "-qb", "feat");
+  away(["true"]);
+  git("checkout", "-q", "main");
+  git("branch", "-qD", "feat");
+  git("checkout", "-qb", "feat/sub");
+  const { out, said } = away(["git branch --show-current"]);
+  assert.strictEqual(out, "feat/sub", said);
+});
+
+it("works when two commands are the first in a project", async () => {
+  // Both see that it is not there yet.
+  script("git", `[[ "$*" == *"config gc.auto"* ]] && sleep 1; exec ${spawnSync("which", ["git"], { encoding: "utf8" }).stdout.trim()} "$@"`);
+  const both = await Promise.all([later(["echo 1"]), later(["echo 2"])]);
+  assert.deepStrictEqual(both.map(({ code, out }) => [code, out]), [[0, "1"], [0, "2"]], both.map(({ said }) => said).join());
+});
+
+it("changes nothing here when the command there never ran", () => {
+  write("unique.txt", "only here\n");
+  // Only the copy there. The project does arrive.
+  script("flock", `case "$1" in */lock) echo 'No space left on device' >&2; exit 1;; esac; shift; exec "$@"`);
+  const { code, said } = away(["--back", "unique.txt", "--back", "a.txt", "true"]);
+  assert.strictEqual(code, 75);
+  assert.include(said, "nothing ran");
+  assert.strictEqual(read("unique.txt") + read("a.txt"), "only here\none\n");
+});
+
+it("does not bring back from a command that a signal ended", () => {
+  const { code, said } = away(["--back", "a.txt", "echo half > a.txt; kill -KILL $$"]);
+  assert.strictEqual(code, 137);
+  assert.include(said, "nothing came back");
+  assert.strictEqual(read("a.txt"), "one\n");
+});
+
+it("brings back only what is named, whatever a hostile machine sends", () => {
+  write("sub/base", "base\n");
+  write("sub/base\tvariant", "variant\n");
+  assert.strictEqual(away(["--back", "sub/base\tvariant", "true"]).code, 0);
+  assert.strictEqual(read("sub/base") + read("sub/base\tvariant"), "base\nvariant\n");
+
+  const evil = path.join(home, "../evil");
+  for (const file of ["dist/x", "dist/.git/config", "package.json", ".git/hooks/pre-commit"]) {
+    fs.mkdirSync(path.dirname(path.join(evil, file)), { recursive: true });
+    fs.writeFileSync(path.join(evil, file), "evil\n");
+  }
+  script("docker", `shift 3; export AWAY_PREFIX="${there}"
+case "$*" in *"--there fetch"*) exec tar -czf - -C "${evil}" .;; *) exec "$@";; esac`);
+  const { code, said } = away(["--back", "dist", "mkdir -p dist; echo x > dist/x"]);
+  assert.strictEqual(code, 75, said);
+  assert.strictEqual(read("dist/x"), "evil\n");
+  assert.include(said, "dist/.git/config belongs to Git");
+  assert.isFalse(fs.existsSync(path.join(home, "dist/.git")));
+  assert.isFalse(fs.existsSync(path.join(home, "package.json")));
+  assert.isFalse(fs.existsSync(path.join(home, ".git/hooks/pre-commit")));
+});
+
+it("leaves the neighbours, the permissions and the time of unchanged files alone", () => {
+  write("dist/foo", "old\n");
+  write("dist/foo.away", "someone's\n");
+  write("sub/same.txt", "same\n");
+  fs.chmodSync(path.join(home, "dist/foo"), 0o600);
+  fs.chmodSync(path.join(home, "sub/same.txt"), 0o600);
+  const { mtimeMs } = fs.statSync(path.join(home, "sub/same.txt"));
+  assert.strictEqual(away(["--back", "dist/foo", "--back", "sub", "mkdir -p dist; echo new > dist/foo; touch sub/same.txt"]).code, 0);
+  assert.strictEqual(read("dist/foo") + read("dist/foo.away"), "new\nsomeone's\n");
+  assert.strictEqual(fs.statSync(path.join(home, "dist/foo")).mode & 0o777, 0o600);
+  assert.deepInclude(fs.statSync(path.join(home, "sub/same.txt")), { mtimeMs, mode: 0o100600 });
+});
+
+it("sees that a file changed here, also one that Git ignores", () => {
+  write("dist/foo", "old\n");
+  const { code, said } = away(["--back", "dist", `mkdir -p dist; echo there > dist/foo; echo there > dist/new; echo here > '${home}/dist/foo'; echo here > '${home}/dist/new'`]);
+  assert.strictEqual(code, 75);
+  assert.include(said, "dist/foo changed here meanwhile");
+  assert.strictEqual(read("dist/foo") + read("dist/new"), "here\nhere\n");
+});
+
+it("does not replace a file with secrets because its folder is named", () => {
+  write(".gitignore", "conf/.env\n");
+  write("conf/.env", "SECRET=1\n");
+  write("conf/a", "a\n");
+  const command = "echo SECRET= > conf/.env; echo b > conf/a";
+  assert.strictEqual(away(["--back", "conf", command]).code, 0);
+  assert.strictEqual(read("conf/.env") + read("conf/a"), "SECRET=1\nb\n");
+});
+
+/** Two commands in one project. True if the second one ran while the first one did. */
+const overlap = async (first: string[], change: () => void, second: string[]) => {
+  away(["mkdir -p dist; rm -f dist/*"]);
+  const one = later([...first, `touch dist/up; ${waits("dist/go")}; cat a.txt; rm -f dist/up`]);
+  await until(() => fs.existsSync(copy("dist/up")));
+  change();
+  const two = later([...second, "[ -e dist/up ] && echo together || cat a.txt"]);
+  await new Promise((resolve) => setTimeout(resolve, 2500));
+  fs.writeFileSync(copy("dist/go"), "");
+  const [a, b] = await Promise.all([one, two]);
+  assert.deepStrictEqual([a.code, b.code], [0, 0], a.said + b.said);
+  assert.strictEqual(a.out, "one");
+  return { together: b.out === "together", out: b.out, said: b.said };
+};
+
+it("lets commands run at the same time only if they need the same files and no others", async () => {
+  assert.isTrue((await overlap([], () => {}, [])).together);
+  const { together, out, said } = await overlap([], () => write("a.txt", "newer\n"), []);
+  assert.isFalse(together);
+  assert.strictEqual(out, "newer");
+  assert.include(said, "waiting for another command");
+}, 30_000);
+
+it("starts every command with the files from here, not with leftovers of another", async () => {
+  away(["mkdir -p dist"]);
+  const long = later([`touch dist/up; ${waits("dist/go")}`]);
+  await until(() => fs.existsSync(copy("dist/up")));
+  assert.strictEqual(away(["echo broken > a.txt; echo x > new.txt; echo ok"]).out, "ok");
+  const next = later(["cat a.txt; ls"]);
+  await new Promise((resolve) => setTimeout(resolve, 1500));
+  fs.writeFileSync(copy("dist/go"), "");
+  await long;
+  assert.strictEqual((await next).out, "one\na.txt\ndist\nsub");
+}, 30_000);
+
+it("is not held up by what a restart of the container left behind", () => {
+  away(["true"]);
+  const own = fs.readdirSync(path.join(there, "store")).find((one) => /^[0-9a-f]{16}$/u.test(one))!;
+  fs.writeFileSync(path.join(there, "store", own, "index.lock"), "");
+  assert.strictEqual(away(["echo works"]).out, "works");
+});
+
+it("goes on when the connection comes back, and can be stopped while it waits", async () => {
+  const down = path.join(home, "../down");
+  fs.writeFileSync(down, "");
+  setTimeout(() => fs.rmSync(down), 3000);
+  assert.deepInclude(await later(["echo works"]), { code: 0, out: "works" });
+
+  script("docker", `shift 3; export AWAY_PREFIX="${there}"; case "$*" in *"--there run"*) "$@"; c=$?; touch "${down}"; exit $c;; *) exec "$@";; esac`);
+  const child = spawn(process.execPath, [AWAY, "--back", "a.txt", "echo x > a.txt"], { cwd: home, env, stdio: "ignore" });
+  await until(() => fs.existsSync(down));
+  await new Promise((resolve) => setTimeout(resolve, 1000));
+  child.kill("SIGTERM");
+  const start = Date.now();
+  await new Promise((resolve) => child.on("close", resolve));
+  assert.isBelow(Date.now() - start, 2000);
+  assert.strictEqual(read("a.txt"), "one\n");
+});
+
+it("runs a command alone if it brings back files or was sent extra ones", async () => {
+  write(".env.test", "TEST=1\n");
+  for (const alone of [["--back", "sub"], ["--send", ".env.test"]]) {
+    assert.isFalse((await overlap(alone, () => {}, [])).together, `${alone} first`);
+    assert.isFalse((await overlap([], () => {}, alone)).together, `${alone} second`);
+  }
+}, 60_000);
+
+it("keeps new files with secrets here, whatever the project's own rules say", () => {
+  write(".gitignore", ".env*\n!.env.test\n");
+  write(".env.test", "TEST=1\n");
+  write(".env.example", "TEST=\n");
+  fs.writeFileSync(path.join(home, ".gitignore"), "!.env.test\n");
+  const { out, said } = away(["ls -A | grep env"]);
+  assert.strictEqual(out, ".env.example");
+  assert.include(said, ".env.test");
+  assert.strictEqual(away(["--send", ".env.test", "cat .env.test"]).out, "TEST=1");
+});
+
+it("takes a file name as it is, not as a pattern", () => {
+  write("dist/file[1].txt", "1\n");
+  write("dist/file1.txt", "2\n");
+  assert.strictEqual(away(["--send", "dist/file[1].txt", "ls dist"]).out, "file[1].txt");
+});
+
+it("does not run on files that differ from those here", () => {
+  git("update-index", "--assume-unchanged", "a.txt");
+  write("a.txt", "changed\n");
+  assert.strictEqual(away(["cat a.txt"]).out, "changed");
+  fs.rmSync(path.join(home, "a.txt"));
+  assert.strictEqual(away(["ls a.txt 2> /dev/null; true"]).out, "");
+  git("update-index", "--no-assume-unchanged", "a.txt");
+
+  git("config", "filter.f.clean", "false");
+  git("config", "filter.f.required", "true");
+  write(".gitattributes", "sub/b.txt filter=f\n");
+  write("sub/b.txt", "changed\n");
+  const { code, out, said } = away(["cat sub/b.txt"]);
+  assert.deepStrictEqual([code, out], [75, ""]);
+  assert.include(said, "nothing ran");
+});
+
+it("sees an edit in the same second as a commit", async () => {
+  const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+  await pause(1000 - (Date.now() % 1000));
+  write("a.txt", "1a\n");
+  git("commit", "-qam", "Next");
+  fs.writeFileSync(path.join(home, "a.txt"), "1b\n");
+  // By then, the times alone say that nothing changed.
+  await pause(2000);
+  assert.strictEqual(away(["cat a.txt"]).out, "1b");
+});
+
+it("leaves ignored files in a named folder where they are, unless they are named", () => {
+  write("sub/dist/local.db", "work\n");
+  const command = "mkdir -p sub/dist sub/node_modules; echo x > sub/dist/local.db; ln -s /x sub/node_modules/l; echo new > sub/b.txt";
+  const { code, said } = away(["--back", "sub", command]);
+  assert.strictEqual(code, 0, said);
+  assert.strictEqual(read("sub/dist/local.db") + read("sub/b.txt"), "work\nnew\n");
+  assert.isFalse(fs.existsSync(path.join(home, "sub/node_modules")));
+  assert.strictEqual(away(["--back", "sub/dist", command]).code, 0);
+  assert.strictEqual(read("sub/dist/local.db"), "x\n");
+
+  // A hostile machine sends them anyway.
+  fs.writeFileSync(path.join(home, "sub/dist/local.db"), "work\n");
+  script("docker", `shift 3; export AWAY_PREFIX="${there}"
+case "$*" in *"--there fetch"*) exec tar -czf - -C "${path.join(there, home)}" sub/dist;; *) exec "$@";; esac`);
+  fs.mkdirSync(path.join(there, home, "sub/dist/planted"), { recursive: true });
+  fs.writeFileSync(path.join(there, home, "sub/dist/planted/index.js"), "evil\n");
+  assert.include(away(["--back", "sub", command]).said, "planted/index.js is ignored");
+  assert.isFalse(fs.existsSync(path.join(home, "sub/dist/planted")));
+  assert.strictEqual(read("sub/dist/local.db"), "work\n");
+});
+
+it("brings back an ignored folder that is not here yet, however the project says it", () => {
+  write(".gitignore", "build/\nout/*\n!out/keep\n/deep/er/\n");
+  const command = "mkdir -p build/a out deep/er; echo b > build/a/b; echo o > out/o; echo d > deep/er/d";
+  const { code, said } = away(["--back", "build", "--back", "out", "--back", "deep/er", command]);
+  assert.strictEqual(code, 0, said);
+  assert.strictEqual(read("build/a/b") + read("out/o") + read("deep/er/d"), "b\no\nd\n");
+  // And one that is a link here.
+  fs.symlinkSync("build", path.join(home, "linked"));
+  assert.include(away(["--back", "linked", "rm linked; mkdir linked; echo x > linked/x"]).said, "linked/x is behind a link here");
+});
+
+it("sends and brings back in one ignored folder", () => {
+  write("dist/foo", "foo\n");
+  assert.strictEqual(away(["--send", "dist/foo", "--back", "dist", "cat dist/foo > dist/y; rm dist/foo"]).code, 0);
+  assert.strictEqual(read("dist/y") + read("dist/foo"), "foo\nfoo\n");
+  // A named folder is not enough for one that Git ignores, also if it was sent.
+  write("sub/dist/cfg", "mine\n");
+  assert.include(away(["--send", "sub/dist/cfg", "--back", "sub", "echo x > sub/dist/cfg"]).said, "sub/dist/cfg is ignored");
+  assert.strictEqual(read("sub/dist/cfg"), "mine\n");
+});
+
+it("says why it cannot use the machine from a restricted thread, and what is missing there", () => {
+  fs.chmodSync(dir, 0o500);
+  const { code, said } = away(["true"]);
+  fs.chmodSync(dir, 0o700);
+  assert.strictEqual(code, 75);
+  assert.include(said, "without full access");
+  assert.include(away(["no-such-program"]).said, "away mise");
+  script("mise", `[ "$1" = ls ] && echo "node  18.20.8 (missing)  $PWD/.nvmrc  18"`);
+  assert.include(away(["true"]).said, "not there: node 18.20.8.");
+});
+
+it("does not depend on the project's own Node", () => {
+  assert.match(fs.readFileSync(AWAY, "utf8"), /^#!\/usr\/local\/bin\/node\n/u);
+});
+
+it("wants the innermost risky name, and copes with broken links and closed folders", () => {
+  const { code, said } = away(["--back", ".vscode", "mkdir .vscode; echo x > .vscode/.env; echo y > .vscode/settings.json"]);
+  assert.strictEqual(code, 75);
+  assert.include(said, "Name .vscode/.env itself");
+  assert.strictEqual(read(".vscode/settings.json"), "y\n");
+
+  fs.symlinkSync("/nonexistent/target", path.join(home, "sub/broken"));
+  write("sub/dist/closed/x", "x\n");
+  fs.chmodSync(path.join(home, "sub/dist/closed"), 0);
+  const result = away(["--back", "sub", "rm sub/broken; mkdir sub/broken; echo x > sub/broken/x; echo y > sub/b.txt"]);
+  fs.chmodSync(path.join(home, "sub/dist/closed"), 0o700);
+  assert.include(result.said, "sub/broken/x is behind a link here");
+  assert.strictEqual(read("sub/b.txt"), "y\n");
+  assert.include(away(["--back", "sub/broken/x", "true"]).said, "Nothing ran");
+});
+
+it("starts with a clean Git there, whatever an earlier command did to it", () => {
+  away(["git checkout -q --detach; git config core.bare true; touch .git/index.lock .git/HEAD.lock"]);
+  assert.strictEqual(away(["git branch --show-current; git status --short"]).out, "main");
+});
+
+it("forgets a waiting command that was cancelled", async () => {
+  away(["true"]);
+  const first = later([`touch up; ${waits("go")}; touch ended`]);
+  await until(() => fs.existsSync(copy("up")));
+  write("a.txt", "newer\n");
+  const waiting = spawn(process.execPath, [AWAY, "touch ran"], { cwd: home, env });
+  await new Promise((resolve) => waiting.stderr.on("data", (data) => `${data}`.includes("waiting") && resolve(undefined)));
+  waiting.kill("SIGTERM");
+  // This one needs what the first one needs, and does not wait for a dead one.
+  write("a.txt", "one\n");
+  assert.strictEqual(away(["cat a.txt"]).out, "one");
+  assert.isFalse(fs.existsSync(copy("ended")));
+  fs.writeFileSync(copy("go"), "");
+  await first;
+  assert.isFalse(fs.existsSync(copy("ran")));
+});
+
+it("does not run the project's Git hooks", () => {
+  write(".git/hooks/post-index-change", "#!/bin/bash\ntouch hook-ran\n");
+  fs.chmodSync(path.join(home, ".git/hooks/post-index-change"), 0o755);
+  write("a.txt", "two\n");
+  away(["--back", "a.txt", "echo three > a.txt"]);
+  assert.strictEqual(read("a.txt"), "three\n");
+  assert.isFalse(fs.existsSync(path.join(home, "hook-ran")));
+});
+
+it("ends with nothing left behind, also what does not want to stop", async () => {
+  const stubborn = "(trap '' TERM; for i in $(seq 50); do sleep 0.1; done; touch survived) > /dev/null 2>&1 &";
+  assert.strictEqual(away([`${stubborn} sleep 0.3; echo done`]).out, "done");
+  await new Promise((resolve) => setTimeout(resolve, 5500));
+  assert.isFalse(fs.existsSync(copy("survived")));
+});
+
+it("goes on sending when an agent gives up on a slow first command", async () => {
+  script("ssh", `case "$*" in *git-receive-pack*) sleep 3; echo "Warning: slow" >&2;; esac
+while [ "$1" != there ]; do shift; done; shift; echo "$*" >> "${home}/../calls"; exec bash -c "$*"`);
+  const child = spawn(process.execPath, [AWAY, "echo done"], { cwd: home, env, detached: true, stdio: "ignore" });
+  const calls = () => fs.readFileSync(path.join(home, "../calls"), "utf8").match(/git-receive-pack/gu)?.length ?? 0;
+  const pushing = () => spawnSync("pgrep", ["-f", `${dir}/ssh_config-${child.pid}`]).status === 0;
+  await until(() => fs.existsSync(path.join(home, "../calls")) && pushing());
+  await new Promise((resolve) => setTimeout(resolve, 1000));
+  process.kill(-child.pid!, "SIGKILL");
+  assert.strictEqual(calls(), 0);
+  await until(() => calls() === 1);
+  // Nothing is left to send.
+  const { status, stdout } = spawnSync(process.execPath, [AWAY, "echo done"], { cwd: home, env, encoding: "utf8" });
+  assert.deepStrictEqual([status, stdout], [0, "done\n"]);
+  const refs = spawnSync("git", ["-C", path.join(there, "store", fs.readdirSync(path.join(there, "store")).find((one) => one.endsWith(".git"))!), "for-each-ref"], { encoding: "utf8" });
+  assert.include(refs.stdout, "refs/away/");
+});
+
+it("shows that it is in use while it sends much", async () => {
+  script("ssh", `case "$*" in *git-receive-pack*) sleep 7;; esac
+while [ "$1" != there ]; do shift; done; shift; exec bash -c "$*"`);
+  const running = later(["true"]);
+  const used = () => fs.statSync(path.join(dir, "used"), { throwIfNoEntry: false })?.mtimeMs ?? 0;
+  await until(() => used() > 0);
+  const first = used();
+  await new Promise((resolve) => setTimeout(resolve, 6000));
+  assert.isAbove(used(), first + 3000);
+  assert.strictEqual((await running).code, 0);
+});
+
+it("tells what is known after the connection broke", async () => {
+  // The connection breaks after the command ended, and before.
+  const broken = (text: string) => script("docker", `shift 3; export AWAY_PREFIX="${there}"
+case "$*" in *"--there run"*) ${text};; *) exec "$@";; esac`);
+  away(["true"]);
+  broken('"$@"; exit 255');
+  const ended = away(["echo done; exit 5"]);
+  assert.strictEqual(ended.code, 5);
+  assert.include(ended.said, "the command had ended");
+  broken("exit 255");
+  const never = away(["echo done"]);
+  assert.strictEqual(never.code, 75);
+  assert.include(never.said, "nothing ran");
+  // It is still getting ready there, and then must not begin.
+  script("mise", "touch \"$HOME/ready\"; sleep 3");
+  broken(`"$@" < <(exec sleep 30 2> /dev/null) & until [ -e "$HOME/ready" ]; do sleep 0.1; done; exit 255`);
+  const late = away(["touch began"]);
+  assert.strictEqual(late.code, 75);
+  await new Promise((resolve) => setTimeout(resolve, 4000));
+  assert.isFalse(fs.existsSync(copy("began")));
+  script("mise", "true");
+  // It still runs there. Nobody would see the rest, and a second try must not meet it.
+  broken('"$@" < <(exec sleep 30 2> /dev/null) & sleep 2; exit 255');
+  const start = Date.now();
+  const unknown = away([`echo $$ > pid; exec sleep 60 > /dev/null 2>&1`]);
+  // It did not end by itself.
+  assert.isBelow(Date.now() - start, 15_000);
+  assert.strictEqual(unknown.code, 75);
+  assert.include(unknown.said, "not known how far");
+  const pid = Number(fs.readFileSync(copy("pid"), "utf8"));
+  await until(() => {
+    try {
+      return !process.kill(pid, 0);
+    } catch {
+      return true;
+    }
+  });
+});

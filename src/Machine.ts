@@ -22,28 +22,17 @@ import type { WorkspaceRuns } from "./Contents.ts";
 import * as WorkspaceHost from "./Host.ts";
 import * as WorkspaceRecords from "./Records.ts";
 import * as Rentals from "./Rentals.ts";
-import {
-  PREPARED_WITHIN_MS,
-  RELEASED_WITHIN_MS,
-  Rental,
-  STARTED_WITHIN_MS,
-} from "./Rentals.ts";
-import {
-  bootScript,
-  giveBackNow,
-  limitStorage,
-  REACH_IMAGES,
-  reachWorkspace,
-  Rented,
-} from "./rented.ts";
+import { PREPARED_WITHIN_MS, type Rental } from "./Rentals.ts";
+import { localImage } from "./image.ts";
+import { type Access, bootScript, imagesOnly, sshFiles } from "./rented.ts";
 import * as WorkspaceSaves from "./Saves.ts";
 
 const Machine = Schema.Struct({
   name: Schema.NonEmptyString,
   engine: Schema.NonEmptyArray(Schema.NonEmptyString),
   dns: Schema.Array(Schema.NonEmptyString),
-  /** Its key file then holds one workspace's own key. */
-  rented: Schema.optionalKey(Rented),
+  /** It only gets the workspace image. */
+  rented: Schema.optionalKey(Schema.Boolean),
 });
 const Clouds = Schema.Record(Schema.String, Schema.Struct({ key: Schema.NonEmptyString }));
 const Peers = Schema.Record(
@@ -60,7 +49,7 @@ export const MachineInvite = Schema.Struct({
   dns: Schema.Array(Schema.NonEmptyString),
   /** Names of the owner's other machines. */
   taken: Schema.Array(Schema.String),
-  rented: Schema.optionalKey(Rented),
+  rented: Schema.optionalKey(Schema.Boolean),
   images: Schema.optionalKey(WorkspaceSaves.ImagesAccess),
 });
 export type MachineInvite = typeof MachineInvite.Type;
@@ -81,7 +70,6 @@ export interface BurstInput {
   readonly size: string | undefined;
   readonly hours: number;
   readonly idleMinutes: number;
-  readonly shareLogin: boolean;
   readonly tell: (text: string) => Effect.Effect<void>;
 }
 
@@ -91,7 +79,6 @@ const Problem = Schema.Struct({ detail: Schema.String });
 const SERVICE = "roamspace.service";
 const SHARE_IMAGES_EVERY_MS = 60_000;
 const SHARE_IMAGES_RETRY_MS = 2 * 60 * 60_000;
-const GIVE_BACK_RETRY_MS = 2 * 60_000;
 const SUPERVISE_EVERY = "10 seconds";
 const SAVE_AT_LEAST_EVERY_MS = 5 * 60_000;
 const SAVE_RETRY_MAX_MS = 5 * 60_000;
@@ -141,12 +128,19 @@ export class WorkspaceMachine extends Context.Service<
       cloud: string,
       key: string,
     ) => Effect.Effect<void, WorkspaceSetupError | CloudError>;
-    /** Rents a machine and moves the workspace there. If that fails, nothing stays rented. */
+    /** Rents a machine for a workspace's heavy commands. If that fails, nothing stays rented. */
     readonly burst: (
       input: BurstInput,
     ) => Effect.Effect<
       Rental,
       WorkspaceSetupError | CloudError | Rentals.RentalFileError | WorkspaceHost.WorkspaceHostError
+    >;
+    /** Ends a rental after the commands that run there. False if the service does not react. */
+    readonly stopBurst: (
+      rental: Rental,
+    ) => Effect.Effect<
+      boolean,
+      WorkspaceSetupError | Rentals.RentalFileError | WorkspaceHost.WorkspaceHostError
     >;
     /** Machines this one rented that are not deleted yet. */
     readonly rentals: Effect.Effect<ReadonlyArray<Rental>>;
@@ -269,7 +263,7 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
       WorkspaceSaves.layer({
         storage,
         keyFile: files.saveKey,
-        rented: machine.rented !== undefined,
+        rented: machine.rented === true,
         imagesFile: files.images,
         cacheDir: path.join(root, "cache"),
         binary: path.join(root, "restic"),
@@ -304,8 +298,19 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
   const prepareImage = (image: string, docker: boolean) =>
     Effect.flatMap(host, (workspaces) => workspaces.prepare(image, docker));
 
+  /** Anthropic does not allow others to store or pass on the sign-in of a Claude subscription. */
+  const refuseSubscription = (login: string) =>
+    /^\s*CLAUDE_CODE_OAUTH_TOKEN\s*=\s*\S|=\s*["']?sk-ant-oat/mu.test(login)
+      ? new WorkspaceSetupError({
+          detail: `The agents' sign-in file has the token of a Claude subscription. roamspace does not keep or copy those. Give \`roamspace setup --login\` a file with an API key, or an empty one, and sign in to Claude inside the workspace.`,
+        })
+      : Effect.void;
+
   const setup: WorkspaceMachine["Service"]["setup"] = Effect.fn("WorkspaceMachine.setup")(
     function* (invite) {
+      yield* refuseSubscription(
+        invite.login ?? (yield* Effect.orElseSucceed(fs.readFileString(files.login), () => "")),
+      );
       const existing = yield* load(files.storage, WorkspaceRecords.WorkspaceStorage);
       const at = (storage: WorkspaceRecords.WorkspaceStorage) =>
         [storage.endpoint, storage.bucket, storage.prefix].join("/");
@@ -324,7 +329,7 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
         name: NodeOS.hostname(),
         engine: enrolled?.engine ?? (yield* detectEngine),
         dns: invite.dns.length === 0 ? (enrolled?.dns ?? []) : invite.dns,
-        ...(invite.rented === undefined ? {} : { rented: invite.rented }),
+        ...(invite.rented === true ? { rented: true } : {}),
       };
       // The save tool takes a lock from a machine with its own name for a dead one.
       if (invite.taken.includes(machine.name))
@@ -348,8 +353,8 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
         Effect.provideContext(context),
         Effect.scoped,
       );
-      // The key of a rented machine does not reach the test object. Its owner's setup did this.
-      if (invite.rented === undefined)
+      // A rented machine cannot write to the bucket.
+      if (invite.rented !== true)
         yield* Context.get(ports, WorkspaceRecords.WorkspaceRecords).verify;
       yield* Context.get(ports, WorkspaceSaves.WorkspaceSaves).prepare;
       if (invite.images !== undefined)
@@ -382,7 +387,7 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
     return {
       storage,
       saveKey: yield* read(files.saveKey),
-      login: withLogin ? yield* read(files.login) : null,
+      login: withLogin ? yield* Effect.tap(read(files.login), refuseSubscription) : null,
       dns: machine.dns,
       taken: [
         machine.name,
@@ -471,12 +476,39 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
   });
 
   const rentalFiles = Rentals.makeFiles(fs, files.rentals);
+  /** Connects to a rented machine from here, with the files in a folder of their own. */
+  const answers = (access: Access) =>
+    Effect.gen(function* () {
+      const folder = yield* fs.makeTempDirectoryScoped({ prefix: "roamspace-" });
+      for (const [name, text] of Object.entries(sshFiles(access, folder)))
+        yield* fs.writeFileString(path.join(folder, name), text, { mode: 0o600 });
+      return yield* succeeds([
+        ...["ssh", "-F", path.join(folder, "ssh_config"), "-o", "ControlMaster=no"],
+        ...["-o", "ControlPath=none", "there", "docker exec away true"],
+      ]);
+    }).pipe(
+      Effect.scoped,
+      Effect.orElseSucceed(() => false),
+    );
   const rentalPorts = (ports: Effect.Success<typeof built>, cloud: Cloud) => ({
     cloud,
     workspaces: Context.get(ports, WorkspaceHost.WorkspaceHost),
     records: Context.get(ports, WorkspaceRecords.WorkspaceRecords),
     files: rentalFiles,
+    door: Rentals.makeDoor(fs),
+    answers,
   });
+  const makeKey = Effect.gen(function* () {
+    const folder = yield* fs.makeTempDirectoryScoped({ prefix: "roamspace-" });
+    const file = path.join(folder, "id");
+    const args = ["-q", "-t", "ed25519", "-N", "", "-C", "roamspace", "-f", file];
+    const { code, stderr } = yield* runner.run({ command: "ssh-keygen", args });
+    if (code !== 0) return yield* new WorkspaceSetupError({ detail: stderr.trim() });
+    return {
+      key: yield* fs.readFileString(file),
+      publicKey: (yield* fs.readFileString(`${file}.pub`)).trim(),
+    };
+  }).pipe(Effect.scoped, Effect.mapError(failed("Could not make an SSH key.")));
 
   const burst: WorkspaceMachine["Service"]["burst"] = Effect.fn("WorkspaceMachine.burst")(
     function* (input) {
@@ -499,65 +531,52 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
       const cloud = yield* cloudOf(cloudName);
       const { record, owned } = yield* workspaces.status(name);
       if (record === undefined) return yield* refuse("The bucket cannot be reached.");
-      if (record === null || record.state === "deleting" || record.state === "deleted")
-        return yield* refuse(`There is no workspace named ${name} in this bucket.`);
-      if (record.state === "active" && !owned)
-        return yield* refuse(`${name} is on ${record.machine}. Run this there.`);
-      // The move would refuse this too, but only after paying for a machine.
-      if (record.state === "active" && (yield* workspaces.runs(name)).busy > 0)
+      if (record?.state !== "active" || !owned)
         return yield* refuse(
-          `A turn in ${name} is running or waiting for you. Finish or stop it first.`,
+          record?.state === "active"
+            ? `${name} is on ${record.machine}. Run this there.`
+            : `${name} does not run here. Start it first with \`roamspace start ${name}\`.`,
         );
-      const own =
-        record.snapshot !== null &&
-        (yield* Context.get(ports, WorkspaceSaves.WorkspaceSaves).isOwn(
-          record.workspace,
-          record.snapshot,
-        ));
-      if (!own)
-        return yield* refuse(
-          record.state === "saved"
-            ? `The last save of ${name} is from an older roamspace. Run \`roamspace start ${name}\` here first.`
-            : `${name} has no save yet that a rented machine can open. That takes a few minutes after an update. See \`roamspace list\`.`,
-        );
+      yield* workspaces.exec(name, ["away", "--help"]).pipe(
+        Effect.mapError(() =>
+          refuse(
+            `${name} still runs an older image, without the \`away\` command. Restart it with \`roamspace release ${name} && roamspace start ${name}\`.`,
+          ),
+        ),
+      );
 
       const now = yield* Clock.currentTimeMillis;
       const seconds = input.hours * 3600;
-      const limited = limitStorage(storage, reachWorkspace(name, record.workspace), now, seconds);
-      // Longer than a start can take.
-      const startSeconds = Math.min(
-        seconds,
-        Math.floor((PREPARED_WITHIN_MS + RELEASED_WITHIN_MS + STARTED_WITHIN_MS) / 1000),
-      );
-      const images = limitStorage(storage, REACH_IMAGES, now, startSeconds);
-      if (limited === undefined || images === undefined)
-        return yield* refuse(
-          storage.sessionToken === undefined
-            ? "roamspace can make a key for one workspace only on Cloudflare R2. It does not give a rented machine the key of your whole bucket."
-            : "This machine's bucket key is itself temporary, and cannot make one for a rented machine. Run `roamspace setup` with a permanent key.",
-        );
-      const read = (file: string) =>
-        fs.readFileString(file).pipe(Effect.mapError(failed(`Could not read ${file}.`)));
-      const saveKey = yield* read(files.saveKey);
-      const login = input.shareLogin ? yield* read(files.login) : null;
-      const suffix = NodeCrypto.randomBytes(4).toString("hex");
-      const until = now + seconds * 1000;
-      const machine = `roamspace-${suffix}`;
+      // Without a key that reads only the images, the machine builds its own.
+      const startSeconds = Math.floor((2 * PREPARED_WITHIN_MS) / 1000);
+      const images = imagesOnly(storage, now, startSeconds);
+      const saveKey = yield* fs
+        .readFileString(files.saveKey)
+        .pipe(Effect.mapError(failed(`Could not read ${files.saveKey}.`)));
+      const machine = `roamspace-${NodeCrypto.randomBytes(4).toString("hex")}`;
+      const { key, publicKey } = yield* makeKey;
       const invite = yield* Schema.encodeEffect(Schema.fromJsonString(MachineInvite))({
-        storage: limited,
-        saveKey: WorkspaceSaves.workspaceKey(saveKey, record.workspace),
-        login,
-        // Those of this machine's network mean nothing there.
+        rented: true,
+        // It gets no other access to the bucket than the images.
+        storage: {
+          endpoint: "https://none.invalid",
+          bucket: "none",
+          prefix: "none",
+          region: "none",
+          accessKeyId: "none",
+          secretAccessKey: "none",
+        },
+        saveKey: "none",
+        login: null,
         dns: [],
         taken: [],
-        rented: { until, idleMs: input.idleMinutes * 60_000 },
-        images: { storage: images, key: WorkspaceSaves.imagesKey(saveKey) },
+        ...(images === undefined
+          ? {}
+          : { images: { storage: images, key: WorkspaceSaves.imagesKey(saveKey) } }),
       }).pipe(Effect.mapError(failed("Could not prepare the machine.")));
       const boot = bootScript({
-        machine,
-        name,
         image: record.image,
-        docker: record.docker === true,
+        tag: localImage(record.image).tag,
         program: {
           url:
             process.env.ROAMSPACE_PROGRAM_URL ??
@@ -568,23 +587,22 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
         },
         reportLink: yield* records.reportLink(machine, startSeconds),
         invite,
-        giveUpAfterSeconds: startSeconds,
+        publicKey,
       });
 
       const rental: Rental = {
         name,
         workspace: record.workspace,
-        image: record.image,
-        docker: record.docker === true,
         machine,
         cloud: cloudName,
         id: null,
-        until,
+        until: now + seconds * 1000,
         startBy: now + PREPARED_WITHIN_MS,
-        claimed: false,
-        failed: false,
-        returned: false,
-        home: record.state === "active",
+        idleMs: input.idleMinutes * 60_000,
+        access: null,
+        ending: false,
+        stop: false,
+        seenAt: now,
         problem: null,
       };
       // Before it exists, so that the service finds it if this command dies.
@@ -596,6 +614,7 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
         rentalPorts(ports, cloud),
         rental,
         { size: input.size, seconds, boot },
+        key,
         input.tell,
       );
     },
@@ -610,7 +629,6 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
 
   const run = Effect.gen(function* () {
     const ports = yield* built;
-    const { machine } = yield* configured;
     const workspaces = Context.get(ports, WorkspaceHost.WorkspaceHost);
     interface Progress extends SaveProgress {
       stepping: boolean;
@@ -621,9 +639,6 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
       /** The workspace works, but not all of it. */
       docker: string | null;
       without: string | null;
-      /** Turns seen, and when one last ran, on a rented machine. */
-      seenRuns: number;
-      activeAt: number;
     }
     const trouble = (state: Progress) =>
       [state.docker, state.without].filter((text) => text !== null).join(" ") || null;
@@ -672,43 +687,8 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
       yield* report(name, state, trouble(state));
     });
 
-    /** True once a rented machine gave the workspace back. Its owner then deletes the machine. */
-    const giveBack = Effect.fn("WorkspaceMachine.giveBack")(function* (
-      name: string,
-      state: Progress,
-      rented: Rented,
-      now: number,
-    ) {
-      const { record, owned } = yield* workspaces.status(name);
-      if (record?.state !== "active" || !owned) return false;
-      // Unknown threads count as busy. That does not hold up the end of the time.
-      const runs = yield* Effect.orElseSucceed(workspaces.runs(name), () => undefined);
-      if (runs !== undefined && (runs.busy > 0 || runs.total !== state.seenRuns))
-        Object.assign(state, { seenRuns: runs.total, activeAt: now });
-      const seen = {
-        recall: record.recall === true,
-        busy: runs === undefined || runs.busy > 0,
-        activeAt: state.activeAt,
-      };
-      const how = giveBackNow(rented, seen, now);
-      if (how === undefined || (!how.cut && now < state.retryAt)) return false;
-      yield* Effect.logInfo("Giving the workspace back", { name });
-      yield* workspaces.release(name, { rented: how }).pipe(
-        Effect.tapError(() =>
-          Effect.sync(() => {
-            // Every attempt stops the workspace for a moment.
-            state.retryAt = now + GIVE_BACK_RETRY_MS;
-          }),
-        ),
-      );
-      return true;
-    });
-
     const step = Effect.fn("WorkspaceMachine.step")(function* (name: string, state: Progress) {
       const now = yield* Clock.currentTimeMillis;
-      // First, so that it also happens when the workspace does not start.
-      if (machine.rented !== undefined && (yield* giveBack(name, state, machine.rented, now)))
-        return;
       const supervised = yield* workspaces.supervise(name);
       if (supervised === "offline")
         return yield* report(
@@ -764,7 +744,9 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
       for (const name of yield* workspaces.local) {
         const { record, owned } = yield* workspaces.status(name);
         if (!record || !owned || shared.has(record.image)) continue;
-        if (yield* workspaces.shareImage(record.image))
+        const result = yield* workspaces.shareImage(record.image);
+        if (result === "not here yet") continue;
+        if (result === "kept")
           yield* Effect.logInfo("The bucket has a copy of the workspace image", { name });
         shared.add(record.image);
       }
@@ -775,7 +757,7 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
       Effect.flatMap((pause) => Effect.sleep(pause)),
       Effect.forever,
     );
-    if (machine.rented === undefined) yield* Effect.forkDetach(shareImages);
+    yield* Effect.forkDetach(shareImages);
 
     const tending = new Set<string>();
     return yield* Effect.gen(function* () {
@@ -808,8 +790,6 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
           reported: undefined,
           docker: null,
           without: null,
-          seenRuns: -1,
-          activeAt: 0,
         };
         progress.set(name, state);
         // A start or a stop can outlast the interval.
@@ -845,6 +825,10 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
     problem,
     addCloud,
     burst,
+    stopBurst: (rental) =>
+      Effect.flatMap(host, (workspaces) =>
+        Rentals.stop({ files: rentalFiles, door: Rentals.makeDoor(fs), workspaces }, rental),
+      ),
     rentals: rentalFiles.all,
     command,
     executable: isSea() ? process.execPath : null,

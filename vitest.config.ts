@@ -7,7 +7,7 @@ export default defineConfig({
       name: "text",
       enforce: "pre",
       load: (id) =>
-        /(?:\.sh|\.md|Dockerfile|gitconfig|known_hosts)$/.test(id.split("?")[0]!)
+        /(?:\.sh|\.md|away\.mjs|Dockerfile|gitconfig|known_hosts)$/.test(id.split("?")[0]!)
           ? `export default ${JSON.stringify(readFileSync(id.split("?")[0]!, "utf8"))}`
           : null,
     },

@@ -94,12 +94,22 @@ it.effect("a workspace of an older version is read from the shared place and sav
   ).pipe(Effect.provide(NodeServices.layer)),
 );
 
-it.effect("a rented machine opens its workspace with the key it was given", () =>
+it.effect("a rented machine reads the images with the key it was given", () =>
   Effect.scoped(
     Effect.gen(function* () {
-      const { saves, calls } = yield* makeSaves(new Map([["saves-w1", new Set([NEW])]]), true);
-      yield* saves.restore("w1", NEW, "/target");
-      assert.deepInclude(calls.at(-1), { repository: "saves-w1", password: "owner" });
+      const { saves, calls, directory } = yield* makeSaves(new Map([["images", new Set([NEW])]]), true);
+      const fs = yield* FileSystem.FileSystem;
+      const storage = {
+        endpoint: "https://s3.example.com",
+        bucket: "b",
+        prefix: "home",
+        region: "auto",
+        accessKeyId: "id",
+        secretAccessKey: "limited",
+      };
+      yield* fs.writeFileString(`${directory}/images.json`, JSON.stringify({ storage, key: "images-key" }));
+      yield* saves.findImage("tag");
+      assert.deepInclude(calls.at(-1), { repository: "images", password: "images-key" });
     }),
   ).pipe(Effect.provide(NodeServices.layer)),
 );

@@ -72,7 +72,7 @@ export class WorkspaceSaves extends Context.Service<
 /** Relative to the bucket's prefix. */
 export const savesPrefix = (workspace: string) => `saves-${workspace}/`;
 
-/** Opens one workspace's saves and no other's, so a rented machine can have it. */
+/** Opens one workspace's saves and no other's. */
 export const workspaceKey = (saveKey: string, workspace: string) =>
   NodeCrypto.createHmac("sha256", saveKey.trim()).update(`workspace ${workspace}`).digest("hex");
 
@@ -117,7 +117,7 @@ const snapshotList = Schema.decodeUnknownEffect(
 const make = Effect.fn("WorkspaceSaves.make")(function* (options: {
   readonly storage: WorkspaceStorage;
   readonly keyFile: string;
-  /** The key file holds one workspace's own key, not the owner's save key. */
+  /** A rented machine has no saves, only images. */
   readonly rented: boolean;
   /** On a rented machine, a file with `ImagesAccess`. */
   readonly imagesFile: string;
@@ -165,7 +165,7 @@ const make = Effect.fn("WorkspaceSaves.make")(function* (options: {
         } else password = imagesKey(password);
       } else if (repository !== "shared") {
         folder = savesPrefix(repository.workspace).slice(0, -1);
-        if (!options.rented) password = workspaceKey(password, repository.workspace);
+        password = workspaceKey(password, repository.workspace);
       }
       return {
         RESTIC_CACHE_DIR: options.cacheDir,

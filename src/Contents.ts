@@ -161,16 +161,30 @@ const make = Effect.gen(function* () {
       const kilobytes = Number.parseInt(output, 10);
       return Number.isNaN(kilobytes) ? 0 : kilobytes * 1024;
     });
-  /** All but the caches, which no save holds and which can be larger than the rest. */
+  /** All but what no save holds, such as caches, which can be larger than the rest. */
   const copy = Effect.fn("WorkspaceContents.copy")(function* (directory: string, target: string) {
     const failed = (cause: { readonly message: string }) =>
       new WorkspaceContentsError({ detail: `Could not copy the workspace. ${cause.message}`, cause });
-    yield* Effect.mapError(fs.makeDirectory(target, { mode: 0o700 }), failed);
-    const entries = (yield* Effect.mapError(fs.readDirectory(directory), failed))
-      .filter((entry) => entry !== "cache")
-      .map((entry) => path.join(directory, entry));
-    if (entries.length > 0)
-      yield* run("Could not copy the workspace.", "cp", ["-a", "--reflink=auto", ...entries, target]);
+    // Not even for a moment: an agent's sign-in stays where the agent put it.
+    const copyFolder: (folder: string) => Effect.Effect<void, WorkspaceContentsError> = Effect.fn(
+      "WorkspaceContents.copyFolder",
+    )(function* (folder) {
+      const to = path.join(target, folder);
+      yield* Effect.mapError(fs.makeDirectory(to, { mode: 0o700 }), failed);
+      const whole: string[] = [];
+      for (const entry of yield* Effect.mapError(fs.readDirectory(path.join(directory, folder)), failed)) {
+        const one = path.join(folder, entry);
+        if (T3.NOT_SAVED.includes(one)) continue;
+        const isFolder =
+          !(yield* Effect.isSuccess(fs.readLink(path.join(directory, one)))) &&
+          (yield* Effect.mapError(fs.stat(path.join(directory, one)), failed)).type === "Directory";
+        if (isFolder && T3.NOT_SAVED.some((left) => left.startsWith(`${one}/`))) yield* copyFolder(one);
+        else whole.push(path.join(directory, one));
+      }
+      if (whole.length > 0)
+        yield* run("Could not copy the workspace.", "cp", ["-a", "--reflink=auto", ...whole, to]);
+    });
+    yield* copyFolder("");
   });
   const sync = (directory: string) =>
     Effect.asVoid(run("Could not write the workspace to disk.", "sync", ["-f", directory]));

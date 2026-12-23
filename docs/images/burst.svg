@@ -1,0 +1,65 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="720" height="409" viewBox="0 0 720 409" role="img" aria-labelledby="title desc">
+  <title id="title">How a rented machine helps a workspace</title>
+  <desc id="desc">The workspace with its agents and their sign-in stays on your machine. roamspace rents a machine. A command with away in front runs there on a copy of the project. Its output comes back, and the files that are named. roamspace deletes the machine when nobody uses it.</desc>
+  <style>
+    text { font-family: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", system-ui, sans-serif; fill: #f5f5f5; }
+    .label { font-size: 16px; font-weight: 600; }
+    .note { font-size: 13px; fill: #a3a3a3; }
+    .name { fill: #f5f5f5; font-weight: 600; }
+    .num { font-size: 12px; font-weight: 600; text-anchor: middle; }
+    .card { fill: #141414; stroke: #3a3a3a; }
+    .space { fill: #10201d; stroke: #2dd4bf; }
+    .next { fill: #080808; stroke: #2dd4bf; stroke-dasharray: 4 4; }
+    .off { fill: #080808; stroke: #3a3a3a; stroke-dasharray: 4 4; }
+    .host { fill: #080808; stroke: #2a2a2a; }
+    .lost { fill: #080808; stroke: #4a4a4a; stroke-dasharray: 4 4; }
+    .step { fill: #000; stroke: #737373; }
+    .line { fill: none; stroke: #737373; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
+    .later { fill: none; stroke: #737373; stroke-width: 1.5; stroke-dasharray: 4 5; stroke-linecap: round; }
+  </style>
+  <rect width="720" height="409" rx="16" fill="#000"/>
+  <rect x="16.5" y="16.5" width="280" height="264" rx="14" class="host"/>
+  <text x="32.5" y="41" class="note">Your machine</text>
+  <rect x="32.5" y="56.5" width="248" height="72" rx="10" class="card"/>
+  <text x="46" y="86.5" class="label">roamspace</text>
+  <text x="46" y="106.5" class="note">Service</text>
+  <rect x="32.5" y="144.5" width="248" height="120" rx="10" class="space"/>
+  <text x="46" y="174.5" class="label">Workspace</text>
+  <text x="46" y="196.5" class="note">T3 Code, agents and their sign-in</text>
+  <text x="46" y="216.5" class="note">Your project and its Git history</text>
+  <text x="46" y="236.5" class="note">Everything without away</text>
+  <rect x="439.5" y="16.5" width="264" height="264" rx="14" class="lost"/>
+  <text x="455.5" y="41" class="note">Rented machine, for a few hours</text>
+  <rect x="455.5" y="144.5" width="232" height="120" rx="10" class="next"/>
+  <text x="469" y="174.5" class="label">Copy of the project</text>
+  <text x="469" y="196.5" class="note">Builds, tests and installs</text>
+  <text x="469" y="216.5" class="note">None of your sign-ins</text>
+  <path d="M281.5 78.5 L438.5 78.5" class="line"/>
+  <path d="M433.0 73.0 L438.5 78.5 L433.0 84.0" class="line"/>
+  <circle cx="360" cy="78.5" r="10" class="step"/>
+  <text x="360" y="82.7" class="num">1</text>
+  <path d="M281.5 108.5 L438.5 108.5" class="later"/>
+  <path d="M433.0 103.0 L438.5 108.5 L433.0 114.0" class="line"/>
+  <circle cx="360" cy="108.5" r="10" class="step"/>
+  <text x="360" y="112.7" class="num">4</text>
+  <path d="M281.5 180.5 L454.5 180.5" class="line"/>
+  <path d="M449.0 175.0 L454.5 180.5 L449.0 186.0" class="line"/>
+  <circle cx="360" cy="180.5" r="10" class="step"/>
+  <text x="360" y="184.7" class="num">2</text>
+  <path d="M454.5 228.5 L281.5 228.5" class="line"/>
+  <path d="M287.0 223.0 L281.5 228.5 L287.0 234.0" class="line"/>
+  <circle cx="360" cy="228.5" r="10" class="step"/>
+  <text x="360" y="232.7" class="num">3</text>
+  <circle cx="26.5" cy="308" r="10" class="step"/>
+  <text x="26.5" y="312.2" class="num">1</text>
+  <text x="46.5" y="312.5" class="note">Rents the machine: roamspace burst demo</text>
+  <circle cx="26.5" cy="333" r="10" class="step"/>
+  <text x="26.5" y="337.2" class="num">2</text>
+  <text x="46.5" y="337.5" class="note">Sends the project as it is now, and the command: away pnpm test</text>
+  <circle cx="26.5" cy="358" r="10" class="step"/>
+  <text x="26.5" y="362.2" class="num">3</text>
+  <text x="46.5" y="362.5" class="note">Output comes back, and what changed in the files that you name with --back</text>
+  <circle cx="26.5" cy="383" r="10" class="step"/>
+  <text x="26.5" y="387.2" class="num">4</text>
+  <text x="46.5" y="387.5" class="note">Deletes the machine after half an hour without a command, or when you say so</text>
+</svg>

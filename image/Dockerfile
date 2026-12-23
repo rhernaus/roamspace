@@ -75,4 +75,5 @@ ENV HOME=/state/home SHELL=/bin/bash LANG=C.UTF-8 GIT_TERMINAL_PROMPT=0 \
     DISABLE_AUTOUPDATER=1 DOCKER_HOST=unix:///state/cache/docker.sock
 COPY --chmod=755 start.sh /usr/local/bin/start-workspace
 COPY --chmod=755 tailscale.sh /usr/local/bin/tailscale
+COPY --chmod=755 away.mjs /usr/local/bin/away
 ENTRYPOINT ["/usr/bin/tini", "--", "/usr/local/bin/start-workspace"]
