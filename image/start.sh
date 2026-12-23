@@ -1,15 +1,21 @@
 #!/bin/bash
-# Runs as whichever user owns the workspace's files, which has no account in this image.
 set -euo pipefail
-umask 077
-cp /etc/passwd /tmp/passwd
-printf 't3:x:%s:%s:T3 Code:%s:/bin/bash\n' "$(id -u)" "$(id -g)" "$HOME" >> /tmp/passwd
-export LD_PRELOAD=libnss_wrapper.so NSS_WRAPPER_PASSWD=/tmp/passwd NSS_WRAPPER_GROUP=/etc/group
-mkdir -p "$HOME/.local/bin" "$XDG_CACHE_HOME" "$T3CODE_HOME" "$CLAUDE_CONFIG_DIR" "$CODEX_SQLITE_HOME" /state/workspaces
-# Tells agents what this place can and cannot do. An edited or emptied file stays as it is.
-for file in "$CLAUDE_CONFIG_DIR/CLAUDE.md" "$CODEX_HOME/AGENTS.md"; do
-  [ -e "$file" ] || cp /usr/local/share/roamspace/agents.md "$file"
+# Only this user gets in, so the projects inside can keep ordinary file modes.
+chmod 700 /state
+umask 022
+# This runs as whichever user owns the workspace's files. Give that user a name and this home folder.
+for file in passwd group; do
+  sed "/^[^:]*:[^:]*:$([ $file = passwd ] && id -u || id -g):/d" "/etc/$file" > "/tmp/$file"
 done
+printf 't3:x:%s:%s:T3 Code:%s:/bin/bash\n' "$(id -u)" "$(id -g)" "$HOME" >> /tmp/passwd
+printf 't3:x:%s:\n' "$(id -g)" >> /tmp/group
+cat /tmp/passwd > /etc/passwd && cat /tmp/group > /etc/group
+ulimit -n "$(ulimit -Hn)" || true
+mkdir -p "$HOME/.local/bin" "$XDG_CACHE_HOME" "$T3CODE_HOME" "$CLAUDE_CONFIG_DIR" "$CODEX_SQLITE_HOME" /state/workspaces
+# Keeps Codex's note current, unless someone edited it.
+note=$CODEX_HOME/AGENTS.md ours=$CODEX_HOME/.roamspace-agents.md
+if [ ! -e "$note" ] || cmp -s "$note" "$ours"; then cp /etc/claude-code/CLAUDE.md "$note"; fi
+cp /etc/claude-code/CLAUDE.md "$ours"
 # Its device identity and what it serves are in /state, so the address moves along.
 if [ -e /state/tailscale/tailscaled.state ]; then
   tailscale workspace-daemon || echo "Tailscale did not start." >&2

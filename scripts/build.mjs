@@ -13,9 +13,9 @@ await build({
   loader: { ".sh": "text", ".md": "text" },
   plugins: [
     {
-      name: "dockerfile",
+      name: "text-without-extension",
       setup: (b) => {
-        b.onLoad({ filter: /Dockerfile$/ }, async ({ path }) => ({
+        b.onLoad({ filter: /(Dockerfile|gitconfig|known_hosts)$/ }, async ({ path }) => ({
           contents: await (await import("node:fs/promises")).readFile(path, "utf8"),
           loader: "text",
         }));

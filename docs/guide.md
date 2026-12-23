@@ -7,7 +7,8 @@
 - `libatomic1` on each machine. Most have it. On Debian or Ubuntu: `sudo apt install libatomic1`.
 - A **private S3 bucket** that supports conditional writes. Setup checks this and refuses a bucket that
   does not. Cloudflare R2 works.
-- About 3 GB of disk for the workspace image, which roamspace builds on each machine.
+- About 6 GB of disk for the workspace image, which roamspace builds on each machine. The first build takes
+  several minutes.
 
 ## Set up the first machine
 
@@ -140,14 +141,27 @@ roamspace start demo --t3 0.1.17
 roamspace itself: download the new version, run `systemctl --user restart roamspace`, and run
 `roamspace machine add` again for each other machine.
 
+## What agents can use
+
+The image has what cannot be installed without root: compilers and system libraries, Postgres and Redis,
+browser libraries, `git`, `gh`, `glab`, and common command line tools. Agents add languages and tools
+themselves with [mise](https://mise.jdx.dev), `uv` and `npm`, and those move along with the workspace. A
+[short note](../image/agents.md) tells them how this machine works.
+
+The home folder moves along too, so sign `gh` or `glab` in once, inside a T3 Code terminal. That sign-in is
+part of the encrypted saves. Caches, such as downloaded packages, stay behind and are fetched again.
+
+Docker does not work inside a workspace. For very large projects, raise the file watcher limit on each
+machine: `echo fs.inotify.max_user_watches=524288 | sudo tee /etc/sysctl.d/60-watches.conf && sudo sysctl --system`.
+
 ## Your own image
 
-To add a toolchain, start from the image roamspace built (`docker images localhost/roamspace`), push yours
+To add a system library or a large toolchain, start from the image roamspace built (`docker images localhost/roamspace`), push yours
 to a registry that all your machines can pull from, and use `--image`:
 
 ```dockerfile
 FROM localhost/roamspace:<tag>
-RUN apt-get update && apt-get install -y golang
+RUN apt-get update && apt-get install -y texlive
 ```
 
 ```sh

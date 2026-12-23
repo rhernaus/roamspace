@@ -33,6 +33,7 @@ export const CONNECT_SECRETS = [
 
 /** Not part of a save: built for one machine, or fetched again when missing. */
 export const NOT_SAVED = [
+  "cache",
   "t3/tools",
   "t3/caches",
   "t3/userdata/logs",

@@ -2,6 +2,9 @@ import * as NodeCrypto from "node:crypto";
 
 import agents from "../image/agents.md" with { type: "text" };
 import dockerfile from "../image/Dockerfile" with { type: "text" };
+import gitconfig from "../image/gitconfig" with { type: "text" };
+import knownHosts from "../image/known_hosts" with { type: "text" };
+import profile from "../image/profile.sh" with { type: "text" };
 import start from "../image/start.sh" with { type: "text" };
 import tailscale from "../image/tailscale.sh" with { type: "text" };
 import { TESTED_T3 } from "./t3.ts";
@@ -9,6 +12,9 @@ import { TESTED_T3 } from "./t3.ts";
 export const RECIPE: Readonly<Record<string, string>> = {
   Dockerfile: dockerfile,
   "agents.md": agents,
+  gitconfig,
+  known_hosts: knownHosts,
+  "profile.sh": profile,
   "start.sh": start,
   "tailscale.sh": tailscale,
 };

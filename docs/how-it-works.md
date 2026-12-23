@@ -52,7 +52,8 @@ machine B cannot start it, machine A does.
 - Every machine holds the bucket's keys and the save key, so each can read, change or delete every
   workspace.
 - Saves are encrypted by [restic](https://restic.net) before upload. They contain the T3 home's own keys
-  and sessions and the workspace's Tailscale key, but not the agents' sign-ins.
+  and sessions, the workspace's Tailscale key, and its home folder with sign-ins such as `gh`'s. The agents'
+  own sign-ins are left out.
 - Containers run as your user, without extra privileges or capabilities. They are not a boundary against
   a hostile agent: it can use your agent sign-in and the network.
 - T3 Code's browser runs without Chrome's own sandbox, which needs privileges the container does not have.

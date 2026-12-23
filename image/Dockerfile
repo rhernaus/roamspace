@@ -1,20 +1,25 @@
 # What a workspace runs. roamspace builds it on each machine, so no registry is needed.
 # Everything a workspace must keep is under /state. Nothing else survives a move.
 FROM docker.io/library/node:24.20.0-bookworm-slim@sha256:ba849c60be29959425b8734d57b8b4b7d56f98edd9504c9af091d5281095a71e
-# Agents are not root here, so what needs apt has to be in the image. mise adds the rest.
-RUN apt-get update && apt-get install -y --no-install-recommends \
-    ca-certificates curl git git-lfs jq libnss-wrapper openssh-client procps python3 ripgrep tini \
-    build-essential cmake pkg-config libssl-dev libffi-dev zlib1g-dev python3-dev python3-pip python3-venv \
-    bc bind9-dnsutils bzip2 fd-find file gettext-base less lsof nano netcat-openbsd patch rsync \
-    shellcheck sqlite3 tmux tree unzip vim-tiny wget xz-utils zip zstd \
-    default-mysql-client postgresql-client redis-tools ffmpeg imagemagick \
-    && ln -s /usr/bin/fdfind /usr/local/bin/fd && rm -rf /var/lib/apt/lists/*
-# What T3 Code's built-in browser needs. `t3 browser setup` cannot install it in a container.
-RUN apt-get update && apt-get install -y --no-install-recommends \
+# Agents are not root here and cannot use apt, so system libraries, headers and servers have to be in
+# the image. mise, uv and npm add the rest. The last lines are what browsers need.
+RUN apt-get update && apt-get install -y --no-install-recommends postgresql-common \
+    && sed -i 's/^#\?create_main_cluster.*/create_main_cluster = false/' /etc/postgresql-common/createcluster.conf \
+    && apt-get install -y --no-install-recommends \
+    ca-certificates curl git git-lfs gnupg jq openssh-client procps psmisc python3 ripgrep tini \
+    bc bind9-dnsutils bzip2 fd-find file gettext-base iproute2 less lsof nano netcat-openbsd patch poppler-utils \
+    python-is-python3 python3-dev python3-venv rsync shellcheck strace tmux tree unzip vim-tiny wget xz-utils zip zstd \
+    build-essential autoconf bison clang cmake libclang-dev lld ninja-build pkg-config re2c \
+    libbz2-dev libcurl4-openssl-dev libffi-dev libgmp-dev libicu-dev liblzma-dev libonig-dev libpng-dev \
+    libpq-dev default-libmysqlclient-dev libreadline-dev libsqlite3-dev libssl-dev libxml2-dev libxslt1-dev \
+    libyaml-dev libzip-dev zlib1g-dev \
+    default-mysql-client postgresql redis-server redis-tools sqlite3 ffmpeg imagemagick \
     libnss3 libglib2.0-0 libatk1.0-0 libatk-bridge2.0-0 libatspi2.0-0 libdbus-1-3 libx11-6 libxcb1 \
-    libxcomposite1 libxdamage1 libxext6 libxfixes3 libxrandr2 libxkbcommon0 libgbm1 libasound2 \
-    libexpat1 fontconfig fonts-liberation fonts-noto-color-emoji \
-    && rm -rf /var/lib/apt/lists/*
+    libxcomposite1 libxdamage1 libxext6 libxfixes3 libxrandr2 libxkbcommon0 libgbm1 libasound2 libexpat1 \
+    libcairo2 libcups2 libdrm2 libgtk-3-0 libpango-1.0-0 xauth xvfb \
+    fontconfig fonts-liberation fonts-noto-color-emoji fonts-wqy-zenhei \
+    && ln -s /usr/bin/fdfind /usr/local/bin/fd && ln -s /usr/lib/postgresql/*/bin/* /usr/local/bin/ 2> /dev/null; \
+    rm -rf /var/lib/apt/lists/* && initdb --version
 RUN get() { curl -fsSLo /tmp/dl "$1" && echo "$2  /tmp/dl" | sha256sum -c -; } \
     && get https://github.com/cli/cli/releases/download/v2.108.0/gh_2.108.0_linux_amd64.tar.gz \
        09e70fd99387e52be0194131aafbac111d3404970ccc0a936f77654bba5f691e \
@@ -31,8 +36,8 @@ RUN get() { curl -fsSLo /tmp/dl "$1" && echo "$2  /tmp/dl" | sha256sum -c -; } \
     && get https://github.com/jdx/mise/releases/download/v2026.12.15/mise-v2026.12.15-linux-x64 \
        4c77424757584f22625ded67881298f1a7131da2284ad60aab6b765f24c96b2d \
     && install -m 755 /tmp/dl /usr/local/bin/mise && rm /tmp/dl
-RUN npm install -g --no-audit --no-fund @anthropic-ai/claude-code@2.1.353 @openai/codex@0.179.0 pnpm@12.30.1 \
-    && npm cache clean --force
+RUN npm install -g --no-audit --no-fund @anthropic-ai/claude-code@2.1.353 @openai/codex@0.179.0 \
+    && corepack enable && npm cache clean --force
 RUN curl -fsSLo /usr/local/bin/cloudflared https://github.com/cloudflare/cloudflared/releases/download/2026.10.4/cloudflared-linux-amd64 \
     && echo "ae5e8add7884b0531d66bbca4570d1de491ff6da51e4ebe7eb160cdf241d9e42  /usr/local/bin/cloudflared" | sha256sum -c - \
     && chmod 755 /usr/local/bin/cloudflared
@@ -44,16 +49,25 @@ ARG T3_SHA256=
 RUN curl -fsSLo /tmp/t3.tgz "https://github.com/pingdotgg/t3code/releases/download/v${T3_VERSION}/t3-${T3_VERSION}-linux-x64.tar.gz" \
     && { [ -z "$T3_SHA256" ] || echo "$T3_SHA256  /tmp/t3.tgz" | sha256sum -c -; } \
     && tar xzf /tmp/t3.tgz -C /opt && rm /tmp/t3.tgz && ln -s /opt/t3-*/t3 /usr/local/bin/t3
-RUN install -d -m 1777 /state
-# The home folder, installed tools and agent state are in /state, so they move along. Caches do not.
-# Chrome's own sandbox needs privileges that this container does not have.
-ENV HOME=/state/home SHELL=/bin/bash LANG=C.UTF-8 XDG_CACHE_HOME=/tmp/cache NPM_CONFIG_CACHE=/tmp/cache/npm \
-    NPM_CONFIG_PREFIX=/state/home/.local MISE_DATA_DIR=/state/mise MISE_YES=1 \
+COPY gitconfig /etc/gitconfig
+COPY known_hosts /etc/ssh/ssh_known_hosts
+COPY profile.sh /etc/profile.d/roamspace.sh
+# Claude Code reads this besides the user's own file. start.sh gives Codex its copy.
+COPY agents.md /etc/claude-code/CLAUDE.md
+# The base image's user has the ID that most owners have. start.sh writes the real one, which is safe:
+# there is one user, and nothing here can gain privileges.
+RUN userdel -r node && chmod 666 /etc/passwd /etc/group && install -d -m 1777 /state
+# The home folder, installed tools and agent state are in /state, so they move along. /state/cache stays
+# on the machine. Chrome's own sandbox needs privileges that this container does not have.
+ENV HOME=/state/home SHELL=/bin/bash LANG=C.UTF-8 GIT_TERMINAL_PROMPT=0 \
+    XDG_CACHE_HOME=/state/cache NPM_CONFIG_CACHE=/state/cache/npm PLAYWRIGHT_BROWSERS_PATH=/state/cache/playwright \
+    COREPACK_HOME=/state/cache/corepack COREPACK_ENABLE_DOWNLOAD_PROMPT=0 NPM_CONFIG_PREFIX=/state/home/.local \
+    MISE_DATA_DIR=/state/mise MISE_YES=1 MISE_TRUSTED_CONFIG_PATHS=/state/workspaces \
+    MISE_IDIOMATIC_VERSION_FILE_ENABLE_TOOLS=node,python,ruby,java,go \
     PATH=/state/home/.local/bin:/state/mise/shims:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
     T3CODE_HOME=/state/t3 T3CODE_CLOUDFLARED_PATH=/usr/local/bin/cloudflared T3CODE_SERVER_BROWSER_SANDBOX=0 \
     CLAUDE_CONFIG_DIR=/state/claude CODEX_HOME=/state/codex CODEX_SQLITE_HOME=/state/codex/sqlite \
     DISABLE_AUTOUPDATER=1
-COPY agents.md /usr/local/share/roamspace/agents.md
 COPY --chmod=755 start.sh /usr/local/bin/start-workspace
 COPY --chmod=755 tailscale.sh /usr/local/bin/tailscale
 ENTRYPOINT ["/usr/bin/tini", "--", "/usr/local/bin/start-workspace"]

@@ -127,14 +127,25 @@ const make = Effect.gen(function* () {
   });
 
   const bytes = (directory: string) =>
-    Effect.map(run("Could not measure the workspace.", "du", ["-sxk", directory]), (output) => {
+    Effect.map(run("Could not measure the workspace.", "du", [
+      "-sxk",
+      `--exclude=${directory}/cache`,
+      directory,
+    ]), (output) => {
       const kilobytes = Number.parseInt(output, 10);
       return Number.isNaN(kilobytes) ? 0 : kilobytes * 1024;
     });
-  const copy = (directory: string, target: string) =>
-    Effect.asVoid(
-      run("Could not copy the workspace.", "cp", ["-a", "--reflink=auto", directory, target]),
-    );
+  /** All but the caches, which no save holds and which can be larger than the rest. */
+  const copy = Effect.fn("WorkspaceContents.copy")(function* (directory: string, target: string) {
+    const failed = (cause: { readonly message: string }) =>
+      new WorkspaceContentsError({ detail: `Could not copy the workspace. ${cause.message}`, cause });
+    yield* Effect.mapError(fs.makeDirectory(target, { mode: 0o700 }), failed);
+    const entries = (yield* Effect.mapError(fs.readDirectory(directory), failed))
+      .filter((entry) => entry !== "cache")
+      .map((entry) => path.join(directory, entry));
+    if (entries.length > 0)
+      yield* run("Could not copy the workspace.", "cp", ["-a", "--reflink=auto", ...entries, target]);
+  });
   const sync = (directory: string) =>
     Effect.asVoid(run("Could not write the workspace to disk.", "sync", ["-f", directory]));
 

@@ -178,6 +178,8 @@ const make = Effect.fn("WorkspaceContainers.make")(function* (options: Container
         options.user,
         "--cap-drop=ALL",
         "--security-opt=no-new-privileges",
+        // Browsers and databases need more than the usual 64 MB.
+        "--shm-size=1g",
         "--tmpfs",
         "/tmp:rw,exec,mode=1777",
         "--env-file",

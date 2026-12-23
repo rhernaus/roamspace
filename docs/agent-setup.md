@@ -21,7 +21,7 @@ uname -sm                                   # must be: Linux x86_64
 docker info || podman info                  # one must work for this user
 systemctl --user show-environment           # must work
 ldconfig -p | grep libatomic                # must print a line
-df -h ~                                     # at least 5 GB free
+df -h ~                                     # at least 10 GB free
 command -v roamspace; ls -d ~/.roamspace    # already set up? Then ask what the user wants.
 ```
 
