@@ -41,6 +41,9 @@ roamspace connect demo --tailscale             # or your own tailnet
 
 roamspace machine add my-server                # copies roamspace there over SSH
 roamspace move demo my-server
+
+roamspace cloud add boat --key boat.key        # or rent a machine for a few hours
+roamspace burst demo
 ```
 
 ## What to expect
@@ -54,7 +57,8 @@ roamspace move demo my-server
   encrypted on your machine.
 - **Nothing takes over by itself.** A silent machine may still be working, so you decide.
 - **Running programs stop** when a workspace moves. Files and threads move, processes do not.
-- **Every machine you add can read and change all your workspaces.** Add only machines you trust.
+- **Every machine you add can read and change all your workspaces.** Add only machines you trust. A
+  [rented machine](docs/guide.md#rent-a-machine) reaches only the workspace it runs.
 
 ## Learn more
 

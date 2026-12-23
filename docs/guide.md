@@ -7,8 +7,9 @@
 - `libatomic1` on each machine. Most have it. On Debian or Ubuntu: `sudo apt install libatomic1`.
 - A **private S3 bucket** that supports conditional writes. Setup checks this and refuses a bucket that
   does not. Cloudflare R2 works.
-- About 6 GB of disk for the workspace image, which roamspace builds on each machine. The first build takes
-  several minutes and keeps the disk busy, so do it when little else runs on that machine.
+- About 6 GB of disk for the workspace image. Your first machine builds it, which takes several minutes and
+  keeps the disk busy. It then puts an encrypted copy of about 1.5 GB in your bucket, and your other machines
+  download that instead. The bucket keeps the last three.
 
 ## Set up the first machine
 
@@ -87,6 +88,34 @@ files and agent memory move. Running programs, such as a dev server, stop.
 Without SSH between the machines, run `roamspace release demo` on one and `roamspace start demo` on the
 other.
 
+## Rent a machine
+
+When your own machines are too small or busy, move a workspace to a rented one for a few hours. This needs
+a bucket on Cloudflare R2 with a permanent key, and an API key of a cloud provider. For now that is
+[Boat](https://boat.dev), where the key preset `ci` is enough.
+
+```sh
+roamspace cloud add boat --key boat.key
+roamspace burst demo --hours 4 --share-login
+```
+
+The workspace keeps running here until the rented machine is ready. It keeps its address, so your devices
+follow it. `--share-login` gives that machine your agents' sign-in file. Without it, sign the agents in there.
+`--size` takes the provider's own name for a size.
+
+The workspace comes back, and the machine is deleted:
+
+- after 30 minutes without a turn, or what you choose with `--idle <minutes>`. Work in a terminal or a dev
+  server does not count as a turn.
+- when you run `roamspace recall demo`, after the current turn.
+- ten minutes before the end of `--hours`. A turn that still runs is cut off, as in a power failure.
+
+The machine that you ran `burst` on does the deleting, so leave it on. If it is off, the workspace is still
+saved in time, and the provider ends the rented machine at the end of `--hours`. `roamspace list` shows what
+is rented. If a rented machine dies, the workspace comes back from its last save.
+
+You pay the provider for the time. Check its dashboard now and then.
+
 ## Threads on a laptop
 
 roamspace runs on Linux x64 only, so it cannot move the threads of T3 Code on a Mac. Two ways to close the
@@ -138,7 +167,7 @@ T3 Code in a workspace, to the release this roamspace version was tested with or
 roamspace start demo --t3 0.1.17
 ```
 
-roamspace itself: download the new version, run `systemctl --user restart roamspace`, and run
+roamspace itself, on all machines at the same time: download the new version, run `systemctl --user restart roamspace`, and run
 `roamspace machine add` again for each other machine. Keep all machines on the same version.
 
 ## What agents can use

@@ -16,6 +16,7 @@ import { Argument, Command, Flag, Prompt } from "effect/cli";
 import * as CliError from "effect/cli/CliError";
 
 import packageJson from "../package.json" with { type: "json" };
+import { CLOUDS } from "./clouds.ts";
 import { imageForT3 } from "./image.ts";
 import * as ProcessRunner from "./ProcessRunner.ts";
 import * as WorkspaceMachine from "./Machine.ts";
@@ -371,7 +372,8 @@ const listCommand = Command.make("list", homeFlag).pipe(
       Effect.fnUntraced(function* (machine) {
         const host = yield* machine.host;
         const names = yield* host.local;
-        if (names.length === 0) yield* Console.log("No workspaces on this machine yet.");
+        const rentals = yield* machine.rentals;
+        if (names.length === 0 && rentals.length === 0) yield* Console.log("No workspaces on this machine yet.");
         for (const name of names) {
           const { record, owned, container, kept } = yield* host.status(name);
           const now = yield* Clock.currentTimeMillis;
@@ -410,6 +412,10 @@ const listCommand = Command.make("list", homeFlag).pipe(
             ].join("\n"),
           );
         }
+        for (const { machine: rented, cloud, name, until } of rentals)
+          yield* Console.log(
+            `${rented}: rented from ${cloud} for ${name}, until ${clockTime(until)} at the latest`,
+          );
       }),
     ),
   ),
@@ -446,6 +452,110 @@ const connectCommand = Command.make("connect", {
         const key = Option.isSome(flags.authKey) ? (yield* readFile(flags.authKey.value)).trim() : "";
         yield* host.exec(name, ["tailscale", "workspace-join", name], { stdin: key, show: true });
         yield* host.exec(name, ["t3", "pair", "--tailscale"], { show: true });
+      }),
+    ),
+  ),
+);
+
+const cloudAddCommand = Command.make("add", {
+  ...homeFlag,
+  cloud: Argument.String("cloud").pipe(
+    Argument.withDescription(`Who to rent from: ${Object.keys(CLOUDS).join(", ")}.`),
+  ),
+  key: Flag.String("key").pipe(
+    Flag.withDescription("File with an API key that may create, list and delete machines."),
+  ),
+}).pipe(
+  Command.withDescription("Let this machine rent others from a cloud provider."),
+  Command.withHandler((flags) =>
+    withMachine(
+      flags,
+      Effect.fnUntraced(function* (machine) {
+        yield* machine.addCloud(flags.cloud, (yield* readFile(flags.key)).trim());
+        yield* Console.log(
+          `✓ This machine can rent from ${flags.cloud}.\n\nMove a workspace to a rented machine with:\n  roamspace burst <name>`,
+        );
+      }),
+    ),
+  ),
+);
+
+const cloudCommand = Command.make("cloud").pipe(
+  Command.withDescription("Manage the cloud providers that `roamspace burst` rents from."),
+  Command.withSubcommands([cloudAddCommand]),
+);
+
+const clockTime = (at: number) =>
+  new Date(at).toLocaleString("en-GB", { dateStyle: "medium", timeStyle: "short" });
+
+const burstCommand = Command.make("burst", {
+  ...homeFlag,
+  name: nameArgument,
+  cloud: Flag.String("cloud").pipe(
+    Flag.withDescription("Who to rent from, if you added more than one."),
+    Flag.optional,
+  ),
+  size: Flag.String("size").pipe(
+    Flag.withDescription("The provider's name for a machine size, such as large."),
+    Flag.optional,
+  ),
+  hours: Flag.Int("hours").pipe(
+    Flag.withDescription("The machine is gone after this long, whatever happens. 1 to 72."),
+    Flag.withDefault(4),
+  ),
+  idle: Flag.Int("idle").pipe(
+    Flag.withMetavar("minutes"),
+    Flag.withDescription("Give the workspace back after this long without a turn."),
+    Flag.withDefault(30),
+  ),
+  shareLogin: Flag.Boolean("share-login").pipe(
+    Flag.withDescription("Also give it this machine's agent sign-in file."),
+    Flag.withDefault(false),
+  ),
+}).pipe(
+  Command.withDescription(
+    "Move a workspace to a rented machine, for a limited time. It then comes back and the machine is deleted.",
+  ),
+  Command.withHandler((flags) =>
+    withMachine(
+      flags,
+      Effect.fnUntraced(function* (machine) {
+        yield* checkName(flags.name);
+        if (flags.hours < 1 || flags.hours > 72) return yield* usage("Use 1 to 72 for --hours.");
+        if (flags.idle < 1) return yield* usage("Use 1 or more for --idle.");
+        // It watches the rented machine and deletes it.
+        yield* machine.ensureService;
+        const rental = yield* machine.burst({
+          name: flags.name,
+          cloud: Option.getOrNull(flags.cloud),
+          size: Option.getOrUndefined(flags.size),
+          hours: flags.hours,
+          idleMinutes: flags.idle,
+          shareLogin: flags.shareLogin,
+          tell: Console.log,
+        });
+        yield* Console.log(
+          `✓ ${flags.name} is running on ${rental.machine}, rented from ${rental.cloud}.\n\nIt ${rental.home ? "comes back here" : "is saved, and the machine deleted,"} after ${flags.idle} min without a turn, or ten minutes before ${clockTime(rental.until)}. A turn that runs then is cut off.${rental.home ? "" : ` Start it again with \`roamspace start ${flags.name}\`.`}\nEnd it earlier with:\n  roamspace recall ${flags.name}`,
+        );
+      }),
+    ),
+  ),
+);
+
+const recallCommand = Command.make("recall", { ...homeFlag, name: nameArgument }).pipe(
+  Command.withDescription("Ask a rented machine to give a workspace back after the current turn."),
+  Command.withHandler((flags) =>
+    withMachine(
+      flags,
+      Effect.fnUntraced(function* (machine) {
+        yield* checkName(flags.name);
+        const rental = (yield* machine.rentals).find(({ name }) => name === flags.name);
+        if (rental === undefined)
+          return yield* usage(`${flags.name} is not on a machine that was rented from here.`);
+        yield* (yield* machine.host).recall(flags.name);
+        yield* Console.log(
+          `✓ ${rental.machine} gives ${flags.name} back when no turn runs. Then it is deleted. Follow it with \`roamspace list\`.`,
+        );
       }),
     ),
   ),
@@ -586,10 +696,13 @@ export const command = Command.make("roamspace").pipe(
     connectCommand,
     listCommand,
     moveCommand,
+    burstCommand,
+    recallCommand,
     startCommand,
     releaseCommand,
     deleteCommand,
     machineCommand,
+    cloudCommand,
     joinCommand,
     prepareCommand,
     runCommand,

@@ -26,7 +26,7 @@ const makeWorld = Effect.gen(function* () {
   const path = yield* Path.Path;
   const directory = yield* fs.makeTempDirectoryScoped();
   const objects = new Map<string, WorkspaceRecords.StoredRecord>();
-  const snapshots = new Map<string, { workspace: string; work: string }>();
+  const snapshots = new Map<string, { workspace: string; work: string; shared?: boolean }>();
   const containers = new Map<string, { directory: string; status: "running" | "paused" }>();
   let versions = 0;
   let backups = 0;
@@ -97,9 +97,14 @@ const makeWorld = Effect.gen(function* () {
             }),
           ),
         verify: Effect.void,
+        reportLink: () => Effect.succeed(""),
+        report: () => Effect.succeed(undefined),
+        forgetReport: () => Effect.void,
       }),
       Layer.succeed(WorkspaceContainers.WorkspaceContainers, {
         status: (id) => engine(Effect.sync(() => containers.get(id)?.status ?? "absent")),
+        built: () => Effect.succeed(null),
+        loaded: () => Effect.void,
         prepare: (image) =>
           external(
             missingImages.has(image)
@@ -146,17 +151,23 @@ const makeWorld = Effect.gen(function* () {
           external(
             Effect.map(readWork(input.directory), (work) => {
               backups += 1;
+              // Restic refuses a parent that is in another repository.
+              if (input.parent !== null)
+                assert.notStrictEqual(snapshots.get(input.parent)?.shared, true);
               const id = `save${backups}`;
               snapshots.set(id, { workspace: input.workspace, work });
               return id;
             }),
           ),
-        restore: (snapshot, target) =>
+        restore: ({ snapshot, shared }, target) =>
           external(
             Effect.orDie(
               Effect.andThen(
                 fs.makeDirectory(target),
-                fs.writeFileString(file(target), snapshots.get(snapshot)!.work),
+                Effect.suspend(() => {
+                  assert.strictEqual(snapshots.get(snapshot)!.shared === true, shared);
+                  return fs.writeFileString(file(target), snapshots.get(snapshot)!.work);
+                }),
               ),
             ),
           ),
@@ -167,6 +178,9 @@ const makeWorld = Effect.gen(function* () {
                 if (save.workspace === workspace) snapshots.delete(id);
             }),
           ),
+        findImage: () => Effect.succeed(undefined),
+        loadImage: () => Effect.void,
+        keepImage: () => Effect.void,
         prepare: Effect.void,
       }),
       Layer.succeed(WorkspaceContents.WorkspaceContents, {
@@ -220,6 +234,8 @@ const makeWorld = Effect.gen(function* () {
       start: (input?: Omit<WorkspaceHost.StartInput, "name">) =>
         use((host) => host.start({ name: NAME, ...input })),
       release: use((host) => host.release(NAME)),
+      cut: use((host) => host.release(NAME, { cut: true })),
+      recall: use((host) => host.recall(NAME)),
       save: use((host) => host.save(NAME)),
       plan: (force = false) => use((host) => host.planRemoval({ name: NAME, force })),
       remove: (force = false) =>
@@ -983,4 +999,88 @@ it.effect("a workspace that comes straight back uses the files that stayed", () 
     assert.strictEqual(running!.directory, left);
     assert.lengthOf((yield* a.status).kept, 0);
   }).pipe(Effect.scoped, provide),
+);
+
+it.effect.each([
+  ["saved", 1],
+  ["running, small", 1],
+  ["running, large", 5 * 1024 ** 3],
+] as const)("a workspace from the shared repository gets its own: %s", ([state, bytes]) =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const world = yield* makeWorld;
+      const [a, b] = [world.machine("a"), world.machine("b")];
+      yield* a.start({ create: { image } });
+      yield* a.write("one");
+      yield* state === "saved" ? a.release : a.save;
+      // As an older roamspace left it.
+      const stored = world.objects.get(NAME)!;
+      world.objects.set(NAME, { ...stored, record: { ...stored.record, version: 1 } });
+      world.snapshots.get(stored.record.snapshot!)!.shared = true;
+
+      if (state === "saved") {
+        yield* b.start();
+        assert.strictEqual(world.objects.get(NAME)!.record.version, 1);
+        assert.strictEqual(yield* b.work, "one\n");
+        yield* b.release;
+      } else {
+        world.grow(bytes);
+        yield* a.save;
+        yield* a.release;
+      }
+      assert.strictEqual(world.objects.get(NAME)!.record.version, 2);
+      yield* a.start();
+      assert.strictEqual(yield* a.work, "one\n");
+    }),
+  ).pipe(provide),
+);
+
+it.effect("a rented machine gives back at its limit, also during a turn", () =>
+  atEveryStep((at, when) =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const world = yield* makeWorld;
+        const [home, rented] = [world.machine("home"), world.machine("rented")];
+        yield* rented.start({ create: { image } });
+        yield* rented.write("one");
+        yield* home.supervise;
+        yield* home.recall;
+        assert.isTrue(world.objects.get(NAME)!.record.recall);
+        // Asking takes nothing away.
+        assert.strictEqual(yield* rented.supervise, "running");
+        world.setBusy(1);
+        assert.strictEqual((yield* Effect.flip(rented.release))._tag, "WorkspaceRefusedError");
+        const crashed = yield* world.crashing(at, when, rented.cut);
+        yield* rented.supervise;
+        if ((yield* rented.work) !== undefined) yield* rented.cut;
+        world.setBusy(0);
+        yield* home.start();
+        assert.strictEqual(yield* home.work, "one\n", `step ${at} ${when}`);
+        assert.isUndefined(world.objects.get(NAME)!.record.recall);
+        return crashed;
+      }),
+    ),
+  ).pipe(provide),
+);
+
+it.effect("only a machine that is gone loses the workspace without a decision, and it keeps its address", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const world = yield* makeWorld;
+      const fs = yield* FileSystem.FileSystem;
+      const [home, rented] = [world.machine("home"), world.machine("rented")];
+      yield* rented.start({ create: { image } });
+      yield* rented.write("one");
+      yield* rented.save;
+      yield* rented.write("unsaved");
+      const refused = yield* Effect.flip(home.start({ gone: "another" }));
+      assert.strictEqual(refused._tag, "WorkspaceRefusedError");
+      yield* home.start({ gone: "rented" });
+      assert.strictEqual(yield* home.work, "one\n");
+      const [taken] = yield* home.running;
+      assert.isFalse(yield* fs.exists(`${taken!.directory}/unlinked`));
+      // Devices saw events that are not in the save.
+      assert.isTrue(yield* fs.exists(`${taken!.directory}/separated`));
+    }),
+  ).pipe(provide),
 );

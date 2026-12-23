@@ -19,7 +19,11 @@ export type WorkspaceStorage = typeof WorkspaceStorage.Type;
 
 /** Who may run a workspace. Exactly one conditional write wins each change. */
 export const WorkspaceRecord = Schema.Struct({
-  version: Schema.Literal(1),
+  /**
+   * Since 2, `snapshot` is in the workspace's own save repository. Before, all workspaces shared
+   * one. A roamspace that knows only 1 refuses the record instead of missing the save.
+   */
+  version: Schema.Literals([1, 2]),
   /** Made once, by `create`. A deleted name can be used again, its old copies and saves cannot. */
   workspace: Schema.NonEmptyString,
   epoch: Schema.Int,
@@ -35,11 +39,15 @@ export const WorkspaceRecord = Schema.Struct({
   state: Schema.Literals(["active", "saved", "deleting", "deleted"]),
   snapshot: Schema.NullOr(Schema.NonEmptyString),
   savedAt: Schema.NullOr(Schema.String),
+  /** Asks the rented machine that has it to give it back. */
+  recall: Schema.optionalKey(Schema.Boolean),
 });
 export type WorkspaceRecord = typeof WorkspaceRecord.Type;
 
 const decodeRecord = Schema.decodeUnknownEffect(Schema.fromJsonString(WorkspaceRecord));
 const encodeRecord = Schema.encodeEffect(Schema.fromJsonString(WorkspaceRecord));
+
+export const recordKey = (name: string) => `workspaces/${name}.json`;
 
 /** The outcome of a write that fails this way is unknown. */
 export class StorageUnavailableError extends Schema.TaggedError<StorageUnavailableError>()(
@@ -81,6 +89,13 @@ export class WorkspaceRecords extends Context.Service<
     ) => Effect.Effect<boolean, StorageUnavailableError>;
     /** Proves conditional create and replace. Some S3 services accept the headers and ignore them. */
     readonly verify: Effect.Effect<void, StorageUnavailableError | StorageUnsafeError>;
+    /** A link that lets a machine without any key write its one report for `seconds`. */
+    readonly reportLink: (
+      machine: string,
+      seconds: number,
+    ) => Effect.Effect<string, StorageUnavailableError>;
+    readonly report: (machine: string) => Effect.Effect<string | undefined, StorageUnavailableError>;
+    readonly forgetReport: (machine: string) => Effect.Effect<void, StorageUnavailableError>;
   }
 >()("roamspace/WorkspaceRecords") {}
 
@@ -149,7 +164,7 @@ const make = Effect.fn("WorkspaceRecords.make")(function* (storage: WorkspaceSto
     );
 
   const read = Effect.fn("WorkspaceRecords.read")(function* (name: string) {
-    const reply = yield* request("GET", `workspaces/${name}.json`);
+    const reply = yield* request("GET", recordKey(name));
     if (reply.status === 404) return undefined;
     if (reply.status !== 200 || !reply.etag)
       return yield* new StorageUnavailableError({
@@ -175,7 +190,7 @@ const make = Effect.fn("WorkspaceRecords.make")(function* (storage: WorkspaceSto
     etag: string | null,
   ) {
     const body = yield* Effect.orDie(encodeRecord(record));
-    return yield* put(`workspaces/${name}.json`, body, etag);
+    return yield* put(recordKey(name), body, etag);
   });
 
   const verify = Effect.gen(function* () {
@@ -195,7 +210,36 @@ const make = Effect.fn("WorkspaceRecords.make")(function* (storage: WorkspaceSto
     yield* check.pipe(Effect.ensuring(Effect.ignore(request("DELETE", key))));
   });
 
-  return WorkspaceRecords.of({ read, write, verify });
+  const reportKey = (machine: string) => `reports/${machine}.txt`;
+  const reportLink = (machine: string, seconds: number) =>
+    Effect.tryPromise({
+      try: async () => {
+        const url = new URL(
+          `${storage.endpoint}/${storage.bucket}/${storage.prefix}/${reportKey(machine)}`,
+        );
+        url.searchParams.set("X-Amz-Expires", String(seconds));
+        const signer = new AwsV4Signer({
+          method: "PUT",
+          url: url.toString(),
+          signQuery: true,
+          accessKeyId: storage.accessKeyId,
+          secretAccessKey: storage.secretAccessKey,
+          ...(storage.sessionToken === undefined ? {} : { sessionToken: storage.sessionToken }),
+          service: "s3",
+          region: storage.region,
+        });
+        return (await signer.sign()).url.toString();
+      },
+      catch: (cause) =>
+        new StorageUnavailableError({ detail: "request signing failed", rejected: false, cause }),
+    });
+  const report = (machine: string) =>
+    Effect.map(request("GET", reportKey(machine)), ({ status, text }) =>
+      status === 200 ? text : undefined,
+    );
+  const forgetReport = (machine: string) => Effect.asVoid(request("DELETE", reportKey(machine)));
+
+  return WorkspaceRecords.of({ read, write, verify, reportLink, report, forgetReport });
 });
 
 export const layer = (storage: WorkspaceStorage) => Layer.effect(WorkspaceRecords, make(storage));
