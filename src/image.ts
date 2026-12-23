@@ -21,9 +21,22 @@ export const RECIPE: Readonly<Record<string, string>> = {
 
 const TESTED_T3_SHA256 = "bf4f5fb427ccc44d980f67884252febc8f34f5902ac07734c1cac2b2b33f332e";
 const PREFIX = "t3code:";
+const hash = (recipe: Readonly<Record<string, string>>) =>
+  NodeCrypto.createHash("sha256").update(JSON.stringify(recipe)).digest("hex");
 
 /** How a workspace's record names the image built here for a T3 Code release. */
 export const imageForT3 = (version: string) => `${PREFIX}${version}`;
+
+/** Docker's own rootless engine, for workspaces that may run containers. */
+export const HELPER_RECIPE = {
+  Dockerfile: `FROM docker.io/library/docker:29.10.2-dind-rootless@sha256:e56c5ebc87cf108b571f65b11955793eeeda593c7ef40565e368a222c28f9ad9
+USER root
+RUN mv /usr/local/bin/rootlesskit /usr/bin/rootlesskit
+ENTRYPOINT []
+CMD ["sh"]
+`,
+};
+export const HELPER_IMAGE = `localhost/roamspace-docker:${hash(HELPER_RECIPE).slice(0, 10)}`;
 
 /**
  * What the engine calls `image` on this machine. Two machines can have different roamspace
@@ -34,9 +47,8 @@ export const localImage = (
 ): { readonly tag: string; readonly build: ReadonlyArray<string> | null } => {
   if (!image.startsWith(PREFIX)) return { tag: image, build: null };
   const version = image.slice(PREFIX.length);
-  const recipe = NodeCrypto.createHash("sha256").update(JSON.stringify(RECIPE)).digest("hex");
   return {
-    tag: `localhost/roamspace:${version}-${recipe.slice(0, 10)}`,
+    tag: `localhost/roamspace:${version}-${hash(RECIPE).slice(0, 10)}`,
     build: [
       "--build-arg",
       `T3_VERSION=${version}`,

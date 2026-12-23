@@ -81,9 +81,11 @@ export type WorkspaceHostError =
 export interface StartInput {
   readonly name: string;
   /** Only `create` may write a workspace's first record. */
-  readonly create?: { readonly image: string } | undefined;
+  readonly create?: { readonly image: string; readonly docker?: boolean } | undefined;
   /** Switches to this image, which is how T3 Code inside is updated. */
   readonly image?: string | undefined;
+  /** Switches Docker inside it on or off. */
+  readonly docker?: boolean | undefined;
   /** The owner's explicit decision after losing the machine that has it. */
   readonly continueFromLastSave?: boolean | undefined;
 }
@@ -111,9 +113,17 @@ export interface StartResult {
   readonly continuedFrom: string | null;
 }
 
+export interface SaveResult {
+  readonly snapshot: string;
+  /** Files that a container made and the owner cannot read. */
+  readonly without: ReadonlyArray<string>;
+}
+
 export type SupervisedState =
   | "not-here"
   | "running"
+  /** Running, but its Docker helper does not start. */
+  | "no-docker"
   | "started"
   /** Work goes on, but nothing new starts until ownership can be checked. */
   | "offline"
@@ -140,9 +150,10 @@ export class WorkspaceHost extends Context.Service<
   WorkspaceHost,
   {
     readonly start: (input: StartInput) => Effect.Effect<StartResult, WorkspaceHostError>;
-    readonly release: (name: string) => Effect.Effect<void, WorkspaceHostError>;
+    /** Returns what no save could hold. Those files stay on this machine. */
+    readonly release: (name: string) => Effect.Effect<ReadonlyArray<string>, WorkspaceHostError>;
     /** Saves without stopping. A running turn is saved as if the machine had lost power. */
-    readonly save: (name: string) => Effect.Effect<string, WorkspaceHostError>;
+    readonly save: (name: string) => Effect.Effect<SaveResult, WorkspaceHostError>;
     /** What `remove` would delete, or why it would refuse. Changes nothing. */
     readonly planRemoval: (input: RemovalInput) => Effect.Effect<Removal, WorkspaceHostError>;
     /** Carries out `planned`, or refuses if it would now do more. Repeat it after an interruption. */
@@ -269,19 +280,19 @@ const make = Effect.fn("WorkspaceHost.make")(function* (options: {
     saved: [],
     deleting: null,
     // A copy that was not released may hold work the new one does not.
-    kept:
-      lease.current === null || lease.current.state === won.state || lease.phase === "released"
-        ? lease.kept
-        : [...new Set([...lease.kept, lease.current.state])],
+    kept: (lease.current === null || lease.phase === "released"
+      ? lease.kept
+      : [...new Set([...lease.kept, lease.current.state])]
+    ).filter((state) => state !== won.state),
   });
 
-  const launch = (name: string, lease: Lease, record: WorkspaceRecords.WorkspaceRecord) =>
-    containers.launch({
-      id: lease.id,
-      name,
-      image: record.image,
-      directory: stateDir(name, lease.current!.state),
-    });
+  const specOf = (name: string, lease: Lease, record: WorkspaceRecords.WorkspaceRecord) => ({
+    id: lease.id,
+    name,
+    image: record.image,
+    directory: stateDir(name, lease.current!.state),
+    docker: record.docker === true,
+  });
 
   /** Takes a new claim on `state`. Every launch goes through here. */
   const claim = Effect.fn("WorkspaceHost.claim")(function* (
@@ -289,10 +300,13 @@ const make = Effect.fn("WorkspaceHost.make")(function* (options: {
     lease: Lease,
     state: string,
     stored: WorkspaceRecords.StoredRecord | undefined,
-    base: Pick<WorkspaceRecords.WorkspaceRecord, "workspace" | "image" | "snapshot" | "savedAt">,
+    base: Pick<
+      WorkspaceRecords.WorkspaceRecord,
+      "workspace" | "image" | "docker" | "snapshot" | "savedAt"
+    >,
   ) {
     // A claim on an image that cannot run would take the workspace from a machine that can.
-    yield* containers.prepare(base.image);
+    yield* containers.prepare(base.image, base.docker === true);
     const { workspace } = base;
     const mine = { claim: yield* uuid, workspace, state, from: base.snapshot };
     const waiting = yield* keep(name, { ...lease, pending: [...lease.pending, mine] });
@@ -305,13 +319,14 @@ const make = Effect.fn("WorkspaceHost.make")(function* (options: {
       machine: options.machine,
       state: "active",
       image: base.image,
+      ...(base.docker === true ? { docker: true } : {}),
       snapshot: base.snapshot,
       savedAt: base.savedAt,
     };
     if (!(yield* records.write(name, record, stored?.etag ?? null)))
       return yield* refuse("claimed-first", `Another machine claimed ${name} first.`);
     const next = yield* keep(name, adopt(waiting, mine));
-    yield* launch(name, next, record);
+    yield* containers.launch(specOf(name, next, record));
     return record;
   });
 
@@ -333,7 +348,10 @@ const make = Effect.fn("WorkspaceHost.make")(function* (options: {
   const discard = Effect.fn("WorkspaceHost.discard")(function* (directory: string) {
     // Tools such as Go leave read-only directories that cannot be removed as they are.
     yield* Effect.ignore(makeWritable(directory));
-    yield* fs.remove(directory, { recursive: true, force: true });
+    yield* fs.remove(directory, { recursive: true, force: true }).pipe(
+      // Files of other users, which a container inside made.
+      Effect.catch((cause) => Effect.mapError(containers.erase(directory), () => cause)),
+    );
   });
   const makeWritable: (directory: string) => Effect.Effect<void, PlatformError.PlatformError> =
     Effect.fn("WorkspaceHost.makeWritable")(function* (directory) {
@@ -393,6 +411,7 @@ const make = Effect.fn("WorkspaceHost.make")(function* (options: {
             yield* claim(name, lease, state, stored, {
               workspace: yield* uuid,
               image: input.create.image,
+              docker: input.create.docker === true,
               snapshot: null,
               savedAt: null,
             });
@@ -401,14 +420,22 @@ const make = Effect.fn("WorkspaceHost.make")(function* (options: {
           if (input.create !== undefined && !(owned && stored.record.epoch === 1))
             return yield* refuse("exists", `A workspace named ${name} already exists.`);
 
-          const record = { ...stored.record, image: input.image ?? stored.record.image };
+          const record = {
+            ...stored.record,
+            image: input.image ?? stored.record.image,
+            docker: input.docker ?? stored.record.docker === true,
+          };
           // Repeating a takeover that worked must not roll back the work since.
           if (record.state === "active" && owned) {
             const container = yield* containers.status(lease.id);
             if (container === "paused") yield* containers.unpause(lease.id);
             if (container === "paused" || container === "running") {
-              if (record.image === stored.record.image) return { continuedFrom: null };
-              yield* containers.prepare(record.image);
+              if (
+                record.image === stored.record.image &&
+                record.docker === (stored.record.docker === true)
+              )
+                return { continuedFrom: null };
+              yield* containers.prepare(record.image, record.docker);
               yield* stopIdle(name, lease);
             }
             yield* claim(name, lease, lease.current!.state, stored, record);
@@ -427,7 +454,7 @@ const make = Effect.fn("WorkspaceHost.make")(function* (options: {
               `${name} has never been saved, so it cannot continue here.`,
             );
 
-          yield* containers.prepare(record.image);
+          yield* containers.prepare(record.image, record.docker);
           // Something of ours may still run here after a takeover.
           yield* containers.stop(lease.id);
           const reusable =
@@ -494,7 +521,13 @@ const make = Effect.fn("WorkspaceHost.make")(function* (options: {
             yield* keep(name, { ...lease, phase: "released" });
             return "released" as const;
           }
-          if ((yield* containers.status(lease.id)) === "running") return "running" as const;
+          if ((yield* containers.status(lease.id)) === "running") {
+            if (stored.record.docker !== true) return "running" as const;
+            const attached = yield* Effect.result(
+              containers.attachDocker(specOf(name, lease, stored.record)),
+            );
+            return attached._tag === "Success" ? ("running" as const) : ("no-docker" as const);
+          }
           yield* claim(name, lease, lease.current!.state, stored, stored.record);
           return "started" as const;
         }),
@@ -579,7 +612,7 @@ const make = Effect.fn("WorkspaceHost.make")(function* (options: {
       source: "still",
     });
     yield* exclusively(name, publish(name, "active", snapshot, record.claim));
-    return snapshot;
+    return { snapshot, without: [] };
   });
 
   /** Uploads twice: while work goes on, then what changed meanwhile with the workspace frozen. */
@@ -591,6 +624,7 @@ const make = Effect.fn("WorkspaceHost.make")(function* (options: {
       directory: before.directory,
       parent: before.record.snapshot,
       source: "live",
+      without: yield* contents.unreadable(before.directory),
     });
     return yield* exclusively(
       name,
@@ -600,24 +634,32 @@ const make = Effect.fn("WorkspaceHost.make")(function* (options: {
           return yield* refuse("claimed-first", `${name} changed hands before this save finished.`);
         // Not the live save as parent: a file caught halfway could look unchanged. Its uploaded
         // data is still found. The first save has no other parent.
-        const snapshot = yield* frozen(
+        const saved = yield* frozen(
           lease,
-          saves.backup({
-            name,
-            workspace: record.workspace,
-            directory,
-            parent: record.snapshot ?? live,
-            source: "frozen",
+          Effect.gen(function* () {
+            const without = yield* contents.unreadable(directory);
+            const snapshot = yield* saves.backup({
+              name,
+              workspace: record.workspace,
+              directory,
+              parent: record.snapshot ?? live,
+              source: "frozen",
+              without,
+            });
+            return { snapshot, without };
           }),
         );
-        yield* publish(name, "active", snapshot, record.claim);
-        return snapshot;
+        yield* publish(name, "active", saved.snapshot, record.claim);
+        return saved;
       }),
     );
   });
 
   const save = Effect.fn("WorkspaceHost.save")(function* (name: string) {
-    const bytes = yield* contents.bytes((yield* saveable(name)).directory);
+    const { directory } = yield* saveable(name);
+    // A copy cannot leave out what it cannot read.
+    if ((yield* contents.unreadable(directory)).length > 0) return yield* saveInPlace(name);
+    const bytes = yield* contents.bytes(directory);
     return yield* bytes > MAX_COPIED_BYTES ? saveInPlace(name) : saveCopy(name);
   });
 
@@ -627,21 +669,30 @@ const make = Effect.fn("WorkspaceHost.make")(function* (options: {
       if (stored.record.state === "saved") {
         yield* containers.stop(lease.id);
         yield* keep(name, { ...lease, phase: "released" });
-        return;
+        return [];
       }
       const directory = stateDir(name, lease.current!.state);
       yield* stopIdle(name, lease);
+      const without = yield* contents.unreadable(directory);
+      // Before the record says that another machine may continue without these files.
+      if (without.length > 0)
+        yield* keep(name, {
+          ...lease,
+          kept: [...new Set([...lease.kept, lease.current!.state])],
+        });
       const snapshot = yield* saves.backup({
         name,
         workspace: stored.record.workspace,
         directory,
         parent: stored.record.snapshot,
         source: "still",
+        without,
       });
       const noted = yield* publish(name, "saved", snapshot, stored.record.claim);
       yield* keep(name, { ...noted, phase: "released" });
+      return without;
     });
-    yield* exclusively(name, releasing).pipe(
+    return yield* exclusively(name, releasing).pipe(
       // Puts it back in service, or finishes the release if the last write did win.
       Effect.tapError(() => Effect.ignore(supervise(name))),
     );
@@ -756,6 +807,7 @@ const make = Effect.fn("WorkspaceHost.make")(function* (options: {
         );
     }
     yield* containers.stop(lease.id);
+    yield* containers.forgetDocker(lease.id);
     // Before the bucket learns about it, so an interruption always shows up in the list here.
     yield* keep(name, { ...lease, deleting: plan.workspace });
     // From here no machine can start it, and a repeated command finishes the rest.

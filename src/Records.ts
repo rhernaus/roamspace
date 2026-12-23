@@ -26,6 +26,8 @@ export const WorkspaceRecord = Schema.Struct({
   claim: Schema.NonEmptyString,
   machine: Schema.NonEmptyString,
   image: Schema.NonEmptyString,
+  /** Runs a helper beside it, so containers work inside. */
+  docker: Schema.optionalKey(Schema.Boolean),
   /**
    * `deleting` still has saves to remove. `deleted` stays in the bucket, so a machine that was
    * away learns about it.

@@ -5,7 +5,7 @@ import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 
-import { localImage, RECIPE } from "./image.ts";
+import { HELPER_IMAGE, HELPER_RECIPE, localImage, RECIPE } from "./image.ts";
 import * as ProcessRunner from "./ProcessRunner.ts";
 import * as T3 from "./t3.ts";
 
@@ -25,7 +25,20 @@ export interface ContainerSpec {
   readonly image: string;
   /** Mounted at /state. */
   readonly directory: string;
+  readonly docker: boolean;
 }
+
+/** Relative to the workspace's state directory. The image's DOCKER_HOST names it too. */
+const DOCKER_SOCKET = ["cache", "docker.sock"] as const;
+// Ubuntu lets rootlesskit make user namespaces only at this path, and only when a shell starts it.
+const ROOTLESSKIT = "exec rootlesskit --net=slirp4netns --mtu=65520 --disable-host-loopback --copy-up=/etc --copy-up=/run";
+// Its own DNS relay only asks the first server, so the workspace's servers come before it.
+const DOCKERD = `mkdir -p /tmp/run && grep ^nameserver /etc/resolv.conf > /tmp/dns
+${ROOTLESSKIT} --port-driver=builtin sh -c '
+  { cat /tmp/dns; grep -v ^nameserver /etc/resolv.conf; echo nameserver 10.0.2.3; } > /tmp/resolv
+  cat /tmp/resolv > /etc/resolv.conf
+  exec dockerd --data-root=/images --exec-root=/tmp/run/docker --pidfile=/tmp/run/docker.pid \\
+    --host=unix:///state/${DOCKER_SOCKET.join("/")}'`;
 
 /** `stopped` still occupies its name. An engine that cannot answer is an error, never `absent`. */
 export type ContainerStatus = "absent" | "stopped" | "paused" | "running";
@@ -35,9 +48,15 @@ export class WorkspaceContainers extends Context.Service<
   {
     readonly status: (id: string) => Effect.Effect<ContainerStatus, ContainerError>;
     /** Makes an image available here, building or pulling it if it is missing. */
-    readonly prepare: (image: string) => Effect.Effect<void, ContainerError>;
-    /** Returns once T3 inside serves requests. */
+    readonly prepare: (image: string, docker: boolean) => Effect.Effect<void, ContainerError>;
+    /** Returns once T3 inside serves requests. Without Docker if only that does not start. */
     readonly launch: (spec: ContainerSpec) => Effect.Effect<void, ContainerError>;
+    /** Starts the Docker helper of a running workspace, unless it runs. */
+    readonly attachDocker: (spec: ContainerSpec) => Effect.Effect<void, ContainerError>;
+    /** Deletes the images, containers and volumes that a workspace's helper kept here. */
+    readonly forgetDocker: (id: string) => Effect.Effect<void, ContainerError>;
+    /** Removes a directory with files that a container made as another user. */
+    readonly erase: (directory: string) => Effect.Effect<void, ContainerError>;
     readonly pause: (id: string) => Effect.Effect<void, ContainerError>;
     readonly unpause: (id: string) => Effect.Effect<void, ContainerError>;
     /** Returns only after the engine confirms the container is gone. */
@@ -64,13 +83,15 @@ export interface ContainerOptions {
   readonly loginFile: string;
   /** Where image builds get their files. */
   readonly buildDir: string;
+  /** Where the Docker helper gets its user and group files. */
+  readonly helperDir: string;
   readonly user: string;
 }
 
 const containerName = (id: string) => `roamspace-${id}`;
+const helperName = (id: string) => `${containerName(id)}-docker`;
 
-const parseContainerStatus = (output: string): ContainerStatus | undefined => {
-  const states = output.split("\n").filter((line) => line.trim() !== "");
+const parseContainerStatus = (states: ReadonlyArray<string>): ContainerStatus | undefined => {
   if (states.length === 0) return "absent";
   if (states.length > 1) return undefined;
   const state = states[0]!.trim().toLowerCase();
@@ -105,46 +126,205 @@ const make = Effect.fn("WorkspaceContainers.make")(function* (options: Container
     return result.stdout.trim();
   });
 
-  const status = Effect.fn("WorkspaceContainers.status")(function* (id: string) {
+  /** For use in a container, where another user may read them. */
+  const writeFiles = (
+    operation: string,
+    directory: string,
+    files: Readonly<Record<string, string>>,
+  ) =>
+    Effect.gen(function* () {
+      yield* fs.makeDirectory(directory, { recursive: true, mode: 0o700 });
+      for (const [name, text] of Object.entries(files)) {
+        const file = path.join(directory, name);
+        yield* fs.writeFileString(file, text);
+        // The owner's umask can be stricter.
+        yield* fs.chmod(file, 0o644);
+      }
+    }).pipe(
+      Effect.mapError(
+        (cause) => new ContainerError({ operation, detail: cause.message, cause }),
+      ),
+    );
+
+  /** The workspace's own container and its Docker helper. */
+  const both = Effect.fn("WorkspaceContainers.both")(function* (id: string) {
     const output = yield* call("list containers", [
       "ps",
       "-a",
       "--filter",
       `label=roamspace=${id}`,
       "--format",
-      "{{.State}}",
+      "{{.Names}}\t{{.State}}",
     ]);
-    const parsed = parseContainerStatus(output);
-    if (parsed === undefined)
+    const found = output.split("\n").flatMap((line) => {
+      const [name, state] = line.trim().split("\t");
+      return state === undefined ? [] : [{ helper: name === helperName(id), state }];
+    });
+    const of = (helper: boolean) =>
+      parseContainerStatus(found.filter((one) => one.helper === helper).map(({ state }) => state));
+    const [workspace, helper] = [of(false), of(true)];
+    if (workspace === undefined || helper === undefined)
       return yield* new ContainerError({
         operation: "list containers",
         detail: `more than one container belongs to workspace ${id}`,
       });
-    return parsed;
+    return { workspace, helper };
+  });
+  const status = (id: string) => Effect.map(both(id), ({ workspace }) => workspace);
+
+  // A frozen workspace always has a frozen helper or none, so its containers cannot write either.
+  // Unfreezing goes the other way, so a workspace that runs never has a frozen one.
+  const pause = Effect.fn("WorkspaceContainers.pause")(function* (id: string) {
+    const { helper } = yield* both(id);
+    yield* call("pause the workspace", ["pause", containerName(id)]);
+    if (helper === "running")
+      yield* call("pause the workspace's Docker", ["pause", helperName(id)]).pipe(
+        Effect.tapError(() => Effect.ignore(unpause(id))),
+      );
+  });
+  const unpause = Effect.fn("WorkspaceContainers.unpause")(function* (id: string) {
+    const { helper } = yield* both(id);
+    if (helper === "paused")
+      yield* call("unpause the workspace's Docker", ["unpause", helperName(id)]);
+    yield* call("unpause the workspace", ["unpause", containerName(id)]);
   });
 
-  const pause = (id: string) =>
-    Effect.asVoid(call("pause the workspace", ["pause", containerName(id)]));
-  const unpause = (id: string) =>
-    Effect.asVoid(call("unpause the workspace", ["unpause", containerName(id)]));
-
-  const stop = Effect.fn("WorkspaceContainers.stop")(function* (id: string) {
-    const before = yield* status(id);
+  /** Returns only after the engine confirms that `which` is gone. */
+  const removeOne = Effect.fn("WorkspaceContainers.removeOne")(function* (
+    id: string,
+    which: "workspace" | "helper",
+  ) {
+    const name = which === "workspace" ? containerName(id) : helperName(id);
+    const current = Effect.map(both(id), (found) => found[which]);
+    const before = yield* current;
     if (before === "absent") return;
-    if (before === "paused") yield* unpause(id);
-    if (before !== "stopped")
-      yield* call("stop the workspace", ["stop", "-t", "30", containerName(id)]);
+    if (before === "paused") yield* call("unpause a container", ["unpause", name]);
+    if (before !== "stopped") yield* call("stop the workspace", ["stop", "-t", "30", name]);
     // Podman can report a dead container as stopping, and a removal can commit before it fails.
-    const removed = yield* Effect.result(
-      call("remove the container", ["rm", "-f", containerName(id)]),
-    );
-    if ((yield* status(id)) === "absent") return;
+    const removed = yield* Effect.result(call("remove the container", ["rm", "-f", name]));
+    if ((yield* current) === "absent") return;
     if (removed._tag === "Failure") return yield* removed.failure;
     return yield* new ContainerError({
       operation: "remove the container",
       detail: "it is still listed",
     });
   });
+  const stop = Effect.fn("WorkspaceContainers.stop")(function* (id: string) {
+    const { workspace, helper } = yield* both(id);
+    // It uses the workspace's network, so it goes first.
+    if (helper !== "absent") yield* removeOne(id, "helper");
+    if (workspace !== "absent") yield* removeOne(id, "workspace");
+  });
+
+  const keepUser = podman ? ["--userns=keep-id"] : [];
+  const asRoot = (operation: string, args: ReadonlyArray<string>, script: string) =>
+    Effect.asVoid(
+      call(
+        operation,
+        ["run", "--rm", "--pull=never", ...keepUser, "--user=0:0", "--network=none",
+          "--security-opt=label=disable", ...args, HELPER_IMAGE, "sh", "-c", script],
+        "30 minutes",
+      ),
+    );
+
+  /**
+   * How the helper runs. Its Docker makes its own namespaces, which the engine's default filters
+   * forbid. The two capabilities are for mapping users. It is not privileged, and sees nothing of
+   * this machine but the workspace's folder.
+   */
+  const helperFlags = Effect.gen(function* () {
+    const [uid, gid] = options.user.split(":").map(Number) as [number, number];
+    // Under rootless Podman only 65,536 IDs exist. Docker has them all, so these are nobody's.
+    const others = (own: number) =>
+      podman
+        ? `docker:1:${own - 1}\ndocker:${own + 1}:${65_535 - own}\n`
+        : "docker:100000:65536\n";
+    const files = {
+      passwd: `root:x:0:0::/root:/bin/sh\ndocker:x:${uid}:${gid}::/tmp:/bin/sh\n`,
+      group: `root:x:0:\ndocker:x:${gid}:\n`,
+      subuid: others(uid),
+      subgid: others(gid),
+    };
+    yield* writeFiles("prepare Docker", options.helperDir, files);
+    return [
+      "--pull=never",
+      ...keepUser,
+      `--user=${options.user}`,
+      "--cap-drop=ALL",
+      "--cap-add=SETUID",
+      "--cap-add=SETGID",
+      "--security-opt=seccomp=unconfined",
+      "--security-opt=apparmor=unconfined",
+      "--security-opt=label=disable",
+      `--security-opt=${podman ? "unmask=ALL" : "systempaths=unconfined"}`,
+      "--device=/dev/net/tun",
+      "--env=HOME=/tmp",
+      "--env=XDG_RUNTIME_DIR=/tmp/run",
+      "--tmpfs=/tmp:rw,exec,mode=1777",
+      ...Object.keys(files).flatMap((name) => [
+        "-v",
+        `${path.join(options.helperDir, name)}:/etc/${name}:ro`,
+      ]),
+    ];
+  });
+
+  const attachDocker = Effect.fn("WorkspaceContainers.attachDocker")(function* (
+    spec: ContainerSpec,
+  ) {
+    const { helper } = yield* both(spec.id);
+    if (helper === "running") return;
+    yield* removeOne(spec.id, "helper");
+    const socket = path.join(spec.directory, ...DOCKER_SOCKET);
+    yield* Effect.ignore(fs.remove(socket, { force: true }));
+    const name = helperName(spec.id);
+    const flags = yield* helperFlags;
+    // Not in the workspace's folder: it holds files of other users, which no save could read.
+    yield* call("prepare Docker", ["volume", "create", name]);
+    yield* asRoot("prepare Docker", ["-v", `${name}:/images`], `chown ${options.user} /images`);
+    yield* call("start Docker", [
+      "run",
+      "-d",
+      "--name",
+      name,
+      "--label",
+      `roamspace=${spec.id}`,
+      "--restart=no",
+      "--network",
+      `container:${containerName(spec.id)}`,
+      ...flags,
+      "-v",
+      `${name}:/images`,
+      // The same path as in the workspace, so a project can mount its own folders.
+      "-v",
+      `${spec.directory}:/state`,
+      HELPER_IMAGE,
+      "sh",
+      "-c",
+      DOCKERD,
+    ]);
+    for (let attempt = 0; attempt < 120; attempt += 1) {
+      if (yield* fs.exists(socket).pipe(Effect.orElseSucceed(() => false))) return;
+      if (attempt % 8 === 7 && (yield* both(spec.id)).helper !== "running") break;
+      yield* Effect.sleep("250 millis");
+    }
+    return yield* new ContainerError({
+      operation: "start Docker",
+      detail: `it did not get ready. See the log of container ${name}`,
+    });
+  });
+
+  const forgetDocker = (id: string) =>
+    Effect.asVoid(call("remove Docker's files", ["volume", "rm", "-f", helperName(id)]));
+
+  const erase = (directory: string) =>
+    asRoot("remove files", ["-v", `${directory}:/erase`], "find /erase -mindepth 1 -delete").pipe(
+      Effect.andThen(
+        Effect.mapError(
+          fs.remove(directory, { recursive: true, force: true }),
+          (cause) => new ContainerError({ operation: "remove files", detail: cause.message, cause }),
+        ),
+      ),
+    );
 
   const launch = Effect.fn("WorkspaceContainers.launch")(function* (spec: ContainerSpec) {
     yield* stop(spec.id);
@@ -184,6 +364,8 @@ const make = Effect.fn("WorkspaceContainers.make")(function* (options: Container
         "/tmp:rw,exec,mode=1777",
         "--env-file",
         options.loginFile,
+        // It sees that it runs in a container, and would look for its own at another address.
+        ...(spec.docker ? ["-e", "TESTCONTAINERS_HOST_OVERRIDE=localhost"] : []),
         "-v",
         `${spec.directory}:/state`,
         localImage(spec.image).tag,
@@ -192,7 +374,14 @@ const make = Effect.fn("WorkspaceContainers.make")(function* (options: Container
     );
     yield* call("start the workspace", ["start", containerName(spec.id)]);
     for (let attempt = 0; attempt < 480; attempt += 1) {
-      if (yield* fs.exists(runtime).pipe(Effect.orElseSucceed(() => false))) return;
+      if (yield* fs.exists(runtime).pipe(Effect.orElseSucceed(() => false))) {
+        if (spec.docker)
+          // The supervisor tries again and reports it. Work goes on without.
+          yield* attachDocker(spec).pipe(
+            Effect.catch((error) => Effect.logWarning(error.message, { name: spec.name })),
+          );
+        return;
+      }
       if (attempt % 8 === 7 && (yield* status(spec.id)) !== "running")
         return yield* new ContainerError({
           operation: "start the workspace",
@@ -214,24 +403,46 @@ const make = Effect.fn("WorkspaceContainers.make")(function* (options: Container
     yield* call("remove a container", ["rm", id]);
   });
 
-  const prepare = Effect.fn("WorkspaceContainers.prepare")(function* (image: string) {
+  const isPresent = (tag: string) =>
+    Effect.map(
+      Effect.result(call("look for an image", ["image", "inspect", tag])),
+      ({ _tag }) => _tag === "Success",
+    );
+
+  /** Finds out before a workspace moves here whether this machine allows the helper. */
+  const prepareDocker = Effect.gen(function* () {
+    if (!(yield* isPresent(HELPER_IMAGE))) {
+      yield* writeFiles("build the Docker helper", options.helperDir, HELPER_RECIPE);
+      yield* call(
+        "build the Docker helper",
+        ["build", "-t", HELPER_IMAGE, options.helperDir],
+        "30 minutes",
+      );
+      yield* mapUsers(HELPER_IMAGE);
+    }
+    const flags = yield* helperFlags;
+    yield* call("run containers in a workspace on this machine", [
+      "run", "--rm", "--network=none", ...flags, HELPER_IMAGE, "sh", "-c", `mkdir -p /tmp/run && ${ROOTLESSKIT} true`,
+    ]);
+  });
+
+  const prepare = Effect.fn("WorkspaceContainers.prepare")(function* (
+    image: string,
+    docker: boolean,
+  ) {
+    yield* prepareImage(image);
+    if (docker) yield* prepareDocker;
+  });
+
+  const prepareImage = Effect.fn("WorkspaceContainers.prepareImage")(function* (image: string) {
     const { tag, build } = localImage(image);
-    const present = yield* Effect.result(call("look for an image", ["image", "inspect", tag]));
-    if (present._tag === "Success") return;
+    if (yield* isPresent(tag)) return;
     if (build === null) {
       yield* call(`get the image ${tag}`, ["pull", tag], "30 minutes");
       return yield* mapUsers(tag);
     }
     yield* Effect.logInfo("Building the workspace image. This takes a few minutes, once per version.");
-    yield* Effect.gen(function* () {
-      yield* fs.makeDirectory(options.buildDir, { recursive: true, mode: 0o700 });
-      for (const [name, text] of Object.entries(RECIPE))
-        yield* fs.writeFileString(path.join(options.buildDir, name), text);
-    }).pipe(
-      Effect.mapError(
-        (cause) => new ContainerError({ operation: "build the image", detail: cause.message, cause }),
-      ),
-    );
+    yield* writeFiles("build the image", options.buildDir, RECIPE);
     yield* call("build the image", ["build", ...build, "-t", tag, options.buildDir], "30 minutes");
     yield* mapUsers(tag);
   });
@@ -287,7 +498,19 @@ const make = Effect.fn("WorkspaceContainers.make")(function* (options: Container
     );
   });
 
-  return WorkspaceContainers.of({ status, prepare, launch, pause, unpause, stop, exec, extract });
+  return WorkspaceContainers.of({
+    status,
+    prepare,
+    launch,
+    attachDocker,
+    forgetDocker,
+    erase,
+    pause,
+    unpause,
+    stop,
+    exec,
+    extract,
+  });
 });
 
 export const layer = (options: ContainerOptions) =>

@@ -9,9 +9,13 @@ You work in an unprivileged container that can stop between turns and continue o
 - **Installing tools:** no root and no `apt`. Use `mise use -g <tool>@<version>` for languages and command
   line tools, `uv` for Python and `npm install -g` for Node tools. For Java, run builds with
   `mise x -- <command>`. If a system library is missing, tell the user which apt package the image needs.
-- **No Docker,** so Compose and Testcontainers cannot work. Postgres and Redis are installed. Run them yourself:
+- **Postgres and Redis** are installed. Run them yourself, and their data moves along:
   `initdb -D /state/pg -U postgres -A trust` once, then
   `pg_ctl -D /state/pg -o "-k /tmp -h 127.0.0.1" -l /tmp/pg.log start`, or `redis-server --daemonize yes --dir /tmp`.
+- **Docker** works only if `docker info` does. If not, the user can turn it on from the host with
+  `roamspace start <workspace> --docker`. Only folders under `/state` can be mounted. Containers, images and
+  volumes stay behind in a move. So do files that a container writes to a mounted folder as another user,
+  such as a database's. Use a volume for those, and the Postgres above for data to keep.
 - **Browser:** show pages to the user with T3 Code's preview tools. For a project's own Playwright tests, run
   `npx playwright install chromium`, again after a move. Browsers you start need `--no-sandbox`.
 - **Size:** what is in `/state` is saved and moves. Delete large build output you no longer need.

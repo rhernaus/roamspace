@@ -16,6 +16,8 @@ mkdir -p "$HOME/.local/bin" "$XDG_CACHE_HOME" "$T3CODE_HOME" "$CLAUDE_CONFIG_DIR
 note=$CODEX_HOME/AGENTS.md ours=$CODEX_HOME/.roamspace-agents.md
 if [ ! -e "$note" ] || cmp -s "$note" "$ours"; then cp /etc/claude-code/CLAUDE.md "$note"; fi
 cp /etc/claude-code/CLAUDE.md "$ours"
+# Left by the last run. The helper makes it again.
+rm -f "$XDG_CACHE_HOME/docker.sock"
 # Its device identity and what it serves are in /state, so the address moves along.
 if [ -e /state/tailscale/tailscaled.state ]; then
   tailscale workspace-daemon || echo "Tailscale did not start." >&2

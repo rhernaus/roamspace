@@ -35,6 +35,13 @@ export class WorkspaceContents extends Context.Service<
     readonly runs: (directory: string) => Effect.Effect<WorkspaceRuns, WorkspaceContentsError>;
     /** Fails when a restored T3 database is damaged. */
     readonly check: (directory: string) => Effect.Effect<void, WorkspaceContentsError>;
+    /**
+     * What the owner cannot read, because a container inside made it as another user. No save can
+     * hold it. The whole folder counts when that is what cannot be read.
+     */
+    readonly unreadable: (
+      directory: string,
+    ) => Effect.Effect<ReadonlyArray<string>, WorkspaceContentsError>;
     readonly bytes: (directory: string) => Effect.Effect<number, WorkspaceContentsError>;
     /** `target` must not exist yet. */
     readonly copy: (
@@ -126,6 +133,25 @@ const make = Effect.gen(function* () {
     return result.stdout;
   });
 
+  const unreadable = Effect.fn("WorkspaceContents.unreadable")(function* (directory: string) {
+    // Its exit code also says that a file disappeared meanwhile.
+    const { stdout } = yield* runner
+      .run({
+        command: "find",
+        args: [
+          directory, "-xdev", "-path", `${directory}/cache`, "-prune", "-o",
+          "!", "-uid", String(process.getuid?.()), "!", "-readable", "-prune", "-print0",
+        ],
+        timeout: "5 minutes",
+      })
+      .pipe(
+        Effect.mapError(
+          (cause) => new WorkspaceContentsError({ detail: "Could not read the workspace.", cause }),
+        ),
+      );
+    return stdout.split("\0").filter((file) => file !== "");
+  });
+
   const bytes = (directory: string) =>
     Effect.map(run("Could not measure the workspace.", "du", [
       "-sxk",
@@ -183,6 +209,7 @@ const make = Effect.gen(function* () {
   return WorkspaceContents.of({
     runs,
     check,
+    unreadable,
     bytes,
     copy,
     forgetAddresses,

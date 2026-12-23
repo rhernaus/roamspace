@@ -49,6 +49,11 @@ ARG T3_SHA256=
 RUN curl -fsSLo /tmp/t3.tgz "https://github.com/pingdotgg/t3code/releases/download/v${T3_VERSION}/t3-${T3_VERSION}-linux-x64.tar.gz" \
     && { [ -z "$T3_SHA256" ] || echo "$T3_SHA256  /tmp/t3.tgz" | sha256sum -c -; } \
     && tar xzf /tmp/t3.tgz -C /opt && rm /tmp/t3.tgz && ln -s /opt/t3-*/t3 /usr/local/bin/t3
+# Only the commands. What they talk to runs beside the workspace, if its owner turned that on.
+COPY --from=docker.io/library/docker:29.10.2-cli@sha256:cc8dfc3346c62e18fef4a763004e6a4a09edbe23c2796b5a531bc416fea27439 \
+    /usr/local/bin/docker /usr/local/bin/docker
+COPY --from=docker.io/library/docker:29.10.2-cli@sha256:cc8dfc3346c62e18fef4a763004e6a4a09edbe23c2796b5a531bc416fea27439 \
+    /usr/local/libexec/docker/cli-plugins /usr/local/libexec/docker/cli-plugins
 COPY gitconfig /etc/gitconfig
 COPY known_hosts /etc/ssh/ssh_known_hosts
 COPY profile.sh /etc/profile.d/roamspace.sh
@@ -67,7 +72,7 @@ ENV HOME=/state/home SHELL=/bin/bash LANG=C.UTF-8 GIT_TERMINAL_PROMPT=0 \
     PATH=/state/home/.local/bin:/state/mise/shims:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
     T3CODE_HOME=/state/t3 T3CODE_CLOUDFLARED_PATH=/usr/local/bin/cloudflared T3CODE_SERVER_BROWSER_SANDBOX=0 \
     CLAUDE_CONFIG_DIR=/state/claude CODEX_HOME=/state/codex CODEX_SQLITE_HOME=/state/codex/sqlite \
-    DISABLE_AUTOUPDATER=1
+    DISABLE_AUTOUPDATER=1 DOCKER_HOST=unix:///state/cache/docker.sock
 COPY --chmod=755 start.sh /usr/local/bin/start-workspace
 COPY --chmod=755 tailscale.sh /usr/local/bin/tailscale
 ENTRYPOINT ["/usr/bin/tini", "--", "/usr/local/bin/start-workspace"]

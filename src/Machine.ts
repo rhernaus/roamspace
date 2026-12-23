@@ -85,6 +85,7 @@ export class WorkspaceMachine extends Context.Service<
     /** Builds or pulls an image ahead of time. */
     readonly prepareImage: (
       image: string,
+      docker: boolean,
     ) => Effect.Effect<void, WorkspaceSetupError | WorkspaceContainers.ContainerError>;
     readonly peers: Effect.Effect<typeof Peers.Type, WorkspaceSetupError>;
     readonly addPeer: (
@@ -202,6 +203,7 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
       dns: machine.dns,
       loginFile: files.login,
       buildDir: path.join(root, "image"),
+      helperDir: path.join(root, "docker"),
       user,
     });
     const ports = Layer.mergeAll(
@@ -241,9 +243,9 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
   });
   const host = Effect.map(built, Context.get(WorkspaceHost.WorkspaceHost));
 
-  const prepareImage = (image: string) =>
+  const prepareImage = (image: string, docker: boolean) =>
     Effect.flatMap(built, (ports) =>
-      Context.get(ports, WorkspaceContainers.WorkspaceContainers).prepare(image),
+      Context.get(ports, WorkspaceContainers.WorkspaceContainers).prepare(image, docker),
     );
 
   const setup: WorkspaceMachine["Service"]["setup"] = Effect.fn("WorkspaceMachine.setup")(
@@ -403,7 +405,12 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
       failures: number;
       retryAt: number;
       reported: string | null | undefined;
+      /** The workspace works, but not all of it. */
+      docker: string | null;
+      without: string | null;
     }
+    const trouble = (state: Progress) =>
+      [state.docker, state.without].filter((text) => text !== null).join(" ") || null;
     const progress = new Map<string, Progress>();
 
     const report = Effect.fn("WorkspaceMachine.report")(function* (
@@ -440,8 +447,13 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
       Object.assign(state, { savedAt: now, failures: 0, retryAt: 0 });
       // A turn that was running is saved again when it ends.
       if (runs.busy === 0) state.savedRuns = runs.total;
-      yield* Effect.logInfo("Workspace saved", { name, snapshot: result.success.slice(0, 12) });
-      yield* report(name, state, null);
+      yield* Effect.logInfo("Workspace saved", { name, snapshot: result.success.snapshot.slice(0, 12) });
+      const [first] = result.success.without;
+      state.without =
+        first === undefined
+          ? null
+          : `Containers made files that you cannot read, so they are in no save and do not move: ${first}${result.success.without.length > 1 ? ` and ${result.success.without.length - 1} more` : ""}.`;
+      yield* report(name, state, trouble(state));
     });
 
     const step = Effect.fn("WorkspaceMachine.step")(function* (name: string, state: Progress) {
@@ -467,7 +479,12 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
         return yield* report(name, state, null);
       }
       if (supervised === "started") yield* Effect.logInfo("Workspace started", { name });
-      if (state.savingSince === null && state.failures === 0) yield* report(name, state, null);
+      state.docker =
+        supervised === "no-docker"
+          ? "Docker does not start in it. See `journalctl --user -u roamspace`."
+          : null;
+      if (state.savingSince === null && state.failures === 0)
+        yield* report(name, state, trouble(state));
       if (state.savingSince !== null) {
         if (now - state.savingSince > SLOW_SAVE_MS)
           yield* report(name, state, "A save has been uploading for more than 15 minutes.");
@@ -498,6 +515,8 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
           failures: 0,
           retryAt: 0,
           reported: undefined,
+          docker: null,
+          without: null,
         };
         progress.set(name, state);
         // A start or a stop can outlast the interval.

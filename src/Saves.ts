@@ -2,6 +2,7 @@ import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 
@@ -33,6 +34,8 @@ export class WorkspaceSaves extends Context.Service<
       readonly directory: string;
       readonly parent: string | null;
       readonly source: "still" | "live" | "frozen";
+      /** Absolute paths to leave out. */
+      readonly without?: ReadonlyArray<string>;
     }) => Effect.Effect<string, SaveError>;
     /** `directory` must not exist yet. */
     readonly restore: (snapshot: string, directory: string) => Effect.Effect<void, SaveError>;
@@ -69,6 +72,7 @@ const make = Effect.fn("WorkspaceSaves.make")(function* (options: {
 }) {
   const runner = yield* ProcessRunner.ProcessRunner;
   const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
   const containers = yield* WorkspaceContainers.WorkspaceContainers;
   const { storage } = options;
 
@@ -153,6 +157,15 @@ const make = Effect.fn("WorkspaceSaves.make")(function* (options: {
 
   const backup: WorkspaceSaves["Service"]["backup"] = Effect.fn("WorkspaceSaves.backup")(
     function* (input) {
+      const without = path.join(options.cacheDir, `without-${input.name}`);
+      // Restic reads patterns and variables here. A question mark stands for any one character.
+      const patterns = (input.without ?? []).map((file) => file.replace(/[\\*?[$\n]|\s$/gu, "?"));
+      yield* fs.makeDirectory(options.cacheDir, { recursive: true, mode: 0o700 }).pipe(
+        Effect.andThen(fs.writeFileString(without, patterns.join("\n"), { mode: 0o600 })),
+        Effect.mapError(
+          (cause) => new SaveError({ operation: "save", detail: cause.message, cause }),
+        ),
+      );
       const output = yield* restic(
         "save",
         [
@@ -166,6 +179,7 @@ const make = Effect.fn("WorkspaceSaves.make")(function* (options: {
             ? ["--force"]
             : ["--parent", input.parent, "--skip-if-unchanged"]),
           ...EXCLUDED.map((entry) => `--exclude=${input.directory}/${entry}`),
+          `--exclude-file=${without}`,
           ".",
         ],
         {
