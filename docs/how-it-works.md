@@ -8,7 +8,7 @@ to your bucket. There is no central server.
 | --- | --- | --- |
 | Workspace | Any number | A container with T3 Code and the agent CLIs, plus its folder |
 | Docker helper | One per workspace, if you turn it on | A container with its own rootless Docker, for the agents in the workspace |
-| S3 bucket | One | One small ownership record per workspace, and the encrypted saves |
+| S3 bucket | One | One small ownership record per workspace, the encrypted saves, and encrypted copies of the workspace image |
 | roamspace service | One per machine | Starts, saves and restarts the workspaces there, and stops a copy it no longer owns |
 
 ## What it adds to T3 Code
@@ -25,12 +25,27 @@ Agent sign-ins and caches stay on each machine. Running programs stop in a move.
 
 ![Eight steps: roamspace on machine A stops the workspace, uploads the save and releases ownership, then asks machine B over SSH to start it. Machine B downloads the save, claims ownership and starts it.](images/move.svg)
 
-Machine B builds or pulls the image before step 2, so the workspace keeps running during that wait. If
-machine B cannot start it, machine A does.
+Machine B gets the image before step 2, from the bucket or by building it, so the workspace keeps running
+during that wait. If machine B cannot start it, machine A does.
 
 ## Losing a machine
 
 ![You continue from the last save on machine B and connect the new copy. If machine A returns, its service sees that it lost ownership and stops the old copy, keeping its files.](images/lost-machine.svg)
+
+## Renting a machine
+
+`roamspace burst` asks a cloud provider for a machine and gives it a script to run at its first start. The
+script installs this same roamspace, gets the image, and reports that it is ready through a link that can
+write one object in your bucket. Only then is the workspace released and started there. Nothing connects to
+the rented machine, and it has no key of the provider.
+
+A provider needs only three functions, in [`src/clouds.ts`](../src/clouds.ts): create a machine that runs a
+script and ends by itself, find one by name, and delete one. A provider without a time limit of its own does
+not fit yet.
+
+Three things can end it: the machine gives the workspace back when it is idle or almost out of time, the
+service of the machine that rented it then deletes it, and the provider's own time limit works even if both
+fail.
 
 ## The rules it keeps
 
@@ -40,6 +55,8 @@ machine B cannot start it, machine A does.
   unreachable, but nothing new starts.
 - **A copy older than the last save is refused.** This includes a disk restored from a backup. Two copies
   made *after* that save look the same, and the first to start wins.
+- **Only a rented machine is replaced without asking.** Its provider confirms that it no longer exists, so
+  nothing can still be working there or answer at its address.
 - **A copy that lost ownership is stopped, never deleted.** Its later work stays on that machine.
 - **A continued copy gets no address.** The lost machine may still hold the T3 Connect tunnel or the
   Tailscale key. If both used it, your devices could reach either copy.
@@ -60,8 +77,17 @@ machine B cannot start it, machine A does.
 
 ## Security
 
-- Every machine holds the bucket's keys and the save key, so each can read, change or delete every
+- Every machine you add holds the bucket's keys and the save key, so each can read, change or delete every
   workspace.
+- A rented machine gets a bucket key that reaches only the record and the saves of its own workspace, until
+  the end of `--hours`. It cannot be withdrawn sooner, except by replacing your bucket's key. Each workspace
+  has its own save repository, with a password made from your save key that opens no other. The machine can
+  read the workspace images but not change them, because your other machines run them too.
+- The provider can see what is on a rented machine, and the agents' sign-in if you share it. It could also
+  change the workspace: its files, its saves and its record. When a workspace comes back by itself, your
+  machine uses the image and the Docker setting that it left with. It does run the workspace's own files, in
+  its container and with your agents' sign-in, as always. If you suspect a rented machine, do not start the
+  workspace yourself before `--hours` is over, and name the image and Docker setting when you do.
 - Saves are encrypted by [restic](https://restic.net) before upload. They contain the T3 home's own keys
   and sessions, the workspace's Tailscale key, and its home folder with sign-ins such as `gh`'s. The agents'
   own sign-ins are left out.

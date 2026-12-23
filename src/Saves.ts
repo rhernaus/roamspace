@@ -1,3 +1,5 @@
+import * as NodeCrypto from "node:crypto";
+
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -9,11 +11,13 @@ import * as Semaphore from "effect/Semaphore";
 import * as ProcessRunner from "./ProcessRunner.ts";
 import * as WorkspaceContainers from "./Containers.ts";
 import * as T3 from "./t3.ts";
-import type { WorkspaceStorage } from "./Records.ts";
+import { WorkspaceStorage } from "./Records.ts";
 
 export class SaveError extends Schema.TaggedError<SaveError>()("SaveError", {
   operation: Schema.String,
   detail: Schema.String,
+  /** The repository does not exist. */
+  missing: Schema.optional(Schema.Boolean),
   cause: Schema.optional(Schema.Defect()),
 }) {
   override get message(): string {
@@ -32,19 +36,58 @@ export class WorkspaceSaves extends Context.Service<
       readonly name: string;
       readonly workspace: string;
       readonly directory: string;
-      readonly parent: string | null;
+      /** Earlier saves to compare with. The first one in the workspace's own repository counts. */
+      readonly parents: ReadonlyArray<string | null>;
       readonly source: "still" | "live" | "frozen";
       /** Absolute paths to leave out. */
       readonly without?: ReadonlyArray<string>;
     }) => Effect.Effect<string, SaveError>;
     /** `directory` must not exist yet. */
-    readonly restore: (snapshot: string, directory: string) => Effect.Effect<void, SaveError>;
-    /** Removes all its saves and any data no other save uses. Saving elsewhere waits for it. */
+    readonly restore: (
+      workspace: string,
+      snapshot: string,
+      directory: string,
+    ) => Effect.Effect<void, SaveError>;
+    /** False for a save from before each workspace had its own repository. */
+    readonly isOwn: (workspace: string, snapshot: string) => Effect.Effect<boolean, SaveError>;
+    /** Removes all its saves. Other saves in the repository that was shared wait for it. */
     readonly remove: (workspace: string) => Effect.Effect<void, SaveError>;
-    /** Opens the save repository, creating it on first use. */
+    /** The bucket's copy of a workspace image, if it has one. */
+    readonly findImage: (tag: string) => Effect.Effect<string | undefined, SaveError>;
+    /** Feeds that copy to the engine's `load` command. */
+    readonly loadImage: (id: string, load: ReadonlyArray<string>) => Effect.Effect<void, SaveError>;
+    /** Keeps what the engine's `save` command writes, and the two images before it. */
+    readonly keepImage: (
+      tag: string,
+      save: ReadonlyArray<string>,
+    ) => Effect.Effect<void, SaveError>;
+    /**
+     * Fetches the save tool and proves the save key: the first setup leaves something that only the
+     * same key opens. A rented machine cannot see that.
+     */
     readonly prepare: Effect.Effect<void, SaveError>;
   }
 >()("roamspace/WorkspaceSaves") {}
+
+/** Relative to the bucket's prefix. */
+export const savesPrefix = (workspace: string) => `saves-${workspace}/`;
+
+/** Opens one workspace's saves and no other's, so a rented machine can have it. */
+export const workspaceKey = (saveKey: string, workspace: string) =>
+  NodeCrypto.createHmac("sha256", saveKey.trim()).update(`workspace ${workspace}`).digest("hex");
+
+/** Where the images are, relative to the bucket's prefix. */
+export const IMAGES = "images/";
+export const imagesKey = (saveKey: string) =>
+  NodeCrypto.createHmac("sha256", saveKey.trim()).update("images").digest("hex");
+const IMAGE_FILE = "image.tar";
+
+/** How a rented machine reads the images. It cannot change them: other machines run them too. */
+export const ImagesAccess = Schema.Struct({
+  storage: WorkspaceStorage,
+  key: Schema.NonEmptyString,
+});
+const decodeImagesAccess = Schema.decodeEffect(Schema.fromJsonString(ImagesAccess));
 
 const RESTIC_IMAGE =
   "docker.io/restic/restic@sha256:39d9072fb5651c80d75c7a811612eb60b4c06b32ffe87c2e9f3c7222e1797e76";
@@ -60,12 +103,24 @@ const summaryLine = Schema.decodeUnknownEffect(
   ),
 );
 
-/** Its exit code when another machine or a crashed run holds the repository. */
+/** Its exit codes for a repository that does not exist, and one that another run holds. */
+const MISSING = 10;
 const LOCKED = 11;
+
+/** Which repository: the one that all workspaces shared before, or a workspace's own. */
+type Repository = "shared" | "images" | { readonly workspace: string };
+
+const snapshotList = Schema.decodeUnknownEffect(
+  Schema.fromJsonString(Schema.Array(Schema.Struct({ id: Schema.String }))),
+);
 
 const make = Effect.fn("WorkspaceSaves.make")(function* (options: {
   readonly storage: WorkspaceStorage;
   readonly keyFile: string;
+  /** The key file holds one workspace's own key, not the owner's save key. */
+  readonly rented: boolean;
+  /** On a rented machine, a file with `ImagesAccess`. */
+  readonly imagesFile: string;
   readonly cacheDir: string;
   /** Where the restic binary is kept. */
   readonly binary: string;
@@ -74,8 +129,6 @@ const make = Effect.fn("WorkspaceSaves.make")(function* (options: {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const containers = yield* WorkspaceContainers.WorkspaceContainers;
-  const { storage } = options;
-
   // The image's binary is static, so it runs on the host and needs no user mapping.
   const installing = yield* Semaphore.make(1);
   const install = installing.withPermits(1)(
@@ -97,8 +150,52 @@ const make = Effect.fn("WorkspaceSaves.make")(function* (options: {
     ),
   );
 
+  /** Restic's settings for one repository. */
+  const access = Effect.fn("WorkspaceSaves.access")(
+    function* (repository: Repository) {
+      let { storage } = options;
+      let folder = "saves";
+      let password = (yield* fs.readFileString(options.keyFile)).trim();
+      if (repository === "images") {
+        folder = IMAGES.slice(0, -1);
+        if (options.rented) {
+          const images = yield* decodeImagesAccess(yield* fs.readFileString(options.imagesFile));
+          storage = images.storage;
+          password = images.key;
+        } else password = imagesKey(password);
+      } else if (repository !== "shared") {
+        folder = savesPrefix(repository.workspace).slice(0, -1);
+        if (!options.rented) password = workspaceKey(password, repository.workspace);
+      }
+      return {
+        RESTIC_CACHE_DIR: options.cacheDir,
+        // Its JSON progress would outgrow the output limit during a long upload.
+        RESTIC_PROGRESS_FPS: "0.01",
+        RESTIC_PASSWORD: password,
+        RESTIC_REPOSITORY: `s3:${storage.endpoint}/${storage.bucket}/${storage.prefix}/${folder}`,
+        AWS_ACCESS_KEY_ID: storage.accessKeyId,
+        AWS_SECRET_ACCESS_KEY: storage.secretAccessKey,
+        AWS_DEFAULT_REGION: storage.region,
+        ...(storage.sessionToken === undefined ? {} : { AWS_SESSION_TOKEN: storage.sessionToken }),
+      };
+    },
+    Effect.mapError(
+      (cause) => new SaveError({ operation: "open the saves of", detail: cause.message, cause }),
+    ),
+  );
+  /** For commands that also start the container engine, which needs this user's own settings. */
+  const withOwn = (settings: Readonly<Record<string, string>>) => ({
+    ...Object.fromEntries(
+      Object.entries(process.env).flatMap(([name, value]) =>
+        value === undefined ? [] : [[name, value]],
+      ),
+    ),
+    ...settings,
+  });
+
   const restic = Effect.fn("WorkspaceSaves.restic")(function* (
     operation: string,
+    repository: Repository,
     args: ReadonlyArray<string>,
     scope?: {
       readonly cwd: string;
@@ -107,6 +204,7 @@ const make = Effect.fn("WorkspaceSaves.make")(function* (options: {
     },
   ) {
     yield* install;
+    const settings = yield* access(repository);
     const attempt = (attemptArgs: ReadonlyArray<string>) =>
       runner
         .run({
@@ -117,17 +215,7 @@ const make = Effect.fn("WorkspaceSaves.make")(function* (options: {
           env: {
             PATH: "/usr/bin:/bin",
             HOME: options.cacheDir,
-            RESTIC_CACHE_DIR: options.cacheDir,
-            // Its JSON progress would outgrow the output limit during a long upload.
-            RESTIC_PROGRESS_FPS: "0.01",
-            RESTIC_PASSWORD_FILE: options.keyFile,
-            RESTIC_REPOSITORY: `s3:${storage.endpoint}/${storage.bucket}/${storage.prefix}/saves`,
-            AWS_ACCESS_KEY_ID: storage.accessKeyId,
-            AWS_SECRET_ACCESS_KEY: storage.secretAccessKey,
-            AWS_DEFAULT_REGION: storage.region,
-            ...(storage.sessionToken === undefined
-              ? {}
-              : { AWS_SESSION_TOKEN: storage.sessionToken }),
+            ...settings,
           },
         })
         .pipe(
@@ -146,7 +234,11 @@ const make = Effect.fn("WorkspaceSaves.make")(function* (options: {
     }
     // Exit 3: some files could not be read, so the save is incomplete. Live files come and go.
     if (result.code !== 0 && !(result.code === 3 && scope?.partial === true))
-      return yield* new SaveError({ operation, detail: result.stderr.trim().slice(-400) });
+      return yield* new SaveError({
+        operation,
+        detail: result.stderr.trim().slice(-400),
+        missing: result.code === MISSING,
+      });
     return result.stdout;
   });
   const parse = <A, E>(operation: string, decoded: Effect.Effect<A, E>) =>
@@ -154,7 +246,34 @@ const make = Effect.fn("WorkspaceSaves.make")(function* (options: {
       decoded,
       (cause) => new SaveError({ operation, detail: "restic's reply was unreadable", cause }),
     );
-
+  /** Creates it only if it is not there: any other trouble could hide saves that exist. */
+  const open = (repository: Repository) =>
+    restic("open the saves of", repository, ["cat", "config"]).pipe(
+      Effect.catch((error) =>
+        error.missing === true
+          ? restic("create the saves of", repository, ["init"])
+          : Effect.fail(error),
+      ),
+    );
+  const opened = new Set<string>();
+  const list = Effect.fn("WorkspaceSaves.list")(function* (
+    repository: Repository,
+    select: ReadonlyArray<string>,
+  ) {
+    const operation = "look up the saves of";
+    return yield* restic(operation, repository, ["snapshots", "--no-lock", "--json", ...select]).pipe(
+      Effect.flatMap((output) => parse(operation, snapshotList(output))),
+      Effect.catch((error) => (error.missing === true ? Effect.succeed([]) : Effect.fail(error))),
+    );
+  });
+  // A save never moves. "Not there" is asked again: restic also says it when it could not look.
+  const known = new Set<string>();
+  const isOwn = Effect.fn("WorkspaceSaves.isOwn")(function* (workspace: string, snapshot: string) {
+    if (known.has(snapshot)) return true;
+    const own = (yield* list({ workspace }, ["--", snapshot])).length > 0;
+    if (own) known.add(snapshot);
+    return own;
+  });
   const backup: WorkspaceSaves["Service"]["backup"] = Effect.fn("WorkspaceSaves.backup")(
     function* (input) {
       const without = path.join(options.cacheDir, `without-${input.name}`);
@@ -166,8 +285,17 @@ const make = Effect.fn("WorkspaceSaves.make")(function* (options: {
           (cause) => new SaveError({ operation: "save", detail: cause.message, cause }),
         ),
       );
+      if (!opened.has(input.workspace)) {
+        yield* open({ workspace: input.workspace });
+        opened.add(input.workspace);
+      }
+      let parent: string | null = null;
+      for (const earlier of input.parents)
+        if (parent === null && earlier !== null && (yield* isOwn(input.workspace, earlier)))
+          parent = earlier;
       const output = yield* restic(
         "save",
+        { workspace: input.workspace },
         [
           "backup",
           "--json",
@@ -175,9 +303,7 @@ const make = Effect.fn("WorkspaceSaves.make")(function* (options: {
           input.name,
           "--tag",
           input.workspace,
-          ...(input.parent === null
-            ? ["--force"]
-            : ["--parent", input.parent, "--skip-if-unchanged"]),
+          ...(parent === null ? ["--force"] : ["--parent", parent, "--skip-if-unchanged"]),
           ...EXCLUDED.map((entry) => `--exclude=${input.directory}/${entry}`),
           `--exclude-file=${without}`,
           ".",
@@ -189,37 +315,105 @@ const make = Effect.fn("WorkspaceSaves.make")(function* (options: {
         },
       );
       const summary = yield* parse("save", summaryLine(output.trim().split("\n").at(-1)));
-      const saved = summary.snapshot_id || input.parent;
+      const saved = summary.snapshot_id || parent;
       if (saved === null)
         return yield* new SaveError({ operation: "save", detail: "restic named no save" });
+      known.add(saved);
       return saved;
     },
   );
 
   const restore = Effect.fn("WorkspaceSaves.restore")(function* (
+    workspace: string,
     snapshot: string,
     directory: string,
   ) {
-    yield* restic("restore", ["restore", snapshot, "--target", directory]);
+    const repository = (yield* isOwn(workspace, snapshot)) ? { workspace } : "shared";
+    yield* restic("restore", repository, ["restore", "--target", directory, "--", snapshot]);
   });
 
   const remove = Effect.fn("WorkspaceSaves.remove")(function* (workspace: string) {
+    const operation = "delete the saves of";
     // The name is not enough: a newer workspace can have it.
     const forget = ["forget", "--quiet", "--tag", workspace, "--unsafe-allow-remove-all"];
-    yield* restic("delete the saves of", forget);
-    // Also without saves: an earlier attempt may have stopped before this.
-    yield* restic("delete the saves of", ["prune", "--quiet"]);
-    // An upload that was under way held this up, and can have added one more.
-    yield* restic("delete the saves of", [...forget, "--prune"]);
+    for (const repository of [{ workspace }, "shared"] as const)
+      yield* Effect.gen(function* () {
+        yield* restic(operation, repository, forget);
+        // Also without saves: an earlier attempt may have stopped before this.
+        yield* restic(operation, repository, ["prune", "--quiet"]);
+        // An upload that was under way held this up, and can have added one more.
+        yield* restic(operation, repository, [...forget, "--prune"]);
+      }).pipe(
+        Effect.catch((error) => (error.missing === true ? Effect.void : Effect.fail(error))),
+      );
   });
 
-  const prepare = Effect.gen(function* () {
-    const opened = yield* Effect.result(restic("open saves of", ["cat", "config"]));
-    if (opened._tag === "Success") return;
-    yield* restic("create saves for", ["init"]);
+  const findImage = (tag: string) =>
+    Effect.map(list("images", ["--latest", "1", "--tag", tag]), (found) => found.at(-1)?.id);
+  const loadImage = Effect.fn("WorkspaceSaves.loadImage")(function* (
+    id: string,
+    load: ReadonlyArray<string>,
+  ) {
+    const operation = "read the image of";
+    // Its usual 5 connections made this almost three times slower.
+    const script = `"$1" --no-lock -o s3.connections=32 dump "$2" ${IMAGE_FILE} | "\${@:3}"`;
+    const result = yield* runner
+      .run({
+        command: "bash",
+        args: ["-o", "pipefail", "-c", script, "bash", options.binary, id, ...load],
+        env: withOwn(yield* access("images")),
+        timeout: "1 hour",
+      })
+      .pipe(
+        Effect.mapError(
+          (cause) => new SaveError({ operation, detail: "it did not finish", cause }),
+        ),
+      );
+    if (result.code !== 0)
+      return yield* new SaveError({ operation, detail: result.stderr.trim().slice(-400) });
+  });
+  const keepImage = Effect.fn("WorkspaceSaves.keepImage")(function* (
+    tag: string,
+    save: ReadonlyArray<string>,
+  ) {
+    const operation = "keep the image of";
+    yield* open("images");
+    // Unlike with a pipe, a save that breaks off leaves no snapshot.
+    const from = ["--stdin-from-command", "--stdin-filename", IMAGE_FILE];
+    const result = yield* runner
+      .run({
+        // The workspaces come first.
+        command: "nice",
+        args: [
+          ...["-n", "19", options.binary, "--retry-lock", "5m", "backup", "--quiet"],
+          ...["--host", "images", "--tag", tag, ...from, "--", ...save],
+        ],
+        env: { ...withOwn(yield* access("images")), GOMAXPROCS: "2" },
+        timeout: "12 hours",
+      })
+      .pipe(
+        Effect.mapError(
+          (cause) => new SaveError({ operation, detail: "it did not finish", cause }),
+        ),
+      );
+    if (result.code !== 0)
+      return yield* new SaveError({ operation, detail: result.stderr.trim().slice(-400) });
+    const old = ["forget", "--quiet", "--group-by", "host", "--keep-last", "3", "--prune"];
+    yield* restic(operation, "images", old);
   });
 
-  return WorkspaceSaves.of({ backup, restore, remove, prepare });
+  const prepare = options.rented ? install : Effect.asVoid(open("shared"));
+
+  return WorkspaceSaves.of({
+    backup,
+    restore,
+    isOwn,
+    remove,
+    findImage,
+    loadImage,
+    keepImage,
+    prepare,
+  });
 });
 
 export const layer = (options: Parameters<typeof make>[0]) =>

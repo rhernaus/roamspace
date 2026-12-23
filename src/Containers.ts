@@ -19,6 +19,13 @@ export class ContainerError extends Schema.TaggedError<ContainerError>()("Contai
   }
 }
 
+export interface BuiltImage {
+  readonly tag: string;
+  readonly present: boolean;
+  readonly save: ReadonlyArray<string>;
+  readonly load: ReadonlyArray<string>;
+}
+
 export interface ContainerSpec {
   readonly id: string;
   readonly name: string;
@@ -47,6 +54,13 @@ export class WorkspaceContainers extends Context.Service<
   WorkspaceContainers,
   {
     readonly status: (id: string) => Effect.Effect<ContainerStatus, ContainerError>;
+    /**
+     * For an image that is built here, not pulled: its name in the engine, whether this machine has
+     * it, and the commands that write and read it as one file. Null for any other image.
+     */
+    readonly built: (image: string) => Effect.Effect<BuiltImage | null, ContainerError>;
+    /** Call this after `load` has read an image. */
+    readonly loaded: (tag: string) => Effect.Effect<void, ContainerError>;
     /** Makes an image available here, building or pulling it if it is missing. */
     readonly prepare: (image: string, docker: boolean) => Effect.Effect<void, ContainerError>;
     /** Returns once T3 inside serves requests. Without Docker if only that does not start. */
@@ -55,6 +69,8 @@ export class WorkspaceContainers extends Context.Service<
     readonly attachDocker: (spec: ContainerSpec) => Effect.Effect<void, ContainerError>;
     /** Deletes the images, containers and volumes that a workspace's helper kept here. */
     readonly forgetDocker: (id: string) => Effect.Effect<void, ContainerError>;
+    /** Gives the owner the files that a container made there as another user. */
+    readonly own: (directory: string) => Effect.Effect<void, ContainerError>;
     /** Removes a directory with files that a container made as another user. */
     readonly erase: (directory: string) => Effect.Effect<void, ContainerError>;
     readonly pause: (id: string) => Effect.Effect<void, ContainerError>;
@@ -316,6 +332,12 @@ const make = Effect.fn("WorkspaceContainers.make")(function* (options: Container
   const forgetDocker = (id: string) =>
     Effect.asVoid(call("remove Docker's files", ["volume", "rm", "-f", helperName(id)]));
 
+  const own = (directory: string) =>
+    asRoot(
+      "take over files",
+      ["-v", `${directory}:/own`],
+      `chown -R ${options.user} /own && chmod -R u+rwX /own`,
+    );
   const erase = (directory: string) =>
     asRoot("remove files", ["-v", `${directory}:/erase`], "find /erase -mindepth 1 -delete").pipe(
       Effect.andThen(
@@ -409,6 +431,22 @@ const make = Effect.fn("WorkspaceContainers.make")(function* (options: Container
       ({ _tag }) => _tag === "Success",
     );
 
+  const builtImage = Effect.fn("WorkspaceContainers.built")(function* (image: string) {
+    const { tag, build } = localImage(image);
+    if (build === null) return null;
+    return {
+      tag,
+      present: yield* isPresent(tag),
+      save: [...options.engine, "save", tag],
+      load: [...options.engine, "load"],
+    };
+  });
+  const loaded = Effect.fn("WorkspaceContainers.loaded")(function* (tag: string) {
+    if (!(yield* isPresent(tag)))
+      return yield* new ContainerError({ operation: "read the image", detail: "it is not there" });
+    yield* mapUsers(tag);
+  });
+
   /** Finds out before a workspace moves here whether this machine allows the helper. */
   const prepareDocker = Effect.gen(function* () {
     if (!(yield* isPresent(HELPER_IMAGE))) {
@@ -500,10 +538,13 @@ const make = Effect.fn("WorkspaceContainers.make")(function* (options: Container
 
   return WorkspaceContainers.of({
     status,
+    built: builtImage,
+    loaded,
     prepare,
     launch,
     attachDocker,
     forgetDocker,
+    own,
     erase,
     pause,
     unpause,
