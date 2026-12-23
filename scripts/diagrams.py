@@ -23,6 +23,14 @@ class Fig:
         if note:
             self.text("note", x + 13.5, y + 46, note)
 
+    def part(self, label, note, x, y, x2, rows=(), cls="card"):
+        """A card with a list of `(name, what it is)`. Returns its bottom."""
+        y2 = y + 62 + (22 * len(rows) + 4 if rows else 0)
+        self.card(label, note, x, y, x2, y2, cls)
+        for i, (name, what) in enumerate(rows):
+            self.o.append(f'  <text x="{x + 13.5:g}" y="{y + 72 + 22*i:g}" class="note"><tspan class="name">{escape(name)}</tspan>  {escape(what)}</text>')
+        return y2
+
     def line(self, *pts, cls="line", arrow=True):
         """Right-angled line with rounded corners and T3's open arrow head."""
         d = f"M{pts[0][0]} {pts[0][1]}"
@@ -62,9 +70,11 @@ class Fig:
     text {{ font-family: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", system-ui, sans-serif; fill: #f5f5f5; }}
     .label {{ font-size: 16px; font-weight: 600; }}
     .note {{ font-size: 13px; fill: #a3a3a3; }}
+    .name {{ fill: #f5f5f5; font-weight: 600; }}
     .num {{ font-size: 12px; font-weight: 600; text-anchor: middle; }}
     .card {{ fill: #141414; stroke: #3a3a3a; }}
     .space {{ fill: #10201d; stroke: #2dd4bf; }}
+    .next {{ fill: #080808; stroke: #2dd4bf; stroke-dasharray: 4 4; }}
     .off {{ fill: #080808; stroke: #3a3a3a; stroke-dasharray: 4 4; }}
     .host {{ fill: #080808; stroke: #2a2a2a; }}
     .lost {{ fill: #080808; stroke: #4a4a4a; stroke-dasharray: 4 4; }}
@@ -100,6 +110,31 @@ def overview():
         f.text("note", 16.5, 305 + 19 * i, s)
     for i, s in enumerate(["Each machine checks", "ownership and uploads", "encrypted saves."]):
         f.text("note", 507.5, 355 + 19 * i, s)
+    f.save()
+
+
+def parts():
+    f = Fig("parts", 850, "The parts of T3 Code and what roamspace adds",
+            "A workspace is a container with an unmodified T3 Code server and one folder. The folder holds all threads, your code, the agents' own sessions, the keys and address, and installed tools. It moves as a whole from machine A to machine B, through encrypted saves in your S3 bucket. An ownership record there decides which machine may run it. Agent sign-ins and caches stay on each machine.")
+    f.card("Your devices", "Phone, web and desktop show the threads", 200.5, 16.5, 519.5)
+    f.line((184.5, 122.5), (184.5, 143.5)); f.line((535.5, 122.5), (535.5, 143.5), cls="later")
+    f.line((360, 81.5), (360, 122.5), (184.5, 122.5), arrow=False)
+    f.line((360, 81.5), (360, 122.5), (535.5, 122.5), cls="later", arrow=False)
+    f.text("note", 376, 106, "T3 Connect or Tailscale, one address per workspace")
+    server = [("Orchestrator", "records every step"), ("Agents", "Claude Code, Codex, others"), ("Git", "worktrees and checkpoints")]
+    folder = [("Threads", "with their full history"), ("Your code", "with uncommitted work"), ("Agent memory", "their own sessions"), ("Identity", "keys and address"), ("Tools", "from mise, npm and uv")]
+    for name, x, title, note, cls in (("Machine A", 16.5, "Workspace", "T3 Code in a container", "space"),
+                                      ("Machine B", 367.5, "Same workspace, after a move", "Runs on one machine at a time", "next")):
+        f.host(name, x, 144.5, x + 336, 676.5)
+        f.card(title, note, x + 16, 184.5, x + 320, 580.5, cls)
+        y = f.part("T3 Code server", "Not modified", x + 30, 248.5, x + 306, server)
+        f.part("Workspace folder", "Moves as a whole", x + 30, y + 12, x + 306, folder)
+        f.card("roamspace", "Starts, saves, restarts", x + 16, 596.5, x + 320)
+    f.line((184.5, 677.5), (184.5, 721.5)); f.text("note", 200.5, 703, "Saves, then releases it")
+    f.line((535.5, 721.5), (535.5, 677.5)); f.text("note", 551.5, 703, "Restores, then claims it")
+    f.host("Your S3 bucket", 16.5, 722.5, 703.5, 833.5)
+    f.card("Ownership", "Which machine may run it", 32.5, 756.5, 352.5)
+    f.card("Saves", "Encrypted copies of the folder", 367.5, 756.5, 687.5)
     f.save()
 
 
@@ -156,4 +191,4 @@ def lost():
     f.save()
 
 
-overview(); move(); lost()
+overview(); parts(); move(); lost()

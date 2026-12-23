@@ -10,6 +10,16 @@ to your bucket. There is no central server.
 | S3 bucket | One | One small ownership record per workspace, and the encrypted saves |
 | roamspace service | One per machine | Starts, saves and restarts the workspaces there, and stops a copy it no longer owns |
 
+## What it adds to T3 Code
+
+![A workspace is a container with an unmodified T3 Code server and one folder with all threads, your code, agent memory, identity and tools. The folder moves as a whole from machine A to machine B, through encrypted saves in your S3 bucket. An ownership record there decides which machine may run it.](images/parts.svg)
+
+T3 Code can already continue one thread on another machine, with its code and most recent messages.
+roamspace moves the whole environment instead: every thread with its full history, the agents' own
+sessions, files that Git ignores, and the address your devices use.
+
+Agent sign-ins and caches stay on each machine. Running programs stop in a move.
+
 ## Moving
 
 ![Eight steps: roamspace on machine A stops the workspace, uploads the save and releases ownership, then asks machine B over SSH to start it. Machine B downloads the save, claims ownership and starts it.](images/move.svg)
