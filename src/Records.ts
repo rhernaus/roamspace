@@ -17,19 +17,18 @@ export const WorkspaceStorage = Schema.Struct({
 });
 export type WorkspaceStorage = typeof WorkspaceStorage.Type;
 
+/** A rented machine can write the record, and these end up in commands on the owner's machine. */
+const plain = (pattern: RegExp) => Schema.String.check(Schema.isPattern(pattern));
+
 /** Who may run a workspace. Exactly one conditional write wins each change. */
 export const WorkspaceRecord = Schema.Struct({
-  /**
-   * Since 2, `snapshot` is in the workspace's own save repository. Before, all workspaces shared
-   * one. A roamspace that knows only 1 refuses the record instead of missing the save.
-   */
-  version: Schema.Literals([1, 2]),
+  version: Schema.Literal(1),
   /** Made once, by `create`. A deleted name can be used again, its old copies and saves cannot. */
-  workspace: Schema.NonEmptyString,
+  workspace: plain(/^[0-9a-f-]{36}$/u),
   epoch: Schema.Int,
   claim: Schema.NonEmptyString,
   machine: Schema.NonEmptyString,
-  image: Schema.NonEmptyString,
+  image: plain(/^\w[\w.:/@+-]*$/u),
   /** Runs a helper beside it, so containers work inside. */
   docker: Schema.optionalKey(Schema.Boolean),
   /**
@@ -37,7 +36,7 @@ export const WorkspaceRecord = Schema.Struct({
    * away learns about it.
    */
   state: Schema.Literals(["active", "saved", "deleting", "deleted"]),
-  snapshot: Schema.NullOr(Schema.NonEmptyString),
+  snapshot: Schema.NullOr(plain(/^[0-9a-f]{64}$/u)),
   savedAt: Schema.NullOr(Schema.String),
   /** Asks the rented machine that has it to give it back. */
   recall: Schema.optionalKey(Schema.Boolean),

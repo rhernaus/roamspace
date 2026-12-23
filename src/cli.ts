@@ -412,9 +412,9 @@ const listCommand = Command.make("list", homeFlag).pipe(
             ].join("\n"),
           );
         }
-        for (const { machine: rented, cloud, name, until } of rentals)
+        for (const { machine: rented, cloud, name, until, problem } of rentals)
           yield* Console.log(
-            `${rented}: rented from ${cloud} for ${name}, until ${clockTime(until)} at the latest`,
+            `${rented}: rented from ${cloud} for ${name}, until ${clockTime(until)} at the latest${problem === null ? "" : `\n  problem: ${problem}`}`,
           );
       }),
     ),
@@ -551,8 +551,10 @@ const recallCommand = Command.make("recall", { ...homeFlag, name: nameArgument }
         yield* checkName(flags.name);
         const rental = (yield* machine.rentals).find(({ name }) => name === flags.name);
         if (rental === undefined)
-          return yield* usage(`${flags.name} is not on a machine that was rented from here.`);
-        yield* (yield* machine.host).recall(flags.name);
+          return yield* usage(
+            `This machine rented none for ${flags.name}. Run it on the machine where you ran \`roamspace burst\`.`,
+          );
+        yield* (yield* machine.host).recall(flags.name, rental.machine);
         yield* Console.log(
           `✓ ${rental.machine} gives ${flags.name} back when no turn runs. Then it is deleted. Follow it with \`roamspace list\`.`,
         );

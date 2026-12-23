@@ -3,11 +3,14 @@ import * as NodeSqlite from "node:sqlite";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
+import * as Clock from "effect/Clock";
+import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
+import * as TestClock from "effect/testing/TestClock";
 
 import * as ProcessRunner from "../src/ProcessRunner.ts";
 import * as WorkspaceContainers from "../src/Containers.ts";
@@ -15,6 +18,8 @@ import * as WorkspaceContents from "../src/Contents.ts";
 import * as WorkspaceHost from "../src/Host.ts";
 import { isSaveDue } from "../src/Machine.ts";
 import * as WorkspaceRecords from "../src/Records.ts";
+import { type Cloud, CloudError } from "../src/clouds.ts";
+import * as Rentals from "../src/Rentals.ts";
 import * as WorkspaceSaves from "../src/Saves.ts";
 import * as T3 from "../src/t3.ts";
 
@@ -24,9 +29,10 @@ const NAME = "demo";
 const makeWorld = Effect.gen(function* () {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
+  const context = yield* Effect.context<Path.Path | SecureRandom.SecureRandom>();
   const directory = yield* fs.makeTempDirectoryScoped();
   const objects = new Map<string, WorkspaceRecords.StoredRecord>();
-  const snapshots = new Map<string, { workspace: string; work: string; shared?: boolean }>();
+  const snapshots = new Map<string, { workspace: string; work: string }>();
   const containers = new Map<string, { directory: string; status: "running" | "paused" }>();
   let versions = 0;
   let backups = 0;
@@ -141,6 +147,10 @@ const makeWorld = Effect.gen(function* () {
             }),
           ),
         forgetDocker: () => Effect.void,
+        own: () =>
+          Effect.sync(() => {
+            unreadable = [];
+          }),
         erase: () => Effect.void,
         stop: (id) => engine(Effect.sync(() => void containers.delete(id))),
         exec: () => Effect.succeed(""),
@@ -151,23 +161,17 @@ const makeWorld = Effect.gen(function* () {
           external(
             Effect.map(readWork(input.directory), (work) => {
               backups += 1;
-              // Restic refuses a parent that is in another repository.
-              if (input.parent !== null)
-                assert.notStrictEqual(snapshots.get(input.parent)?.shared, true);
-              const id = `save${backups}`;
+              const id = String(backups).padStart(64, "0");
               snapshots.set(id, { workspace: input.workspace, work });
               return id;
             }),
           ),
-        restore: ({ snapshot, shared }, target) =>
+        restore: (_workspace, snapshot, target) =>
           external(
             Effect.orDie(
               Effect.andThen(
                 fs.makeDirectory(target),
-                Effect.suspend(() => {
-                  assert.strictEqual(snapshots.get(snapshot)!.shared === true, shared);
-                  return fs.writeFileString(file(target), snapshots.get(snapshot)!.work);
-                }),
+                fs.writeFileString(file(target), snapshots.get(snapshot)!.work),
               ),
             ),
           ),
@@ -178,6 +182,7 @@ const makeWorld = Effect.gen(function* () {
                 if (save.workspace === workspace) snapshots.delete(id);
             }),
           ),
+        isOwn: () => Effect.succeed(true),
         findImage: () => Effect.succeed(undefined),
         loadImage: () => Effect.void,
         keepImage: () => Effect.void,
@@ -224,6 +229,7 @@ const makeWorld = Effect.gen(function* () {
             ),
           ),
         ),
+        Effect.provideContext(context),
       );
     const running = Effect.sync(() =>
       [...containers.values()].filter((c) =>
@@ -235,7 +241,9 @@ const makeWorld = Effect.gen(function* () {
         use((host) => host.start({ name: NAME, ...input })),
       release: use((host) => host.release(NAME)),
       cut: use((host) => host.release(NAME, { cut: true })),
-      recall: use((host) => host.recall(NAME)),
+      giveBack: use((host) => host.release(NAME, { cut: false })),
+      recall: (from: string) => use((host) => host.recall(NAME, from)),
+      takeBack: (input: WorkspaceHost.TakeBackInput) => use((host) => host.takeBack(input)),
       save: use((host) => host.save(NAME)),
       plan: (force = false) => use((host) => host.planRemoval({ name: NAME, force })),
       remove: (force = false) =>
@@ -1001,40 +1009,6 @@ it.effect("a workspace that comes straight back uses the files that stayed", () 
   }).pipe(Effect.scoped, provide),
 );
 
-it.effect.each([
-  ["saved", 1],
-  ["running, small", 1],
-  ["running, large", 5 * 1024 ** 3],
-] as const)("a workspace from the shared repository gets its own: %s", ([state, bytes]) =>
-  Effect.scoped(
-    Effect.gen(function* () {
-      const world = yield* makeWorld;
-      const [a, b] = [world.machine("a"), world.machine("b")];
-      yield* a.start({ create: { image } });
-      yield* a.write("one");
-      yield* state === "saved" ? a.release : a.save;
-      // As an older roamspace left it.
-      const stored = world.objects.get(NAME)!;
-      world.objects.set(NAME, { ...stored, record: { ...stored.record, version: 1 } });
-      world.snapshots.get(stored.record.snapshot!)!.shared = true;
-
-      if (state === "saved") {
-        yield* b.start();
-        assert.strictEqual(world.objects.get(NAME)!.record.version, 1);
-        assert.strictEqual(yield* b.work, "one\n");
-        yield* b.release;
-      } else {
-        world.grow(bytes);
-        yield* a.save;
-        yield* a.release;
-      }
-      assert.strictEqual(world.objects.get(NAME)!.record.version, 2);
-      yield* a.start();
-      assert.strictEqual(yield* a.work, "one\n");
-    }),
-  ).pipe(provide),
-);
-
 it.effect("a rented machine gives back at its limit, also during a turn", () =>
   atEveryStep((at, when) =>
     Effect.scoped(
@@ -1044,10 +1018,13 @@ it.effect("a rented machine gives back at its limit, also during a turn", () =>
         yield* rented.start({ create: { image } });
         yield* rented.write("one");
         yield* home.supervise;
-        yield* home.recall;
-        assert.isTrue(world.objects.get(NAME)!.record.recall);
-        // Asking takes nothing away.
+        assert.strictEqual((yield* Effect.flip(home.recall("home")))._tag, "WorkspaceRefusedError");
+        yield* home.recall("rented");
+        // Asking takes nothing away, and a restart there does not forget it.
         assert.strictEqual(yield* rented.supervise, "running");
+        world.containers.clear();
+        assert.strictEqual(yield* rented.supervise, "started");
+        assert.isTrue(world.objects.get(NAME)!.record.recall);
         world.setBusy(1);
         assert.strictEqual((yield* Effect.flip(rented.release))._tag, "WorkspaceRefusedError");
         const crashed = yield* world.crashing(at, when, rented.cut);
@@ -1083,4 +1060,290 @@ it.effect("only a machine that is gone loses the workspace without a decision, a
       assert.isTrue(yield* fs.exists(`${taken!.directory}/separated`));
     }),
   ).pipe(provide),
+);
+
+/** A provider, one machine at it, and the file that the service reads. */
+const makeRental = (world: Effect.Success<typeof makeWorld>) => {
+  const [home, rented] = [world.machine("home"), world.machine("rented")];
+  const machines = new Map<string, string>();
+  const state = {
+    file: undefined as Rentals.Rental | undefined,
+    down: false,
+    /** What the machine reports next. */
+    reports: [] as Array<Effect.Effect<string | undefined>>,
+    create: Effect.sync(() => {
+      machines.set("id1", "rented");
+      return { id: "id1", seconds: 3600 };
+    }) as ReturnType<Cloud["create"]>,
+  };
+  const answer = <A>(effect: Effect.Effect<A, CloudError>) =>
+    Effect.suspend(() => (state.down ? Effect.fail(new CloudError({ detail: "down" })) : effect));
+  const cloud: Cloud = {
+    create: () => answer(Effect.suspend(() => state.create)),
+    find: (name) =>
+      answer(Effect.sync(() => [...machines].find(([, machine]) => machine === name)?.[0])),
+    remove: (id) =>
+      answer(
+        Effect.gen(function* () {
+          machines.delete(id);
+          // Its containers go with it.
+          for (const [key, one] of world.containers)
+            if (one.directory.startsWith(rented.disk)) world.containers.delete(key);
+        }),
+      ),
+  };
+  const ports: Rentals.RentalPorts<never> = {
+    cloud,
+    workspaces: {
+      status: () => home.status,
+      release: () => home.release,
+      takeBack: home.takeBack,
+    },
+    records: {
+      report: () =>
+        // The last one stays in the bucket.
+        Effect.suspend(() =>
+          state.reports.length > 1 ? state.reports.shift()! : state.reports[0]!,
+        ),
+      forgetReport: () => Effect.void,
+    },
+    keep: (rental) =>
+      Effect.sync(() => {
+        state.file = rental;
+      }),
+    forget: () =>
+      Effect.sync(() => {
+        state.file = undefined;
+      }),
+  };
+  const starts = Effect.as(Effect.orDie(rented.start()), "running");
+  state.reports = [Effect.succeed("ready"), starts];
+  const rent = Effect.gen(function* () {
+    const { record } = yield* home.status;
+    const now = yield* Clock.currentTimeMillis;
+    const asked: Rentals.Rental = {
+      name: NAME,
+      workspace: record!.workspace,
+      image,
+      docker: false,
+      machine: "rented",
+      cloud: "test",
+      id: null,
+      until: now + 3_600_000,
+      startBy: now + Rentals.PREPARED_WITHIN_MS,
+      claimed: false,
+      failed: false,
+      home: record!.state === "active",
+      problem: null,
+    };
+    state.file = asked;
+    return yield* Rentals.rent(
+      ports,
+      asked,
+      { size: undefined, seconds: 3600, boot: "" },
+      () => Effect.void,
+    );
+  });
+  const tend = Effect.suspend(() =>
+    state.file === undefined ? Effect.void : Rentals.tend(ports, state.file),
+  );
+  return { home, rented, machines, state, starts, rent, tend };
+};
+
+const withRental = <E>(
+  test: (
+    rental: ReturnType<typeof makeRental>,
+    world: Effect.Success<typeof makeWorld>,
+  ) => Effect.Effect<void, E, FileSystem.FileSystem>,
+) =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const world = yield* makeWorld;
+      const rental = makeRental(world);
+      yield* rental.home.start({ create: { image } });
+      yield* rental.home.write("one");
+      yield* test(rental, world);
+    }),
+  ).pipe(provide);
+
+it.effect("a rented machine takes the workspace, gives it back and is deleted", () =>
+  withRental(({ home, rented, machines, state, rent, tend }, world) =>
+    Effect.gen(function* () {
+      yield* rent;
+      assert.strictEqual(yield* rented.work, "one\n");
+      assert.isUndefined(yield* home.work);
+      yield* rented.write("two");
+      yield* tend;
+      assert.strictEqual(machines.size, 1);
+      // Files of a container's user would be lost with the disk.
+      world.makeUnreadable(["/state/db"]);
+      assert.deepStrictEqual(yield* rented.giveBack, []);
+      yield* tend;
+      assert.strictEqual(yield* home.work, "one\ntwo\n");
+      assert.strictEqual(machines.size, 0);
+      assert.isUndefined(state.file);
+    }),
+  ),
+);
+
+it.effect("a machine that already reports running is not taken for a failure", () =>
+  withRental(({ home, rented, machines, state, starts, rent }) =>
+    Effect.gen(function* () {
+      yield* home.release;
+      state.reports = [starts];
+      yield* rent;
+      assert.strictEqual(yield* rented.work, "one\n");
+      assert.strictEqual(machines.size, 1);
+    }),
+  ),
+);
+
+it.effect("a workspace that did start stays when only the news of it is lost", () =>
+  withRental(({ rented, machines, state, starts, rent }) =>
+    Effect.gen(function* () {
+      state.reports = [Effect.succeed("ready"), Effect.andThen(starts, Effect.interrupt)];
+      yield* Effect.exit(rent);
+      assert.strictEqual(yield* rented.work, "one\n");
+      assert.strictEqual(machines.size, 1);
+      assert.isTrue(state.file!.claimed);
+    }),
+  ),
+);
+
+it.effect("a machine that cannot start the workspace is deleted, and it runs at home", () =>
+  withRental(({ home, machines, state, rent }) =>
+    Effect.gen(function* () {
+      state.reports = [Effect.succeed("ready"), Effect.succeed("exit code 1")];
+      yield* Effect.flip(rent);
+      assert.strictEqual(yield* home.work, "one\n");
+      assert.strictEqual(machines.size, 0);
+      assert.isUndefined(state.file);
+    }),
+  ),
+);
+
+it.effect("a machine whose creation got no answer is found and deleted later", () =>
+  withRental(({ home, machines, state, rent, tend }) =>
+    Effect.gen(function* () {
+      state.create = Effect.fail(new CloudError({ detail: "no answer" }));
+      yield* Effect.flip(rent);
+      assert.isTrue(state.file!.failed);
+      yield* Effect.flip(tend);
+      assert.isDefined(state.file);
+      machines.set("late", "rented");
+      yield* tend;
+      assert.strictEqual(machines.size, 0);
+      assert.isUndefined(state.file);
+      assert.strictEqual(yield* home.work, "one\n");
+
+      // One that never comes is forgotten in the end.
+      yield* Effect.flip(rent);
+      yield* TestClock.adjust(Rentals.PREPARED_WITHIN_MS + 1);
+      yield* tend;
+      assert.isUndefined(state.file);
+
+      state.create = Effect.fail(new CloudError({ detail: "no such size", refused: true }));
+      yield* Effect.flip(rent);
+      assert.isUndefined(state.file);
+    }),
+  ),
+);
+
+it.effect("a workspace that was given back runs at home while the provider is down", () =>
+  withRental(({ home, rented, machines, state, rent, tend }) =>
+    Effect.gen(function* () {
+      yield* rent;
+      yield* rented.giveBack;
+      state.down = true;
+      yield* Effect.flip(tend);
+      assert.strictEqual(yield* home.work, "one\n");
+      yield* home.write("two");
+      state.down = false;
+      yield* tend;
+      assert.strictEqual(machines.size, 0);
+      assert.isUndefined(state.file);
+      assert.strictEqual(yield* home.work, "one\ntwo\n");
+    }),
+  ),
+);
+
+it.effect("a workspace comes back from a machine that died, once this one can run it", () =>
+  withRental(({ home, rented, machines, state, rent, tend }, world) =>
+    Effect.gen(function* () {
+      yield* rent;
+      yield* rented.write("two");
+      yield* rented.save;
+      machines.clear();
+      world.containers.clear();
+      yield* tend;
+      assert.isUndefined(yield* home.work);
+      yield* TestClock.adjust("9 minutes");
+      world.engineDown.add("home");
+      yield* Effect.flip(tend);
+      assert.isDefined(state.file);
+      world.engineDown.delete("home");
+      yield* tend;
+      assert.strictEqual(yield* home.work, "one\ntwo\n");
+      assert.isUndefined(state.file);
+    }),
+  ),
+);
+
+it.effect("what a rented machine writes about the workspace does not count at home", () =>
+  withRental(({ home, rented, rent, tend }, world) =>
+    Effect.gen(function* () {
+      const { workspace } = world.objects.get(NAME)!.record;
+      yield* rent;
+      yield* rented.giveBack;
+      const stored = world.objects.get(NAME)!;
+      world.objects.set(NAME, {
+        ...stored,
+        record: { ...stored.record, workspace: "another", image: "evil:1", docker: true },
+      });
+      yield* tend;
+      const { record } = world.objects.get(NAME)!;
+      assert.deepInclude(record, { workspace, image, machine: "home" });
+      assert.isUndefined(record.docker);
+      assert.strictEqual(yield* home.work, "one\n");
+    }),
+  ),
+);
+
+it.effect("an old rental leaves a new workspace of the same name alone", () =>
+  withRental(({ home, rented, machines, state, rent, tend }, world) =>
+    Effect.gen(function* () {
+      yield* rent;
+      yield* rented.giveBack;
+      const other = world.machine("other");
+      yield* other.start();
+      yield* other.remove();
+      yield* other.start({ create: { image } });
+      yield* other.release;
+      yield* tend;
+      assert.isUndefined(yield* home.work);
+      assert.strictEqual(world.objects.get(NAME)!.record.machine, "other");
+      assert.strictEqual(machines.size, 0);
+      assert.isUndefined(state.file);
+    }),
+  ),
+);
+
+it.effect("a claim that arrives after its machine is gone does not win", () =>
+  withRental(({ home, rented, machines, state, rent }, world) =>
+    Effect.gen(function* () {
+      yield* home.release;
+      world.holdWrites(true);
+      // The rest of this machine's writes work.
+      const claims = Effect.andThen(Effect.exit(rented.start()), () => {
+        world.holdWrites(false);
+        return Effect.succeed("exit code 1");
+      });
+      state.reports = [Effect.succeed("ready"), claims];
+      yield* Effect.flip(rent);
+      assert.strictEqual(machines.size, 0);
+      for (const arrive of world.held) assert.isFalse(arrive());
+      yield* home.start();
+      assert.strictEqual(yield* home.work, "one\n");
+    }),
+  ),
 );

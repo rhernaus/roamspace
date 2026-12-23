@@ -17,23 +17,6 @@ export type Rented = typeof Rented.Type;
 /** A rented machine gives the workspace back this long before its end. */
 export const GIVE_BACK_MS = 10 * 60_000;
 
-/** One machine that this one rented, until it is deleted. */
-export const Rental = Schema.Struct({
-  machine: Schema.NonEmptyString,
-  name: Schema.NonEmptyString,
-  cloud: Schema.NonEmptyString,
-  /** Null until the provider has answered. */
-  id: Schema.NullOr(Schema.NonEmptyString),
-  until: Schema.Finite,
-  /** If it does not have the workspace by then, it never will. */
-  startBy: Schema.Finite,
-  /** It had the workspace, so when it has not, it is done. */
-  claimed: Schema.Boolean,
-  /** The workspace ran here before, and comes back here. */
-  home: Schema.Boolean,
-});
-export type Rental = typeof Rental.Type;
-
 const base64url = (text: string) => Buffer.from(text).toString("base64url");
 const R2 = /^([0-9a-f]{32})\.(?:\w+\.)?r2\.cloudflarestorage\.com$/u;
 
@@ -110,6 +93,7 @@ export const bootScript = (input: {
   readonly program: { readonly url: string; readonly sha256: string };
   readonly reportLink: string;
   readonly invite: string;
+  readonly giveUpAfterSeconds: number;
 }): string => `#!/bin/bash
 set -euo pipefail
 umask 077
@@ -124,7 +108,7 @@ echo "127.0.1.1 ${input.machine}" | sudo tee -a /etc/hosts > /dev/null
 sudo loginctl enable-linger "$(id -un)"
 export XDG_RUNTIME_DIR=/run/user/$(id -u)
 export DBUS_SESSION_BUS_ADDRESS=unix:path=$XDG_RUNTIME_DIR/bus
-ldconfig -p | grep -q libatomic.so.1 || { sudo apt-get update -q && sudo apt-get install -qy libatomic1; }
+ldconfig -p | grep libatomic.so.1 > /dev/null || { sudo apt-get update -q && sudo apt-get install -qy libatomic1; }
 program=$HOME/.local/bin/roamspace
 mkdir -p "$HOME/.local/bin"
 curl -fsSL --retry 8 --retry-all-errors -o "$program" ${quote(input.program.url)}
@@ -137,10 +121,12 @@ done
 base64 -d <<< ${Buffer.from(input.invite).toString("base64")} | "$program" join > /dev/null
 "$program" prepare ${input.docker ? "--docker " : ""}${quote(input.image)}
 report ${READY}
-# Until the machine that has it now has saved it.
-for _ in $(seq 200); do
-  if "$program" start ${input.name}; then report ${RUNNING}; exit 0; fi
+failures=0
+until "$program" start ${input.name}; do
+  # Normal until the machine that has it now has released it.
+  tail -n 3 "$log" | grep 'belongs to' > /dev/null || failures=$((failures + 1))
+  if [ $failures = 5 ] || [ $SECONDS -gt ${input.giveUpAfterSeconds} ]; then exit 1; fi
   sleep 3
 done
-exit 1
+report ${RUNNING}
 `;

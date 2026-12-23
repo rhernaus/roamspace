@@ -1,9 +1,12 @@
 import * as Effect from "effect/Effect";
+import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import { HttpClient, HttpClientRequest } from "effect/http";
 
 export class CloudError extends Schema.TaggedError<CloudError>()("CloudError", {
   detail: Schema.String,
+  /** The provider said no. Without this, what was asked may have happened. */
+  refused: Schema.optional(Schema.Boolean),
   cause: Schema.optional(Schema.Defect()),
 }) {
   override get message(): string {
@@ -17,9 +20,9 @@ export class CloudError extends Schema.TaggedError<CloudError>()("CloudError", {
  */
 export interface Cloud {
   /**
-   * Rents an x86_64 Linux machine and returns its ID. It runs `boot` once with bash, as a user who
-   * can use systemd, `sudo` without a password, and Docker. The provider ends it after `seconds`,
-   * also when nobody asks.
+   * Rents an x86_64 Linux machine that only the owner of the key can enter. It runs `boot` once with
+   * bash, as a user who can use systemd, `sudo` without a password, and Docker. The provider ends it
+   * after `seconds`, also when nobody asks, or after the number that this returns.
    *
    * `boot` holds keys. A provider that lets every process on the machine read it back, as many do at
    * 169.254.169.254, needs another way to pass them.
@@ -30,8 +33,8 @@ export interface Cloud {
     readonly size: string | undefined;
     readonly seconds: number;
     readonly boot: string;
-  }) => Effect.Effect<string, CloudError>;
-  /** Finds a machine whose creation got no answer, and confirms that one is gone. */
+  }) => Effect.Effect<{ readonly id: string; readonly seconds: number }, CloudError>;
+  /** Finds a machine that can still do something. One that stopped for good does not count. */
   readonly find: (name: string) => Effect.Effect<string | undefined, CloudError>;
   /** Deletes the machine and its disk. Also succeeds if it is gone already. */
   readonly remove: (id: string) => Effect.Effect<void, CloudError>;
@@ -46,7 +49,7 @@ const messageIn = (text: string): string | undefined => {
   }
 };
 
-/** Sends JSON and reads JSON. An answer that is not 2xx is an error, except those in `accept`. */
+/** Sends and reads JSON. An answer that is not 2xx is an error, except those in `accept`. */
 const api = (provider: string, base: string, headers: Record<string, string>) =>
   Effect.fn("clouds.api")(function* <A, I>(
     method: "GET" | "POST" | "DELETE",
@@ -80,7 +83,9 @@ const api = (provider: string, base: string, headers: Record<string, string>) =>
     if (options.accept?.includes(status)) return undefined;
     if (status < 200 || status > 299)
       return yield* new CloudError({
-        detail: `${provider} refused: ${messageIn(text) ?? `HTTP ${status} ${text.slice(0, 300)}`}`,
+        detail: `${provider} answered: ${messageIn(text) ?? `HTTP ${status} ${text.slice(0, 300)}`}`,
+        // A timeout, a conflict with an earlier try, or trouble of its own says nothing about that try.
+        refused: status < 500 && status !== 408 && status !== 409,
       });
     return yield* Schema.decodeEffect(Schema.fromJsonString(reply))(text).pipe(
       Effect.mapError(
@@ -89,7 +94,18 @@ const api = (provider: string, base: string, headers: Record<string, string>) =>
     );
   });
 
-const BoatSandbox = Schema.Struct({ id: Schema.NonEmptyString, name: Schema.NullOr(Schema.String) });
+const BoatSandbox = Schema.Struct({
+  id: Schema.NonEmptyString,
+  name: Schema.NullOr(Schema.String),
+  state: Schema.String,
+});
+/** Its disk is erased by then, because it has no snapshots. */
+const BOAT_ENDED = ["archived", "error", "cancelled"];
+
+const BoatCreated = Schema.Struct({
+  ttlSeconds: Schema.NullOr(Schema.Finite),
+  sandbox: BoatSandbox,
+});
 
 const boat = Effect.fn("clouds.boat")(function* (key: string) {
   const http = yield* HttpClient.HttpClient;
@@ -97,7 +113,8 @@ const boat = Effect.fn("clouds.boat")(function* (key: string) {
   const provide = Effect.provideService(HttpClient.HttpClient, http);
   return {
     create: ({ name, size, seconds, boot }) =>
-      call("POST", "/sandboxes", Schema.Struct({ sandbox: BoatSandbox }), {
+      call("POST", "/sandboxes", BoatCreated, {
+        // The same key returns the same machine, so asking again is safe.
         headers: { "idempotency-key": name },
         body: {
           name,
@@ -106,11 +123,18 @@ const boat = Effect.fn("clouds.boat")(function* (key: string) {
           setupScript: boot,
           // None of the account's own secrets, no copies of the disk, no logs of what it prints.
           noEnv: true,
+          // Not for the other members of an organization.
+          visibility: "private",
           snapshots: false,
           monitoring: false,
         },
       }).pipe(
-        Effect.map((reply) => reply!.sandbox.id),
+        Effect.retry({
+          times: 5,
+          schedule: Schedule.spaced("5 seconds"),
+          while: (error) => error.refused !== true,
+        }),
+        Effect.map((reply) => ({ id: reply!.sandbox.id, seconds: reply!.ttlSeconds ?? seconds })),
         provide,
       ),
     find: (name) =>
@@ -119,7 +143,10 @@ const boat = Effect.fn("clouds.boat")(function* (key: string) {
         `/sandboxes?name=${encodeURIComponent(name)}`,
         Schema.Struct({ sandboxes: Schema.Array(BoatSandbox) }),
       ).pipe(
-        Effect.map((reply) => reply!.sandboxes.find((one) => one.name === name)?.id),
+        Effect.map(
+          (reply) =>
+            reply!.sandboxes.find((one) => one.name === name && !BOAT_ENDED.includes(one.state))?.id,
+        ),
         provide,
       ),
     remove: (id) =>

@@ -8,8 +8,8 @@
 - A **private S3 bucket** that supports conditional writes. Setup checks this and refuses a bucket that
   does not. Cloudflare R2 works.
 - About 6 GB of disk for the workspace image. Your first machine builds it, which takes several minutes and
-  keeps the disk busy. It then puts an encrypted copy of about 1.5 GB in your bucket, and your other machines
-  download that instead. The bucket keeps the last three.
+  keeps the disk busy. Once you add another machine or a cloud, it puts an encrypted copy of about 1.5 GB in
+  your bucket, which the others download instead. The bucket keeps the last three.
 
 ## Set up the first machine
 
@@ -107,14 +107,20 @@ The workspace comes back, and the machine is deleted:
 
 - after 30 minutes without a turn, or what you choose with `--idle <minutes>`. Work in a terminal or a dev
   server does not count as a turn.
-- when you run `roamspace recall demo`, after the current turn.
+- when you run `roamspace recall demo`, after the current turn. Run it on the machine where you ran `burst`.
 - ten minutes before the end of `--hours`. A turn that still runs is cut off, as in a power failure.
 
 The machine that you ran `burst` on does the deleting, so leave it on. If it is off, the workspace is still
 saved in time, and the provider ends the rented machine at the end of `--hours`. `roamspace list` shows what
 is rented. If a rented machine dies, the workspace comes back from its last save.
 
-You pay the provider for the time. Check its dashboard now and then.
+You pay the provider for the time. Check its dashboard now and then. Boat's free trial allows two hours at
+most, so add `--hours 2` there.
+
+Rent only from a provider you trust with this workspace. Whoever controls the rented machine can change what
+is in it, and it comes back to your machine with those changes. The machine's bucket key works until the end
+of `--hours`, also when the workspace is back sooner, so do not ask for more hours than you need.
+[What it can and cannot reach](how-it-works.md#security).
 
 ## Threads on a laptop
 
@@ -169,6 +175,10 @@ roamspace start demo --t3 0.1.17
 
 roamspace itself, on all machines at the same time: download the new version, run `systemctl --user restart roamspace`, and run
 `roamspace machine add` again for each other machine. Keep all machines on the same version.
+
+From 0.3.0 on, each workspace has its own place for saves in the bucket. The first save after the update
+therefore uploads everything once. Wait for it before you move a large workspace, because a move does that
+upload while the workspace is stopped. The older saves stay until you delete the workspace.
 
 ## What agents can use
 

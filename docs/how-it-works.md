@@ -40,7 +40,8 @@ write one object in your bucket. Only then is the workspace released and started
 the rented machine, and it has no key of the provider.
 
 A provider needs only three functions, in [`src/clouds.ts`](../src/clouds.ts): create a machine that runs a
-script and ends by itself, find one by name, and delete one.
+script and ends by itself, find one by name, and delete one. A provider without a time limit of its own does
+not fit yet.
 
 Three things can end it: the machine gives the workspace back when it is idle or almost out of time, the
 service of the machine that rented it then deletes it, and the provider's own time limit works even if both
@@ -78,10 +79,14 @@ fail.
 
 - Every machine you add holds the bucket's keys and the save key, so each can read, change or delete every
   workspace.
-- A rented machine gets a bucket key that ends with it and reaches only the record and the saves of its own
-  workspace. Each workspace has its own save repository, with a password made from your save key that opens no
-  other. It can read the workspace images but not change them, because your other machines run them too. The
-  provider can see what is on the machine while it runs, and the agents' sign-in if you share it.
+- A rented machine gets a bucket key that reaches only the record and the saves of its own workspace, until
+  the end of `--hours`. It cannot be withdrawn sooner, except by replacing your bucket's key. Each workspace
+  has its own save repository, with a password made from your save key that opens no other. The machine can
+  read the workspace images but not change them, because your other machines run them too.
+- The provider can see what is on a rented machine, and the agents' sign-in if you share it. It could also
+  change the workspace: its files, its saves and its record. Your machine does not follow what the record says
+  about the image or Docker when a workspace comes back, but it does run the workspace's own files, in its
+  container and with your agents' sign-in, as always.
 - Saves are encrypted by [restic](https://restic.net) before upload. They contain the T3 home's own keys
   and sessions, the workspace's Tailscale key, and its home folder with sign-ins such as `gh`'s. The agents'
   own sign-ins are left out.

@@ -36,17 +36,24 @@ export class WorkspaceSaves extends Context.Service<
       readonly name: string;
       readonly workspace: string;
       readonly directory: string;
-      readonly parent: string | null;
+      /** Earlier saves to compare with. The first one in the workspace's own repository counts. */
+      readonly parents: ReadonlyArray<string | null>;
       readonly source: "still" | "live" | "frozen";
       /** Absolute paths to leave out. */
       readonly without?: ReadonlyArray<string>;
     }) => Effect.Effect<string, SaveError>;
     /** `directory` must not exist yet. */
-    readonly restore: (save: SavedWork, directory: string) => Effect.Effect<void, SaveError>;
+    readonly restore: (
+      workspace: string,
+      snapshot: string,
+      directory: string,
+    ) => Effect.Effect<void, SaveError>;
+    /** False for a save from before each workspace had its own repository. */
+    readonly isOwn: (workspace: string, snapshot: string) => Effect.Effect<boolean, SaveError>;
     /** Removes all its saves. Other saves in the repository that was shared wait for it. */
     readonly remove: (workspace: string) => Effect.Effect<void, SaveError>;
-    /** The bucket's copy of a workspace image, if it has one that this machine can read. */
-    readonly findImage: (tag: string) => Effect.Effect<string | undefined>;
+    /** The bucket's copy of a workspace image, if it has one. */
+    readonly findImage: (tag: string) => Effect.Effect<string | undefined, SaveError>;
     /** Feeds that copy to the engine's `load` command. */
     readonly loadImage: (id: string, load: ReadonlyArray<string>) => Effect.Effect<void, SaveError>;
     /** Keeps what the engine's `save` command writes, and the two images before it. */
@@ -61,13 +68,6 @@ export class WorkspaceSaves extends Context.Service<
     readonly prepare: Effect.Effect<void, SaveError>;
   }
 >()("roamspace/WorkspaceSaves") {}
-
-export interface SavedWork {
-  readonly workspace: string;
-  readonly snapshot: string;
-  /** From before each workspace had its own repository. */
-  readonly shared: boolean;
-}
 
 /** Relative to the bucket's prefix. */
 export const savesPrefix = (workspace: string) => `saves-${workspace}/`;
@@ -110,7 +110,7 @@ const LOCKED = 11;
 /** Which repository: the one that all workspaces shared before, or a workspace's own. */
 type Repository = "shared" | "images" | { readonly workspace: string };
 
-const imageList = Schema.decodeUnknownEffect(
+const snapshotList = Schema.decodeUnknownEffect(
   Schema.fromJsonString(Schema.Array(Schema.Struct({ id: Schema.String }))),
 );
 
@@ -241,6 +241,11 @@ const make = Effect.fn("WorkspaceSaves.make")(function* (options: {
       });
     return result.stdout;
   });
+  const parse = <A, E>(operation: string, decoded: Effect.Effect<A, E>) =>
+    Effect.mapError(
+      decoded,
+      (cause) => new SaveError({ operation, detail: "restic's reply was unreadable", cause }),
+    );
   /** Creates it only if it is not there: any other trouble could hide saves that exist. */
   const open = (repository: Repository) =>
     restic("open the saves of", repository, ["cat", "config"]).pipe(
@@ -251,12 +256,25 @@ const make = Effect.fn("WorkspaceSaves.make")(function* (options: {
       ),
     );
   const opened = new Set<string>();
-  const parse = <A, E>(operation: string, decoded: Effect.Effect<A, E>) =>
-    Effect.mapError(
-      decoded,
-      (cause) => new SaveError({ operation, detail: "restic's reply was unreadable", cause }),
+  const list = Effect.fn("WorkspaceSaves.list")(function* (
+    repository: Repository,
+    select: ReadonlyArray<string>,
+  ) {
+    const operation = "look up the saves of";
+    return yield* restic(operation, repository, ["snapshots", "--no-lock", "--json", ...select]).pipe(
+      Effect.flatMap((output) => parse(operation, snapshotList(output))),
+      Effect.catch((error) => (error.missing === true ? Effect.succeed([]) : Effect.fail(error))),
     );
-
+  });
+  // A save never moves, so each answer stays true.
+  const whereabouts = new Map<string, boolean>();
+  const isOwn = Effect.fn("WorkspaceSaves.isOwn")(function* (workspace: string, snapshot: string) {
+    const known = whereabouts.get(snapshot);
+    if (known !== undefined) return known;
+    const own = (yield* list({ workspace }, ["--", snapshot])).length > 0;
+    whereabouts.set(snapshot, own);
+    return own;
+  });
   const backup: WorkspaceSaves["Service"]["backup"] = Effect.fn("WorkspaceSaves.backup")(
     function* (input) {
       const without = path.join(options.cacheDir, `without-${input.name}`);
@@ -272,6 +290,10 @@ const make = Effect.fn("WorkspaceSaves.make")(function* (options: {
         yield* open({ workspace: input.workspace });
         opened.add(input.workspace);
       }
+      let parent: string | null = null;
+      for (const earlier of input.parents)
+        if (parent === null && earlier !== null && (yield* isOwn(input.workspace, earlier)))
+          parent = earlier;
       const output = yield* restic(
         "save",
         { workspace: input.workspace },
@@ -282,9 +304,7 @@ const make = Effect.fn("WorkspaceSaves.make")(function* (options: {
           input.name,
           "--tag",
           input.workspace,
-          ...(input.parent === null
-            ? ["--force"]
-            : ["--parent", input.parent, "--skip-if-unchanged"]),
+          ...(parent === null ? ["--force"] : ["--parent", parent, "--skip-if-unchanged"]),
           ...EXCLUDED.map((entry) => `--exclude=${input.directory}/${entry}`),
           `--exclude-file=${without}`,
           ".",
@@ -296,23 +316,21 @@ const make = Effect.fn("WorkspaceSaves.make")(function* (options: {
         },
       );
       const summary = yield* parse("save", summaryLine(output.trim().split("\n").at(-1)));
-      const saved = summary.snapshot_id || input.parent;
+      const saved = summary.snapshot_id || parent;
       if (saved === null)
         return yield* new SaveError({ operation: "save", detail: "restic named no save" });
+      whereabouts.set(saved, true);
       return saved;
     },
   );
 
   const restore = Effect.fn("WorkspaceSaves.restore")(function* (
-    save: SavedWork,
+    workspace: string,
+    snapshot: string,
     directory: string,
   ) {
-    yield* restic("restore", save.shared ? "shared" : { workspace: save.workspace }, [
-      "restore",
-      save.snapshot,
-      "--target",
-      directory,
-    ]);
+    const repository = (yield* isOwn(workspace, snapshot)) ? { workspace } : "shared";
+    yield* restic("restore", repository, ["restore", "--target", directory, "--", snapshot]);
   });
 
   const remove = Effect.fn("WorkspaceSaves.remove")(function* (workspace: string) {
@@ -331,15 +349,8 @@ const make = Effect.fn("WorkspaceSaves.make")(function* (options: {
       );
   });
 
-  // Any trouble here only means that this machine builds the image itself.
-  const findImage = Effect.fn("WorkspaceSaves.findImage")(
-    function* (tag: string) {
-      const list = ["snapshots", "--no-lock", "--json", "--latest", "1", "--tag", tag];
-      const found = yield* imageList(yield* restic("find the image of", "images", list));
-      return found.at(-1)?.id;
-    },
-    Effect.orElseSucceed(() => undefined),
-  );
+  const findImage = (tag: string) =>
+    Effect.map(list("images", ["--latest", "1", "--tag", tag]), (found) => found.at(-1)?.id);
   const loadImage = Effect.fn("WorkspaceSaves.loadImage")(function* (
     id: string,
     load: ReadonlyArray<string>,
@@ -397,6 +408,7 @@ const make = Effect.fn("WorkspaceSaves.make")(function* (options: {
   return WorkspaceSaves.of({
     backup,
     restore,
+    isOwn,
     remove,
     findImage,
     loadImage,
