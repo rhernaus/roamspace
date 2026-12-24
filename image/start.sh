@@ -13,19 +13,20 @@ cat /tmp/passwd > /etc/passwd && cat /tmp/group > /etc/group
 ulimit -n "$(ulimit -Hn)" || true
 mkdir -p "$HOME/.local/bin" "$XDG_CACHE_HOME" "$T3CODE_HOME" "$CLAUDE_CONFIG_DIR" "$CODEX_SQLITE_HOME" /state/workspaces
 # Codex has one file for rules. Its first part is our note, and stays current. What the user added below it stays too.
-# If the user changed the first part, the file is theirs.
+# If the user changed the first part, the file is theirs. None of this may keep the workspace from starting.
 new=/etc/claude-code/CLAUDE.md note=$CODEX_HOME/AGENTS.md ours=$CODEX_HOME/.roamspace-agents.md
 starts_with() { [ -s "$2" ] && head -c "$(stat -c %s "$2")" "$1" | cmp -s - "$2"; }
+# Through a file next to it, so that a full disk or a stop halfway loses nothing. A link stays a link.
+replace() {
+  local real
+  real=$(readlink -f "$1") && cat > "$real.next" && { [ ! -e "$real" ] || chmod --reference="$real" "$real.next"; } && mv "$real.next" "$real"
+}
 if [ ! -e "$note" ]; then
-  cp "$new" "$note"
+  replace "$note" < "$new" || true
 elif ! starts_with "$note" "$new" && starts_with "$note" "$ours"; then
-  rules=$(mktemp)
-  tail -c "+$(($(stat -c %s "$ours") + 1))" "$note" > "$rules"
-  # Into the same file, which can be a link or have a mode of its own.
-  cat "$new" "$rules" > "$note"
-  rm "$rules"
+  { cat "$new" && tail -c "+$(($(stat -c %s "$ours") + 1))" "$note"; } | replace "$note" || true
 fi
-cmp -s "$new" "$ours" || cp "$new" "$ours"
+if starts_with "$note" "$new" && ! cmp -s "$new" "$ours"; then replace "$ours" < "$new" || true; fi
 # Left by the last run. The helper makes it again.
 rm -f "$XDG_CACHE_HOME/docker.sock"
 # Its device identity and what it serves are in /state, so the address moves along.

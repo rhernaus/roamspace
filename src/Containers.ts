@@ -42,9 +42,10 @@ const DOCKER_SOCKET = ["cache", "docker.sock"] as const;
 const ROOTLESSKIT = "exec rootlesskit --net=slirp4netns --mtu=65520 --disable-host-loopback --copy-up=/etc --copy-up=/run";
 // Its own DNS relay only asks the first server, so the workspace's servers come before it.
 // Tests that start containers look for them at the bridge's gateway if they find Docker's /.dockerenv. Their ports
-// are open on the workspace's own address, so the bridge gets that one.
+// are open on the workspace's own address, so the bridge gets that one. Not in another subnet than the usual one: a
+// network that is already in /images could overlap with it, and then Docker does not start.
 const DOCKERD = `mkdir -p /tmp/run && grep ^nameserver /etc/resolv.conf > /tmp/dns
-[ ! -e /.dockerenv ] || ip -4 -o addr show eth0 | awk '{print "--bip=" $4}' > /tmp/bip
+[ ! -e /.dockerenv ] || ip -4 -o addr show eth0 | awk '$4 ~ "^172[.]17[.].*/16$" {print "--bip=" $4}' > /tmp/bip
 ${ROOTLESSKIT} --port-driver=builtin sh -c '
   { cat /tmp/dns; grep -v ^nameserver /etc/resolv.conf; echo nameserver 10.0.2.3; } > /tmp/resolv
   cat /tmp/resolv > /etc/resolv.conf

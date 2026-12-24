@@ -92,6 +92,10 @@ const decodeImagesAccess = Schema.decodeEffect(Schema.fromJsonString(ImagesAcces
 const RESTIC_IMAGE =
   "docker.io/restic/restic@sha256:39d9072fb5651c80d75c7a811612eb60b4c06b32ffe87c2e9f3c7222e1797e76";
 const EXCLUDED = [...T3.NOT_SAVED, "tailscale/derpmap.cached.json", "tailscale/dns-cache"];
+// How Cargo marks `target` and its downloads, which can be many gigabytes. Not every folder with this file can go:
+// uv puts one in each Python environment.
+const CARGO_CACHE =
+  "Signature: 8a477f597d28d172789f06886806bc55\n# This file is a cache directory tag created by cargo.";
 
 const summaryLine = Schema.decodeUnknownEffect(
   Schema.fromJsonString(
@@ -305,8 +309,7 @@ const make = Effect.fn("WorkspaceSaves.make")(function* (options: {
           input.workspace,
           ...(parent === null ? ["--force"] : ["--parent", parent, "--skip-if-unchanged"]),
           ...EXCLUDED.map((entry) => `--exclude=${input.directory}/${entry}`),
-          // Folders that a tool marks as its cache with a CACHEDIR.TAG, such as Cargo's `target`.
-          "--exclude-caches",
+          `--exclude-if-present=CACHEDIR.TAG:${CARGO_CACHE}`,
           `--exclude-file=${without}`,
           ".",
         ],

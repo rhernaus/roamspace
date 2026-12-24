@@ -34,7 +34,7 @@ roamspace start demo --t3 0.1.17
 
 | From | What changes |
 | --- | --- |
-| **0.9.1** | Projects with a `rust-toolchain.toml` build on your other machines without extra steps. Rust's `target` folders are not saved anymore, and do not move. With `--docker`, tests that start their own containers find them. Did you add rules to `/state/codex/AGENTS.md` before? Then replace the part above them once with `/state/codex/.roamspace-agents.md`. From then on, it stays current. The first and the last of these work after a restart of the workspace |
+| **0.9.1** | Projects with a `rust-toolchain.toml` build on your other machines without extra steps. With `--docker`, tests that start their own containers find them. Both work after a restart of the workspace. Rust's `target` folders are not saved anymore, and do not move. Did you add rules to `/state/codex/AGENTS.md` before? Then replace the part above them once with `/etc/claude-code/CLAUDE.md`. From then on, it stays current |
 | **0.9.0** | Agents can ask for [commands where only you can log in](guide.md#run-commands-where-only-you-can-log-in), with `away --relay`. That works after a restart of the workspace |
 | **0.8.0** | A workspace can use several extra machines, and one that lends can help several workspaces. Machines with an older version do not see the new ones. `away` finds no extra machine until its workspace was restarted |
 | **0.7.0** | Each workspace has its own budget. Before you update, run `roamspace cloud budget boat --off`, and set the budget again when all machines are updated. `away` gets a machine that lends by itself if the workspace's own one is overloaded, and runs the project's Setup action in a new copy. What `--send` sends now stays there |
