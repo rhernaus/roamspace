@@ -35,6 +35,13 @@ it("takes a question once, and only a fresh one", () => {
   assert.deepStrictEqual(Effect.runSync(asks.take("other", Date.now())), []);
 });
 
+it("takes the question for a free machine", () => {
+  put(1, { at: Date.now(), ask: "borrow", above: 4 });
+  assert.deepStrictEqual(take().map(({ ask }) => [ask?.ask, ask?.above]), [["borrow", 4]]);
+  put(2, { at: Date.now(), ask: "borrow", above: "4" });
+  assert.deepStrictEqual(take().map(({ ask }) => ask), [null]);
+});
+
 it("takes only a few at a time", () => {
   for (let i = 0; i < 8; i += 1) put(i, { at: Date.now(), ask: "status" });
   assert.deepStrictEqual([take().length, take().length, take().length], [5, 3, 0]);

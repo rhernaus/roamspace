@@ -962,6 +962,7 @@ it("does not wait forever for a setup that does not end", () => {
   const { out, said } = away(["cat a.txt"]);
   assert.isBelow(Date.now() - start, 20_000);
   assert.strictEqual(out, "one");
+  assert.include(said, "did not end in time");
   assert.include(said, "watching");
 }, 30_000);
 

@@ -261,7 +261,7 @@ const showStatus = async () => {
     const here = overloaded ? share : cpus;
     print(
       restOf(free) > here
-        ? `Heavy work goes faster there: ${restOf(free)} CPUs, against ${overloaded ? "about " : ""}${here} here. ${overloaded ? "The next command with `away` asks for it, or do it now" : "Use it"} with \`away --rent ${free.size}\`. Tell the user.`
+        ? `Heavy work goes faster there: ${restOf(free)} CPUs, against ${overloaded ? "about " : ""}${here} here. Use it with \`away --rent ${free.size}\`, and tell the user.`
         : `Work here gets ${overloaded ? "about " : ""}${here} CPUs, so that is not slower. \`away --rent ${free.size}\` only takes work off this machine.`,
     );
   }
@@ -339,11 +339,15 @@ const relieve = async () => {
   try {
     if (Date.now() - (fs.statSync(HINTED, { throwIfNoEntry: false })?.mtimeMs ?? 0) < HINT_EVERY_MS) return;
     fs.writeFileSync(HINTED, "");
-    put({ ask: "borrow", above: share });
-  } catch (error) {
-    if (!(error instanceof Failure)) return;
+  } catch {
+    return;
   }
-  say("this machine is overloaded, so everything here is slow now. If another machine of the owner is free and faster, commands with `away` go there soon. `away --status` shows it.");
+  let then = "";
+  try {
+    put({ ask: "borrow", above: share });
+    then = " If another machine of the owner is free and faster, commands with `away` go there soon. `away --status` shows it.";
+  } catch {}
+  say(`this machine is overloaded, so everything here is slow now.${then}`);
 };
 
 // ---------------------------------------------------------------- here
@@ -837,7 +841,8 @@ const isAlive = (pid) => {
 const setupOf = (root) => {
   try {
     const { scripts } = JSON.parse(fs.readFileSync(path.join(root, "t3.json"), "utf8"));
-    return scripts.find((script) => script.runOnWorktreeCreate === true)?.command;
+    const { command } = scripts.find((script) => script.runOnWorktreeCreate === true);
+    return typeof command === "string" ? command : undefined;
   } catch {
     return undefined;
   }
@@ -887,14 +892,22 @@ const setUp = async (root, log) => {
     env: { ...process.env, T3CODE_PROJECT_ROOT: root, T3CODE_WORKTREE_PATH: root },
     stdio: ["ignore", output, output],
   });
-  const limit = setTimeout(setup.stop, SETUP_MS);
+  fs.closeSync(output);
+  let late = false;
+  const limit = setTimeout(() => {
+    late = true;
+    setup.stop();
+  }, SETUP_MS);
   const [code] = await setup.ended;
   clearTimeout(limit);
   await setup.clear();
   const text = fs.readFileSync(log, "utf8").trim().slice(-600);
   fs.rmSync(log);
   // For the next command, because nobody may be waiting now.
-  if (code !== 0) fs.writeFileSync(`${log}.failed`, `the setup of this copy failed with exit code ${code}, so commands run without it. ${text}`);
+  if (code !== 0) {
+    const why = late ? "did not end in time" : `failed with exit code ${code}`;
+    fs.writeFileSync(`${log}.failed`, `the setup of this copy ${why}, so commands run without it. ${text}`);
+  }
   return true;
 };
 
@@ -981,7 +994,11 @@ const there = {
       fs.writeFileSync(ready, "");
       // It can change files that Git knows. What Git ignores stays, such as installed packages.
       await place();
-      if (!isAlive(runner)) return 0;
+    }
+    if (!isAlive(runner)) return 0;
+    if (fs.existsSync(`${log}.failed`)) {
+      say(fs.readFileSync(`${log}.failed`, "utf8"));
+      fs.rmSync(`${log}.failed`);
     }
     join();
     return 0;
@@ -1030,11 +1047,6 @@ const there = {
       throw error;
     }
 
-    const failed = path.join(own, "setup.log.failed");
-    if (fs.existsSync(failed)) {
-      say(fs.readFileSync(failed, "utf8"));
-      fs.rmSync(failed);
-    }
     fs.mkdirSync(cwd, { recursive: true });
     // Otherwise it would run with another version than at home, and nobody would know.
     const missing = await missingTools(cwd);
