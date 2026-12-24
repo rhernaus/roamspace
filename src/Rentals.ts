@@ -336,7 +336,7 @@ export const tend = Effect.fn("Rentals.tend")(function* (ports: RentalPorts, bef
   // The owner can take the permission away on any machine. Without an answer, the time limit holds.
   if (
     rental.agent !== undefined &&
-    !(yield* Effect.orElseSucceed(ports.budget.allows(rental), () => true))
+    !(yield* Effect.catch(ports.budget.allows(rental), ({ refused }) => Effect.succeed(!refused)))
   )
     return yield* end(ports, rental);
   if (rental.access === null) {

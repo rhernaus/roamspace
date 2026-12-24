@@ -490,7 +490,7 @@ const cloudAddCommand = Command.make("add", {
   ),
 );
 
-const listOf = (text: string) => text.split(",").map((one) => one.trim()).filter((one) => one !== "");
+const listOf = (text: string) => [...new Set(text.split(",").map((one) => one.trim()).filter((one) => one !== ""))];
 
 const cloudBudgetCommand = Command.make("budget", {
   ...homeFlag,
@@ -532,8 +532,14 @@ const cloudBudgetCommand = Command.make("budget", {
         if (names?.length === 0) return yield* usage("Name at least one workspace.");
         if (off) {
           yield* machine.setBudget(cloud, names, null);
-          return yield* Console.log(
+          yield* Console.log(
             `✓ Agents${names === null ? "" : ` in ${names.join(", ")}`} may not rent from ${cloud} anymore. The machine that rented one for them deletes it, normally within a minute. See \`roamspace list\` there.`,
+          );
+          if (names === null) return;
+          // A name with a mistake in it ends nothing.
+          const { policies } = yield* machine.budget(cloud);
+          return yield* Console.log(
+            policies.length === 0 ? "Nobody else may." : `These still may: ${policies.map(({ name }) => name).join(", ")}.`,
           );
         }
         const hours = Option.getOrElse(flags.hours, () => 2);

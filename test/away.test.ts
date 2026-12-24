@@ -915,21 +915,28 @@ it("makes a new copy ready once, with the project's tools and its Setup action",
   git("worktree", "add", "-q", "../tree", "-b", "other");
   const failed = away(["cat a.txt"], fs.realpathSync(path.join(home, "../tree")));
   assert.deepStrictEqual([failed.code, failed.out], [0, "one"]);
-  assert.include(failed.said, "that failed with exit code 3, so your command runs without it. why");
+  assert.include(failed.said, "the setup of this copy failed with exit code 3, so commands run without it. why");
+  assert.notInclude(away(["true"], fs.realpathSync(path.join(home, "../tree"))).said, "failed");
 });
 
 it("goes on with the setup of a copy when the agent stops waiting for it", async () => {
   const log = path.join(home, "../setup-log");
+  script("mise", `case "$1" in ls) echo "node  24.1.0 (missing)";; install) echo tools >> "${log}"; sleep 2;; esac`);
   // What it leaves behind must not change the files under the next command.
-  setup(`echo begin >> "${log}"; sleep 3; echo end >> "${log}"; (sleep 2; echo late > a.txt) &`);
+  setup(`echo begin >> "${log}"; sleep 3; echo end >> "${log}"; (sleep 2; echo late > a.txt) & exit 4`);
   const child = spawn(process.execPath, [AWAY, "touch dist"], { cwd: home, env, stdio: ["ignore", "ignore", "pipe"] });
   await until(() => fs.existsSync(log));
   child.stderr!.destroy();
+  const stopped = Date.now();
   child.kill("SIGTERM");
   await new Promise((resolve) => child.on("close", resolve));
+  assert.isBelow(Date.now() - stopped, 2000);
   const next = await later([`cat "${log}"; ls; sleep 3; cat a.txt`]);
-  assert.strictEqual(next.out, "begin\nend\na.txt\nsub\nt3.json\none", next.said);
+  assert.strictEqual(next.out, "tools\nbegin\nend\na.txt\nsub\nt3.json\none", next.said);
   assert.include(next.said, "still being set up");
+  // Who comes next hears what nobody heard, once.
+  assert.include(next.said, "failed with exit code 4");
+  assert.notMatch(away(["true"]).said, /being set up|failed/u);
 }, 30_000);
 
 it("does not wait forever for a setup that does not end", () => {
@@ -957,6 +964,13 @@ it("asks for a free machine of the owner when this one is overloaded, and waits 
   fs.rmSync(path.join(dir, "../away-hint"));
   assert.notInclude((await later(["true"], fs.realpathSync(path.join(home, "..")))).said, "overloaded");
   service.stop();
+  // What the user did not want does not come back by itself.
+  const ending = serve([[{ state: "working" }, { state: "done", text: "It is over." }]]);
+  await later(["--stop-renting"]);
+  assert.notInclude((await later(["true"])).said, "overloaded");
+  ending.stop();
+  assert.deepStrictEqual(ending.asked.map((one) => one.ask), ["stop"]);
+  fs.rmSync(path.join(dir, "../away-hint"));
   // A service that does not answer holds nobody up.
   const start = Date.now();
   assert.include((await later(["true"])).said, "overloaded");

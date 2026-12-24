@@ -171,7 +171,8 @@ workspace too: `roamspace burst demo --on <its name>`.
   Tailscale, name an address that the others can reach, with `--address`. SSH between them is not needed.
 - **All machines need the same roamspace version.**
 
-`roamspace list` on that machine shows who uses it. `roamspace machine lend --off` ends it, also during a command.
+`roamspace list` on that machine shows who uses it. `roamspace machine lend --off` ends it, also during a command. With
+`away --stop-renting`, one workspace stops using it, and does not get it by itself again for 12 hours.
 A machine that lends does about 300,000 small reads and 45,000 small writes a month in the bucket. One that does
 not lend asks it nothing for this.
 
@@ -291,7 +292,9 @@ workspace whose agents may not rent.
 From 0.7.0 on, each workspace has a budget of its own. If several workspaces shared one, or another one spent some of it,
 agents may not rent until you set it again. Otherwise the amount would count for each of them. Before you update, end what
 agents rented, with `roamspace cloud budget boat --off`: a machine that still has an older version cannot read the new
-budgets. Set the budget again when all machines are updated.
+budgets. Set the budget again when all machines are updated. `--for demo` then no longer ends it for the others.
+From then on, `away` also uses a machine that lends without a question when the workspace's own one is overloaded, and
+runs the project's Setup action in a new copy.
 
 After each update, restart each workspace once: `roamspace release demo && roamspace start demo`. That gives it the
 new image, with the newest `away`. Until then, a rented machine has to build that image itself.
