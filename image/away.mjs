@@ -705,7 +705,15 @@ const bringBack = async (project, snapshot, wanted, extra, states, id) => {
     const packed = JSON.parse(await withConnection(() => askThere("packed", { id })));
     // What an earlier command made comes too, if it is not here.
     const missing = Object.keys(packed.files).filter((file) => !packed.files[file].touched && !statOf(path.join(project.root, file)));
-    if (missing.length > 0) await get("more", { root: project.root }, missing.map((file) => `./${file}\0`).join(""));
+    if (missing.length > 0) await get("more", { root: project.root }, missing.join("\0"));
+    const late = [];
+    for (const file of missing) {
+      const source = path.join(files, file);
+      const stat = statOf(source);
+      if (stat && (!stat.isFile() || (await digest(source)) === packed.files[file].start)) continue;
+      fs.rmSync(source, { force: true });
+      late.push(`${file} changed there meanwhile. Try again.`);
+    }
     await call("chmod", ["-R", "u+rwX", files]);
     const came = new Set();
     const others = new Set();
@@ -725,14 +733,15 @@ const bringBack = async (project, snapshot, wanted, extra, states, id) => {
     const [newer, idle] = [new Set(), []];
     for (const [file, { start, touched }] of Object.entries(packed.files)) {
       const target = path.join(project.root, file);
-      if (!statOf(target)?.isFile() || start === undefined) continue;
-      const here = await digest(target).catch(() => undefined);
+      const now = statOf(target);
+      if (!now || start === undefined) continue;
+      const here = now.isFile() ? await digest(target).catch(() => undefined) : undefined;
       if (here === start) continue;
       if (!touched) idle.push(file);
       else if (came.has(file) && here !== (await digest(path.join(files, file)))) newer.add(file);
     }
 
-    const refused = [];
+    const refused = [...late];
     const whyNot = (file) => {
       if (!within(file, wanted)) return "was not asked for.";
       const parts = file.split(path.sep);
@@ -769,7 +778,7 @@ const bringBack = async (project, snapshot, wanted, extra, states, id) => {
       const [old, next] = [target, source].map((one) => statOf(one));
       const runs = (next.mode & 0o100) !== 0;
       const same = old?.isFile() && old.size === next.size && ((old.mode & 0o100) !== 0) === runs;
-      if (same && fs.readFileSync(source).equals(fs.readFileSync(target))) continue;
+      if (same && (await digest(source)) === (await digest(target).catch(() => ""))) continue;
       if (!allowed(file)) continue;
       fs.mkdirSync(path.dirname(target), { recursive: true });
       // A new file takes the place of the old one, or of a link. Who may read it stays the same.
@@ -896,6 +905,8 @@ const main = async (args) => {
     command,
     back,
     direct,
+    // Git can know that only here.
+    ignored: project.common ? await ignoredNames(project.root, back) : [],
     // Another command would change what comes back, or see what is not for it.
     alone: back.length > 0 || known.length > 0,
   };
@@ -997,10 +1008,9 @@ const startGroup = (command, options) => {
     },
   };
 };
+const stepsOf = async (root) => [(await missingTools(root)) === "" ? undefined : "mise install", setupOf(root)].filter(Boolean);
 /** Makes a new copy ready for commands. An agent may stop waiting for it, so it goes on without anyone. */
-const setUp = async (root, log) => {
-  const steps = [(await missingTools(root)) === "" ? undefined : "mise install", setupOf(root)].filter(Boolean);
-  if (steps.length === 0) return false;
+const setUp = async (root, log, steps) => {
   say(`this copy is new, so this runs there first: ${steps.join(", then ")}. If you stop waiting, it goes on.`);
   const output = fs.openSync(log, "w");
   const setup = startGroup(steps.map((step) => `bash -c ${quote(step)}`).join(" && "), {
@@ -1024,7 +1034,6 @@ const setUp = async (root, log) => {
     const why = late ? "did not end in time" : `failed with exit code ${code}`;
     fs.writeFileSync(`${log}.failed`, `the setup of this copy ${why}, so commands run without it. ${text}`);
   }
-  return true;
 };
 
 const there = {
@@ -1087,9 +1096,9 @@ const there = {
       const line = `/${name.replace(/[\\*?[]| $/gu, "\\$&")}\n`;
       if (!ignored().split(/(?<=\n)/u).includes(line)) fs.appendFileSync(names, line);
     }
-    /** Puts them in the copy. */
-    const receive = () => {
-      for (const file of arrived.splice(0)) {
+    /** Puts them in the copy. With `keep`, they can be put there again. */
+    const receive = (keep) => {
+      for (const file of arrived) {
         const target = path.join(root, file);
         // A folder can take the place of a file or a link, and the other way around.
         let above = root;
@@ -1097,10 +1106,14 @@ const there = {
           above = path.join(above, part);
           if (statOf(above)?.isDirectory() === false) fs.rmSync(above);
         }
-        if (statOf(target)?.isDirectory()) fs.rmSync(target, { recursive: true });
+        fs.rmSync(target, { recursive: true, force: true });
         fs.mkdirSync(path.dirname(target), { recursive: true });
-        fs.renameSync(path.join(box, "files", file), target);
+        const source = path.join(box, "files", file);
+        if (keep) fs.cpSync(source, target, { verbatimSymlinks: true, preserveTimestamps: true });
+        else fs.renameSync(source, target);
       }
+      if (keep) return;
+      arrived.length = 0;
       fs.rmSync(box, { recursive: true, force: true });
     };
     const mayJoin = async () =>
@@ -1120,7 +1133,7 @@ const there = {
 
     /** The project as it is at home. */
     const place = async () => {
-      if (commit === undefined) return receive();
+      if (commit === undefined) return;
       // A new one each time, so that nothing which an earlier command did to it can matter.
       fs.rmSync(dot, { recursive: true, force: true });
       fs.rmSync(`${sent}.lock`, { force: true });
@@ -1132,7 +1145,6 @@ const there = {
       fs.writeFileSync(path.join(dot, "info/exclude"), ignored());
       await git(["read-tree", "--reset", "-u", commit]);
       await git(["clean", "-fdq"]);
-      receive();
       fs.writeFileSync(current, commit);
       await git(["symbolic-ref", "HEAD", `refs/heads/${branch ?? "away"}`]);
       if (head !== null) await git(["update-ref", "HEAD", head]);
@@ -1151,11 +1163,18 @@ const there = {
       fs.writeFileSync(ready, "");
       fs.writeFileSync(`${log}.failed`, "the setup of this copy was interrupted, so it may not be complete. Repeat with `away` what is missing.");
     }
-    if (!fs.existsSync(ready) && (await setUp(root, log))) {
+    const isNew = !fs.existsSync(ready);
+    let steps = isNew ? await stepsOf(root) : [];
+    // A setup can need them, and change them. Without Git, they can have the setup.
+    receive(isNew && (steps.length > 0 || commit === undefined));
+    if (isNew && commit === undefined) steps = await stepsOf(root);
+    if (steps.length > 0) {
+      await setUp(root, log, steps);
       fs.writeFileSync(ready, "");
-      // It can change files that Git knows. What Git ignores stays, such as installed packages.
+      // It can also change files that Git knows. What Git ignores stays, such as installed packages.
       await place();
     }
+    receive(false);
     if (!isAlive(runner)) return 0;
     if (fs.existsSync(`${log}.failed`)) {
       say(fs.readFileSync(`${log}.failed`, "utf8"));
@@ -1216,11 +1235,11 @@ const there = {
       say(`this project asks for tools that are not there: ${tools.join(", ")}. Install them with \`away mise install\`.`);
     }
     const root = placed(input.root);
-    const names = input.commit === undefined ? input.back : input.back.length > 0 ? await ignoredNames(root, input.back) : [];
+    const names = input.commit === undefined ? input.back : [...new Set([...input.ignored, ...(await ignoredNames(root, input.back))])];
     // For what Git does not know: with what the command starts.
     const before = new Map();
-    walk(root, names, (file, stat) => before.set(file, { state: stateOf(stat), sum: "" }));
-    for (const [file, entry] of before) entry.sum = await digest(path.join(root, file)).catch(() => "");
+    walk(root, names, (file, stat) => before.set(file, { state: stateOf(stat), sum: stat.isFile() ? "" : "not a file" }));
+    for (const [file, entry] of before) entry.sum ||= await digest(path.join(root, file)).catch(() => "not readable");
     if (cancelled) return end("", NOT_RUN);
     const group = startGroup(input.command, { cwd, stdio: ["ignore", "inherit", "inherit"] });
     cancel = group.stop;
@@ -1287,7 +1306,11 @@ const there = {
   },
   /** What no command touches now, so it need not be packed before the next one. */
   more: async ({ root }) => {
-    await call("tar", ["-czf", "-", "-C", placed(root), "--null", "--files-from=-"], { stdio: ["inherit", "inherit", "pipe"] });
+    const files = lines(fs.readFileSync(0)).filter((file) => statOf(path.join(placed(root), file)));
+    await call("tar", ["-czf", "-", "-C", placed(root), "--null", "--files-from=-"], {
+      stdio: ["pipe", "inherit", "pipe"],
+      input: files.map((file) => `./${file}\0`).join(""),
+    });
     return 0;
   },
   fetch: async ({ id }) => {

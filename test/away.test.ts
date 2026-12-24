@@ -690,6 +690,44 @@ it("brings back a build over an old one of here, and only what the command chang
   assert.include(away(["--back", "dist", "true"]).said, "brought back 0 changed files.");
 });
 
+it("counts a link here as another version, and leaves other things than files alone", () => {
+  write("dist/in", "sent\n");
+  away(["--send", "dist", "mkfifo dist/pipe; ln -s in dist/link"]);
+  fs.rmSync(path.join(home, "dist/in"));
+  fs.symlinkSync("../a.txt", path.join(home, "dist/in"));
+  const { code, said } = away(["--back", "dist/in", "echo remote > dist/in"]);
+  assert.strictEqual(code, 75);
+  assert.include(said, "dist/in is another version here");
+  assert.strictEqual(fs.readlinkSync(path.join(home, "dist/in")), "../a.txt");
+  // A pipe that nobody writes to would keep it waiting.
+  assert.include(away(["--back", "dist", "echo x > dist/new"]).said, "dist/link is a link.");
+  assert.strictEqual(read("dist/new"), "x\n");
+});
+
+it("does not take what another command made meanwhile for what was there", () => {
+  away(["mkdir -p dist; echo first > dist/old; echo kept > dist/kept"]);
+  // Between the end of the command and the question for what is not here.
+  script("tar", `case "$*" in *"-czf - "*) echo second > '${copy("dist/old")}';; esac; exec /usr/bin/tar "$@"`);
+  const { code, said } = away(["--back", "dist", "true"]);
+  assert.strictEqual(code, 75);
+  assert.include(said, "dist/old changed there meanwhile. Try again.");
+  assert.isFalse(fs.existsSync(path.join(home, "dist/old")));
+  assert.strictEqual(read("dist/kept"), "kept\n");
+});
+
+it("gives the command what was sent, also if the setup changes it", () => {
+  setup("cat dist/in > dist/seen; echo setup > dist/in");
+  write("dist/in", "sent\n");
+  assert.strictEqual(away(["--send", "dist", "cat dist/seen dist/in"]).out, "sent\nsent");
+});
+
+it("brings back what only Git here ignores", () => {
+  fs.appendFileSync(path.join(home, ".git/info/exclude"), "/build/\n");
+  write("build/data", "old\n");
+  assert.strictEqual(away(["--send", "build/data", "--back", "build", "echo new > build/data"]).code, 0);
+  assert.strictEqual(read("build/data"), "new\n");
+});
+
 it("does not remove what a link there leads to", () => {
   write("dist/previous/config", "keep\n");
   away(["--send", "dist", "ln -s previous dist/current"]);
