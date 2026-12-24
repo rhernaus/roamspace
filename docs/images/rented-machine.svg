@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="720" height="625" viewBox="0 0 720 625" role="img" aria-labelledby="title desc">
   <title id="title">How a rented machine gets ready</title>
-  <desc id="desc">roamspace at home makes an SSH key for this rental. It asks the cloud provider for a machine, and sends a start script along that lets this key in. The provider makes the machine, which runs the script. The script gets the workspace image from your S3 bucket, or builds it, and starts an empty container. It then reports in the bucket that the machine is ready, with the machine&#x27;s own SSH key. roamspace reads the report, and checks that the machine answers with that key. It puts the address and the keys in a folder that the workspace can only read. From then on, away in the workspace connects to the machine over SSH.</desc>
+  <desc id="desc">roamspace at home makes an SSH key for this rental, the rental key. It asks the cloud provider for a machine, and sends a start script along that allows this key. The provider makes the machine, which runs the script. The script gets or builds the workspace image, and starts an empty container. It then reports in your S3 bucket that the machine is ready, with the machine&#x27;s own SSH key. roamspace reads the report, asks the provider for the address, and checks that the machine answers with that key. It gives the workspace the address and the keys, in a folder that is read-only there. From then on, away connects to the machine over SSH, and enters the container.</desc>
   <style>
     text { font-family: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", system-ui, sans-serif; fill: #f5f5f5; }
     .label { font-size: 16px; font-weight: 600; }
@@ -22,8 +22,7 @@
   <text x="32.5" y="41" class="note">Your machine</text>
   <rect x="32.5" y="56.5" width="184" height="280" rx="10" class="card"/>
   <text x="46" y="82.5" class="label">roamspace</text>
-  <text x="46" y="102.5" class="note">Makes an SSH key</text>
-  <text x="46" y="121.5" class="note">for this rental</text>
+  <text x="46" y="102.5" class="note">Makes the rental key</text>
   <rect x="32.5" y="416.5" width="184" height="64" rx="10" class="space"/>
   <text x="46" y="442.5" class="label">Workspace</text>
   <text x="46" y="462.5" class="note">An agent uses away</text>
@@ -37,12 +36,12 @@
   <text x="314" y="238.5" class="note">Encrypted</text>
   <rect x="300.5" y="272.5" width="135" height="64" rx="10" class="card"/>
   <text x="314" y="298.5" class="label">Report</text>
-  <text x="314" y="318.5" class="note">With its own key</text>
+  <text x="314" y="318.5" class="note">Machine&#x27;s key</text>
   <rect x="503.5" y="16.5" width="200" height="480" rx="14" class="lost"/>
   <text x="519.5" y="41" class="note">Rented machine</text>
   <rect x="519.5" y="56.5" width="168" height="280" rx="10" class="card"/>
   <text x="533" y="82.5" class="label">Start script</text>
-  <text x="533" y="102.5" class="note">Lets that key in</text>
+  <text x="533" y="102.5" class="note">Allows the rental key</text>
   <rect x="519.5" y="416.5" width="168" height="64" rx="10" class="next"/>
   <text x="533" y="442.5" class="label">Empty container</text>
   <text x="533" y="462.5" class="note">Runs the commands</text>
@@ -74,8 +73,8 @@
   <path d="M119 410 L124.5 415.5 L130 410" class="line"/>
   <circle cx="124.5" cy="373" r="10" class="step"/>
   <text x="124.5" y="377.2" class="num">7</text>
-  <path d="M217.5 448.5 L518.5 448.5" class="line"/>
-  <path d="M513 443 L518.5 448.5 L513 454" class="line"/>
+  <path d="M217.5 448.5 L502.5 448.5" class="line"/>
+  <path d="M497 443 L502.5 448.5 L497 454" class="line"/>
   <circle cx="368" cy="448.5" r="10" class="step"/>
   <text x="368" y="452.7" class="num">8</text>
   <circle cx="26.5" cy="524" r="10" class="step"/>
@@ -86,20 +85,20 @@
   <text x="46.5" y="553.5" class="note">Makes it, and the machine runs the script</text>
   <circle cx="26.5" cy="574" r="10" class="step"/>
   <text x="26.5" y="578.2" class="num">3</text>
-  <text x="46.5" y="578.5" class="note">Gets the workspace image, or builds it</text>
+  <text x="46.5" y="578.5" class="note">Gets or builds the workspace image</text>
   <circle cx="26.5" cy="599" r="10" class="step"/>
   <text x="26.5" y="603.2" class="num">4</text>
   <text x="46.5" y="603.5" class="note">Starts an empty container</text>
   <circle cx="370" cy="524" r="10" class="step"/>
   <text x="370" y="528.2" class="num">5</text>
-  <text x="390" y="528.5" class="note">Reports that it is ready, with its own SSH key</text>
+  <text x="390" y="528.5" class="note">Reports that it is ready, with the machine&#x27;s key</text>
   <circle cx="370" cy="549" r="10" class="step"/>
   <text x="370" y="553.2" class="num">6</text>
-  <text x="390" y="553.5" class="note">Reads that, and tries to connect</text>
+  <text x="390" y="553.5" class="note">Gets the address, and checks the machine&#x27;s key</text>
   <circle cx="370" cy="574" r="10" class="step"/>
   <text x="370" y="578.2" class="num">7</text>
-  <text x="390" y="578.5" class="note">Gives it the keys and the address, to read only</text>
+  <text x="390" y="578.5" class="note">Gives the workspace the address and the keys</text>
   <circle cx="370" cy="599" r="10" class="step"/>
   <text x="370" y="603.2" class="num">8</text>
-  <text x="390" y="603.5" class="note">Connects over SSH, if the machine has that key</text>
+  <text x="390" y="603.5" class="note">Connects over SSH, and enters the container</text>
 </svg>

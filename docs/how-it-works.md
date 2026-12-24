@@ -10,19 +10,24 @@ from the bucket or by building it, so the workspace keeps running during that wa
 
 ## Renting a machine
 
-![Eight steps: roamspace at home asks the cloud provider for a machine, and sends a start script along. The provider makes the machine, which runs the script. It gets the workspace image from the bucket or builds it, starts an empty container, and reports in the bucket that it is ready, with its own SSH key. roamspace reads that and tries to connect. It gives the workspace the keys and the address, in a folder that is read-only there. Then away connects over SSH, if the machine has that key.](images/rented-machine.svg)
+This happens after `roamspace burst`, or when an agent rents a machine with `away --rent`:
 
-There are two SSH keys, because both sides must know that the other one is right:
+![Eight steps: roamspace at home makes a rental key, asks the cloud provider for a machine, and sends a start script along that allows this key. The provider makes the machine, which runs the script. It gets or builds the workspace image, starts an empty container, and reports in the bucket that it is ready, with the machine's own SSH key. roamspace gets the address and checks that key. It gives the workspace the address and the keys. Then away connects over SSH, and enters the container.](images/rented-machine.svg)
 
-- **The key to get in** is made at home, for this rental only. The start script has its public part, and lets it in. The
-  private part never goes to the provider.
-- **The machine's own key** shows that `away` talks to the right machine, and to nobody in between. The script reports
-  the public part through a link that can write one object in your bucket, and nothing else. `away` refuses a machine
-  with another key.
+There are two SSH keys:
 
-The service at home puts both, with the machine's address, in a folder that the workspace can only read. That is all that
-`away` needs to find the machine. If the script fails, it reports the end of its log instead, and roamspace deletes the
-machine.
+- **The rental key** is made at home, for this rental only. The start script has its public part, and allows it. It opens
+  the rented machine itself. `away` then runs each command in the container there, with `docker exec`.
+- **The machine's own key** lets `away` notice when something else on the network pretends to be that machine. The script
+  reports its public part, through a link that can only write this one report in your bucket, for an hour. This does not
+  protect against the provider, which runs the machine and can read the start script.
+
+After the report, roamspace asks the provider for the address, and tries to connect until the machine answers with the
+right key. Then it puts the address, the private part of the rental key and the public part of the machine's key in a
+folder that the workspace can only read.
+
+If the script fails, it tries to report the end of its log instead. Then, and also if the machine is not ready within 30
+minutes, the service at home deletes it, and repeats that until it is gone.
 
 `away` makes a Git commit of the project as it is now. The commit is in no branch, and its objects are not in
 the project's repository. It pushes that commit over SSH, checks it out there, runs the command, and streams
