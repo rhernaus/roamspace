@@ -58,11 +58,11 @@ roamspace connect demo --tailscale             # or your own tailnet
 A **workspace** is an ordinary T3 Code server in a container. Everything it must keep is in one folder. roamspace
 decides which machine runs that folder, and copies it to your S3 bucket. There is no central server.
 
-![A workspace is a container on one of your machines, with an unmodified T3 Code server and one folder that is saved and moves as a whole: threads, code, agent memory, identity and tools. Agent sign-ins and caches stay on the machine. Beside it run an optional Docker helper and the roamspace service, which works with your S3 bucket. Heavy commands can go to an extra machine.](docs/images/parts.svg)
+![A workspace is a container on one of your machines, with an unmodified T3 Code server and one folder that is saved and moves as a whole: threads, code, agent memory, identity and tools. The normal sign-in of Claude Code and Codex, and caches, stay on the machine. Beside it run an optional Docker helper and the roamspace service, which works with your S3 bucket. Heavy commands can go to an extra machine.](docs/images/parts.svg)
 
 | Part | How many | What it does |
 | --- | --- | --- |
-| **Workspace** | As many as you like | A container with T3 Code, Claude Code, Codex and their tools. It can hold many projects |
+| **Workspace** | As many as you like | A container with T3 Code, your agents and their tools. It can hold many projects |
 | **roamspace service** | One per machine | Starts, saves and restarts the workspaces there, and stops a copy that it no longer owns |
 | **S3 bucket** | One | Keeps the saves, and the records that your machines work from |
 | **Docker helper** | One per workspace, if you turn it on | A second container with its own Docker, for the agents in that workspace |
@@ -82,11 +82,11 @@ whole environment instead.
 
 | Moves with the workspace | Stays on the machine |
 | --- | --- |
-| All threads, with their full history | Your agents' API keys, and the sign-in of Claude Code and Codex |
+| All threads, with their full history | Your agents' API keys, and the normal sign-in of Claude Code and Codex |
 | Your code, with uncommitted and ignored files | Caches, such as downloaded packages |
 | The agents' own sessions and memory | Running programs, which stop |
 | Its address, so your devices stay paired | Docker's images, containers and volumes |
-| Tools that agents installed, and sign-ins such as `gh`'s | Files that a container in Docker made and you cannot read |
+| Tools that agents installed, and [other sign-ins](#agents-and-their-tools), such as `gh`'s | Files that a container in Docker made and you cannot read |
 
 ## Features
 
@@ -217,9 +217,18 @@ only where you need it. Its images, containers and volumes do not move.
 
 [Docker in a workspace](docs/guide.md#docker-in-a-workspace)
 
-### Tools for agents
+### Agents and their tools
 
-The image has compilers, Postgres, Redis, `git`, `gh`, `glab`, and what T3 Code's built-in browser needs. Agents
+**A workspace runs the normal T3 Code, so you can use its other providers too.** Claude Code and Codex are in the image.
+T3 Code sets up Grok Build and Antigravity itself, under **Settings → Providers**. Install OpenCode, Pi, fx, Kiro or Muse Code
+in a terminal of the workspace, as [T3 Code's guide](https://github.com/pingdotgg/t3code/blob/main/docs/user/install.md#providers)
+says. That needs no root, and what lands in the home folder moves along. roamspace's own tests only cover Claude Code.
+
+**Their sign-ins differ.** The normal sign-in of Claude Code and Codex stays on the machine. That of any other provider, and
+of a second Claude or Codex account, is now part of the encrypted saves and moves along.
+[Read this before you add one](docs/guide.md#other-agents-and-accounts).
+
+**The image also has** compilers, Postgres, Redis, `git`, `gh`, `glab`, and what T3 Code's built-in browser needs. Agents
 install languages and other tools without root, with `mise`, `uv` and `npm`. There is no Linux desktop to control.
 
 [What agents can use](docs/guide.md#what-agents-can-use)

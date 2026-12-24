@@ -101,8 +101,9 @@ be empty, while the other side counts on what was there.
   come back. Neither does anything from a command that was cut off.
   Still, a file that comes back is as trustworthy as the machine it came from. So is the output, which agents read.
 - Saves are encrypted by [restic](https://restic.net) before upload. They contain the T3 home's own keys
-  and sessions, the workspace's Tailscale key, and its home folder with sign-ins such as `gh`'s. The agents'
-  own sign-ins are left out.
+  and sessions, the workspace's Tailscale key, and its home folder with sign-ins such as `gh`'s. The
+  normal sign-in of Claude Code and Codex is left out, but not
+  [that of other agents or a second account](guide.md#other-agents-and-accounts).
 - Containers run as your user, without extra privileges or capabilities. They are not a boundary against
   a hostile agent: it can use your agent sign-in and the network.
 - The Docker helper has fewer locks than the workspace: no system call filter, no AppArmor profile, and

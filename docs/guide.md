@@ -30,8 +30,9 @@ Put your agents' API keys in `agents.env`, one `NAME=value` per line, such as `A
 They stay on the machine and out of the saves.
 
 To use a **subscription**, sign the agent in inside the workspace, in T3 Code under **Settings → Providers**, and
-again after each move. roamspace never keeps, copies or saves that sign-in:
+again after each move. For Claude Code and Codex, roamspace does not copy or save that sign-in:
 [Anthropic does not allow it](https://code.claude.com/docs/en/legal-and-compliance#authentication-and-credential-use).
+This is not so for [other agents and a second account](#other-agents-and-accounts).
 
 ```sh
 roamspace setup --storage bucket.json --login agents.env
@@ -289,6 +290,17 @@ themselves with [mise](https://mise.jdx.dev), `uv` and `npm`, and those move alo
 
 The home folder moves along too, so sign `gh` or `glab` in once, inside a T3 Code terminal. That sign-in is
 part of the encrypted saves. Caches, such as downloaded packages, stay behind and are fetched again.
+
+### Other agents and accounts
+
+Claude Code and Codex are in the image. T3 Code's other providers work as on any Linux machine: enable them under
+**Settings → Providers**, and install them in a T3 Code terminal if T3 Code does not do that itself. What they put in the home
+folder moves along.
+
+roamspace only knows where Claude Code and Codex normally keep their sign-in, and leaves that out of the saves. **It does not
+leave out the sign-in of another provider, of a second Claude or Codex account, or of a ChatGPT account that you connect in
+T3 Code.** Those are in the encrypted saves, and move along. So do not add a second Claude account to a workspace, and do not
+sign another agent in with a Claude subscription. For other providers, check that their terms allow it, or use an API key.
 
 For very large projects, raise the file watcher limit on each
 machine: `echo fs.inotify.max_user_watches=524288 | sudo tee /etc/sysctl.d/60-watches.conf && sudo sysctl --system`.

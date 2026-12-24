@@ -115,18 +115,18 @@ def overview():
 
 def parts():
     f = Fig("parts", 749, "The parts of roamspace",
-            "Your devices reach a workspace through T3 Connect or Tailscale. The workspace is a container on one of your machines, with an unmodified T3 Code server and one folder. The folder holds all threads, your code, the agents' own sessions, the keys and address, and installed tools. It is saved and moves as a whole. Agent sign-ins and caches are not saved. Beside it run an optional Docker helper and the roamspace service, which works with your S3 bucket. The bucket holds the ownership records, the saves, the workspace image, the budgets, and the list of machines that lend. Heavy commands can run on an extra machine, on a copy of one project.")
+            "Your devices reach a workspace through T3 Connect or Tailscale. The workspace is a container on one of your machines, with an unmodified T3 Code server and one folder. The folder holds all threads, your code, the agents' own sessions, the keys and address, and installed tools. It is saved and moves as a whole. The normal sign-in of Claude Code and Codex, and caches, are not saved. Beside it run an optional Docker helper and the roamspace service, which works with your S3 bucket. The bucket holds the ownership records, the saves, the workspace image, the budgets, and the list of machines that lend. Heavy commands can run on an extra machine, on a copy of one project.")
     f.card("Your devices", "Phone, web and desktop show the threads", 16.5, 16.5, 432.5)
     f.host("One of your machines", 16.5, 122.5, 432.5, 732.5)
     f.card("Workspace", "A container. You can have several", 32.5, 162.5, 416.5, 636.5, "space")
     f.line((224.5, 81.5), (224.5, 161.5))
     f.text("note", 240.5, 107, "T3 Connect or Tailscale")
     f.part("T3 Code server", "Not modified", 46.5, 226.5, 402.5, [
-        ("Orchestrator", "records every step"), ("Agents", "Claude Code and Codex"), ("Git", "worktrees and checkpoints")])
+        ("Orchestrator", "records every step"), ("Agents", "Claude Code, Codex, others"), ("Git", "worktrees and checkpoints")])
     f.part("Workspace folder", "Saved, and moves as a whole", 46.5, 370.5, 402.5, [
         ("Threads", "with their full history"), ("Your code", "with uncommitted work"), ("Agent memory", "their own sessions"),
         ("Identity", "keys and address"), ("Tools", "from mise, npm and uv")])
-    f.card("Stays on this machine", "Agent sign-ins and caches", 46.5, 558.5, 402.5, cls="off")
+    f.card("Stays on this machine", "Claude and Codex sign-in, caches", 46.5, 558.5, 402.5, cls="off")
     f.card("Docker helper", "Only if you turn it on", 32.5, 652.5, 216.5, cls="off")
     f.card("roamspace", "Starts, saves, restarts", 232.5, 652.5, 416.5)
     f.host("Extra machine, if needed", 480.5, 180.5, 703.5, 300.5, "lost")
