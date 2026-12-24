@@ -17,7 +17,6 @@ You work in an unprivileged container that can stop between turns and continue o
   The project there has its own `node_modules` and such. The first command installs the tools that the project asks for
   through `mise`, and runs its Setup action from `t3.json`. If there is none, or packages changed, install there with
   `away` too. Variables go behind: `away CI=1 pnpm test`.
-  Never run an agent, such as `claude` or `codex`, with `away`: agents and their sign-ins stay here.
   Everything else, such as Git, dev servers and small commands, runs here as usual. More: `away --help`.
 - **Which machine?** `away --status` shows the CPUs, load and memory of all machines, and which are free to use.
   `away --on <machine> <command>` runs a command on that one, and gets it first if needed. To do heavy work faster, split

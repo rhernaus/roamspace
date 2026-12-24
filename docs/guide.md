@@ -295,8 +295,7 @@ other providers, check that their terms allow it, or use an API key.
 roamspace is made so that other machines can help without your subscription:
 
 - **Your agents stay in the workspace**, on a machine of yours, with a sign-in that you did there.
-- **`away` sends a command and a copy of the project**, and not that sign-in. It does not stop you from running an agent
-  with it, so do not do that. The same goes for a sign-in file in the project, or with `--send`.
+- **`away` sends a command and a copy of the project**, and not that sign-in.
 - **The normal sign-in of Claude Code and Codex is not saved, and does not move along.** You sign in again after a move.
   [Anthropic writes](https://code.claude.com/docs/en/legal-and-compliance#authentication-and-credential-use) that
   "developers may not collect, store, or intermediate Claude.ai credentials or session tokens". `setup` also refuses the
