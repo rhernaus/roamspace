@@ -90,7 +90,8 @@
   <text x="510" y="706.5" class="note">How busy, who uses which</text>
   <path d="M417.5 700.5 L479.5 700.5" class="line"/>
   <path d="M474 695 L479.5 700.5 L474 706" class="line"/>
-  <text x="456.5" y="693" class="word" text-anchor="middle">saves</text>
+  <text x="456.5" y="693" class="word" text-anchor="middle">reads</text>
+  <text x="456.5" y="717" class="word" text-anchor="middle">writes</text>
   <path d="M324.5 667.5 L324.5 637.5" class="line"/>
   <path d="M330 643 L324.5 637.5 L319 643" class="line"/>
   <text x="333" y="657" class="word" text-anchor="start">runs</text>

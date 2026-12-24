@@ -4,8 +4,9 @@
 
 Do this on all machines at the same time. They all need the same version.
 
-1. End what is in use on other machines: `roamspace burst demo --stop`. Wait until `roamspace list` shows none.
-2. Install the new version. Your workspaces keep running.
+1. Read [the notes](#notes-for-each-version) between your version and the new one. Some need a step before the update.
+2. End what is in use on other machines: `roamspace burst demo --stop`. Wait until `roamspace list` shows none.
+3. Install the new version. Your workspaces keep running.
 
    ```sh
    cd "$(mktemp -d)"
@@ -14,24 +15,22 @@ Do this on all machines at the same time. They all need the same version.
    systemctl --user restart roamspace
    ```
 
-3. Restart each workspace once: `roamspace release demo && roamspace start demo`. That gives it the new image, with the
+4. Restart each workspace once: `roamspace release demo && roamspace start demo`. That gives it the new image, with the
    newest `away`.
 
-A workspace with [your own image](guide.md#your-own-image) keeps that one. Build it again from the new version's image, push it
-under a new tag, and start the workspace with `--image`.
+A workspace with [your own image](guide.md#your-own-image) keeps that one. Build it again from the new version's image,
+push it under a new tag, and start the workspace with `--image`.
 
 ## T3 Code in a workspace
 
-Each roamspace version starts new workspaces with the T3 Code release that it was tested with. To choose another one, or to
-update an existing workspace:
+Each roamspace version starts new workspaces with the T3 Code release that it was tested with. To choose another one, or
+to update an existing workspace:
 
 ```sh
 roamspace start demo --t3 0.1.17
 ```
 
 ## Notes for each version
-
-Read the ones between your version and the new one.
 
 | From | What changes |
 | --- | --- |

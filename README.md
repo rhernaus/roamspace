@@ -35,8 +35,8 @@ roamspace create demo
 roamspace connect demo --for you@example.com   # or --tailscale
 ```
 
-**Keep the save key that `setup` shows.** Without it, nobody can open your saves if you lose all your machines.
-[Every step in the guide](docs/guide.md#set-up-the-first-machine)
+**Keep the save key that `setup` shows.** Without it, nobody can open your saves if you lose all your machines. [Every
+step in the guide](docs/guide.md#set-up-the-first-machine)
 
 ## Move a workspace
 
@@ -47,29 +47,30 @@ roamspace move demo my-server
 
 ![Threads, code, agent memory, tools and the address move from machine A to machine B as a whole. The sign-in of Claude Code and Codex, caches, Docker's images and running programs stay behind. On machine B, you sign in to Claude Code and Codex again.](docs/images/moving.svg)
 
-In our tests, a small workspace is offline for about 12 seconds. A move is refused while an agent works or waits for your
-answer. With a subscription, sign in to Claude Code and Codex again after it.
-[Add a machine and move](docs/guide.md#add-a-machine-move-a-workspace)
+In our tests, a small workspace is offline for about 12 seconds. A move is refused while an agent works or waits for
+your answer. With a subscription, sign in to Claude Code and Codex again after it. [Add a machine and
+move](docs/guide.md#add-a-machine-move-a-workspace)
 
 ## When a machine breaks
 
 ![roamspace saves a workspace when its agents are done, and about every five minutes. When machine A breaks, you continue from the last save on machine B. Work after that save stays on machine A.](docs/images/saves.svg)
 
-Only one machine owns a workspace. If the old one returns, it sees that, stops its copy and keeps those files.
-[What to do then](docs/guide.md#when-a-machine-is-lost)
+Only one machine owns a workspace. If the old one returns, it sees that, stops its copy and keeps those files. [What to
+do then](docs/guide.md#when-a-machine-is-lost)
 
 ## Use all your machines
 
-Agents put `away` in front of heavy commands. Those run on another machine, on a copy of the project. The rest, and
-your sign-ins, stay where they are.
+Agents are told to put `away` in front of heavy commands. Those run on another machine, on a copy of the project. The
+rest, and your sign-ins, stay where they are.
 
 ![Two workspaces on your machine. Agents in demo run a part of the tests on my-server, a part on old-pc and a build on a rented machine, all at the same time. Agents in site use my-server too. Each workspace has its own container there.](docs/images/machines.svg)
 
-- **Your own machines are free.** Add each with `roamspace machine add`, and run `roamspace machine lend` there. Your own
-  work on it goes first.
+- **Your own machines are free.** Add each with `roamspace machine add`, and run `roamspace machine lend` there. Your
+  own work on it goes first.
 - **Agents see all of them** with `away --status`: CPU, load, memory, and which are free.
 - **They choose a machine**, and tell you which. If this one is overloaded, `away` gets another of yours by itself.
-- **Renting needs a budget.** Agents can only rent, for now from [Boat](https://boat.dev), after you set one:
+- **Renting needs a budget.** Agents can only rent after you set one. For now, the only provider is
+  [Boat](https://boat.dev):
 
 ```sh
 roamspace cloud add boat --key boat.key
@@ -78,13 +79,13 @@ roamspace cloud budget boat --month 5 --sizes small,default --hours 2 --for demo
 
 Agents in `demo` can then rent these two sizes, for two hours at a time, and at most $5 per calendar month.
 
-[Lend your machines](docs/guide.md#lend-your-own-machines) · [Rent](docs/guide.md#rent-a-machine) ·
-[What goes along](docs/guide.md#what-goes-along)
+[Lend your machines](docs/guide.md#lend-your-own-machines) · [Rent](docs/guide.md#rent-a-machine) · [What goes
+along](docs/guide.md#what-goes-along)
 
 ## In a workspace
 
-- **Agents:** Claude Code and Codex are in the image. T3 Code's other providers
-  [work too](docs/guide.md#other-agents-and-accounts).
+- **Agents:** Claude Code and Codex are in the image. T3 Code's other providers [work
+  too](docs/guide.md#other-agents-and-accounts).
 - **Tools:** compilers, Postgres, Redis, `git`, `gh`, `glab` and T3 Code's browser. Agents install more without root.
 - **Docker:** with `--docker`, a workspace gets [a Docker of its own](docs/guide.md#docker-in-a-workspace).
 
@@ -102,9 +103,8 @@ Agents in `demo` can then rent these two sizes, for two hours at a time, and at 
 - **[How it works](docs/how-it-works.md):** the parts, the guarantees, the limits and security
 - **[Updating](docs/updates.md):** what to do for each version
 
-roamspace depends on a few details inside T3 Code, all in [`src/t3.ts`](src/t3.ts).
-[A daily check](.github/workflows/t3-nightly.yml) tests them against the newest T3 Code, and opens an issue when one
-changes.
+roamspace depends on a few details inside T3 Code, all in [`src/t3.ts`](src/t3.ts). [A daily
+check](.github/workflows/t3-nightly.yml) tests them against the newest T3 Code, and opens an issue when one changes.
 
 [MIT](LICENSE). Parts are derived from T3 Code, © T3 Tools Inc., under the same license. "T3 Code" and "T3 Connect" are
 names of T3 Tools, Inc., used here only to say what this works with.

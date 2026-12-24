@@ -153,7 +153,7 @@ def parts():
     for i, (label, note) in enumerate([("Ownership", "Which machine runs what"), ("Saves", "Encrypted"), ("Workspace image", "Encrypted"),
                                        ("Budgets", "What agents may spend"), ("Lent machines", "How busy, who uses which")]):
         f.card(label, note, 496.5, 356.5 + 76 * i, 687.5)
-    f.line((417.5, 700.5), (479.5, 700.5)); f.word("saves", 456.5, 709)
+    f.line((417.5, 700.5), (479.5, 700.5)); f.word("reads", 456.5, 709); f.word("writes", 456.5, 692, "down")
     f.line((324.5, 667.5), (324.5, 637.5)); f.word("runs", 316, 652.5, "right")
     f.save()
 
@@ -195,7 +195,7 @@ def move():
 
 
 def lost():
-    f = Fig("lost-machine", 570, "How a workspace continues after a machine is lost",
+    f = Fig("lost-machine", 586, "How a workspace continues after a machine is lost",
             "Machine A is lost. You continue from the last save on machine B, where the command downloads the save, claims ownership and starts the workspace. You then remove the old address and give the new copy a new one. If machine A returns, its roamspace service checks ownership and stops the old copy, whose files are kept.")
     frame(f, ("roamspace", "Background service", "Old copy", "Files are kept", "off"), (*COMMAND, "Workspace", "Running again", "space"), "lost")
     f.card("You", None, M[0], 336.5, M[1])
@@ -208,7 +208,8 @@ def lost():
     f.line((L[1] + 1, 172.5), (M[0] - 1, 172.5), cls="later"); f.step(6, AB, 172.5, "checks")
     f.line((101.5, 293.5), (101.5, 335.5), cls="later"); f.step(7, 101.5, 312, "stops", "right")
     f.steps(16.5, 444, [(None, "If machine A returns:"), (6, "Checks ownership"), (7, "Stops the old copy")])
-    f.steps(467, 444, [(1, "You continue from the last save"), (2, "Downloads the save"), (3, "Claims ownership"), (4, "Starts the workspace"), (5, "You connect a new address")])
+    f.steps(467, 444, [(1, "You continue from the last save"), (2, "Downloads the save"), (3, "Claims ownership"), (4, "Starts the workspace"), (5, "You remove the old address,")])
+    f.text("note", 497, 565.5, "and connect a new one")
     f.save()
 
 
@@ -217,19 +218,19 @@ def moving():
             "A workspace moves from machine A to machine B as a whole: your threads with their history, your code with uncommitted work, the agents' memory, installed tools, and its address. On machine A stay the sign-in of Claude Code and Codex, caches, Docker's images and volumes, and running programs. On machine B, you sign in to Claude Code and Codex again, caches fill again, and Docker pulls its images again.")
     f.host("Machine A", 16.5, 16.5, 212.5, 313.5)
     f.card("Workspace", "Stopped", 32.5, 56.5, 196.5, cls="off")
-    f.card("Stays here", None, 32.5, 144.5, 196.5, 297.5, "off")
+    f.card("Does not move", None, 32.5, 144.5, 196.5, 297.5, "off")
     for i, t in enumerate(["Claude, Codex sign-in", "Caches", "Docker's images", "Running programs stop"]):
         f.text("note", 46, 205 + 22 * i, t)
-    f.card("Moves as a whole", None, 260.5, 56.5, 459.5, 297.5, "space")
-    for i, (a, b) in enumerate([("Threads", "with their history"), ("Code", "uncommitted work too"), ("Agent memory", ""), ("Tools", "that agents installed"), ("Address", "devices stay paired")]):
-        f.o.append(f'  <text x="274" y="{127 + 36 * i}" class="note"><tspan class="name">{escape(a)}</tspan>  {escape(b)}</text>')
+    f.card("Moves as a whole", None, 268.5, 56.5, 455.5, 297.5, "space")
+    for i, (a, b) in enumerate([("Threads", "with their history"), ("Code", "also uncommitted"), ("Agent memory", ""), ("Tools", "that agents installed"), ("Address", "stays the same")]):
+        f.o.append(f'  <text x="282" y="{127 + 36 * i}" class="note"><tspan class="name">{escape(a)}</tspan>  {escape(b)}</text>')
     f.host("Machine B", 507.5, 16.5, 703.5, 313.5)
     f.card("Workspace", "Goes on in the thread", 523.5, 56.5, 687.5, cls="space")
     f.card("Not there yet", None, 523.5, 144.5, 687.5, 297.5, "off")
     for i, t in enumerate(["Claude, Codex: sign in", "Caches: fill again", "Docker's images: pull"]):
         f.text("note", 537, 205 + 22 * i, t)
-    f.line((197.5, 88.5), (259.5, 88.5)); f.word("leaves", 236, 96)
-    f.line((460.5, 88.5), (522.5, 88.5)); f.word("arrives", 483.5, 96)
+    f.line((197.5, 88.5), (267.5, 88.5)); f.word("leaves", 240, 96)
+    f.line((456.5, 88.5), (522.5, 88.5)); f.word("arrives", 481.5, 96)
     f.save()
 
 
@@ -292,7 +293,7 @@ def setup():
 def files():
     f = Fig("files", 508, "What goes to the other machine, and what comes back",
             "To the other machine go tracked files as they are now, new files and the Git history. What Git ignores, such as data or dist, goes only with --send. New files with names that often mean secrets, such as .env and *.pem, go only if you name them yourself with --send. Your sign-ins and everything outside the project never go. The output always comes back. Files come back only if you name them with --back, and never over newer work at home.")
-    f.host("Your project at home", 16.5, 16.5, 300.5, 491.5)
+    f.host("At home, in the workspace", 16.5, 16.5, 300.5, 491.5)
     f.host("Copy on the other machine", 487.5, 16.5, 703.5, 491.5, "lost")
     rows = [("Tracked and new files", "As they are now, also uncommitted", 1, None), ("Git history", "Also what you deleted later", 1, None),
             ("What Git ignores", "data, dist, node_modules", 2, "--send data"), ("New .env and key files", ".env, .env.local, *.pem, *.key", 2, "--send .env"),

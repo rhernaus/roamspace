@@ -15,8 +15,8 @@
 **You need** Linux x64 with Docker or Podman, a systemd user session, `libatomic1`, and 10 GB of free disk. The first
 start builds the workspace image of about 6 GB, which takes several minutes.
 
-**1. The bucket.** Use a private S3 bucket that supports conditional writes, such as Cloudflare R2, and a key that can only
-reach this bucket. Put them in `bucket.json`:
+**1. The bucket.** Use a private S3 bucket that supports conditional writes, such as Cloudflare R2, and a key that can
+only reach this bucket. Put them in `bucket.json`:
 
 ```json
 {
@@ -29,8 +29,8 @@ reach this bucket. Put them in `bucket.json`:
 }
 ```
 
-**2 and 3. Set up and create.** With API keys, put them in `agents.env`, one per line, such as `ANTHROPIC_API_KEY=…`. With a
-subscription, leave out `--login agents.env`.
+**2 and 3. Set up and create.** With API keys, put them in `agents.env`, one per line, such as `ANTHROPIC_API_KEY=…`.
+With a subscription, leave out `--login agents.env`.
 
 ```sh
 roamspace setup --storage bucket.json --login agents.env
@@ -40,10 +40,10 @@ roamspace create demo
 **Keep the save key that setup shows.** Nobody can recover it. If you ever lose every machine, set up a new one with
 `--save-key <file>`. You can delete the two files afterwards: roamspace has its own copies in `~/.roamspace`.
 
-**4. [Reach your workspace](#reach-a-workspace).** With a subscription, then sign in there, under **Settings → Providers**, and again
-after each move. roamspace does not copy or save that sign-in of Claude Code and Codex:
-[Anthropic does not allow it](https://code.claude.com/docs/en/legal-and-compliance#authentication-and-credential-use). This
-is [different for a second account](#other-agents-and-accounts).
+**4. [Reach your workspace](#reach-a-workspace).** With a subscription, then sign in there, under **Settings →
+Providers**, and again after each move. roamspace does not copy or save that sign-in of Claude Code and Codex:
+[Anthropic does not allow it](https://code.claude.com/docs/en/legal-and-compliance#authentication-and-credential-use).
+This is [different for a second account](#other-agents-and-accounts).
 
 ## Reach a workspace
 
@@ -64,12 +64,13 @@ roamspace machine add my-server --share-login   # once, over SSH
 roamspace move demo my-server
 ```
 
-- `my-server` is a host from your SSH config, with its own hostname, that asks for no password. `machine add` shows the name to
-  use with `move`.
+- `my-server` is a host from your SSH config, with its own hostname, that asks for no password. `machine add` shows the
+  name to use with `move`.
 - **The new machine can read and change all your workspaces**, because it gets the bucket's keys and the save key.
   `--share-login` also copies your agents' API keys.
 - A move is refused while an agent works or waits for your answer. Running programs stop.
-- No SSH between the machines? Run `roamspace release demo` on one, and `roamspace start demo` on the other.
+- No SSH between the machines? Set the other one up with `roamspace setup --storage bucket.json --save-key <file>`. Then
+  run `roamspace release demo` on the first, and `roamspace start demo` on the other.
 
 [What moves, and what stays](../README.md#move-a-workspace)
 
@@ -78,16 +79,15 @@ roamspace move demo my-server
 roamspace runs on Linux, so it cannot move threads from a Mac. You can:
 
 - **start long work in a workspace**, and use the laptop as the screen, or
-- **move a thread** to a workspace with T3 Code's own
-  [Continue on another machine](https://github.com/pingdotgg/t3code/blob/main/docs/user/remote-access.md#continue-a-thread-on-another-machine).
+- **move a thread** to a workspace with T3 Code's own [Continue on another
+  machine](https://github.com/pingdotgg/t3code/blob/main/docs/user/remote-access.md#continue-a-thread-on-another-machine).
   The code and the recent conversation go along. `.env` files and running programs stay behind.
 
 ## Saves
 
-A workspace is saved when its agents are done, and about every five minutes. That usually stops it for less than a second, or
-for a few seconds above 1 GB. `roamspace list` shows the last save and any problem. If the bucket cannot be reached, work
-goes on and saves resume later. Old saves stay in the bucket until
-you delete the workspace.
+A workspace is saved when its agents are done, and about every five minutes. That usually stops it for less than a
+second, or for a few seconds above 1 GB. `roamspace list` shows the last save and any problem. If the bucket cannot be
+reached, work goes on and saves resume later. Old saves stay in the bucket until you delete the workspace.
 
 ## When a machine is lost
 
@@ -98,10 +98,12 @@ Nothing takes over by itself, because a silent machine may still be working. If 
 1. On another machine, run `roamspace start demo --continue-from-last-save`.
 2. Remove the old address. T3 Connect: **Settings → your account picture → Manage account → T3 Connect → Deregister**.
    Tailscale: remove the device under [Machines](https://login.tailscale.com/admin/machines).
-3. Run `roamspace connect demo` again, with the option you used before. If a device still shows the workspace as offline, press **Reconnect**.
+3. Run `roamspace connect demo` again, with the option you used before. If a device still shows the workspace as
+   offline, press **Reconnect**.
 
-If the lost machine returns, it stops its copy and keeps the files. `roamspace list` there shows where. **Was it stolen?**
-Then also replace the bucket's keys, the key of your cloud provider and your agents' sign-in, and revoke its devices under **Settings → Sharing & access**.
+If the lost machine returns, it stops its copy and keeps the files. `roamspace list` there shows where. **Was it
+stolen?** Then also replace the bucket's keys, the key of your cloud provider and your agents' sign-in, and revoke its
+devices under **Settings → Sharing & access**.
 
 ## Run commands on other machines
 
@@ -124,21 +126,21 @@ Agents put `away` in front of heavy commands. You can do the same in a T3 Code t
 
 - **The first command** in a project sends its whole Git history. After that, only changes go.
 - **A new copy sets itself up, once.** It gets the project's tools through `mise`, and runs the Setup action from
-  [`t3.json`](https://github.com/pingdotgg/t3code/blob/main/docs/user/t3-json.md) (`runOnWorktreeCreate`). If there is none,
-  run the install with `away`. Do that again when packages change.
-- **Each machine has its own copy**, with what was installed there. So a project stays on one machine, unless `--on` says
-  otherwise.
-- **Every command starts with your files as they are at home.** Commands in one project wait for each other only if files
-  changed in between, or with `--back` and `--send`.
+  [`t3.json`](https://github.com/pingdotgg/t3code/blob/main/docs/user/t3-json.md) (`runOnWorktreeCreate`). If there is
+  none, run the install with `away`. Do that again when packages change.
+- **Each machine has its own copy**, with what was installed there. So a project stays on one machine, unless `--on`
+  says otherwise.
+- **Every command starts with your files as they are at home.** Commands in one project wait for each other only if
+  files changed in between, or with `--back` or `--send`.
 - **A file that also changed at home stays as it is**, and nothing at home is ever removed.
 - **When a machine ends, its copies are deleted**, with everything that you did not get with `--back`.
-- **`away` looks at names, not at contents.** It keeps new files such as `.env` or `*.pem` at home. A password in any other
-  file goes along, and so does what was committed once.
+- **`away` looks at names, not at contents.** It keeps new files such as `.env` or `*.pem` at home. A password in any
+  other file goes along, and so does what was committed once.
 - **A folder without Git** in `/state/workspaces` works too, with what you name: `away --send . python train.py`.
 - **For files from outside the project**, copy them to a folder in it that Git ignores, and `--send` that.
 
-**It cannot do:** Git submodules, files that a Git filter changes, such as with Git LFS, programs that ask for input, and
-Docker over there. Threads without full access cannot use it either.
+**It cannot do:** Git submodules, files that a Git filter changes, such as with Git LFS, programs that ask for input,
+and Docker over there. Threads without full access cannot use it either.
 
 ### Lend your own machines
 
@@ -149,8 +151,8 @@ roamspace machine lend
 roamspace machine lend --off   # to stop, also during a command
 ```
 
-Agents in all your workspaces can then use it, for free. If a workspace has no extra machine and its own one is overloaded,
-`away` gets the best free one by itself, for the next commands. It never rents by itself.
+Agents in all your workspaces can then use it, for free. If a workspace has no extra machine and its own one is
+overloaded, `away` gets the best free one by itself, for the next commands. It never rents by itself.
 
 | | |
 | --- | --- |
@@ -160,13 +162,13 @@ Agents in all your workspaces can then use it, for free. If a workspace has no e
 | **It ends** | For agents: after an hour without a command, and after 12 hours at the latest. For your own `burst`: [as if rented](#rent-a-machine). Also if less than 5 GB of disk is free, or with `away --stop-renting my-server`. After that last one, `away` gets none by itself for 12 hours |
 | **They must reach each other** | Through Tailscale, or an address that you name with `--address` |
 
-All machines need the same roamspace version. `roamspace list` shows who uses a machine. Lending costs about 300,000 small
-reads and 45,000 small writes in the bucket each month.
+All machines need the same roamspace version. `roamspace list` shows who uses a machine. Lending costs about 300,000
+small reads and 45,000 small writes in the bucket each month.
 
 ### Rent a machine
 
-This needs a key of a cloud provider. For now that is [Boat](https://boat.dev), where the key preset `ci` is enough. The key stays
-on this machine, so run this on each one that may rent:
+This needs a key of a cloud provider. For now that is [Boat](https://boat.dev), where the key preset `ci` is enough. The
+key stays on this machine, so run this on each one that may rent:
 
 ```sh
 roamspace cloud add boat --key boat.key
@@ -185,8 +187,8 @@ roamspace burst demo --stop                   # or --stop --on rented-large
 roamspace cloud budget boat --month 5 --sizes small,default --hours 2 --for demo
 ```
 
-Agents rent with `away --rent default`, and use it with `away --on rented-default <command>`. Asking again for the same size
-gives the same machine, unless they add `--another`. [How that works](how-it-works.md#how-an-agent-gets-one)
+Agents rent with `away --rent default`, and use it with `away --on rented-default <command>`. Asking again for the same
+size gives the same machine, unless they add `--another`. [How that works](how-it-works.md#how-an-agent-gets-one)
 
 | | You, with `burst` | Agents, with `--rent` |
 | --- | --- | --- |
@@ -195,21 +197,21 @@ gives the same machine, unless they add `--another`. [How that works](how-it-wor
 | Counts for the budget | No | Yes: the price of all hours is set aside first |
 | Spending limit | None | The budget per calendar month, and ten machines a day |
 
-- **`--for demo,site`** gives each workspace this budget for itself. Without options, `roamspace cloud budget boat` shows what
-  agents rented and what it cost.
-- **To stop it,** use `roamspace cloud budget boat --off`, or add `--for demo` for one workspace. What agents rented is then
-  deleted, also during a command.
-- **The provider sees the projects that go there**, with their Git history. Agents with a budget send them
-  without asking you. So keep a project that must stay on your machines in a workspace for which nobody rents.
-- **The budget is no limit on your bill.** It counts the price per hour of what agents rent, not taxes, the plan, or your own
-  `burst`. Check the provider's dashboard now and then. Agents only rent at Boat while it cannot charge for extra starts:
-  `boat billing extra-starts fail`.
+- **`--for demo,site`** gives each workspace this budget for itself. Without options, `roamspace cloud budget boat`
+  shows what agents rented and what it cost.
+- **To stop it,** use `roamspace cloud budget boat --off`, or add `--for demo` for one workspace. What agents rented is
+  then deleted, also during a command.
+- **The provider sees the projects that go there**, with their Git history. Agents with a budget send them without
+  asking you. So keep a project that must stay on your machines in a workspace for which nobody rents.
+- **The budget is no limit on your bill.** It counts the price per hour of what agents rent, not taxes, the plan, or
+  your own `burst`. Check the provider's dashboard now and then. Agents only rent at Boat while it cannot charge for
+  extra starts. Boat's own tool turns that off: `boat billing extra-starts fail`.
 - **If the machine at home is off,** the provider still ends a rented one when its hours are over.
 
 ## Other agents and accounts
 
-Claude Code and Codex are in the image. Enable T3 Code's other providers under **Settings → Providers**, and
-[install them](https://github.com/pingdotgg/t3code/blob/main/docs/user/install.md#providers) in a T3 Code terminal if T3 Code
+Claude Code and Codex are in the image. Enable T3 Code's other providers under **Settings → Providers**, and [install
+them](https://github.com/pingdotgg/t3code/blob/main/docs/user/install.md#providers) in a T3 Code terminal if T3 Code
 does not do that itself. roamspace's own tests only cover Claude Code.
 
 | Sign-in | In the saves, and moves along |
@@ -219,14 +221,17 @@ does not do that itself. roamspace's own tests only cover Claude Code.
 | **Any other provider** | **Yes** |
 | `gh`, `glab` and other tools | Yes. Sign in once, in a T3 Code terminal |
 
-So do not add a second Claude account to a workspace, and do not sign another agent in with a Claude subscription. For other
-providers, check that their terms allow it, or use an API key.
+So do not add a second Claude account to a workspace, and do not sign another agent in with a Claude subscription. For
+other providers, check that their terms allow it, or use an API key.
 
 Agents install languages and tools without root, with [mise](https://mise.jdx.dev), `uv` and `npm`. Those move along. A
 [short note](../image/agents.md) tells them how a workspace works.
 
 **Very large projects** can need more file watchers on each machine:
-`echo fs.inotify.max_user_watches=524288 | sudo tee /etc/sysctl.d/60-watches.conf && sudo sysctl --system`
+
+```sh
+echo fs.inotify.max_user_watches=524288 | sudo tee /etc/sysctl.d/60-watches.conf && sudo sysctl --system
+```
 
 ## Docker in a workspace
 
@@ -234,16 +239,16 @@ Agents install languages and tools without root, with [mise](https://mise.jdx.de
 roamspace start demo --docker      # it restarts. With --no-docker, it is off again
 ```
 
-Agents can then use `docker` and `docker compose`. They get a
-[rootless Docker](https://docs.docker.com/engine/security/rootless/) of their own, in a second container, and cannot reach the
-one of your machine. Published ports are on the workspace's `localhost`.
+Agents can then use `docker` and `docker compose`. They get a [rootless
+Docker](https://docs.docker.com/engine/security/rootless/) of their own, in a second container, and cannot reach the one
+of your machine. Published ports are on the workspace's `localhost`.
 
-**Images, containers and volumes do not move, and are not saved.** So do not keep a database in one that you care about. The
-Postgres in the image does move along. Files in your project that a container wrote as another user, and that you
+**Images, containers and volumes do not move, and are not saved.** So do not keep a database in one that you care about.
+The Postgres in the image does move along. Files in your project that a container wrote as another user, and that you
 cannot read, are not saved either. `roamspace list` warns you about them.
 
-It needs `/dev/net/tun` and unprivileged user namespaces, which roamspace checks. The second container has
-[fewer locks](how-it-works.md#security) than the workspace, so turn it on only where you need it.
+It needs `/dev/net/tun` and unprivileged user namespaces, which roamspace checks. The second container is [less locked
+down](how-it-works.md#security) than the workspace, so turn it on only where you need it.
 
 ## Your own image
 
@@ -266,14 +271,14 @@ roamspace start demo --image registry.example.com/my-workspace:1
 roamspace delete demo
 ```
 
-This deletes its threads, its code and all its saves, and cannot be undone. Run it on the machine that has the workspace, or on any
-if it is released. With `--force`, it also works if that machine is lost. Its entry in T3 Connect or Tailscale stays, and so do old files on other
-machines that ran it: run the same command there.
+This deletes its threads, its code and all its saves, and cannot be undone. Run it on the machine that has the
+workspace, or on any if it is released. With `--force`, it also works if that machine is lost. Its entry in T3 Connect
+or Tailscale stays, and so do old files on other machines that ran it: run the same command there.
 
 ## Remove roamspace
 
-**This also deletes the workspaces on this machine and its copy of the save key.** So first copy that key, end what you rented,
-and run `roamspace release` for each workspace here. That saves it, and `roamspace list` shows any problem.
+**This also deletes the workspaces on this machine and its copy of the save key.** So first copy that key, end what you
+rented, and run `roamspace release` for each workspace here. That saves it, and `roamspace list` shows any problem.
 
 ```sh
 systemctl --user disable --now roamspace

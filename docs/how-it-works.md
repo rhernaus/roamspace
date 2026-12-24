@@ -2,13 +2,13 @@
 
 This is what happens inside. To use roamspace, you only need the [guide](guide.md).
 
-[Parts](#the-parts) · [Ownership](#one-owner-at-a-time) · [Moving](#moving) ·
-[Extra machines](#extra-machines) · [Limits](#what-it-does-not-promise) · [Security](#security)
+[Parts](#the-parts) · [Ownership](#one-owner-at-a-time) · [Moving](#moving) · [Extra machines](#extra-machines) ·
+[Limits](#what-it-does-not-promise) · [Security](#security)
 
 ## The parts
 
-A workspace is an ordinary T3 Code server in a container. Everything that it must keep is in one folder. roamspace decides
-which machine runs that folder, and copies it to your bucket. There is no central server.
+A workspace is an ordinary T3 Code server in a container. Everything that it must keep is in one folder. roamspace
+decides which machine runs that folder, and copies it to your bucket. There is no central server.
 
 ![A workspace is a container on one of your machines, with an unmodified T3 Code server and one folder that is saved and moves as a whole: threads, code, agent memory, identity and tools. The normal sign-in of Claude Code and Codex, and caches, stay on the machine. Beside it run an optional Docker helper and the roamspace service, which works with your S3 bucket. Heavy commands can go to extra machines.](images/parts.svg)
 
@@ -24,10 +24,10 @@ which machine runs that folder, and copies it to your bucket. There is no centra
 
 ![Machine A and machine B both want to start the workspace demo, and both saw version 7 of the ownership record. The bucket accepts the write of machine A, which makes it version 8. It refuses the one of machine B, which starts nothing.](images/owner.svg)
 
-- **One conditional write decides.** The bucket changes the ownership record only for who saw its current version. So two
-  machines can never both win.
-- **After you continue elsewhere, the old copy can still run** on a machine that cannot reach the bucket. It stops as soon as that
-  machine sees the new owner. So continue elsewhere only if the old machine is really gone.
+- **One conditional write decides.** The bucket changes the ownership record only for a machine that saw its current
+  version. So two machines can never both win.
+- **After you continue elsewhere, the old copy can still run** on a machine that cannot reach the bucket. It stops as
+  soon as that machine sees the new owner. So continue elsewhere only if the old machine is really gone.
 - **Every start needs a new claim.** Without the bucket, running work goes on, but nothing new starts.
 - **A copy older than the last save is refused**, also from a restored backup. Of two copies made *after* that save, the
   first to start wins, because they look the same.
@@ -36,17 +36,19 @@ which machine runs that folder, and copies it to your bucket. There is no centra
 
 After [a lost machine](guide.md#when-a-machine-is-lost), two more rules hold for the new copy:
 
-- **It gets no address by itself.** The lost machine may still have the old one, and your devices could reach either copy.
+- **It gets no address by itself.** The lost machine may still have the old one, and your devices could reach either
+  copy.
 - **It numbers its events anew.** Devices remember a position in T3 Code's event log, and cannot tell that it came from
-  another copy ([pingdotgg/t3code#63536](https://github.com/pingdotgg/t3code/issues/63536)). With numbers that no other copy
-  used, they load the full, correct list.
+  another copy ([pingdotgg/t3code#63536](https://github.com/pingdotgg/t3code/issues/63536)). With numbers that no other
+  copy used, they load the full, correct list.
 
 ## Moving
 
 ![Eight steps: roamspace on machine A stops the workspace, uploads the save and releases ownership, then asks machine B over SSH to start it. Machine B downloads the save, claims ownership and starts it.](images/move.svg)
 
-Machine B gets the workspace image before step 2, so the workspace keeps running during that wait. Then machine A uploads what
-changed, and machine B downloads all of it. If machine B cannot start it, machine A tries to start it again.
+Machine B gets the workspace image before step 2, so the workspace keeps running during that wait. Then machine A
+uploads what changed, and machine B downloads all of it. If machine B cannot start it, machine A tries to start it
+again.
 
 ## Extra machines
 
@@ -54,14 +56,15 @@ changed, and machine B downloads all of it. If machine B cannot start it, machin
 
 ![An agent asks the roamspace service for a machine. For one of your own, roamspace writes the request in the bucket, where that machine sees it and starts an empty container. For a rented one, it first sets the price of all its hours aside in the budget, and then rents it. The agent gets an SSH key for this use only.](images/agents.svg)
 
-- **Agents never get the provider's key.** They ask through a small file. The service checks the budget, and answers in a
-  folder that the workspace can only read.
-- **Two machines cannot spend the same dollar.** The budget is one object in the bucket, with the same conditional writes.
-  The full price is in it before a machine is made. It becomes the real price when the provider says that the machine is gone.
-- **A machine that lends reads its list every ten seconds**, and makes its containers match. So it does not matter where either
-  side stopped.
-- **Its container also ends by itself**, even if the service there is down and the other machine is gone. It never comes back
-  empty under the same name.
+- **Agents never get the provider's key.** They ask through a small file. The service checks the budget, and answers in
+  a folder that the workspace can only read.
+- **Two machines cannot spend the same dollar.** The budget is one object in the bucket, with the same conditional
+  writes. The full price is in it before a machine is made. It becomes the real price when the provider says that the
+  machine is gone.
+- **A machine that lends reads its list every ten seconds**, and makes its containers match. So it does not matter where
+  either side stopped.
+- **Its container also ends by itself**, even if the service there is down and the other machine is gone. It never comes
+  back empty under the same name.
 
 ### How a rented machine starts
 
@@ -74,30 +77,31 @@ changed, and machine B downloads all of it. If machine B cannot start it, machin
 | **A link for the report** | Write this one report in the bucket, for an hour |
 | **A bucket key**, on Cloudflare R2 only | Read the workspace images, for an hour. On another bucket, the machine builds the image itself |
 
-If the machine is not ready within 30 minutes, the service at home deletes it, and tries again until it is gone. If that is not
-possible, the provider's own time limit ends it.
+If the machine is not ready within 30 minutes, the service at home deletes it, and tries again until it is gone. If that
+is not possible, the provider's own time limit ends it.
 
-**Another provider** needs only five functions, in [`src/clouds.ts`](../src/clouds.ts): name its sizes and prices, create a
-machine that runs a script and ends by itself, tell its address, find one by name, and delete one.
+**Another provider** needs only five functions, in [`src/clouds.ts`](../src/clouds.ts): name its sizes and prices,
+create a machine that runs a script and ends by itself, tell its address, find one by name, and delete one.
 
 ### How a command gets the project
 
 [The six steps of a command](guide.md#run-commands-on-other-machines) are in the guide. Some details:
 
 - **The commit is in no branch**, and its objects stay out of the project's repository.
-- **A command joins one that still runs** only if it needs the same files, and those are unchanged there. Otherwise it waits.
-- **For what Git ignores, `--send` uses `rsync`**, because Git would compress large files for minutes and keep them twice. The files wait next to the
-  copy until no other command uses it.
-- **`--back` replaces a file at home** only with what the command wrote, and only if the command started with that same file, or
-  without one. `away` names the files that it left where they are.
+- **A command joins one that still runs** only if it needs the same files, and those are unchanged there. Otherwise it
+  waits.
+- **For what Git ignores, `--send` uses `rsync`**, because Git would compress large files for minutes and keep them
+  twice. The files wait next to the copy until no other command uses it.
+- **`--back` replaces a file at home** only with what the command wrote, and only if the command started with that same
+  file, or without one. `away` names the files that it left where they are.
 
 ## What it does not promise
 
-- **The last moments before a crash.** A message sent then can be missing or, after a takeover, run twice. What an agent did
-  outside the workspace cannot be undone.
+- **The last moments before a crash.** A message sent then can be missing or, after a takeover, run twice. What an agent
+  did outside the workspace cannot be undone.
 - **More than one owner.** There are no users or permissions between machines.
-- **Equal hostnames.** Two machines with the same name can break each other's uploads. roamspace refuses a duplicate only among
-  machines added from the same one.
+- **Equal hostnames.** Two machines with the same name can break each other's uploads. roamspace refuses a duplicate
+  only among machines added from the same one.
 
 ## Security
 
@@ -113,21 +117,22 @@ machine that runs a script and ends by itself, tell its address, find one by nam
 
 - **An agent can be misled** by something that it reads. It can then do everything in its row above.
 - **An agent outside a workspace**, on the machine itself, can read all keys there, like any program of yours.
-- **Do not keep secrets in tracked files.** `away` leaves out what Git ignores, and new files with names such as `.env` or
-  `*.pem`. It does not look at contents.
-- **What comes back is as trustworthy as the machine it came from**, and so is the output that agents read. Only files named with
-  `--back` are written at home. Files that can start programs or hold secrets, such as `.husky` or `.env`, must be named
-  themselves. Git's own files never come back, and nothing does from a command that was cut off.
-- **Saves contain sign-ins:** the T3 home's own keys and sessions, the workspace's Tailscale key, `gh`'s, and
-  [those of other agents or a second account](guide.md#other-agents-and-accounts). The normal one of Claude Code and Codex is
-  left out.
-- **Each container on a machine that lends opens one SSH port**, by default on the Tailscale address, for one key. Docker opens that port
-  past `ufw`, so be careful with `--address` on a machine that is reachable from the internet.
+- **Do not keep secrets in tracked files.** `away` leaves out what Git ignores, and new files with names such as `.env`
+  or `*.pem`. It does not look at contents.
+- **What comes back is as trustworthy as the machine it came from**, and so is the output that agents read. Only files
+  named with `--back` are written at home. Files that can start programs or hold secrets, such as `.husky` or `.env`,
+  must be named themselves. Git's own files never come back, and nothing does from a command that was cut off.
+- **Saves contain sign-ins:** the T3 home's own keys and sessions, the workspace's Tailscale key, `gh`'s, and [those of
+  other agents or a second account](guide.md#other-agents-and-accounts). The normal one of Claude Code and Codex is left
+  out.
+- **Each container on a machine that lends opens one SSH port**, by default on the Tailscale address, for one key.
+  Docker opens that port past `ufw`, so be careful with `--address` on a machine that is reachable from the internet.
 - **Containers run as your user**, without extra privileges. They are not a boundary against a hostile agent.
-- **The Docker helper has fewer locks:** no system call filter, no AppArmor profile, and the two capabilities that map users. It
-  is not privileged, and sees only the workspace's folder and network. But a bug in the kernel is easier to reach from there.
-- **T3 Code's browser runs without Chrome's own sandbox**, which needs privileges that the container does not have. A malicious page
-  that breaks out of it can reach what is in that workspace.
+- **The Docker helper is less locked down:** no system call filter, no AppArmor profile, and the two capabilities that
+  map users. It is not privileged, and sees only the workspace's folder and network. But a bug in the kernel is easier
+  to reach from there.
+- **T3 Code's browser runs without Chrome's own sandbox**, which needs privileges that the container does not have. A
+  malicious page that breaks out of it can reach what is in that workspace.
 
 ## Diagrams
 

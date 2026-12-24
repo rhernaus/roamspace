@@ -28,7 +28,7 @@
   </style>
   <rect width="720" height="508" rx="16" fill="#000"/>
   <rect x="16.5" y="16.5" width="284" height="475" rx="14" class="host"/>
-  <text x="32.5" y="41" class="note">Your project at home</text>
+  <text x="32.5" y="41" class="note">At home, in the workspace</text>
   <rect x="487.5" y="16.5" width="216" height="475" rx="14" class="lost"/>
   <text x="503.5" y="41" class="note">Copy on the other machine</text>
   <rect x="32.5" y="52.5" width="252" height="60" rx="10" class="card"/>
