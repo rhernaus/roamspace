@@ -18,6 +18,7 @@ import { HttpClient } from "effect/http";
 import packageJson from "../package.json" with { type: "json" };
 import { type CloudError, CLOUDS, type Offers } from "./clouds.ts";
 import * as ProcessRunner from "./ProcessRunner.ts";
+import { makeRelay, REVIEWER } from "./relay.ts";
 import * as WorkspaceContainers from "./Containers.ts";
 import * as WorkspaceContents from "./Contents.ts";
 import type { WorkspaceRuns } from "./Contents.ts";
@@ -194,6 +195,8 @@ export class WorkspaceMachine extends Context.Service<
     >;
     /** Undefined if this machine does not lend. */
     readonly lending: Effect.Effect<Lender | "unknown" | undefined, WorkspaceSetupError>;
+    /** For commands on a machine that only the owner can reach. See src/relay.ts. */
+    readonly relay: Effect.Effect<ReturnType<typeof makeRelay>, WorkspaceSetupError>;
     /** Machines this one rented that are not deleted yet. */
     readonly rentals: Effect.Effect<ReadonlyArray<Rental>>;
     /** The command that runs this same program with this same home. */
@@ -250,6 +253,7 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
     clouds: path.join(root, "clouds.json"),
     rentals: path.join(root, "rentals"),
     asks: path.join(root, "asks"),
+    relay: path.join(root, "relay"),
     lending: path.join(root, "lending.json"),
   };
   const asks = makeAsks(files.asks);
@@ -546,6 +550,18 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
       Effect.scoped,
       Effect.orElseSucceed(() => false),
     );
+  const relayOf = (ports: Effect.Success<typeof built>) => {
+    const workspaces = Context.get(ports, WorkspaceHost.WorkspaceHost);
+    return makeRelay({
+      root: files.relay,
+      objects: Context.get(ports, WorkspaceRecords.WorkspaceRecords).objects,
+      workspace: (name) =>
+        Effect.map(workspaces.status(name), ({ record, owned }) =>
+          owned && record?.state === "active" ? record.workspace : undefined,
+        ),
+      review: (name, stdin) => workspaces.exec(name, REVIEWER, { stdin }),
+    });
+  };
   const budgetsOf = (ports: Effect.Success<typeof built>) =>
     makeBudgets(Context.get(ports, WorkspaceRecords.WorkspaceRecords));
   const poolOf = (ports: Effect.Success<typeof built>) =>
@@ -1030,6 +1046,7 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
       stop: (rental) =>
         Rentals.stop({ files: rentalFiles, door: Rentals.makeDoor(fs, asks.folders) }, rental),
     };
+    const relay = relayOf(ports);
     /** How many questions of a workspace are being answered. */
     const open = new Map<string, number>();
     const count = (name: string, change: number) => open.set(name, (open.get(name) ?? 0) + change);
@@ -1045,7 +1062,7 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
           count(name, 1);
           yield* Effect.forkDetach(
             Effect.ensuring(
-              answerAsk(agentPorts, name, ask, reply),
+              ask?.ask === "relay" ? relay.answer(name, ask, reply) : answerAsk(agentPorts, name, ask, reply),
               Effect.sync(() => count(name, -1)),
             ),
           );
@@ -1075,7 +1092,9 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
           ),
         );
       }
-      for (const name of yield* workspaces.local) {
+      const local = yield* workspaces.local;
+      yield* Effect.catchCause(relay.tidy(local), (cause) => Effect.logWarning(cause));
+      for (const name of local) {
         const state: Progress = progress.get(name) ?? {
           stepping: false,
           savingSince: null,
@@ -1128,6 +1147,7 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
     lend,
     stopLending,
     lending: lendingNow,
+    relay: Effect.map(built, relayOf),
     rentals: rentalFiles.all,
     command,
     executable: isSea() ? process.execPath : null,

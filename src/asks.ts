@@ -16,16 +16,22 @@ export const ASKS = "/run/away";
 /** `away` touches this in the first folder while a command runs on a rented machine. */
 export const USED = "used";
 
+/** The owner has to see exactly what it is, at a glance. */
+const Line = Schema.String.check(Schema.isPattern(/^(?=.*\S)[\x20-\x7e]{1,300}$/u));
+
 const Ask = Schema.Struct({
   at: Schema.Finite,
   /** `borrow` is for a free machine of the owner. It never rents. */
-  ask: Schema.Literals(["status", "rent", "borrow", "stop"]),
+  ask: Schema.Literals(["status", "rent", "borrow", "stop", "relay"]),
   size: Schema.optionalKey(Schema.String.check(Schema.isPattern(/^[\w.-]{1,40}$/u))),
   hours: Schema.optionalKey(
     Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 72 })),
   ),
   /** Only one that has more CPUs left than this. */
   above: Schema.optionalKey(Schema.Int),
+  /** For `relay`. Without them, it waits on for the answer to the last command. */
+  why: Schema.optionalKey(Line),
+  command: Schema.optionalKey(Line),
 });
 export type Ask = typeof Ask.Type;
 const decode = Schema.decodeUnknownSync(Schema.fromJsonString(Ask));
@@ -35,6 +41,8 @@ export interface Answer {
   /** `working` is followed by one of the others. */
   readonly state: "done" | "working" | "ready" | "refused" | "failed";
   readonly text?: string;
+  /** What a command printed on the machine that only the owner can reach. */
+  readonly relay?: { readonly code: number; readonly output: string };
   readonly status?: {
     readonly machine: string;
     /** In words, or null. */

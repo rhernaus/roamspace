@@ -101,6 +101,12 @@ const makeWorld = Effect.gen(function* () {
         reportLink: () => Effect.succeed(""),
         report: () => Effect.succeed(undefined),
         forgetReport: () => Effect.void,
+        objects: {
+          link: () => Effect.succeed(""),
+          read: () => Effect.succeed(undefined),
+          write: () => Effect.void,
+          remove: () => Effect.void,
+        },
         readShared: () => Effect.succeed(undefined),
         writeShared: () => Effect.succeed(true),
       }),

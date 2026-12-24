@@ -10,8 +10,11 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 
+/** The user has to be able to read a command at a glance. */
+const LONGEST = 300;
 const USAGE = `Usage: away [--send <path>]... [--back <path>]... <command>
        away --status | --rent <size or machine> [--hours <n>] | --stop-renting
+       away --relay --why <reason> <command> | --relay --wait
 
 Runs a command on the extra machine of this workspace, or here if there is none. It gets a copy of this Git project.
 When this machine is overloaded, it also asks for a free machine of the owner, for the next commands.
@@ -34,7 +37,13 @@ If there is none, or packages change, install them there with: away <install com
                  the user when you do. It is for all projects of this workspace.
   --hours <n>    for so many hours at most, instead of 1, or 12 on a machine of the owner. Without a command it
                  ends after 15 minutes, or an hour on a machine of the owner.
-  --stop-renting end that earlier, for everyone in this workspace`;
+  --stop-renting end that earlier, for everyone in this workspace
+
+  --relay        ask the user to run one command on a machine that only they can reach. They started that with
+                 \`roamspace relay\`. They see each command there, decide, and choose whether you get the output.
+                 Each runs in a new shell, without this project: one line of at most ${LONGEST} plain characters.
+                 Such as: away --relay --why "see which disk is full" 'df -h'
+  --wait         wait on for the answer to the last one, or see it again`;
 
 /** Where the service on the owner's machine answers questions. */
 const ASKS = process.env.AWAY_ASKS ?? "/run/away";
@@ -59,6 +68,8 @@ const placed = (root) => path.join(process.env.AWAY_PREFIX ?? "/", root);
 const ANSWER_MS = 20_000;
 /** Agents stop a command that takes longer than two minutes. */
 const READY_MS = Number(process.env.AWAY_READY_MS ?? 90_000);
+/** The service answers before this. Its last word can be that there is no answer yet. */
+const RELAY_MS = Number(process.env.AWAY_RELAY_MS ?? 100_000);
 const HINT_EVERY_MS = 10 * 60_000;
 const NOT_AGAIN_MS = 12 * 3_600_000;
 
@@ -124,6 +135,18 @@ const call = (command, args, { env = {}, raw = false, ok = [0], name, input, std
     });
   });
 const lines = (raw) => raw.toString().split("\0").filter(Boolean);
+
+/** `--relay` with what comes after it. Undefined for anything else. */
+const parseRelay = ([flag, ...rest]) => {
+  if (flag !== "--relay") return undefined;
+  const [why, command] = rest[0]?.startsWith("--why=") ? [rest[0].slice(6), rest.slice(1)] : [rest[1], rest.slice(2)];
+  if (rest.length === 1 && rest[0] === "--wait") return {};
+  if (!rest[0]?.startsWith("--why") || !why?.trim() || command.length !== 1) throw new Failure(USAGE);
+  // Only what the user sees exactly as it is.
+  if (!/^(?=.*\S)[\x20-\x7e]+$/u.test(command[0]) || command[0].length > LONGEST)
+    throw new Failure(`use one line of at most ${LONGEST} plain characters. The user has to be able to read it at a glance. Split it into steps.`);
+  return { why: why.replace(/[^\x20-\x7e]/gu, "?").slice(0, LONGEST), command: command[0] };
+};
 
 /** The options that run no command. */
 const parseQuestion = (args) => {
@@ -311,6 +334,24 @@ const rent = async (size, hours) => {
       say(`this takes longer than usual. Rented: ${status?.rented ?? "nobody knows."} You can go on: when a machine is ready, \`away\` uses it. \`away --status\` shows it.`);
       return NOT_RUN;
     }
+  }
+};
+
+/** Shows what the command printed on the other machine, as if it ran here. */
+const relay = async (question) => {
+  const read = await ask({ ask: "relay", ...question });
+  let told;
+  for (const end = Date.now() + RELAY_MS; ; await sleep(300)) {
+    const { state, text, relay: result } = read();
+    if (state === "done" && result) {
+      await new Promise((resolve) => process.stdout.write(result.output, resolve));
+      if (result.output && !result.output.endsWith("\n")) console.log();
+      return result.code;
+    }
+    if (state !== "working") throw new Failure(text ?? "that did not work.");
+    if (text !== told) say(text);
+    told = text;
+    if (Date.now() > end) throw new Failure("the service on the user's machine takes long to answer. Go on with `away --relay --wait`.");
   }
 };
 
@@ -811,6 +852,8 @@ const main = async (args) => {
     console.log(USAGE);
     return 0;
   }
+  const relayed = parseRelay(args);
+  if (relayed !== undefined) return relay(relayed);
   const { flag, ...options } = parseQuestion(args);
   if (flag !== undefined) {
     if (flag === "--status") return showStatus();

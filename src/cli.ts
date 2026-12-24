@@ -672,6 +672,61 @@ const burstCommand = Command.make("burst", {
   ),
 );
 
+const relayCommand = Command.make("relay", {
+  ...homeFlag,
+  name: nameArgument,
+  request: Argument.String("request").pipe(
+    Argument.withDescription("What you want done there, in your own words. Without it, this shows the latest session."),
+    Argument.optional,
+  ),
+}).pipe(
+  Command.withDescription(
+    "Let agents ask for commands on a machine that only you can reach. You approve each one there.",
+  ),
+  Command.withHandler((flags) =>
+    withMachine(
+      flags,
+      Effect.fnUntraced(function* (machine) {
+        const { name } = flags;
+        yield* checkName(name);
+        const relay = yield* machine.relay;
+        if (Option.isNone(flags.request)) {
+          const session = yield* relay.history(name);
+          if (session === undefined) return yield* Console.log(`There was no session for ${name} on this machine.`);
+          yield* Console.log(`You asked: ${session.goal}`);
+          for (const { command, risk, reason, decision, code } of session.steps)
+            yield* Console.log(
+              decision === undefined
+                ? `\n${command}\n  No answer yet.`
+                : `\n${command}\n  Risk: ${risk}. ${reason}\n  ${DECISIONS[decision]}${code === undefined ? "" : `, exit code ${code}`}`,
+            );
+          return;
+        }
+        // What an agent or a script runs ends up in a transcript.
+        if (!(process.stdin.isTTY && process.stdout.isTTY))
+          return yield* usage("Run this yourself, in a terminal. It shows a secret that only you may have.");
+        yield* machine.ensureService;
+        const { paste, hours, unanswered } = yield* relay.start(name, flags.request.value);
+        if (unanswered)
+          yield* Console.log(
+            "The session before this one is over. Its last command has no answer, so look on the other side whether it ran.\n",
+          );
+        yield* Console.log(
+          `1. On the other machine, run \`bash relay.sh\`. You find it here, for this version of roamspace:\n   https://raw.githubusercontent.com/rhernaus/roamspace/v${version}/relay.sh\n2. Paste this there. It works for ${hours} hours. Keep it secret: whoever has it can read the commands, and answer in your place.\n\n${paste}\n\n3. Tell an agent in ${name} what you want done, and that it can use \`away --relay\`.`,
+        );
+      }),
+    ),
+  ),
+);
+const DECISIONS = {
+  ran: "Ran, and you sent the output",
+  withheld: "Ran, and you kept the output",
+  refused: "You refused it",
+  expired: "Did not run, because it waited too long",
+  bye: "Did not run, because you stopped",
+  unknown: "Nobody here knows whether it ran",
+};
+
 const encodeInvite = Schema.encodeEffect(Schema.fromJsonString(WorkspaceMachine.MachineInvite));
 const decodeInvite = Schema.decodeEffect(Schema.fromJsonString(WorkspaceMachine.MachineInvite));
 const JoinReply = Schema.fromJsonString(
@@ -845,6 +900,7 @@ export const command = Command.make("roamspace").pipe(
     listCommand,
     moveCommand,
     burstCommand,
+    relayCommand,
     startCommand,
     releaseCommand,
     deleteCommand,

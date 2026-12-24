@@ -21,6 +21,7 @@ dies, continue on another one from the last save.
 | [Survive a broken machine](#continue-when-a-machine-is-lost) | You continue from the last encrypted save, on another machine |
 | [Build and test faster](#run-heavy-commands-on-another-machine) | Heavy commands run on another machine of yours, or on a rented one |
 | [Let agents arrange that](#let-agents-get-a-machine-themselves) | They see which machines are busy, and get another one within your limits |
+| [Work where agents cannot come](#run-commands-on-a-machine-that-only-you-can-reach) | They ask for one command at a time, and you approve each one there |
 | [Use containers](#use-docker-in-a-workspace) | A workspace can have its own Docker |
 
 ## Set it up with a prompt
@@ -68,8 +69,9 @@ decides which machine runs that folder, and copies it to your S3 bucket. There i
 | **Docker helper** | One per workspace, if you turn it on | A second container with its own Docker, for the agents in that workspace |
 | **Extra machine** | One per workspace, when needed | Runs heavy commands, on a copy of the project |
 
-**In the bucket** are the saves and the workspace image, both encrypted on your machine. The rest is small and not
-encrypted: who runs which workspace, what agents may spend, and which machines lend themselves out.
+**In the bucket** are the saves, the workspace image, and what goes through `roamspace relay`, all encrypted on your
+machine. The rest is small and not encrypted: who runs which workspace, what agents may spend, and which machines lend
+themselves out.
 
 **The ownership record decides who runs a workspace.** Before a machine starts one, it must write its name there. The
 bucket accepts that only from a machine that saw the latest version of the record, so two can never both win. A machine
@@ -99,6 +101,7 @@ is ready, and the agents' budget and the list of your own machines that lend are
 | `roamspace move` | You | Moves the whole workspace to another machine |
 | `roamspace burst` | You. Agents have `away --rent` | Gets an extra machine for heavy commands. The workspace stays |
 | `away` | Agents, or you in a terminal of the workspace | Runs one command on that machine, or in the workspace if there is none |
+| `roamspace relay` | You. Agents have `away --relay` | Lets agents ask for commands on a machine that only you can reach |
 
 ### Work from any device
 
@@ -210,6 +213,35 @@ budget, wherever the workspace runs. Agents are told to tell you what they use a
 
 [Let agents rent by themselves](docs/guide.md#let-agents-rent-by-themselves)
 
+### Run commands on a machine that only you can reach
+
+You can log in to some machines yourself, but your workspace cannot reach them, such as a server behind a jump host that
+only gets out through a web proxy. An agent can still work there, one command at a time, and you approve each one:
+
+```sh
+roamspace relay demo "Find out why the disk is full. Change nothing yet."
+```
+
+That shows a text. Log in to the other machine as you always do, run [`relay.sh`](relay.sh) there, and paste it. An agent in
+`demo` can then ask for a command with `away --relay --why "<reason>" '<command>'`. You see this on that machine:
+
+```text
+Agent says: free up space
+Risk:       *** HIGH *** This is not what you asked for. This empties the log, and cannot be undone.
+Command:    truncate -s 0 /var/log/shop/debug.log
+[yes] run   [n] refuse   [q] stop >
+```
+
+![An agent in the workspace asks for one command, and says why. roamspace lets a second AI give it a risk score, and puts it in your S3 bucket, encrypted and signed. relay.sh, which you started on the other machine, gets it there. Nothing connects to that machine. The command runs only if you allow it, and the agent gets the output only if you send it.](docs/images/relay.svg)
+
+Nothing runs before you allow it, and the agent gets the output only if you send it. The risk score comes from a second AI
+that knows what you asked for. It is advice, and can be wrong. Nothing gets installed on that machine, no port opens, and
+it ends with your login.
+
+**Ask whoever manages that network first.** What you send leaves it, and goes to the provider of your agent.
+
+[Commands on a machine that only you can reach](docs/guide.md#commands-on-a-machine-that-only-you-can-reach)
+
 ### Use Docker in a workspace
 
 ```sh
@@ -245,6 +277,7 @@ install languages and other tools without root, with `mise`, `uv` and `npm`. The
   key that only reads the workspace images, for an hour.
 - **Agents that may rent can send every project of their workspace, with its Git history, to the provider without asking
   you.** That is why you name the workspaces. Keep a project that must stay home in one that you do not name.
+- **With `roamspace relay`, you are the lock.** A command that you allow runs with all the rights of your account there.
 - **A workspace is not a cage for a hostile agent.** It has no extra privileges, but it can use your agent sign-in and
   the network.
 - **It is for one owner.** There are no users or permissions.

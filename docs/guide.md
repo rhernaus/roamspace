@@ -218,6 +218,55 @@ commands cannot use the network.
 **What leaves home** is each project in which someone uses `away`, with its Git history, and whatever the commands
 print. Rent only from a provider that may see that. [More on security](how-it-works.md#security).
 
+## Commands on a machine that only you can reach
+
+With `roamspace relay`, agents ask for commands on a machine that you log in to yourself, and that your workspace cannot
+reach. You see each command there, and decide. That machine needs:
+
+- to reach your bucket over HTTPS, directly or through a web proxy
+- bash 4.4, curl and openssl 1.1.1 or newer. It is tested on Rocky Linux 8 and Debian 12
+- [`relay.sh`](../relay.sh) of the same roamspace version. It is one file of about 180 lines, to read before you use it.
+  It needs no installation and no root
+
+**Ask whoever manages that network first**, and show them that file. Commands come from outside, and what you send goes to
+your bucket and to the provider of your agent.
+
+1. On the machine that runs the workspace, in a terminal of your own:
+
+   ```sh
+   roamspace relay demo "Find out why the disk is full. Change nothing yet."
+   ```
+
+   Say it in your own words, because the risk score depends on them. This shows a text with a secret. It works for 8 hours,
+   on one machine.
+2. Log in to the other machine, and run `bash relay.sh`. Behind a proxy: `https_proxy=http://proxy:3128 bash relay.sh`. Paste
+   the text there. It shows which address it connects to.
+3. Tell an agent in the workspace what you want done there. It knows `away --relay`.
+
+For each command you see the agent's reason, a risk score, and the command itself:
+
+- **`y`** runs it. If the risk is high or unknown, type `yes`. **`n`** refuses it, and you can tell the agent why. **`q`** ends
+  the session.
+- **You see the output first**, page by page. **`s`** sends it to the agent. **`x`** keeps it, and the agent only hears the exit
+  code. Look for passwords and personal data before you send it.
+- **Ctrl-C** ends a command. After 120 seconds it ends by itself. `RELAY_LIMIT=600 bash relay.sh` allows ten minutes.
+
+Each command runs in a new shell without a terminal, so `sudo` works only if it asks for no password. At most the first
+50,000 bytes of output are kept. If something is missing, you and the agent both see that.
+
+`roamspace relay demo` shows what was asked, the scores, and what you decided. The other machine keeps that too, in
+`~/relay.log`, without the output. If your home folder is full there: `RELAY_LOG=/dev/shm/relay.log bash relay.sh`.
+
+**The risk score** comes from Claude Code in the workspace, with your sign-in there. It gets your request, the command, the
+reason, and the commands before it with what you decided, but never any output. If Claude Code is not signed in, the risk is
+unknown, and you decide without it. It is advice: it can be wrong, and nothing is ever approved because of it.
+
+**If your connection breaks**, your login on the jump host can go on, and so do `relay.sh` and the command. Connect again
+and look there first. When the login itself ends, the command ends too, except a program that really wants to stay, such
+as a service that it started. For a new session, run `roamspace relay` again. That ends the one before.
+
+A move ends the session: start a new one where the workspace runs then.
+
 ## Threads on a laptop
 
 roamspace runs on Linux x64 only, so it cannot move the threads of T3 Code on a Mac. Two ways to close the
@@ -299,6 +348,9 @@ agents rented, with `roamspace cloud budget boat --off`: a machine that still ha
 budgets. Set the budget again when all machines are updated. `--for demo` then no longer ends it for the others.
 From then on, `away` also gets a machine that lends by itself when the workspace's own one is overloaded, and runs the
 project's Setup action in a new copy. What `--send` sends now stays there.
+
+From 0.8.0 on, agents have `away --relay` for [a machine that only you can
+reach](#commands-on-a-machine-that-only-you-can-reach). It works after a restart of the workspace.
 
 After each update, restart each workspace once: `roamspace release demo && roamspace start demo`. That gives it the
 new image, with the newest `away`. Until then, a rented machine has to build that image itself.

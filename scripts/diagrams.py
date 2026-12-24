@@ -268,4 +268,31 @@ def rented():
     f.save()
 
 
-overview(); parts(); move(); lost(); burst(); agents(); rented()
+def relay():
+    f = Fig("relay", 451, "How an agent works on a machine that only you can reach",
+            "An agent in the workspace asks for one command, and says why. roamspace on your machine lets a second AI give it a risk score, and puts it in your S3 bucket, encrypted and signed. relay.sh on the other machine, where you logged in yourself, gets it from there. Nothing connects to that machine. You see the command there, and it runs only if you allow it. You see the output, and choose whether to send it. It goes back through the bucket, and roamspace gives it to the agent.")
+    f.host("Your machine", 16.5, 16.5, 232.5, 272.5)
+    f.card("roamspace", "Keeps the secret", 32.5, 56.5, 216.5, 152.5)
+    f.card("Workspace", "The agent works here", 32.5, 192.5, 216.5, cls="space")
+    f.line((78.5, 191.5), (78.5, 153.5)); f.step(1, 78.5, 173)
+    f.line((170.5, 153.5), (170.5, 191.5)); f.step(6, 170.5, 172)
+    f.host("Your S3 bucket", 284.5, 16.5, 451.5, 272.5)
+    f.card("Command", "Encrypted, signed", 300.5, 56.5, 435.5)
+    f.card("Answer", "Encrypted, signed", 300.5, 192.5, 435.5)
+    f.host("Where only you can log in", 503.5, 16.5, 703.5, 272.5, "lost")
+    f.card("relay.sh", "You started it there", 519.5, 56.5, 687.5, 256.5)
+    f.step(4, 543.5, 136.5); f.text("note", 561, 141, "You allow it, or not")
+    f.line((217.5, 88.5), (299.5, 88.5)); f.step(2, 258.5, 88.5)
+    f.line((436.5, 88.5), (518.5, 88.5)); f.step(3, 477.5, 88.5)
+    f.line((518.5, 224.5), (436.5, 224.5)); f.step(5, 477.5, 224.5)
+    f.line((299.5, 224.5), (258.5, 224.5), (258.5, 128.5), (217.5, 128.5))
+    f.steps(16.5, 300, [(1, "The agent asks for one command, and says why"),
+                        (2, "A second AI gives a risk score. The command goes to the bucket"),
+                        (3, "relay.sh gets it there. Nothing ever connects to that machine"),
+                        (4, "You see the command and the score. It runs only if you allow it"),
+                        (5, "You see the output, and choose whether to send it"),
+                        (6, "The agent gets what you sent")])
+    f.save()
+
+
+overview(); parts(); move(); lost(); burst(); agents(); rented(); relay()

@@ -77,6 +77,33 @@ it ends the container as soon as no command has run for that long.
 A container that is gone, such as after a restart of the machine, does not come back under the same name. It would
 be empty, while the other side counts on what was there.
 
+## Commands on a machine that only you can reach
+
+[The six steps](../README.md#run-commands-on-a-machine-that-only-you-can-reach) are in the README. The other machine is never
+connected to. `relay.sh` looks in the bucket every two seconds, and stops when you do.
+
+**What you paste** has a new secret, what you asked for, and two links that work for 8 hours: one to read one object, the
+command, and one to write another, the answer. So that machine gets no key of the bucket, and cannot see anything else in it.
+
+**Each message is encrypted and signed** with that secret (AES-256-CBC, then HMAC-SHA256), and the signature covers the
+session, the direction and a number. Someone who can only reach the bucket, or a proxy that looks into the traffic, cannot
+read a message, change it, add one or use one again. They can hold it back, and a command from more than 15 minutes ago does
+not run. Each number is used once, and written down on your machine before the command is sent.
+
+**The secret stays out of the workspace.** `away --relay` puts the question in the folder that the service reads, as it does for
+a machine. The service has the secret, your request and the history, so an agent cannot change those, or send anything past
+the service. The reviewer has to run in the workspace, because the sign-in is there. It starts from the image's own program,
+without tools, settings, or notes that an agent can write. A program that is really hostile could still get in its way,
+because it runs as the same user.
+
+**`relay.sh` trusts nobody.** It accepts only a command of one line with at most 300 plain characters, and everything else
+in one exact form. It stops when it gets anything else. So also someone with the secret cannot run something that
+you did not see. What a command prints is shown without its control characters, and with a mark in front of each line, so it
+cannot look like a question.
+
+Automatic approval of a low risk does not exist. An AI does not always give the same score and can be misled, so that would
+need fixed rules on the other machine first.
+
 ## The rules it keeps
 
 - **One conditional write decides who runs a workspace.** The bucket accepts a change of the ownership
@@ -118,6 +145,10 @@ be empty, while the other side counts on what was there.
   of that machine, as a workspace there can. The port of its SSH server is open on one address, by default the one on
   Tailscale, and accepts one key. Docker opens that port past `ufw`, so be careful with `--address` on a machine that
   is reachable from the internet.
+- With `roamspace relay`, a command that you allow runs with all the rights of your account on the other machine. What you
+  paste there is the key of that session: whoever has it can read the commands and answer in your place, until the 8 hours
+  are over. The output that you send goes to the provider of your agent. It can also hold text that tries to mislead the
+  agent, so keep looking at what it asks next.
 - The provider can see the code that you send, and what commands print. Do not keep secrets in tracked files.
   `away` leaves out what Git ignores, and new files with names such as `.env` or `*.pem`.
 - Nothing from a rented machine is written at home, except files that someone names with `--back`. A file at
