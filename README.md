@@ -4,14 +4,111 @@
 
 ![Your devices reach each workspace through T3 Connect or Tailscale. roamspace runs the workspaces on each machine and keeps ownership and encrypted saves in your S3 bucket.](docs/images/overview.svg)
 
-A **workspace** is a container with T3 Code, your agents, their tools and your projects. With roamspace you can:
-
-- **[Change machines](#move-a-workspace)** and carry on in the same thread. Your phone keeps the same address.
-- **[Lose a machine](#when-a-machine-breaks)** and continue from the last save.
-- **[Use all your machines at once](#use-all-your-machines)** for builds and tests, or rent one.
+A **workspace** is a container with T3 Code, your agents, their tools and your projects. It is not tied to one machine.
 
 > **Unofficial and early.** Not made by or affiliated with T3 Tools, Inc. It runs the regular T3 Code release,
 > unmodified. This is a preview for one owner on Linux x64: keep pushing work you care about to Git.
+
+## What you can do
+
+[Move](#move-a-workspace-to-another-machine) · [Restore](#restore-a-workspace-when-its-machine-dies) ·
+[Several on one machine](#run-several-workspaces-on-one-machine) ·
+[Your other machines](#use-your-other-machines-for-free) · [Rented machines](#rent-a-machine-when-you-need-more) ·
+[Where only you can log in](#run-commands-where-only-you-can-log-in) · **[Set it up](#set-it-up)**
+
+### Move a workspace to another machine
+
+![The workspace demo moves from machine A to machine B, with its threads and code. Your phone opened it on machine A, and now opens it on machine B, at the same address.](docs/images/feature-move.svg)
+
+You move it between two turns, and carry on in the same thread. In our tests, a small workspace is offline for about 12
+seconds. With a subscription, you sign in to Claude Code and Codex again.
+
+```sh
+roamspace machine add my-server   # once. Add --share-login to copy your API keys
+roamspace move demo my-server
+```
+
+[How to move, and what goes along](docs/guide.md#add-a-machine-move-a-workspace)
+
+### Restore a workspace when its machine dies
+
+![Machine A saved the workspace demo in your S3 bucket, and then died. Machine B restores it from the last save.](docs/images/feature-restore.svg)
+
+roamspace saves a workspace when its agents are done, and about every five minutes. You decide when to continue elsewhere:
+nothing takes over by itself. Work after the last save is missing, and Docker's volumes are too.
+
+```sh
+# On another machine that you added
+roamspace start demo --continue-from-last-save
+roamspace connect demo --for you@example.com   # or --tailscale. First remove the old address
+```
+
+[What to do when a machine is lost](docs/guide.md#when-a-machine-is-lost)
+
+### Run several workspaces on one machine
+
+![Three workspaces run on one machine: work, home and lab. Each has its own projects, sign-ins and budget for renting. Your devices open each one at its own address.](docs/images/feature-several.svg)
+
+One workspace can hold many projects. Make another one to keep projects, sign-ins or budgets apart. Only the API keys that
+you gave to `setup` are for all workspaces on a machine.
+
+```sh
+roamspace create work
+roamspace connect work --for you@example.com   # or --tailscale
+```
+
+[Give a workspace an address](docs/guide.md#reach-a-workspace)
+
+### Use your other machines for free
+
+![The workspace demo runs on your machine, which is busy. Its agents choose to run the tests on my-server and a build on old-pc, two other machines of yours that have room for it.](docs/images/feature-lend.svg)
+
+Every workspace has the command `away`. With it, agents see how busy each machine is, and choose where a heavy command
+runs: `away --on my-server pnpm test`. That machine gets a copy of the project. The agents and their sign-ins stay where
+they are, and your own work on the other machine goes first.
+
+```sh
+roamspace machine add my-server   # once, over SSH
+roamspace machine lend            # on my-server. Without Tailscale: --address <IPv4>
+```
+
+A machine that you add can read all your workspaces, so add only machines you trust.
+
+[Lend your machines](docs/guide.md#lend-your-own-machines) ·
+[What goes to the other machine](docs/guide.md#what-goes-along)
+
+### Rent a machine when you need more
+
+![An agent in the workspace demo asks roamspace for a machine. If it fits in the budget that you gave the agents, such as $5 per month, roamspace rents one from a cloud provider, by the hour. The agent runs a build there, and the machine ends by itself.](docs/images/feature-rent.svg)
+
+Agents can rent only after you give them a budget. The provider sees the projects that go there. For now, the only one is
+[Boat](https://boat.dev).
+
+```sh
+roamspace cloud add boat --key boat.key   # once
+
+# Let agents in demo rent: at most $5 per calendar month, and two hours at a time
+roamspace cloud budget boat --month 5 --sizes small,default --hours 2 --for demo
+
+# Or rent one for them yourself. This does not count for the budget
+roamspace burst demo --size large --hours 2
+```
+
+[Rent a machine, and what a budget covers](docs/guide.md#rent-a-machine)
+
+### Run commands where only you can log in
+
+![The workspace demo cannot connect to a machine where only you can log in. Its agent asks for a command, which waits encrypted in your S3 bucket. relay.sh, which you started on that machine, fetches it. It runs only if you allow it.](docs/images/feature-relay.svg)
+
+For a server behind a jump host, for example. Log in as you always do, start [`relay.sh`](relay.sh) there, and paste what
+this command shows. You allow each command, and choose whether the agent gets its output. Ask whoever manages that
+network first.
+
+```sh
+roamspace relay demo "Find out why the disk is full. Change nothing yet."
+```
+
+[Commands where only you can log in](docs/guide.md#run-commands-where-only-you-can-log-in)
 
 ## Set it up
 
@@ -38,50 +135,6 @@ roamspace connect demo --for you@example.com   # or --tailscale
 **Keep the save key that `setup` shows.** Without it, nobody can open your saves if you lose all your machines. [Every
 step in the guide](docs/guide.md#set-up-the-first-machine)
 
-## Move a workspace
-
-```sh
-roamspace machine add my-server --share-login   # once, over SSH
-roamspace move demo my-server
-```
-
-![Threads, code, agent memory, tools and the address move from machine A to machine B as a whole. The sign-in of Claude Code and Codex, caches, Docker's images and running programs stay behind. On machine B, you sign in to Claude Code and Codex again.](docs/images/moving.svg)
-
-In our tests, a small workspace is offline for about 12 seconds. A move is refused while an agent works or waits for
-your answer. With a subscription, sign in to Claude Code and Codex again after it. [Add a machine and
-move](docs/guide.md#add-a-machine-move-a-workspace)
-
-## When a machine breaks
-
-![roamspace saves a workspace when its agents are done, and about every five minutes. When machine A breaks, you continue from the last save on machine B. Work after that save stays on machine A.](docs/images/saves.svg)
-
-Only one machine owns a workspace. If the old one returns, it sees that, stops its copy and keeps those files. [What to
-do then](docs/guide.md#when-a-machine-is-lost)
-
-## Use all your machines
-
-Agents are told to put `away` in front of heavy commands. Those run on another machine, on a copy of the project. The
-rest, and your sign-ins, stay where they are.
-
-![Two workspaces on your machine. Agents in demo run a part of the tests on my-server, a part on old-pc and a build on a rented machine, all at the same time. Agents in site use my-server too. Each workspace has its own container there.](docs/images/machines.svg)
-
-- **Your own machines are free.** Add each with `roamspace machine add`, and run `roamspace machine lend` there. Your
-  own work on it goes first.
-- **Agents see all of them** with `away --status`: CPU, load, memory, and which are free.
-- **They choose a machine**, and tell you which. If this one is overloaded, `away` gets another of yours by itself.
-- **Renting needs a budget.** Agents can only rent after you set one. For now, the only provider is
-  [Boat](https://boat.dev):
-
-```sh
-roamspace cloud add boat --key boat.key
-roamspace cloud budget boat --month 5 --sizes small,default --hours 2 --for demo
-```
-
-Agents in `demo` can then rent these two sizes, for two hours at a time, and at most $5 per calendar month.
-
-[Lend your machines](docs/guide.md#lend-your-own-machines) · [Rent](docs/guide.md#rent-a-machine) · [What goes
-along](docs/guide.md#what-goes-along)
-
 ## In a workspace
 
 - **Agents:** Claude Code and Codex are in the image. T3 Code's other providers [work
@@ -91,7 +144,7 @@ along](docs/guide.md#what-goes-along)
 
 ## Good to know
 
-- **Every machine you add can read and change all your workspaces.** Add only machines you trust.
+- **Every machine you add can read and change all your workspaces**, also if it only lends.
 - **A provider can see the projects that agents send there**, with their Git history. Agents that may rent do that
   without asking. Keep a project that must stay on your machines in a workspace for which nobody rents.
 - **A workspace is no cage for a hostile agent.** It can use your agent sign-in and the network.

@@ -140,8 +140,8 @@ machine: `relay.sh` looks in the bucket every two seconds.
 **Keep in mind:**
 
 - **An agent can be misled** by something that it reads. It can then do everything in its row above.
-- **What you paste for `roamspace relay` is a key.** Whoever has it can read the commands and answer in your place, for 8
-  hours.
+- **What you paste for `roamspace relay` is a key.** Whoever has it can read the commands and answer in your place, for
+  8 hours.
 - **An agent outside a workspace**, on the machine itself, can read all keys there, like any program of yours.
 - **Do not keep secrets in tracked files.** `away` leaves out what Git ignores, and new files with names such as `.env`
   or `*.pem`. It does not look at contents.

@@ -20,6 +20,10 @@
     .lost { fill: #080808; stroke: #4a4a4a; stroke-dasharray: 4 4; }
     .money { fill: #1c1608; stroke: #fbbf24; stroke-dasharray: 4 4; }
     .step { fill: #000; stroke: #737373; }
+    .empty { fill: #262626; }
+    .full { fill: #2dd4bf; }
+    .busy { fill: #f87171; }
+    .spent { fill: #fbbf24; }
     .dot { fill: #2dd4bf; }
     .go { fill: none; stroke: #2dd4bf; stroke-width: 2.5; stroke-linecap: round; }
     .bad { fill: none; stroke: #f87171; stroke-width: 2.5; stroke-linecap: round; }
@@ -36,7 +40,7 @@
   <rect x="16.5" y="216.5" width="168" height="64" rx="10" class="card"/>
   <text x="30" y="242.5" class="label">Your addresses</text>
   <text x="30" y="262.5" class="note">T3 Connect or Tailscale</text>
-  <text x="207" y="239" class="word" text-anchor="middle">opens</text>
+  <text x="207" y="239" class="word" text-anchor="middle">open</text>
   <rect x="250.5" y="16.5" width="227" height="214" rx="14" class="host"/>
   <text x="266.5" y="41" class="note">Machine A</text>
   <rect x="262.5" y="52.5" width="203" height="64" rx="10" class="space"/>

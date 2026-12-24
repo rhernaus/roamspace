@@ -1,0 +1,56 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="720" height="268" viewBox="0 0 720 268" role="img" aria-labelledby="title desc">
+  <title id="title">Move a workspace to another machine</title>
+  <desc id="desc">The workspace demo moves from machine A to machine B, with its threads, code and address. Your phone opened it on machine A, and now opens it on machine B, at the same address.</desc>
+  <style>
+    text { font-family: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", system-ui, sans-serif; fill: #f5f5f5; }
+    .label { font-size: 16px; font-weight: 600; }
+    .note { font-size: 13px; fill: #a3a3a3; }
+    .word { font-size: 13px; font-weight: 600; fill: #d4d4d4; }
+    .no { font-size: 13px; font-weight: 600; fill: #f87171; }
+    .name { fill: #f5f5f5; font-weight: 600; }
+    .num { font-size: 12px; font-weight: 600; text-anchor: middle; }
+    .code { font-size: 12.5px; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; fill: #d4d4d4; }
+    .good { font-size: 13px; font-weight: 600; fill: #2dd4bf; }
+    .paid { font-size: 13px; font-weight: 600; fill: #fbbf24; }
+    .card { fill: #141414; stroke: #3a3a3a; }
+    .space { fill: #10201d; stroke: #2dd4bf; }
+    .next { fill: #080808; stroke: #2dd4bf; stroke-dasharray: 4 4; }
+    .off { fill: #080808; stroke: #3a3a3a; stroke-dasharray: 4 4; }
+    .host { fill: #080808; stroke: #2a2a2a; }
+    .lost { fill: #080808; stroke: #4a4a4a; stroke-dasharray: 4 4; }
+    .money { fill: #1c1608; stroke: #fbbf24; stroke-dasharray: 4 4; }
+    .step { fill: #000; stroke: #737373; }
+    .empty { fill: #262626; }
+    .full { fill: #2dd4bf; }
+    .busy { fill: #f87171; }
+    .spent { fill: #fbbf24; }
+    .dot { fill: #2dd4bf; }
+    .go { fill: none; stroke: #2dd4bf; stroke-width: 2.5; stroke-linecap: round; }
+    .bad { fill: none; stroke: #f87171; stroke-width: 2.5; stroke-linecap: round; }
+    .line { fill: none; stroke: #737373; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
+    .later { fill: none; stroke: #737373; stroke-width: 1.5; stroke-dasharray: 4 5; stroke-linecap: round; }
+  </style>
+  <rect width="720" height="268" rx="16" fill="#000"/>
+  <rect x="16.5" y="16.5" width="246" height="130" rx="14" class="host"/>
+  <text x="32.5" y="41" class="note">Machine A</text>
+  <rect x="32.5" y="56.5" width="214" height="70" rx="10" class="off"/>
+  <text x="46" y="82.5" class="label">Workspace demo</text>
+  <text x="46" y="102.5" class="note">Was here</text>
+  <rect x="457.5" y="16.5" width="246" height="130" rx="14" class="host"/>
+  <text x="473.5" y="41" class="note">Machine B</text>
+  <rect x="473.5" y="56.5" width="214" height="70" rx="10" class="space"/>
+  <text x="487" y="82.5" class="label">Workspace demo</text>
+  <text x="487" y="102.5" class="note">The same threads and code</text>
+  <path d="M247.5 91.5 L472.5 91.5" class="line"/>
+  <path d="M467 86 L472.5 91.5 L467 97" class="line"/>
+  <text x="360" y="83" class="word" text-anchor="middle">moves</text>
+  <rect x="262.5" y="186.5" width="195" height="64" rx="10" class="card"/>
+  <text x="276" y="212.5" class="label">Your phone</text>
+  <text x="276" y="232.5" class="note">Keeps the same address</text>
+  <path d="M261.5 218.5 L147.5 218.5 Q139.5 218.5 139.5 210.5 L139.5 127.5" class="later"/>
+  <path d="M145 133 L139.5 127.5 L134 133" class="line"/>
+  <text x="200" y="210" class="word" text-anchor="middle">opened</text>
+  <path d="M458.5 218.5 L572.5 218.5 Q580.5 218.5 580.5 210.5 L580.5 127.5" class="line"/>
+  <path d="M586 133 L580.5 127.5 L575 133" class="line"/>
+  <text x="520" y="210" class="word" text-anchor="middle">opens</text>
+</svg>

@@ -20,6 +20,10 @@
     .lost { fill: #080808; stroke: #4a4a4a; stroke-dasharray: 4 4; }
     .money { fill: #1c1608; stroke: #fbbf24; stroke-dasharray: 4 4; }
     .step { fill: #000; stroke: #737373; }
+    .empty { fill: #262626; }
+    .full { fill: #2dd4bf; }
+    .busy { fill: #f87171; }
+    .spent { fill: #fbbf24; }
     .dot { fill: #2dd4bf; }
     .go { fill: none; stroke: #2dd4bf; stroke-width: 2.5; stroke-linecap: round; }
     .bad { fill: none; stroke: #f87171; stroke-width: 2.5; stroke-linecap: round; }
@@ -38,7 +42,7 @@
   <text x="46" y="214.5" class="note">Agents and their sign-in stay here</text>
   <rect x="440.5" y="16.5" width="263" height="184" rx="14" class="host"/>
   <text x="456.5" y="41" class="note">my-server</text>
-  <text x="688" y="41" class="good" text-anchor="end">Free</text>
+  <text x="688" y="41" class="good" text-anchor="end">No cost</text>
   <rect x="456.5" y="52.5" width="231" height="64" rx="10" class="next"/>
   <text x="470" y="78.5" class="label">Container for site</text>
   <text x="470" y="98.5" class="note">Copy of the project</text>
@@ -47,7 +51,7 @@
   <text x="470" y="170.5" class="note">Copy of the project</text>
   <rect x="440.5" y="216.5" width="263" height="116" rx="14" class="host"/>
   <text x="456.5" y="241" class="note">old-pc</text>
-  <text x="688" y="241" class="good" text-anchor="end">Free</text>
+  <text x="688" y="241" class="good" text-anchor="end">No cost</text>
   <rect x="456.5" y="252.5" width="231" height="64" rx="10" class="next"/>
   <text x="470" y="278.5" class="label">Container for demo</text>
   <text x="470" y="298.5" class="note">Copy of the project</text>

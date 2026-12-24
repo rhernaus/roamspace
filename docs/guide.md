@@ -31,7 +31,7 @@ only reach this bucket. Put them in `bucket.json`:
 ```
 
 **2 and 3. Set up and create.** With API keys, put them in `agents.env`, one per line, such as `ANTHROPIC_API_KEY=…`.
-With a subscription, leave out `--login agents.env`.
+All workspaces on this machine get them. With a subscription, leave out `--login agents.env`.
 
 ```sh
 roamspace setup --storage bucket.json --login agents.env
@@ -55,8 +55,8 @@ This is [different for a second account](#other-agents-and-accounts).
 | Then | In T3 Code: **Settings → your account picture → Manage account → T3 Connect**. Check the code and add it | Sign in with the first link, or pass `--auth-key <file>`. Then open the second link, to pair T3 Code |
 | Know | Uses one of your T3 Connect tunnels | Needs [MagicDNS and HTTPS](https://tailscale.com/docs/how-to/set-up-https-certificates). Not with an *ephemeral* key. If its key expires, run the command again |
 
-The address belongs to the workspace, and stays the same after a move. One workspace can hold many projects, so add
-projects rather than workspaces.
+The address belongs to the workspace, and stays the same after a move. One workspace can hold many projects. You only
+need another one to keep projects, sign-ins or budgets apart.
 
 ## Add a machine, move a workspace
 
@@ -73,7 +73,7 @@ roamspace move demo my-server
 - No SSH between the machines? Set the other one up with `roamspace setup --storage bucket.json --save-key <file>`. Then
   run `roamspace release demo` on the first, and `roamspace start demo` on the other.
 
-[What moves, and what stays](../README.md#move-a-workspace)
+![Threads, code, agent memory, tools and the address move from machine A to machine B as a whole. The sign-in of Claude Code and Codex, caches, Docker's images and running programs stay behind. On machine B, you sign in to Claude Code and Codex again.](images/moving.svg)
 
 ## Threads on a laptop
 
@@ -86,8 +86,9 @@ roamspace runs on Linux, so it cannot move threads from a Mac. You can:
 
 ## Saves
 
-A workspace is saved when its agents are done, and about every five minutes. That usually stops it for less than a
-second, or for a few seconds above 1 GB. `roamspace list` shows the last save and any problem. If the bucket cannot be
+![roamspace saves a workspace when its agents are done, and about every five minutes. When machine A breaks, you continue from the last save on machine B. Work after that save stays on machine A.](images/saves.svg)
+
+A save usually stops the workspace for less than a second, or for a few seconds above 1 GB. `roamspace list` shows the last save and any problem. If the bucket cannot be
 reached, work goes on and saves resume later. Old saves stay in the bucket until you delete the workspace.
 
 ## When a machine is lost
@@ -118,6 +119,12 @@ Agents put `away` in front of heavy commands. You can do the same in a T3 Code t
 | `away --back dist pnpm build` | Also brings back what changed in `dist` |
 | `away --send data python train.py` | Also sends `data`, which Git ignores |
 | `away 'pnpm build && pnpm test'` | Use quotes for more than one command |
+
+Agents can use several machines at the same time, and several workspaces can use the same machine:
+
+![Two workspaces on your machine. Agents in demo run a part of the tests on my-server, a part on old-pc and a build on a rented machine, all at the same time. Agents in site use my-server too. Each workspace has its own container there.](images/machines.svg)
+
+This is what happens with one command:
 
 ![Six steps: away makes a Git commit of your files as they are now, sends only what is not there yet over SSH, sets a new copy up once, runs the command, streams its output back, and brings back the files that you named.](images/command.svg)
 
