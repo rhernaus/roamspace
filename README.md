@@ -40,8 +40,8 @@ A machine that you add can read all your workspaces, so add only machines you tr
 
 ![An agent in the workspace demo asks roamspace for a machine. If it fits in the budget that you gave the agents, such as $5 per month, roamspace rents one from a cloud provider, by the hour. The agent runs a build there, and the machine ends by itself.](docs/images/feature-rent.svg)
 
-Agents can rent only after you give them a budget. The provider sees the projects that go there. For now, the only one is
-[Boat](https://boat.dev).
+This works in the same way. Agents can rent only after you give them a budget, and the provider sees the projects that go
+there. For now, the only provider is [Boat](https://boat.dev).
 
 ```sh
 roamspace cloud add boat --key boat.key   # once
