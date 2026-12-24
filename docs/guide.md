@@ -3,8 +3,8 @@
 | I want to | Go to |
 | --- | --- |
 | Start | [Set up](#set-up-the-first-machine) · [Reach a workspace](#reach-a-workspace) |
-| Change machines | [Move](#add-a-machine-move-a-workspace) · [From a laptop](#threads-on-a-laptop) · [After a breakdown](#when-a-machine-is-lost) |
 | Work faster | [Commands on other machines](#run-commands-on-other-machines) · [Lend](#lend-your-own-machines) · [Rent](#rent-a-machine) |
+| Change machines | [Move](#add-a-machine-move-a-workspace) · [From a laptop](#threads-on-a-laptop) · [After a breakdown](#when-a-machine-is-lost) |
 | Work elsewhere | [Commands where only you can log in](#run-commands-where-only-you-can-log-in) |
 | Change a workspace | [Agents](#other-agents-and-accounts) · [Docker](#docker-in-a-workspace) · [Your own image](#your-own-image) |
 | Look after it | [Update](updates.md) · [Delete](#delete) · [Remove roamspace](#remove-roamspace) |
@@ -60,14 +60,15 @@ need another one to keep projects, sign-ins or budgets apart.
 ## Add a machine, move a workspace
 
 ```sh
-roamspace machine add my-server --share-login   # once, over SSH
+roamspace machine add my-server   # once, over SSH
 roamspace move demo my-server
 ```
 
 - `my-server` is a host from your SSH config, with its own hostname, that asks for no password. `machine add` shows the
   name to use with `move`.
 - **The new machine can read and change all your workspaces**, because it gets the bucket's keys and the save key.
-  `--share-login` also copies your agents' API keys.
+  With `--share-login`, it also gets your agents' API keys. Only a workspace that runs there needs those, and lending does
+  not.
 - A move is refused while an agent works or waits for your answer. Running programs stop.
 - No SSH between the machines? Set the other one up with `roamspace setup --storage bucket.json --save-key <file>`. Then
   run `roamspace release demo` on the first, and `roamspace start demo` on the other.
@@ -291,15 +292,19 @@ other providers, check that their terms allow it, or use an API key.
 
 ### Subscriptions and terms
 
-A subscription is for you, in the provider's own program. That is why roamspace works like this:
+roamspace is made so that other machines can help without your subscription:
 
-- **Agents run in your workspace**, on a machine of yours, with a sign-in that you did there.
-- **Only commands go to other machines**, with a copy of the project. An agent or its sign-in never goes there.
-- **The normal sign-in of Claude Code and Codex is not copied or saved.** Anthropic's terms say that developers [may not
-  collect or store one](https://code.claude.com/docs/en/legal-and-compliance#authentication-and-credential-use). So you
-  sign in again after a move.
+- **Your agents stay in the workspace**, on a machine of yours, with a sign-in that you did there.
+- **`away` sends a command and a copy of the project**, and not that sign-in. It does not stop you from running an agent
+  with it, so do not do that. The same goes for a sign-in file in the project, or with `--send`.
+- **The normal sign-in of Claude Code and Codex is not saved, and does not move along.** You sign in again after a move.
+  [Anthropic writes](https://code.claude.com/docs/en/legal-and-compliance#authentication-and-credential-use) that
+  "developers may not collect, store, or intermediate Claude.ai credentials or session tokens". `setup` also refuses the
+  token of a Claude subscription.
+- **Other sign-ins are saved and do move along**, as the table shows. Every machine that you add can open the saves.
 
-No provider has checked or approved roamspace. What you may do with your subscription is between you and them.
+**This is no promise that your use is allowed.** No provider has checked roamspace. Terms differ and change, and can also
+limit automated use. So read those of your provider, or use an API key.
 
 ### Tools
 

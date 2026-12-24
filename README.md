@@ -1,9 +1,9 @@
 # roamspace
 
-**Let your [T3 Code](https://github.com/pingdotgg/t3code) agents use the free compute on all your machines, and move whole
-environments between them.**
+**Let your [T3 Code](https://github.com/pingdotgg/t3code) agents use the free compute on your other machines, and move
+whole workspaces between them.**
 
-![Your devices reach each workspace through T3 Connect or Tailscale. Agents in a workspace run heavy commands on another machine of yours, my-server. roamspace runs the workspaces on each machine and keeps ownership and encrypted saves in your S3 bucket.](docs/images/overview.svg)
+![Your devices reach each workspace through T3 Connect or Tailscale. Agents in a workspace run builds and tests on another machine of yours, my-server, which has free compute. roamspace runs the workspaces on each machine and keeps ownership and encrypted saves in your S3 bucket.](docs/images/overview.svg)
 
 A **workspace** is a container with T3 Code, your agents, their tools and your projects. It is not tied to one machine.
 
@@ -24,8 +24,8 @@ A **workspace** is a container with T3 Code, your agents, their tools and your p
 Every workspace has the command `away`. With it, agents see how busy each machine is, and choose where a heavy command
 runs: `away --on my-server pnpm test`. That machine gets a copy of the project, and your own work there goes first.
 
-**Only commands go to another machine, never an agent or its sign-in.** roamspace is made that way to stay within the
-[terms of the providers](docs/guide.md#subscriptions-and-terms).
+**Your agents stay in the workspace.** `away` sends a command and a copy of the project, and not the agents' sign-in. So do
+not run an agent with it: roamspace does not stop that. [Subscriptions and terms](docs/guide.md#subscriptions-and-terms)
 
 ```sh
 roamspace machine add my-server   # once, over SSH
@@ -115,10 +115,10 @@ roamspace relay demo "Find out why the disk is full. Change nothing yet."
 
 ## Set it up
 
-**With a prompt:** paste this in a T3 Code thread on your Linux machine, or **[open it in T3 Code](https://app.t3.codes/new?prompt=Set%20up%20roamspace%20on%20this%20machine%20by%20following%20https%3A%2F%2Fraw.githubusercontent.com%2Frhernaus%2Froamspace%2Fmain%2Fdocs%2Fagent-setup.md.%20It%20runs%20T3%20Code%20in%20containers%20that%20move%20between%20my%20Linux%20machines.%20Explain%20what%20you%20will%20install%20and%20wait%20for%20my%20OK%20first.%20Never%20ask%20me%20to%20paste%20a%20key%20or%20password%20in%20chat.)**.
+**With a prompt:** paste this in a T3 Code thread on your Linux machine, or **[open it in T3 Code](https://app.t3.codes/new?prompt=Set%20up%20roamspace%20on%20this%20machine%20by%20following%20https%3A%2F%2Fraw.githubusercontent.com%2Frhernaus%2Froamspace%2Fmain%2Fdocs%2Fagent-setup.md.%20It%20lets%20my%20T3%20Code%20agents%20use%20the%20free%20compute%20on%20my%20other%20Linux%20machines%2C%20and%20moves%20whole%20workspaces%20between%20them.%20Explain%20what%20you%20will%20install%20and%20wait%20for%20my%20OK%20first.%20Never%20ask%20me%20to%20paste%20a%20key%20or%20password%20in%20chat.)**.
 
 ```text
-Set up roamspace on this machine by following https://raw.githubusercontent.com/rhernaus/roamspace/main/docs/agent-setup.md. It runs T3 Code in containers that move between my Linux machines. Explain what you will install and wait for my OK first. Never ask me to paste a key or password in chat.
+Set up roamspace on this machine by following https://raw.githubusercontent.com/rhernaus/roamspace/main/docs/agent-setup.md. It lets my T3 Code agents use the free compute on my other Linux machines, and moves whole workspaces between them. Explain what you will install and wait for my OK first. Never ask me to paste a key or password in chat.
 ```
 
 It follows [these instructions](docs/agent-setup.md). Your existing T3 Code and its threads stay as they are.

@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="720" height="477" viewBox="0 0 720 477" role="img" aria-labelledby="title desc">
   <title id="title">How roamspace fits together</title>
-  <desc id="desc">Your devices reach each workspace through T3 Connect or Tailscale, with one address per workspace. A workspace runs T3 Code, your agents and your code in a container on one of your machines. Its agents run heavy commands on another machine of yours, my-server, on a copy of the project. The roamspace service on each machine starts, saves and restarts the workspaces there. The services check ownership in your S3 bucket and upload encrypted saves to it.</desc>
+  <desc id="desc">Your devices reach each workspace through T3 Connect or Tailscale, with one address per workspace. A workspace runs T3 Code, your agents and your code in a container on one of your machines. Its agents run builds and tests on another machine of yours, my-server, on a copy of the project. The roamspace service on each machine starts, saves and restarts the workspaces there. The services check ownership in your S3 bucket and upload encrypted saves to it.</desc>
   <style>
     text { font-family: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", system-ui, sans-serif; fill: #f5f5f5; }
     .label { font-size: 16px; font-weight: 600; }
@@ -70,12 +70,11 @@
   <rect x="547.5" y="16.5" width="156" height="120" rx="14" class="host"/>
   <text x="563.5" y="41" class="note">my-server</text>
   <rect x="559.5" y="52.5" width="132" height="64" rx="10" class="next"/>
-  <text x="573" y="78.5" class="label">Free compute</text>
-  <text x="573" y="98.5" class="note">Heavy commands</text>
+  <text x="573" y="78.5" class="label">Builds, tests</text>
+  <text x="573" y="98.5" class="note">Free compute</text>
   <path d="M466.5 84.5 L558.5 84.5" class="line"/>
   <path d="M553 79 L558.5 84.5 L553 90" class="line"/>
-  <text x="513" y="76" class="word" text-anchor="middle">tests</text>
-  <text x="513" y="103" class="word" text-anchor="middle">builds</text>
+  <text x="513" y="76" class="word" text-anchor="middle">runs</text>
   <rect x="547.5" y="186.5" width="156" height="204" rx="14" class="host"/>
   <text x="563.5" y="211" class="note">Your S3 bucket</text>
   <rect x="559.5" y="226.5" width="132" height="64" rx="10" class="card"/>

@@ -1,7 +1,8 @@
 # Set up roamspace: instructions for a coding agent
 
 You are setting up [roamspace](https://github.com/rhernaus/roamspace) for the user who gave you this
-page. It runs T3 Code in containers that move between the user's Linux machines. It is unofficial.
+page. It runs T3 Code in containers. Its agents can use the free compute on the user's other Linux machines, and whole
+workspaces can move between them. It is unofficial.
 
 ## Rules
 
@@ -83,6 +84,7 @@ minutes. Then tell the user:
 
 - where the workspace shows up: as a new environment next to their existing ones
 - to copy the save key, if they have not yet
-- how to add a machine and move: `roamspace machine add <ssh-host> --share-login`, then
-  `roamspace move <name> <machine>`. Every machine they add can read all their workspaces.
+- how to add a machine: `roamspace machine add <ssh-host>`. Every machine they add can read all their workspaces.
+- how agents can use its free compute: `roamspace machine lend` on that machine
+- how to move there: `roamspace move <name> <machine>`. With API keys, first add the machine with `--share-login`.
 - that this is an early preview, so work they care about should also go to Git
