@@ -32,7 +32,8 @@ Variables go behind it: away CI=1 pnpm test
 A new copy first installs the tools that the project asks for through mise, and runs its Setup action from t3.json.
 If there is none, or packages change, install them there with: away <install command>
 
-  --status       show the CPUs and memory of this machine and of the others, and what is in use or can be rented
+  --status       show the CPUs, the load over 1, 5 and 15 minutes, and the memory of this machine and of the others,
+                 and what is in use or can be rented
   --rent <size>  rent a machine within the owner's budget, and call it rented-<size>. Tell the user when you do. All
                  projects of this workspace can use it. With --another, also if there is one of that size already.
   --hours <n>    for so many hours at most, instead of 1. It ends earlier after 15 minutes without a command, and a
@@ -194,7 +195,7 @@ const runHere = (command) =>
 /** How busy this machine is, with all that runs on it. */
 const loadHere = () => {
   const cpus = os.cpus().length;
-  const [load] = os.loadavg();
+  const [load, ...longer] = os.loadavg();
   let waiting = null;
   try {
     // How much of the last minute some work waited for a CPU.
@@ -205,6 +206,7 @@ const loadHere = () => {
   return {
     cpus,
     busy,
+    load: [busy, ...longer],
     memory: { total: os.totalmem() / 1024 ** 3, used: (os.totalmem() - os.freemem()) / 1024 ** 3 },
     overloaded: busy >= cpus && (waiting === null || waiting >= 25),
     // What work that can use all CPUs gets next to the rest, if everything gets its fair share.
@@ -259,8 +261,8 @@ const loadThere = async (machine) => {
     // Several can be asked at the same time, because nothing waits between these two.
     goTo(machine);
     const text = await Promise.race([askThere("load", {}), sleep(LOAD_MS).then(() => "null")]);
-    const { busy, cpus, memory } = JSON.parse(text);
-    return [busy, cpus, memory.used, memory.total].every(Number.isFinite) ? { busy, cpus, memory } : undefined;
+    const { busy, cpus, load, memory } = JSON.parse(text);
+    return [busy, cpus, ...load, memory.used, memory.total].every(Number.isFinite) ? { busy, cpus, load, memory } : undefined;
   } catch {
     return undefined;
   }
@@ -305,10 +307,11 @@ const showStatus = async () => {
   const cells = rows.map(([name, known, state]) => [
     name,
     known ? `CPU ${Math.min(Math.round(known.busy), known.cpus)} of ${known.cpus} busy` : "CPU unknown",
+    known ? `load ${known.load.map((one) => one.toFixed(1)).join(" ")}` : "load unknown",
     known ? `memory ${Math.round(known.memory.used)} of ${Math.round(known.memory.total)} GB used` : "memory unknown",
     state,
   ]);
-  const widths = [0, 1, 2].map((i) => Math.max(...cells.map((one) => one[i].length)));
+  const widths = [0, 1, 2, 3].map((i) => Math.max(...cells.map((one) => one[i].length)));
   for (const one of cells) print(one.map((text, i) => text.padEnd(widths[i] ?? 0)).join("  ").trimEnd());
   /** Commands of others get what the owner's own work leaves there. */
   const restOf = ({ cpus, busy = 0 }) => Math.max(Math.round(cpus - busy), 0);

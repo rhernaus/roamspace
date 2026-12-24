@@ -1050,7 +1050,7 @@ it("shows how busy this machine is, and what can be rented", async () => {
   const service = serve([{ state: "done", status: MAY }]);
   const free = await later(["--status"]);
   assert.strictEqual(free.code, 0);
-  assert.match(free.out, /^home {2}CPU 0 of \d+ busy {2}memory \d+ of \d+ GB used {2}this machine$/mu);
+  assert.match(free.out, /^home {2}CPU 0 of \d+ busy {2}load 0\.0 \d+\.\d \d+\.\d {2}memory \d+ of \d+ GB used {2}this machine$/mu);
   assert.include(free.out, "$4.928 of $5.00 is left this month, 2 h at a time at most.");
   assert.match(free.out, /small +2 CPUs +4 GB {2}\$0\.018 per hour/u);
   assert.include(free.out, "not now: needs another plan");
@@ -1087,14 +1087,14 @@ it("shows how busy this machine is, and what can be rented", async () => {
   fs.writeFileSync(path.join(bin, "ssh"), ssh);
   again.stop();
   const cpus = os.cpus().length;
-  assert.match(rented.out, new RegExp(`^one +CPU ${cpus} of ${cpus} busy {2}memory .* in use by this workspace. It is getting ready.$`, "mu"));
+  assert.match(rented.out, new RegExp(`^one +CPU ${cpus} of ${cpus} busy {2}load ${cpus * 3}\\.0 .* in use by this workspace. It is getting ready.$`, "mu"));
   assert.match(silent.out, new RegExp(`^one +CPU ${cpus} of ${cpus} busy .* in use by this workspace.$`, "mu"));
   assert.include(silent.out, "Other machines: The owner's bucket does not answer now.");
-  assert.match(odd.out, /^one +CPU unknown +memory unknown +in use by this workspace\.$/mu);
+  assert.match(odd.out, /^one +CPU unknown +load unknown +memory unknown +in use by this workspace\.$/mu);
   assert.include(odd.out, "$4.928 of $5.00 is left");
   for (const one of [closed, wrong]) {
     assert.strictEqual(one.code, 0, one.said);
-    assert.match(one.out, /^one +CPU unknown +memory unknown/mu);
+    assert.match(one.out, /^one +CPU unknown +load unknown +memory unknown/mu);
   }
   assert.include(rented.out, "$4.928 of $5.00 is left");
   assert.include(busy.out, `CPU ${cpus} of ${cpus} busy`);
@@ -1172,7 +1172,7 @@ it("runs in the container of the owner's own machine, where no Docker is", () =>
 
 it("shows the owner's other machines, and which work is faster there", async () => {
   const cpus = os.cpus().length;
-  const big = { size: "big", cpus: 4 * cpus, memoryGb: 15, memory: { total: 31, used: 6 }, price: 0, busy: 1.6, unavailable: null };
+  const big = { size: "big", cpus: 4 * cpus, memoryGb: 15, memory: { total: 31, used: 6 }, price: 0, busy: 1.6, load: [1.6, 12.25, 0.4], unavailable: null };
   const status = (own: object[]) => ({ state: "done", status: { ...MAY, closed: "Not allowed.", offers: [], own } });
   const service = serve([
     status([big, { ...big, size: "full", unavailable: "it has too little free memory" }]),
@@ -1180,7 +1180,7 @@ it("shows the owner's other machines, and which work is faster there", async () 
     { state: "done", status: { ...MAY, own: [{ ...big, unavailable: "it is overloaded itself" }], used: [{ label: "big", isOwn: true, text: "can be used until 14:00 UTC at the latest." }, { label: "gone", isOwn: true, text: "is being deleted." }] } },
   ]);
   const faster = await later(["--status"]);
-  assert.match(faster.out, new RegExp(`^big +CPU 2 of ${4 * cpus} busy +memory 6 of 31 GB used +free to use, with up to 15 GB$`, "mu"));
+  assert.match(faster.out, new RegExp(`^big +CPU 2 of ${4 * cpus} busy +load 1\\.6 12\\.3 0\\.4 +memory 6 of 31 GB used +free to use, with up to 15 GB$`, "mu"));
   assert.include(faster.out, "not now: it has too little free memory");
   assert.include(faster.out, `faster on big: ${4 * cpus - 2} CPUs, against ${cpus} here`);
   assert.include(faster.out, "away --on <name>");
@@ -1189,8 +1189,8 @@ it("shows the owner's other machines, and which work is faster there", async () 
   const none = await later(["--status"]);
   service.stop();
   // Also while it is in use.
-  assert.match(none.out, /^big +CPU 2 of \d+ busy +memory 6 of 31 GB used +in use by this workspace. It can be used until 14:00/mu);
-  assert.match(none.out, /^gone +CPU unknown +memory unknown +in use by this workspace. It is being deleted.$/mu);
+  assert.match(none.out, /^big +CPU 2 of \d+ busy +load .* +memory 6 of 31 GB used +in use by this workspace. It can be used until 14:00/mu);
+  assert.match(none.out, /^gone +CPU unknown +load unknown +memory unknown +in use by this workspace. It is being deleted.$/mu);
   assert.notInclude(none.out, "faster on");
 });
 

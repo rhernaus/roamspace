@@ -18,7 +18,7 @@ You work in an unprivileged container that can stop between turns and continue o
   through `mise`, and runs its Setup action from `t3.json`. If there is none, or packages changed, install there with
   `away` too. Variables go behind: `away CI=1 pnpm test`.
   Everything else, such as Git, dev servers and small commands, runs here as usual. More: `away --help`.
-- **Which machine?** `away --status` shows the CPUs and memory of all machines, and which are free to use.
+- **Which machine?** `away --status` shows the CPUs, load and memory of all machines, and which are free to use.
   `away --on <machine> <command>` runs a command on that one, and gets it first if needed. To do heavy work faster, split
   it: start `away --on one pnpm test --shard 1/2` and `away --on two pnpm test --shard 2/2` at the same time, and check
   the exit code of each. Each machine has its own copy of the project. So without `--on`, a project stays on the machine

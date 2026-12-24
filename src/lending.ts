@@ -41,7 +41,7 @@ export interface LendingPorts {
   /** `promised` is the memory that containers here may take already, in gigabytes. */
   readonly load: (
     promised: number,
-  ) => Effect.Effect<Pick<Lender, "cpus" | "memoryGb" | "memory" | "busy" | "overloaded">>;
+  ) => Effect.Effect<Pick<Lender, "cpus" | "memoryGb" | "memory" | "load" | "overloaded">>;
 }
 
 const REFRESH_MS = 60_000;

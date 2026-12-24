@@ -135,7 +135,7 @@ const makeWorld = (crash?: { readonly side: Side; readonly at: number; readonly 
           }),
         ),
       end: (machine) => call(Effect.sync(() => void world.containers.delete(machine))),
-      load: (promised) => Effect.sync(() => ({ cpus: 16, memoryGb: Math.min(world.memoryGb, world.free - promised), memory: { total: 31, used: 6 }, busy: 2, overloaded: world.overloaded })),
+      load: (promised) => Effect.sync(() => ({ cpus: 16, memoryGb: Math.min(world.memoryGb, world.free - promised), memory: { total: 31, used: 6 }, load: [2, 3.5, 1] as const, overloaded: world.overloaded })),
     });
     let looking = false;
     return Object.assign(service, {
@@ -273,7 +273,7 @@ it.effect("an agent uses another machine of the owner, for free, and nothing sta
     const running = yield* begin(world);
     yield* running.home.ask({ at: 0, ask: "status" });
     const { own, closed } = last(world).status!;
-    assert.deepStrictEqual(own, [{ size: "big", cpus: 16, memoryGb: 15, memory: { total: 31, used: 6 }, price: 0, busy: 2, unavailable: null }]);
+    assert.deepStrictEqual(own, [{ size: "big", cpus: 16, memoryGb: 15, memory: { total: 31, used: 6 }, price: 0, busy: 2, load: [2, 3.5, 1], unavailable: null }]);
     assert.include(closed, "not added a cloud provider");
 
     yield* Effect.forkDetach(running.home.ask(RENT));

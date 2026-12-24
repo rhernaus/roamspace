@@ -49,8 +49,8 @@ const Lender = Schema.Struct({
   /** The most that a new container can get now. The rest stays free for the owner. */
   memoryGb: Schema.Finite,
   memory: Schema.Struct({ total: Schema.Finite, used: Schema.Finite }),
-  /** How many CPUs have work. Can be more than there are. */
-  busy: Schema.Finite,
+  /** Its load over 1, 5 and 15 minutes. The first one says how many CPUs have work, and can be more than there are. */
+  load: Schema.Tuple([Schema.Finite, Schema.Finite, Schema.Finite]),
   overloaded: Schema.Boolean,
   /** One for each workspace that uses it. */
   loans: Schema.Array(Loan),
@@ -152,9 +152,9 @@ export const makeOwn = (
       return Object.entries(lenders)
         .filter(([one, { at }]) => one !== host && !one.startsWith(RENTED) && now - at < FORGET_MS)
         .map(
-          ([size, { cpus, memoryGb, memory, busy, ...lender }]): Offer => ({
-            ...{ size, cpus, memoryGb, memory, busy, price: 0 },
-            unavailable: whyNot({ cpus, memoryGb, memory, busy, ...lender }, now) ?? null,
+          ([size, lender]): Offer => ({
+            ...{ size, cpus: lender.cpus, memoryGb: lender.memoryGb, memory: lender.memory },
+            ...{ busy: lender.load[0], load: lender.load, price: 0, unavailable: whyNot(lender, now) ?? null },
           }),
         );
     }),

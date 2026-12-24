@@ -796,7 +796,8 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
         }),
       end: containers.endLent,
       load: (promised) => Effect.sync(() => {
-        const [cpus, [busy = 0]] = [NodeOS.availableParallelism(), NodeOS.loadavg()];
+        const cpus = NodeOS.availableParallelism();
+        const [busy = 0, five = 0, fifteen = 0] = NodeOS.loadavg();
         let waiting = 100;
         try {
           const pressure = NodeFS.readFileSync("/proc/pressure/cpu", "utf8");
@@ -805,7 +806,7 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
         const [total, free] = [NodeOS.totalmem(), NodeOS.freemem()].map((bytes) => bytes / 1024 ** 3) as [number, number];
         return {
           cpus,
-          busy,
+          load: [busy, five, fifteen] as const,
           memory: { total: Math.round(total), used: Math.round(total - free) },
           memoryGb: Math.max(Math.floor(Math.min(total / 2, free - promised)), 0),
           // As in `away`: that much work, and it has to wait for a CPU often.

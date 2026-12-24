@@ -162,10 +162,10 @@ roamspace machine lend
 ```
 
 Agents in all your workspaces can then use it with `away --on <its name> <command>`, and see in `away --status` how much
-of its CPUs and memory is in use. They need no budget for that, and are told to tell you. If a workspace has no extra
-machine and its own one is overloaded, `away` also asks for the best free one by itself. The command that notices it still
-runs at home, and the next ones go there. It never rents by itself. You can do it for a workspace too:
-`roamspace burst demo --on <its name>`.
+of its CPUs and memory is in use, and its load over 1, 5 and 15 minutes. They need no budget for that, and are told to
+tell you. If a workspace has no extra machine and its own one is overloaded, `away` also asks for the best free one by
+itself. The command that notices it still runs at home, and the next ones go there. It never rents by itself. You can do
+it for a workspace too: `roamspace burst demo --on <its name>`.
 
 - **Each workspace gets a container of its own**, and its commands run there on a copy of the project. Several
   workspaces can use a machine at the same time, and a workspace several machines. For an agent the container ends after an
