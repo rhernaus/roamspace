@@ -1,34 +1,44 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="720" height="749" viewBox="0 0 720 749" role="img" aria-labelledby="title desc">
+<svg xmlns="http://www.w3.org/2000/svg" width="720" height="765" viewBox="0 0 720 765" role="img" aria-labelledby="title desc">
   <title id="title">The parts of roamspace</title>
   <desc id="desc">Your devices reach a workspace through T3 Connect or Tailscale. The workspace is a container on one of your machines, with an unmodified T3 Code server and one folder. The folder holds all threads, your code, the agents&#x27; own sessions, the keys and address, and installed tools. It is saved and moves as a whole. The normal sign-in of Claude Code and Codex, and caches, are not saved. Beside it run an optional Docker helper and the roamspace service, which works with your S3 bucket. The bucket holds the ownership records, the saves, the workspace image, the budgets, and the list of machines that lend. Heavy commands can run on an extra machine, on a copy of the project.</desc>
   <style>
     text { font-family: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", system-ui, sans-serif; fill: #f5f5f5; }
     .label { font-size: 16px; font-weight: 600; }
     .note { font-size: 13px; fill: #a3a3a3; }
+    .word { font-size: 13px; font-weight: 600; fill: #d4d4d4; }
+    .no { font-size: 13px; font-weight: 600; fill: #f87171; }
     .name { fill: #f5f5f5; font-weight: 600; }
     .num { font-size: 12px; font-weight: 600; text-anchor: middle; }
+    .code { font-size: 12.5px; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; fill: #d4d4d4; }
+    .good { font-size: 13px; font-weight: 600; fill: #2dd4bf; }
+    .paid { font-size: 13px; font-weight: 600; fill: #fbbf24; }
     .card { fill: #141414; stroke: #3a3a3a; }
     .space { fill: #10201d; stroke: #2dd4bf; }
     .next { fill: #080808; stroke: #2dd4bf; stroke-dasharray: 4 4; }
     .off { fill: #080808; stroke: #3a3a3a; stroke-dasharray: 4 4; }
     .host { fill: #080808; stroke: #2a2a2a; }
     .lost { fill: #080808; stroke: #4a4a4a; stroke-dasharray: 4 4; }
+    .money { fill: #1c1608; stroke: #fbbf24; stroke-dasharray: 4 4; }
     .step { fill: #000; stroke: #737373; }
+    .dot { fill: #2dd4bf; }
+    .go { fill: none; stroke: #2dd4bf; stroke-width: 2.5; stroke-linecap: round; }
+    .bad { fill: none; stroke: #f87171; stroke-width: 2.5; stroke-linecap: round; }
     .line { fill: none; stroke: #737373; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
     .later { fill: none; stroke: #737373; stroke-width: 1.5; stroke-dasharray: 4 5; stroke-linecap: round; }
   </style>
-  <rect width="720" height="749" rx="16" fill="#000"/>
+  <rect width="720" height="765" rx="16" fill="#000"/>
   <rect x="16.5" y="16.5" width="416" height="64" rx="10" class="card"/>
   <text x="30" y="42.5" class="label">Your devices</text>
   <text x="30" y="62.5" class="note">Phone, web and desktop show the threads</text>
-  <rect x="16.5" y="122.5" width="416" height="610" rx="14" class="host"/>
+  <rect x="16.5" y="122.5" width="416" height="626" rx="14" class="host"/>
   <text x="32.5" y="147" class="note">One of your machines</text>
   <rect x="32.5" y="162.5" width="384" height="474" rx="10" class="space"/>
   <text x="46" y="188.5" class="label">Workspace</text>
   <text x="46" y="208.5" class="note">A container. You can have several</text>
   <path d="M224.5 81.5 L224.5 161.5" class="line"/>
   <path d="M219 156 L224.5 161.5 L230 156" class="line"/>
-  <text x="240.5" y="107" class="note">T3 Connect or Tailscale</text>
+  <text x="233" y="106.5" class="word" text-anchor="start">open</text>
+  <text x="268" y="106.5" class="note">through T3 Connect or Tailscale</text>
   <rect x="46.5" y="226.5" width="356" height="132" rx="10" class="card"/>
   <text x="60" y="252.5" class="label">T3 Code server</text>
   <text x="60" y="272.5" class="note">Not modified</text>
@@ -46,39 +56,43 @@
   <rect x="46.5" y="558.5" width="356" height="64" rx="10" class="off"/>
   <text x="60" y="584.5" class="label">Stays on this machine</text>
   <text x="60" y="604.5" class="note">Claude and Codex sign-in, caches</text>
-  <rect x="32.5" y="652.5" width="184" height="64" rx="10" class="off"/>
-  <text x="46" y="678.5" class="label">Docker helper</text>
-  <text x="46" y="698.5" class="note">Only if you turn it on</text>
-  <rect x="232.5" y="652.5" width="184" height="64" rx="10" class="card"/>
-  <text x="246" y="678.5" class="label">roamspace</text>
-  <text x="246" y="698.5" class="note">Starts, saves, restarts</text>
+  <rect x="32.5" y="668.5" width="184" height="64" rx="10" class="off"/>
+  <text x="46" y="694.5" class="label">Docker helper</text>
+  <text x="46" y="714.5" class="note">Only if you turn it on</text>
+  <rect x="232.5" y="668.5" width="184" height="64" rx="10" class="card"/>
+  <text x="246" y="694.5" class="label">roamspace</text>
+  <text x="246" y="714.5" class="note">Starts, saves, restarts</text>
   <rect x="480.5" y="180.5" width="223" height="120" rx="14" class="lost"/>
-  <text x="496.5" y="205" class="note">Extra machine, if needed</text>
+  <text x="496.5" y="205" class="note">Extra machines, if needed</text>
   <rect x="496.5" y="220.5" width="191" height="64" rx="10" class="next"/>
   <text x="510" y="246.5" class="label">Copy of a project</text>
   <text x="510" y="266.5" class="note">Builds, tests, installs</text>
   <path d="M403.5 252.5 L495.5 252.5" class="line"/>
   <path d="M490 247 L495.5 252.5 L490 258" class="line"/>
-  <text x="440" y="243" class="note">away</text>
-  <rect x="480.5" y="316.5" width="223" height="416" rx="14" class="host"/>
+  <text x="456.5" y="244" class="word" text-anchor="middle">runs</text>
+  <text x="456.5" y="271" class="code" text-anchor="middle">away</text>
+  <rect x="480.5" y="316.5" width="223" height="432" rx="14" class="host"/>
   <text x="496.5" y="341" class="note">Your S3 bucket</text>
   <rect x="496.5" y="356.5" width="191" height="64" rx="10" class="card"/>
   <text x="510" y="382.5" class="label">Ownership</text>
   <text x="510" y="402.5" class="note">Which machine runs what</text>
-  <rect x="496.5" y="428.5" width="191" height="64" rx="10" class="card"/>
-  <text x="510" y="454.5" class="label">Saves</text>
-  <text x="510" y="474.5" class="note">Encrypted</text>
-  <rect x="496.5" y="500.5" width="191" height="64" rx="10" class="card"/>
-  <text x="510" y="526.5" class="label">Workspace image</text>
-  <text x="510" y="546.5" class="note">Encrypted</text>
-  <rect x="496.5" y="572.5" width="191" height="64" rx="10" class="card"/>
-  <text x="510" y="598.5" class="label">Budgets</text>
-  <text x="510" y="618.5" class="note">What agents may spend</text>
-  <rect x="496.5" y="644.5" width="191" height="64" rx="10" class="card"/>
-  <text x="510" y="670.5" class="label">Lent machines</text>
-  <text x="510" y="690.5" class="note">How busy, who uses which</text>
-  <path d="M417.5 684.5 L479.5 684.5" class="line"/>
-  <path d="M474 679 L479.5 684.5 L474 690" class="line"/>
-  <path d="M324.5 651.5 L324.5 637.5" class="line"/>
+  <rect x="496.5" y="432.5" width="191" height="64" rx="10" class="card"/>
+  <text x="510" y="458.5" class="label">Saves</text>
+  <text x="510" y="478.5" class="note">Encrypted</text>
+  <rect x="496.5" y="508.5" width="191" height="64" rx="10" class="card"/>
+  <text x="510" y="534.5" class="label">Workspace image</text>
+  <text x="510" y="554.5" class="note">Encrypted</text>
+  <rect x="496.5" y="584.5" width="191" height="64" rx="10" class="card"/>
+  <text x="510" y="610.5" class="label">Budgets</text>
+  <text x="510" y="630.5" class="note">What agents may spend</text>
+  <rect x="496.5" y="660.5" width="191" height="64" rx="10" class="card"/>
+  <text x="510" y="686.5" class="label">Lent machines</text>
+  <text x="510" y="706.5" class="note">How busy, who uses which</text>
+  <path d="M417.5 700.5 L479.5 700.5" class="line"/>
+  <path d="M474 695 L479.5 700.5 L474 706" class="line"/>
+  <text x="456.5" y="693" class="word" text-anchor="middle">reads</text>
+  <text x="456.5" y="717" class="word" text-anchor="middle">writes</text>
+  <path d="M324.5 667.5 L324.5 637.5" class="line"/>
   <path d="M330 643 L324.5 637.5 L319 643" class="line"/>
+  <text x="333" y="657" class="word" text-anchor="start">runs</text>
 </svg>

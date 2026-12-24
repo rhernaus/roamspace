@@ -19,7 +19,7 @@ page. It runs T3 Code in containers that move between the user's Linux machines.
 ```sh
 uname -sm                                   # must be: Linux x86_64
 docker info || podman info                  # one must work for this user
-systemctl --user show-environment           # must work
+systemctl --user show-environment >/dev/null # must work. Its output can have secrets
 ldconfig -p | grep libatomic                # must print a line
 df -h ~                                     # at least 10 GB free
 command -v roamspace; ls -d ~/.roamspace    # already set up? Then ask what the user wants.
@@ -32,8 +32,9 @@ If this is not a Linux x64 machine, stop. The user can run this prompt in T3 Cod
 - Which bucket to use. It must be private, support conditional writes, and be used for nothing else under
   the chosen prefix. Cloudflare R2 works. They need its endpoint, name, region (`auto` for R2) and a key
   that can only read and write that bucket. Endpoint, name and region are not secret. The key is.
-- How the agents in the workspace sign in: an API key or token as `NAME=value`, such as
-  `ANTHROPIC_API_KEY`. This is a secret too. They may skip it and sign in later inside the workspace.
+- How the agents in the workspace sign in: an API key as `NAME=value`, such as
+  `ANTHROPIC_API_KEY`. This is a secret too. With a subscription, they skip it and sign in later inside the
+  workspace.
 - A name for the first workspace: lowercase letters, digits and dashes.
 - How to reach it: **T3 Connect**, which needs the email address of their T3 account and a free tunnel, or
   **Tailscale**, which needs a tailnet with MagicDNS and HTTPS certificates turned on.
@@ -55,8 +56,10 @@ secrets, for example with `umask 077` and `jq -n --rawfile`. The fields are in t
 [guide](https://github.com/rhernaus/roamspace/blob/main/docs/guide.md#set-up-the-first-machine). Then:
 
 ```sh
-~/.local/bin/roamspace setup --storage bucket.json --login agents.env   # leave out --login if skipped
+~/.local/bin/roamspace setup --storage bucket.json --login agents.env | cat   # leave out --login if skipped
 ```
+
+Keep the `| cat`: in a terminal, setup would show the save key.
 
 Remove both files when it succeeds. Setup says where the save key is. **Do not open that file.** Tell the
 user to copy it somewhere safe themselves, because without it nobody can open the saves.

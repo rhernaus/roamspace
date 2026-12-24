@@ -1,0 +1,58 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="720" height="290" viewBox="0 0 720 290" role="img" aria-labelledby="title desc">
+  <title id="title">How you continue after a machine breaks</title>
+  <desc id="desc">While agents work on machine A, roamspace saves the workspace in your bucket when they are done, and about every five minutes. Then machine A breaks. You continue from the last save on machine B. Only the work after that save is missing there. If machine A returns, it stops its copy and keeps that work.</desc>
+  <style>
+    text { font-family: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", system-ui, sans-serif; fill: #f5f5f5; }
+    .label { font-size: 16px; font-weight: 600; }
+    .note { font-size: 13px; fill: #a3a3a3; }
+    .word { font-size: 13px; font-weight: 600; fill: #d4d4d4; }
+    .no { font-size: 13px; font-weight: 600; fill: #f87171; }
+    .name { fill: #f5f5f5; font-weight: 600; }
+    .num { font-size: 12px; font-weight: 600; text-anchor: middle; }
+    .code { font-size: 12.5px; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; fill: #d4d4d4; }
+    .good { font-size: 13px; font-weight: 600; fill: #2dd4bf; }
+    .paid { font-size: 13px; font-weight: 600; fill: #fbbf24; }
+    .card { fill: #141414; stroke: #3a3a3a; }
+    .space { fill: #10201d; stroke: #2dd4bf; }
+    .next { fill: #080808; stroke: #2dd4bf; stroke-dasharray: 4 4; }
+    .off { fill: #080808; stroke: #3a3a3a; stroke-dasharray: 4 4; }
+    .host { fill: #080808; stroke: #2a2a2a; }
+    .lost { fill: #080808; stroke: #4a4a4a; stroke-dasharray: 4 4; }
+    .money { fill: #1c1608; stroke: #fbbf24; stroke-dasharray: 4 4; }
+    .step { fill: #000; stroke: #737373; }
+    .dot { fill: #2dd4bf; }
+    .go { fill: none; stroke: #2dd4bf; stroke-width: 2.5; stroke-linecap: round; }
+    .bad { fill: none; stroke: #f87171; stroke-width: 2.5; stroke-linecap: round; }
+    .line { fill: none; stroke: #737373; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
+    .later { fill: none; stroke: #737373; stroke-width: 1.5; stroke-dasharray: 4 5; stroke-linecap: round; }
+  </style>
+  <rect width="720" height="290" rx="16" fill="#000"/>
+  <text x="16.5" y="34" class="label">Machine A</text>
+  <text x="104" y="34" class="note">A save when its agents are done, and about every 5 minutes</text>
+  <path d="M24 96 L404 96" class="go"/>
+  <circle cx="60" cy="96" r="6.5" class="dot"/>
+  <text x="60" y="78" class="note" text-anchor="middle">Save</text>
+  <circle cx="146" cy="96" r="6.5" class="dot"/>
+  <text x="146" y="78" class="note" text-anchor="middle">Save</text>
+  <circle cx="232" cy="96" r="6.5" class="dot"/>
+  <text x="232" y="78" class="note" text-anchor="middle">Save</text>
+  <circle cx="318" cy="96" r="6.5" class="dot"/>
+  <text x="318" y="78" class="note" text-anchor="middle">Save</text>
+  <circle cx="404" cy="96" r="6.5" class="dot"/>
+  <text x="404" y="78" class="note" text-anchor="middle">Last save</text>
+  <path d="M412 96 L520 96" class="later"/>
+  <path d="M526 88 L542 104 M542 88 L526 104" class="bad"/>
+  <text x="556" y="101" class="name" font-size="13">Machine A breaks</text>
+  <text x="420" y="122" class="note">This work is not in the save.</text>
+  <text x="420" y="141" class="note">It stays on machine A.</text>
+  <path d="M404 104 L404 198 Q404 206 412 206 L440 206" class="line"/>
+  <path d="M434.5 200.5 L440 206 L434.5 211.5" class="line"/>
+  <text x="413" y="176.5" class="word" text-anchor="start">continue</text>
+  <path d="M448 206 L690 206" class="go"/>
+  <text x="440" y="238" class="label">Machine B</text>
+  <text x="440" y="258" class="note">The same threads, from the last save</text>
+  <text x="16.5" y="205" class="code">roamspace start demo \</text>
+  <text x="16.5" y="224" class="code">  --continue-from-last-save</text>
+  <text x="16.5" y="252" class="note">You decide this. A silent machine</text>
+  <text x="16.5" y="271" class="note">can still be working.</text>
+</svg>
