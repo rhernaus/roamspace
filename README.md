@@ -91,7 +91,8 @@ whole environment instead.
 ## Features
 
 Moving a workspace and running heavy commands elsewhere are separate features. You can use one without the other. Both
-need the bucket, because every workspace is saved there.
+need the bucket, because every workspace is saved there. An extra machine also needs it: a rented one reports there that it
+is ready, and the agents' budget and the list of your own machines that lend are kept there. `away` itself does not use it.
 
 | Command | Who uses it | What it does |
 | --- | --- | --- |
