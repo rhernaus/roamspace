@@ -16,10 +16,11 @@ const USAGE = `Usage: away [--send <path>]... [--back <path>]... <command>
 Runs a command on the extra machine of this workspace, or here if there is none. It gets a copy of this Git project.
 When this machine is overloaded, it also asks for a free machine of the owner, for the next commands.
 Files outside the project and files that Git ignores do not go along, and nothing comes back but the output.
+In a folder without Git, only what you name with --send goes along, such as: away --send . python train.py
 
-  --send <path>  also send a file or folder that Git ignores, such as .env.test. Secrets in a folder stay here
-                 unless you name them too. From outside the project, first copy what the command needs to a
-                 folder here that Git ignores, without a .git, and let the command use the copy.
+  --send <path>  also send a file or folder that Git ignores, such as data or .env.test. It stays there, so do that
+                 again only when it changed. Secrets in a folder stay here unless you name them too. From outside
+                 the project, first copy what the command needs to a folder here that Git ignores.
   --back <path>  bring back what changed there in this file or folder, such as pnpm-lock.yaml
 
 Use quotes for more than one command: away 'pnpm build && pnpm test'

@@ -161,6 +161,8 @@ away --back pnpm-lock.yaml pnpm install   # and bring back what changed in this 
 
 ![The workspace with its agents and their sign-in stays on your machine. roamspace gets an empty container on another machine of yours, or on a rented one. A command with away in front runs there on a copy of the project. Its output comes back, and what changed in the files that you name. roamspace ends it when nobody uses it.](docs/images/burst.svg)
 
+`--send data` adds files that Git ignores. In a folder without Git, only what is named that way goes along.
+
 Agents are told to use `away` for builds, tests and installs. If there is no other machine, the same command runs
 in the workspace. On a new machine, `away` first runs the project's own Setup action from T3 Code's `t3.json`. There are
 two kinds of machines:
