@@ -1123,13 +1123,13 @@ const there = {
         const stat = fs.lstatSync(source);
         if (stat.isSymbolicLink()) fs.symlinkSync(fs.readlinkSync(source), target);
         else {
-          fs.copyFileSync(source, target);
-          fs.utimesSync(target, stat.atime, stat.mtime);
+          // If this stops halfway, half a file must not look like the file.
+          const beside = path.join(path.dirname(target), `.away-${randomUUID()}`);
+          fs.copyFileSync(source, beside);
+          fs.utimesSync(beside, stat.atime, stat.mtime);
+          fs.renameSync(beside, target);
         }
       }
-      if (keep) return;
-      arrived.length = 0;
-      fs.rmSync(box, { recursive: true, force: true });
     };
     const mayJoin = async () =>
       !alone &&
@@ -1186,10 +1186,11 @@ const there = {
       await setUp(root, log, steps);
       // It can also change files that Git knows. What Git ignores stays, such as installed packages.
       await place();
+      receive(false);
     }
     // Without Git, the setup can still come with a later command.
     if (steps.length > 0 || commit !== undefined) fs.writeFileSync(ready, "");
-    receive(false);
+    fs.rmSync(box, { recursive: true, force: true });
     if (!isAlive(runner)) return 0;
     if (fs.existsSync(`${log}.failed`)) {
       say(fs.readFileSync(`${log}.failed`, "utf8"));
