@@ -187,6 +187,8 @@ export const makeDoor = (fs: FileSystem.FileSystem, folders: Asks["folders"]) =>
         Effect.gen(function* () {
           const { ssh_config, ...files } = sshFiles(access, `${ASKS}/out/door`);
           const now = yield* Effect.orElseSucceed(fs.readFileString(at(name, "ssh_config")), () => "");
+          // Until 0.6.0, this file kept other projects out.
+          yield* fs.remove(at(name, "project"), { force: true });
           if (now === ssh_config) return;
           yield* fs.remove(at(name), { recursive: true, force: true });
           yield* fs.makeDirectory(at(name), { recursive: true, mode: 0o700 });

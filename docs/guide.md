@@ -205,8 +205,8 @@ charge for starting many machines. Agents only rent there while Boat says that i
 git-crypt, programs that ask for input, Docker over there, and threads in T3 Code without full access, whose
 commands cannot use the network.
 
-**What leaves home** is the project's code, and whatever its commands print. Rent only from a provider that may
-see that. [More on security](how-it-works.md#security).
+**What leaves home** is each project in which someone uses `away`, with its Git history, and whatever the commands
+print. Rent only from a provider that may see that. [More on security](how-it-works.md#security).
 
 ## Threads on a laptop
 

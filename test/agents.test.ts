@@ -667,6 +667,27 @@ it.effect("agents that ask at the same time share one machine, and all hear the 
   }),
 );
 
+it.effect("an agent that waits for the provider shares what another one got meanwhile", () =>
+  Effect.gen(function* () {
+    yield* TestClock.setTime(START);
+    const world = makeWorld();
+    const service = world.start();
+    const heard: Answer[] = [];
+    world.slow = "40 seconds";
+    yield* Effect.forkDetach(service.askFor(RENT, heard));
+    yield* pass(world, service, 10_000);
+    world.slow = undefined;
+    world.slowStart = "15 seconds";
+    yield* Effect.forkDetach(service.ask(RENT));
+    yield* pass(world, service, 10_000);
+    yield* service.ask({ at: 0, ask: "stop" });
+    assert.include(last(world).text, "A machine is getting ready");
+    yield* pass(world, service, MINUTE, true);
+    assert.strictEqual(heard.at(-1)!.state, "ready");
+    assert.strictEqual(world.machines.length, 1);
+  }),
+);
+
 it.effect("whoever shares a machine that fails hears it at once", () =>
   Effect.gen(function* () {
     yield* TestClock.setTime(START);

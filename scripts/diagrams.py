@@ -115,7 +115,7 @@ def overview():
 
 def parts():
     f = Fig("parts", 749, "The parts of roamspace",
-            "Your devices reach a workspace through T3 Connect or Tailscale. The workspace is a container on one of your machines, with an unmodified T3 Code server and one folder. The folder holds all threads, your code, the agents' own sessions, the keys and address, and installed tools. It is saved and moves as a whole. The normal sign-in of Claude Code and Codex, and caches, are not saved. Beside it run an optional Docker helper and the roamspace service, which works with your S3 bucket. The bucket holds the ownership records, the saves, the workspace image, the budgets, and the list of machines that lend. Heavy commands can run on an extra machine, on a copy of one project.")
+            "Your devices reach a workspace through T3 Connect or Tailscale. The workspace is a container on one of your machines, with an unmodified T3 Code server and one folder. The folder holds all threads, your code, the agents' own sessions, the keys and address, and installed tools. It is saved and moves as a whole. The normal sign-in of Claude Code and Codex, and caches, are not saved. Beside it run an optional Docker helper and the roamspace service, which works with your S3 bucket. The bucket holds the ownership records, the saves, the workspace image, the budgets, and the list of machines that lend. Heavy commands can run on an extra machine, on a copy of the project.")
     f.card("Your devices", "Phone, web and desktop show the threads", 16.5, 16.5, 432.5)
     f.host("One of your machines", 16.5, 122.5, 432.5, 732.5)
     f.card("Workspace", "A container. You can have several", 32.5, 162.5, 416.5, 636.5, "space")

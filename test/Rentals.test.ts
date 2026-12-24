@@ -278,6 +278,12 @@ it.effect("the service writes only where the workspace cannot, whatever that put
       yield* tend;
       yield* use;
       assert.isTrue(yield* goesThere());
+
+      // Until 0.6.0, this kept the workspace's other projects out.
+      yield* fs.writeFileString(`${out}/door/project`, "/state/p/.git");
+      yield* tend;
+      assert.isTrue(yield* goesThere());
+      assert.isFalse(yield* fs.exists(`${out}/door/project`));
     }),
   ),
 );

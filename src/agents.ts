@@ -281,11 +281,13 @@ export const answerAsk = Effect.fn("agents.answerAsk")(function* (
   }
 
   if (size === undefined) return yield* refuse("Name a size.");
-  if (rental !== undefined && isOver(rental, now))
-    return yield* refuse("The machine before this one is still being deleted. Try again in a minute.");
+  // Another agent can have got one while the provider was asked.
+  const latest = yield* current;
   const decidedAt = yield* Clock.currentTimeMillis;
+  if (latest !== undefined && isOver(latest, decidedAt))
+    return yield* refuse("The machine before this one is still being deleted. Try again in a minute.");
   // From here until it is in `renting` without a pause, so that nobody else gets here meanwhile.
-  if (rental !== undefined || ports.renting.has(name)) return yield* share;
+  if (latest !== undefined || ports.renting.has(name)) return yield* share;
   const hours = question.hours ?? (mine === undefined ? HOURS : OWN_HOURS);
   let price = 0;
   let most = "It is a machine of the owner, so it is free.";
