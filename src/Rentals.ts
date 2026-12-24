@@ -88,9 +88,12 @@ const trouble = (cause: unknown) =>
 
 export const labelOf = ({ label, cloud, agent, access }: Rental) =>
   label ?? (cloud === OWN ? (access?.own ?? "machine") : `${RENTED}${agent?.size ?? "machine"}`);
-/** Whether it is what someone asks for. The owner's machine is known by its name, and a rented one by its size. */
+/**
+ * Whether it is what someone asks for. The owner's machine is known by its name, and a rented one by its size.
+ * If nobody knows the size, it counts too: the owner pays for it already.
+ */
 export const isSame = (rental: Rental, size: string, isOwn: boolean) =>
-  (rental.cloud === OWN) === isOwn && (isOwn ? labelOf(rental) : (rental.size ?? rental.agent?.size)) === size;
+  (rental.cloud === OWN) === isOwn && (isOwn ? labelOf(rental) : (rental.size ?? rental.agent?.size ?? size)) === size;
 /** The first name that is not taken: `rented-small`, `rented-small-2` and so on. */
 const freeLabel = (label: string, taken: ReadonlyArray<string>) => {
   for (let i = 1; ; i += 1) {
@@ -179,9 +182,13 @@ export const makeFiles = (fs: FileSystem.FileSystem, directory: string) => {
           const others = (yield* all).filter((one) => one.name === name);
           const isOwn = cloud === OWN;
           const now = yield* Clock.currentTimeMillis;
+          const taken = others.map(labelOf);
           // The owner has only one with that name, also while it ends.
-          if (others.some((one) => isSame(one, size, isOwn) && (isOwn || (!another && !isOver(one, now))))) return undefined;
-          const named = { ...rental, label: isOwn ? size : freeLabel(`${RENTED}${size}`, others.map(labelOf)) };
+          const isThere = isOwn
+            ? taken.includes(size)
+            : !another && others.some((one) => isSame(one, size, false) && !isOver(one, now));
+          if (isThere) return undefined;
+          const named = { ...rental, label: isOwn ? size : freeLabel(`${RENTED}${size}`, taken) };
           yield* store(named);
           return named;
         }),

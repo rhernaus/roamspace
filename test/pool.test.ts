@@ -370,6 +370,8 @@ it.effect("says why a machine cannot be used, and asks for nothing then", () =>
     world.text = JSON.stringify({ lenders: { "rented-default": known } });
     yield* running.home.ask({ at: 0, ask: "status" });
     assert.deepStrictEqual(last(world).status!.own, []);
+    const named = { machine: "roamspace-000000ab", name: "x", image: "i", publicKey: "ssh-ed25519 A", until: START + HOUR, idleMinutes: 60 };
+    assert.include((yield* Effect.flip(running.home.own.create("rented-default", named))).message, "does not lend");
     // This machine is no other one.
     world.text = JSON.stringify({ lenders: { home: known } });
     yield* refused("has not allowed", "home");
@@ -470,11 +472,19 @@ it.effect("the memory of a container is not promised again before it is gone", (
     const both = world.containers.has("roamspace-00000001") ? 15 : 0;
     assert.isAtMost(both + (second?.memoryGb ?? 0), 20);
     assert.strictEqual(world.containers.size, 1);
-    // A service that starts again still knows what is promised.
+    // One that takes the place of another gets its memory at once.
     world.slowStart = 0;
+    world.free = 15;
+    yield* running.home.own.remove("roamspace-00000002");
+    yield* ask(3);
+    yield* pass(world, running, 20_000);
+    assert.deepStrictEqual([...world.containers.keys()], ["roamspace-00000003"]);
+    assert.isNull(world.loan()!.problem);
+    world.free = 20;
+    // A service that starts again still knows what is promised.
     running.big = world.startBig();
     yield* pass(world, running, 70_000);
-    assert.strictEqual(world.pool().lenders.big!.memoryGb, 20 - (second?.memoryGb ?? 0));
+    assert.strictEqual(world.pool().lenders.big!.memoryGb, 5);
   }),
 );
 

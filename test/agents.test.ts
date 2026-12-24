@@ -884,6 +884,12 @@ it.effect("a machine that the owner rented counts too, and ending one leaves the
     yield* service.ask(RENT);
     assert.include(last(world).text, "This workspace has rented-default-2 already.");
     assert.deepStrictEqual(world.wanted, []);
+    // Also if nobody knows its size, because the owner did not name one.
+    const { size: _, ...unknown } = world.files.get("m")!;
+    world.files.set("m", unknown);
+    yield* service.ask({ ...RENT, size: "small" });
+    assert.include(last(world).text, "This workspace has rented-default-2 already.");
+    assert.deepStrictEqual(world.wanted, []);
     // One more, on purpose. Ending the first one of that size does not touch it.
     yield* Effect.forkDetach(service.ask({ ...RENT, another: true }));
     yield* pass(world, service, MINUTE, true);

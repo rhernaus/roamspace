@@ -63,6 +63,9 @@ export const makeLender = (ports: LendingPorts) => {
   /** This service told the others that it lends. */
   let isListed = false;
 
+  /** Only when it is gone, its memory is free again. */
+  const end = (machine: string) => Effect.tap(ports.end(machine), () => Effect.sync(() => given.delete(machine)));
+
   /** Changes one loan, if it is still there. Null removes it, and undefined leaves it. */
   const change = ({ machine }: Loan, next: (loan: Loan) => Partial<Loan> | null | undefined) =>
     pool.change(host, (mine) => {
@@ -110,7 +113,7 @@ export const makeLender = (ports: LendingPorts) => {
     // One that stopped never comes back: its disk would be empty, and the other side counts on what is
     // there. This does not wait for the bucket.
     for (const { machine, running } of kept)
-      if (lending === undefined || (!running && !early.has(machine))) yield* ports.end(machine);
+      if (lending === undefined || (!running && !early.has(machine))) yield* end(machine);
     if (lending === undefined) {
       // The command does this too. An earlier look can have been too late for that.
       if (isListed) yield* pool.change(host, () => undefined);
@@ -157,7 +160,7 @@ export const makeLender = (ports: LendingPorts) => {
     const isGood = ({ machine, problem, until, ready }: Loan) =>
       problem === null && now <= until && (ready === null || running.has(machine));
     for (const machine of running)
-      if (!loans.some((loan) => loan.machine === machine && isGood(loan))) yield* ports.end(machine);
+      if (!loans.some((loan) => loan.machine === machine && isGood(loan))) yield* end(machine);
     for (const loan of loans.filter(({ machine }) => !early.has(machine))) {
       const { machine } = loan;
       if (loan.problem !== null) {

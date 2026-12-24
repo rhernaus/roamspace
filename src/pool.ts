@@ -164,7 +164,7 @@ export const makeOwn = (
         const now = yield* Clock.currentTimeMillis;
         yield* pool.change(lender, (known) => {
           if (known?.loans.some((one) => one.machine === asked.machine)) return known;
-          if (known === undefined || lender === host)
+          if (known === undefined || lender === host || lender.startsWith(RENTED))
             return refuse(`${lender} does not lend. Run \`roamspace machine lend\` on it.`);
           const reason = whyNot(known, now);
           if (reason !== undefined) return refuse(`${lender} cannot be used now: ${reason}.`);
