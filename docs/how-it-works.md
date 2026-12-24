@@ -39,8 +39,8 @@ files and those are unchanged there. Otherwise it waits, so that none starts wit
 brings that back.
 
 **Agents never get your provider's key.** `away --rent` puts a small file in a folder that the service reads once a
-second. The service checks it against your budget, and rents. Its answer is in a folder that the workspace can
-only read. The budget, and what was rented, are one object in your bucket. Each change replaces exactly the
+second. The service checks it against the workspace's budget, and rents. Its answer is in a folder that the workspace can
+only read. The budgets, and what was rented, are one object in your bucket. Each change replaces exactly the
 version that it was based on, so two machines cannot both spend the last dollar. The full price is written there
 before a machine is made, and becomes the real one only after the provider says that the machine is gone.
 

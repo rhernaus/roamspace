@@ -125,8 +125,10 @@ T3 Code terminal too.
   back only if you name it itself, such as `--back dist`.
 - **The first command in a project sends its whole Git history**, which takes minutes for a very large one.
   After that, only changes go along.
-- **Installed packages stay there** between commands, so run the install with `away` too. The same goes for
-  languages that are not in the workspace image: `away mise install`.
+- **A new copy sets itself up**, once: `away` installs the tools that the project asks for through `mise`, and runs its
+  Setup action from [`t3.json`](https://github.com/pingdotgg/t3code/blob/main/docs/user/t3-json.md), the one with
+  `runOnWorktreeCreate`. If a project has none, or only one in T3 Code's own settings, run the install with `away`.
+- **Installed packages stay there** between commands. When they change, run the install with `away` again.
 - **Every command starts with the project as it is at home**, not with what an earlier command changed. Commands
   in one project run at the same time if they can. If files changed in between, and with `--back` or `--send`,
   they wait for each other. Git worktrees have a copy each, so they do not wait.
@@ -153,9 +155,10 @@ Another machine of yours can do the same for free. On that machine:
 roamspace machine lend
 ```
 
-Agents on your other machines then see it in `away --status`, with how busy it is, and use it with
-`away --rent <its name>`. They need no budget for that, and are told to tell you. You can do it for a workspace
-too: `roamspace burst demo --on <its name>`.
+When a workspace's own machine is overloaded, `away` then gets this one by itself, if it has more to offer. The command
+that notices it still runs at home, and the next ones go there. Agents can also ask for it with `away --rent <its name>`,
+and see in `away --status` how busy it is. They need no budget for that, and are told to tell you. You can do it for a
+workspace too: `roamspace burst demo --on <its name>`.
 
 - **One workspace at a time.** Its commands run in an empty container, on a copy of the project. For an agent it
   ends after an hour without a command, and after 12 hours at the latest unless the agent names another number with
@@ -181,21 +184,22 @@ after you set a budget:
 roamspace cloud budget boat --month 5 --sizes small,default --hours 2 --for demo
 ```
 
-- **`--month`** is what they may spend per calendar month, in the provider's currency, on all your machines
-  together. The full price of a rental is set aside first. If it does not fit, the agent gets no machine.
-- **`--sizes` and `--hours`** limit each rental. Agents can also not rent more than ten times in a day.
-- **`--for`** names the workspaces whose agents may rent. **The projects in which these agents use `away` go to the
-  provider, with their Git history, without asking you.** Keep a project that must stay home in a workspace that you do
-  not name here.
+- **`--month`** is what they may spend per calendar month, in the provider's currency, wherever the workspace runs. The
+  full price of a rental is set aside first. If it does not fit, the agent gets no machine.
+- **`--sizes` and `--hours`** limit each rental. Agents in a workspace can also not rent more than ten times in a day.
+- **`--for`** names the workspace whose agents may rent. If you name more, such as `demo,site`, each gets this budget
+  for itself. Run it again for one of them to change only that one. **The projects in which these agents use `away` go to
+  the provider, with their Git history, without asking you.** Keep a project that must stay home in a workspace that you
+  do not name here.
 
 Agents then use `away --rent default --hours 1`, and are told to tell you. The machine belongs to the workspace, so
 agents in all its projects use it. It is deleted after 15 minutes without a command. An agent can end it earlier, for
 everyone, with `away --stop-renting`.
 
 Without options, `roamspace cloud budget boat` shows what agents rented and what it cost. With `--off`, they may
-not rent anymore, and what they rented is deleted, also during a command. The machine that rented it does that,
-normally within a minute. If it is off, or cannot reach the bucket or the provider, it takes longer. At the latest,
-the provider ends it at the end of the hours that the agent asked for.
+not rent anymore, and what they rented is deleted, also during a command. Add `--for demo` to do that for one
+workspace. The machine that rented it deletes it, normally within a minute. If that is off, or cannot reach the bucket or
+the provider, it takes longer. At the latest, the provider ends it at the end of the hours that the agent asked for.
 
 The budget is about the price per hour of the machines that agents rent. Taxes, the provider's plan and your own
 `burst` are not in it. If you want the provider to stop at an amount too, set that at the provider. Boat can also
@@ -283,6 +287,9 @@ on all of them, and a restart of the workspace. If it has your own image, build 
 From 0.6.1 on, a machine that an agent rented is for all projects of the workspace, and not only for the project of that
 agent. That starts when the service restarts. So before you update, move a project that must not go to a provider to a
 workspace whose agents may not rent.
+
+From 0.7.0 on, each workspace has a budget of its own. If several workspaces shared one, their agents may not rent until
+you set it again, because the amount would otherwise count for each of them. What agents rented for those ends.
 
 After each update, restart each workspace once: `roamspace release demo && roamspace start demo`. That gives it the
 new image, with the newest `away`. Until then, a rented machine has to build that image itself.
