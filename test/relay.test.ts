@@ -789,12 +789,14 @@ describe.skipIf(process.platform !== "linux")("with the other machine", () => {
     const { paste } = await again();
     const parts = Buffer.from(paste.replaceAll("\n", "").slice(0, -1), "base64").toString().split("\n");
     box.kill();
-    parts[2] = String(now() + 8);
+    const end = now() + 15;
+    parts[2] = String(end);
     await openBox(`${Buffer.from(parts.join("\n")).toString("base64")}.`);
+    await shows("Waiting for the agent");
     const made = path.join(home, "made");
     void away("--why", "x", `touch ${made}`);
     await shows("[y] run");
-    await sleep(9000);
+    await sleep((end + 1) * 1000 - Date.now());
     type("y\r");
     await shows("The time of this session is over, so it did not run");
     assert.isFalse(fs.existsSync(made));
@@ -1006,7 +1008,7 @@ describe.skipIf(process.platform !== "linux")("with the other machine", () => {
     await shows("[y] run");
     await sleep(300);
     type("q\r");
-    assert.match((await got).said, /stopped the session\. This command did not run/u);
+    assert.match((await got).said, /stopped the session, and this command did not run there\. If they had `relay\.sh` open twice, ask them/u);
     assert.throws(session, /secret/u);
     assert.strictEqual(objects.size, 0);
     assert.match((await away("--why", "x", "echo no")).said, /The session is over/u);
