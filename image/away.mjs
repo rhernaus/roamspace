@@ -254,14 +254,16 @@ const ask = async (question) => {
 const amount = (millionths, currency) => `${currency}${(Math.ceil(millionths / 1000) / 1000).toFixed(3).replace(/0$/u, "")}`;
 
 /** How busy a machine is, from itself. Undefined if it does not say so soon. */
-const loadThere = (machine) => {
-  goTo(machine);
-  // What it runs on is read now, so several can be asked at the same time.
-  const answer = askThere("load", {}).then((text) => {
-    const load = JSON.parse(text);
-    return load.memory ? load : undefined;
-  });
-  return Promise.race([answer.catch(() => undefined), sleep(LOAD_MS).then(() => undefined)]);
+const loadThere = async (machine) => {
+  try {
+    // Several can be asked at the same time, because nothing waits between these two.
+    goTo(machine);
+    const text = await Promise.race([askThere("load", {}), sleep(LOAD_MS).then(() => "null")]);
+    const { busy, cpus, memory } = JSON.parse(text);
+    return [busy, cpus, memory.used, memory.total].every(Number.isFinite) ? { busy, cpus, memory } : undefined;
+  } catch {
+    return undefined;
+  }
 };
 
 const showStatus = async () => {

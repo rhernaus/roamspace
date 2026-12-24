@@ -15,7 +15,7 @@ import { ASKS, type Asks, USED } from "./asks.ts";
 import { Bill, type BudgetError, costOf, LATE_MS } from "./budget.ts";
 import type { WorkspaceHost } from "./Host.ts";
 import { acquireLock } from "./lock.ts";
-import { OWN } from "./pool.ts";
+import { OWN, RENTED } from "./pool.ts";
 import type { WorkspaceRecords } from "./Records.ts";
 import { Access, READY, sshFiles } from "./rented.ts";
 
@@ -25,6 +25,8 @@ export const Rental = Schema.Struct({
   machine: Schema.NonEmptyString,
   /** What agents call it. Rentals from before 0.8.0 have none. */
   label: Schema.optionalKey(Schema.NonEmptyString),
+  /** The provider's name for its size, if whoever rented it named one. */
+  size: Schema.optionalKey(Schema.NonEmptyString),
   cloud: Schema.NonEmptyString,
   /** Null until the provider has answered. */
   id: Schema.NullOr(Schema.NonEmptyString),
@@ -84,10 +86,11 @@ export class RentalFileError extends Schema.TaggedError<RentalFileError>()("Rent
 const trouble = (cause: unknown) =>
   new RentalFileError({ detail: (cause as { message?: string }).message ?? "", cause });
 
-/** So that nobody takes a machine that costs money for one of the owner. */
-export const RENTED = "rented-";
 export const labelOf = ({ label, cloud, agent, access }: Rental) =>
   label ?? (cloud === OWN ? (access?.own ?? "machine") : `${RENTED}${agent?.size ?? "machine"}`);
+/** Whether it is what someone asks for. The owner's machine is known by its name, and a rented one by its size. */
+export const isSame = (rental: Rental, size: string, isOwn: boolean) =>
+  (rental.cloud === OWN) === isOwn && (isOwn ? labelOf(rental) : (rental.size ?? rental.agent?.size)) === size;
 /** The first name that is not taken: `rented-small`, `rented-small-2` and so on. */
 const freeLabel = (label: string, taken: ReadonlyArray<string>) => {
   for (let i = 1; ; i += 1) {
@@ -166,15 +169,19 @@ export const makeFiles = (fs: FileSystem.FileSystem, directory: string) => {
     current: (rental: Rental) => locked(rental, Effect.succeed),
     write: (rental: Rental) => locked(rental, () => store(rental)),
     /**
-     * Writes a new one, and gives it a name that no other machine of its workspace has. Undefined if the
-     * workspace has this machine of the owner already. A command and the service can do this at the same time.
+     * Writes a new one, and gives it a name that no other machine of its workspace has. Undefined if there is
+     * the same one, and it may not be `another`. A command and the service can do this at the same time.
      */
-    add: (rental: Rental, size: string) =>
+    add: (rental: Rental, another: boolean) =>
       withLock(`${rental.name}.new`, () =>
         Effect.gen(function* () {
-          const taken = (yield* all).filter((one) => one.name === rental.name).map(labelOf);
-          if (rental.cloud === OWN && taken.includes(size)) return undefined;
-          const named = { ...rental, label: rental.cloud === OWN ? size : freeLabel(`${RENTED}${size}`, taken) };
+          const { size = "machine", cloud, name } = rental;
+          const others = (yield* all).filter((one) => one.name === name);
+          const isOwn = cloud === OWN;
+          const now = yield* Clock.currentTimeMillis;
+          // The owner has only one with that name, also while it ends.
+          if (others.some((one) => isSame(one, size, isOwn) && (isOwn || (!another && !isOver(one, now))))) return undefined;
+          const named = { ...rental, label: isOwn ? size : freeLabel(`${RENTED}${size}`, others.map(labelOf)) };
           yield* store(named);
           return named;
         }),
@@ -456,11 +463,13 @@ export const rent = (
   });
 
   return Effect.gen(function* () {
-    if (rental.agent !== undefined) {
-      refused = true;
-      yield* ports.budget.reserve(rental);
-      refused = false;
-    }
+    refused = true;
+    if (rental.agent !== undefined) yield* ports.budget.reserve(rental);
+    // Until here, ending it costs nothing.
+    const current = yield* files.current(rental);
+    if (current === undefined || current.ending || current.stop)
+      return yield* new CloudError({ detail: "It was ended before it was there." });
+    refused = false;
     yield* tell(
       rental.cloud === OWN ? "Asking for a container there…" : `Renting a machine from ${rental.cloud}…`,
     );

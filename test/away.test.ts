@@ -1078,6 +1078,12 @@ it("shows how busy this machine is, and what can be rented", async () => {
   const ssh = fs.readFileSync(path.join(bin, "ssh"));
   script("ssh", "echo Welcome to this machine");
   const odd = await later(["--status"]);
+  script("ssh", `echo '{"busy":"x","cpus":{},"memory":{}}'`);
+  fs.rmSync(env.AWAY_DIR!, { recursive: true, force: true });
+  fs.writeFileSync(env.AWAY_DIR!, "not a folder");
+  const closed = away(["--status"]);
+  fs.rmSync(env.AWAY_DIR!);
+  const wrong = away(["--status"]);
   fs.writeFileSync(path.join(bin, "ssh"), ssh);
   again.stop();
   const cpus = os.cpus().length;
@@ -1086,6 +1092,10 @@ it("shows how busy this machine is, and what can be rented", async () => {
   assert.include(silent.out, "Other machines: The owner's bucket does not answer now.");
   assert.match(odd.out, /^one +CPU unknown +memory unknown +in use by this workspace\.$/mu);
   assert.include(odd.out, "$4.928 of $5.00 is left");
+  for (const one of [closed, wrong]) {
+    assert.strictEqual(one.code, 0, one.said);
+    assert.match(one.out, /^one +CPU unknown +memory unknown/mu);
+  }
   assert.include(rented.out, "$4.928 of $5.00 is left");
   assert.include(busy.out, `CPU ${cpus} of ${cpus} busy`);
   assert.include(busy.out, `this machine, overloaded. Work here gets about ${Math.max(Math.round(cpus / 4), 1)} CPUs`);

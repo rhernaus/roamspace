@@ -80,6 +80,8 @@ export interface BurstInput {
   readonly tell: (text: string) => Effect.Effect<void>;
   /** An agent asked for it. The size then has this price per hour. */
   readonly agent?: { readonly size: string; readonly price: number };
+  /** False if one of that size is enough, whoever rented it. */
+  readonly another?: boolean;
   /** Called when it has a file. False if nobody wants it anymore. */
   readonly onFile?: () => boolean;
 }
@@ -742,6 +744,7 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
         stop: false,
         seenAt: now,
         problem: null,
+        ...(input.size === undefined ? {} : { size: input.size }),
         ...(input.agent === undefined ? {} : { agent: { ...input.agent, from: now } }),
       };
       const create =
@@ -758,8 +761,8 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
               ...{ size: input.size, seconds, publicKey },
             });
       // Before it exists, so that the service finds it if this command dies.
-      const rental = yield* rentalFiles.add(asked, input.size ?? "machine");
-      if (rental === undefined) return yield* refuse(`${name} uses ${input.size} already.`);
+      const rental = yield* rentalFiles.add(asked, input.another !== false);
+      if (rental === undefined) return yield* refuse(`${name} has ${input.size} already.`);
       // Whoever ends it from now on finds the file.
       if (input.onFile?.() === false) {
         yield* rentalFiles.forget(rental);
@@ -1032,6 +1035,7 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
       offers: (name) => Cache.get(offersOf, name),
       own: ownOf(ports).offers,
       getting: new Set(),
+      stops: new Map(),
       budgets: budgetsOf(ports),
       burst,
       isOpen: Rentals.makeDoor(fs, asks.folders).isOpen,

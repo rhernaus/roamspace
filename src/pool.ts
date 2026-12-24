@@ -13,6 +13,8 @@ import { makeShared, type SharedRecords } from "./shared.ts";
 
 /** What a rental from the owner's own machines has as its provider. */
 export const OWN = "own";
+/** What the names of all others start with, so that nobody takes a machine that costs money for a free one. */
+export const RENTED = "rented-";
 
 const PublicKey = Schema.String.check(Schema.isPattern(/^ssh-ed25519 [A-Za-z0-9+/=]+$/u));
 
@@ -148,7 +150,7 @@ export const makeOwn = (
       const now = yield* Clock.currentTimeMillis;
       const { lenders } = yield* pool.read;
       return Object.entries(lenders)
-        .filter(([one, { at }]) => one !== host && now - at < FORGET_MS)
+        .filter(([one, { at }]) => one !== host && !one.startsWith(RENTED) && now - at < FORGET_MS)
         .map(
           ([size, { cpus, memoryGb, memory, busy, ...lender }]): Offer => ({
             ...{ size, cpus, memoryGb, memory, busy, price: 0 },

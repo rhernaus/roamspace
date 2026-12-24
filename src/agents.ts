@@ -6,8 +6,8 @@ import type { Answer, Ask } from "./asks.ts";
 import { type Bill, type Budgets, BudgetError, costOf, spentIn, whyNot } from "./budget.ts";
 import type { CloudError, Offer, Offers } from "./clouds.ts";
 import type { WorkspaceHost } from "./Host.ts";
-import { OWN } from "./pool.ts";
-import { billOf, isOver, labelOf, RENTED, type Rental, type RentalPorts } from "./Rentals.ts";
+import { OWN, RENTED } from "./pool.ts";
+import { billOf, isOver, isSame, labelOf, type Rental, type RentalPorts } from "./Rentals.ts";
 
 type Trouble = { readonly message: string };
 
@@ -80,11 +80,13 @@ export const forbid = Effect.fn("agents.forbid")(function* (
   yield* written;
 });
 
-/** A machine that this service gets, for as long as it has no file. */
+/** A machine that this service gets, for as long as it has no file. Look here before you look at the files. */
 interface Getting {
   readonly name: string;
   readonly size: string;
   readonly isOwn: boolean;
+  /** There is one already, so nobody knows yet what this one will be called. */
+  readonly another: boolean;
   /** An agent ended it already. */
   isOver: boolean;
 }
@@ -106,6 +108,7 @@ export interface AgentPorts {
     readonly hours: number;
     readonly idleMinutes: number;
     readonly agent: { readonly size: string; readonly price: number };
+    readonly another: boolean;
     /** Called when it has a file. False if an agent ended it before that. */
     readonly onFile: () => boolean;
     readonly tell: (text: string) => Effect.Effect<void>;
@@ -115,6 +118,8 @@ export interface AgentPorts {
   /** Whether commands with `away` can go there. */
   readonly isOpen: (rental: Rental) => Effect.Effect<boolean, Trouble>;
   readonly getting: Set<Getting>;
+  /** How often agents ended everything in a workspace. */
+  readonly stops: Map<string, number>;
 }
 
 /** The owner's own rentals wait longer. */
@@ -155,40 +160,45 @@ export const answerAsk = Effect.fn("agents.answerAsk")(function* (
   const all = Effect.map(ports.rentals, (found) => found.filter((one) => one.name === name));
   const nameOf = ({ size, isOwn }: Getting) => (isOwn ? size : `${RENTED}${size}`);
   const getting = () => [...ports.getting].filter((one) => one.name === name && !one.isOver);
-  /** Whether it is the same as was asked for. A size can have the name of a machine of the owner. */
-  const isSame = (rental: Rental, size: string, isOwn: boolean) =>
-    (rental.cloud === OWN) === isOwn &&
-    (labelOf(rental) === (isOwn ? size : `${RENTED}${size}`) || (!isOwn && rental.agent?.size === size));
+  const stops = () => ports.stops.get(name) ?? 0;
+  const stopsBefore = stops();
   /** For whoever asks for one that is there already, or almost. Nobody gets a second one by accident. */
-  const share = Effect.fnUntraced(function* (size: string, isOwn: boolean) {
+  const share = Effect.fnUntraced(function* (
+    what: string,
+    isIt: (rental: Rental) => boolean,
+    isComing: (one: Getting) => boolean,
+  ) {
     let told = false;
     while ((yield* Clock.currentTimeMillis) - now < READY_WITHIN_MS) {
       const at = yield* Clock.currentTimeMillis;
-      const other = (yield* all).find((one) => isSame(one, size, isOwn) && !isOver(one, at));
-      if (other === undefined && !getting().some((one) => one.size === size && one.isOwn === isOwn))
+      const comes = getting().some(isComing);
+      const other = (yield* all).find((one) => isIt(one) && !isOver(one, at));
+      if (other === undefined && !comes)
         return yield* reply({ state: "failed", text: "That did not work. See `away --status`." });
       if (other?.access && (yield* ports.isOpen(other)))
         return yield* reply({
           state: "ready",
-          text: `This workspace has ${labelOf(other)} already. It ${stateOf(other, now)}${isOwn ? "" : " For one more of that size, add --another."}`,
+          text: `This workspace has ${labelOf(other)} already. It ${stateOf(other, now)}${other.cloud === OWN ? "" : " For one more of that size, add --another."}`,
         });
-      if (!told) yield* reply({ state: "working", text: `${size} is getting ready already.` });
+      if (!told) yield* reply({ state: "working", text: `${what} is getting ready already.` });
       told = true;
       yield* Effect.sleep("2 seconds");
     }
   });
 
   if (ask === "stop") {
-    // First those without a file: from here on, they stop when they get one.
-    const early = getting().filter((one) => question.size === undefined || nameOf(one) === question.size);
+    const { size } = question;
+    // Also for whoever is still asking the provider. Those without a file stop when they would get one.
+    if (size === undefined) ports.stops.set(name, stops() + 1);
+    const early = getting().filter((one) => size === undefined || (!one.another && nameOf(one) === size));
     for (const one of early) one.isOver = true;
-    const meant = (yield* all).filter((one) => question.size === undefined || labelOf(one) === question.size);
+    const meant = (yield* all).filter((one) => size === undefined || labelOf(one) === size);
     const theirs = meant.filter((one) => one.agent !== undefined);
     if (theirs.length + early.length === 0)
       return yield* refuse(
         meant.length > 0
           ? "The owner got this machine, so only the owner ends it."
-          : `This workspace has no ${question.size === undefined ? "extra machine" : `machine ${question.size}`}.`,
+          : `This workspace has no ${size === undefined ? "extra machine" : `machine ${size}`}.`,
       );
     const names = [...theirs.map(labelOf), ...early.map(nameOf)].join(", ");
     const stopped = yield* Effect.forEach(theirs, ports.stop, { concurrency: "unbounded" });
@@ -220,9 +230,10 @@ export const answerAsk = Effect.fn("agents.answerAsk")(function* (
   }
   // Someone rented it already, and it is not there yet. This waits for it, and rents nothing.
   if (ask === "borrow" && question.size?.startsWith(RENTED) === true) {
-    const rented = (yield* all).find((one) => labelOf(one) === question.size);
-    const wanted = rented?.agent?.size ?? question.size.slice(RENTED.length);
-    if (rented !== undefined || getting().some((one) => nameOf(one) === question.size)) return yield* share(wanted, false);
+    const wanted = question.size;
+    const isIt = (one: Rental) => labelOf(one) === wanted;
+    const isComing = (one: Getting) => !one.another && nameOf(one) === wanted;
+    if (getting().some(isComing) || (yield* all).some(isIt)) return yield* share(wanted, isIt, isComing);
   }
   if (ask === "borrow" && mine === undefined)
     return yield* refuse(
@@ -254,6 +265,7 @@ export const answerAsk = Effect.fn("agents.answerAsk")(function* (
 
   if (ask === "status") {
     const policy = budget?.policies.find((entry) => entry.workspace === workspace);
+    const coming = getting().filter((one) => !one.another);
     const rentals = yield* all;
     const known = rentals.map((one) => ({
       label: labelOf(one),
@@ -268,7 +280,9 @@ export const answerAsk = Effect.fn("agents.answerAsk")(function* (
         own,
         used: [
           ...known,
-          ...getting().map((one) => ({ label: nameOf(one), isOwn: one.isOwn, text: "is getting ready." })),
+          ...coming
+            .filter((one) => !known.some(({ label }) => label === nameOf(one)))
+            .map((one) => ({ label: nameOf(one), isOwn: one.isOwn, text: "is getting ready." })),
         ],
         closed:
           clouds.length === 0
@@ -310,11 +324,17 @@ export const answerAsk = Effect.fn("agents.answerAsk")(function* (
   if (size === undefined) return yield* refuse("Name a size.");
   // Another agent can have got it while the provider was asked.
   const isOwn = mine !== undefined;
-  const same = (yield* all).filter((one) => isSame(one, size, isOwn));
+  const another = !isOwn && question.another === true;
+  const isIt = (one: Rental) => isSame(one, size, isOwn);
+  const isComing = (one: Getting) => one.size === size && one.isOwn === isOwn;
+  const wasComing = getting().some(isComing);
+  const same = (yield* all).filter(isIt);
   const decidedAt = yield* Clock.currentTimeMillis;
   // From here until it is in `getting` without a pause, so that nobody else gets here meanwhile.
-  const isThere = same.some((one) => !isOver(one, decidedAt)) || getting().some((one) => one.size === size && one.isOwn === isOwn);
-  if (isThere && (isOwn || question.another !== true)) return yield* share(size, isOwn);
+  if (stops() !== stopsBefore)
+    return yield* refuse("An agent ended all extra machines of this workspace meanwhile. Ask again if you still need one.");
+  const isThere = wasComing || getting().some(isComing) || same.some((one) => !isOver(one, decidedAt));
+  if (isThere && !another) return yield* share(size, isIt, isComing);
   if (isOwn && same.length > 0)
     return yield* refuse(`${size} is deleted when its last commands are done. Try again later.`);
   const hours = question.hours ?? (mine === undefined ? HOURS : OWN_HOURS);
@@ -335,13 +355,13 @@ export const answerAsk = Effect.fn("agents.answerAsk")(function* (
   }
   if (decidedAt - now > DECIDED_WITHIN_MS)
     return yield* refuse("The provider took too long to answer. Try again.");
-  const mineNow = { name, size, isOwn, isOver: false };
+  const mineNow = { name, size, isOwn, another, isOver: false };
   ports.getting.add(mineNow);
   yield* reply({ state: "working", text: most });
   yield* Effect.logInfo("An agent gets a machine", { name, size, hours, most });
   yield* ports
     .burst({
-      ...{ name, size, hours, onFile: () => ports.getting.delete(mineNow) && !mineNow.isOver },
+      ...{ name, size, hours, another, onFile: () => ports.getting.delete(mineNow) && !mineNow.isOver },
       ...(mine === undefined
         ? { cloud: cloud!, idleMinutes: IDLE_MINUTES }
         : { cloud: OWN, idleMinutes: OWN_IDLE_MINUTES }),

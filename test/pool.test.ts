@@ -194,6 +194,7 @@ const makeWorld = (crash?: { readonly side: Side; readonly at: number; readonly 
       workspaces,
       rentals: all,
       getting: new Set(),
+      stops: new Map(),
       clouds: Effect.succeed([]),
       offers: () => Effect.die("no cloud"),
       own: own.offers,
@@ -365,6 +366,10 @@ it.effect("says why a machine cannot be used, and asks for nothing then", () =>
     set({ at: START - 25 * HOUR });
     yield* running.home.ask({ at: 0, ask: "status" });
     assert.deepStrictEqual(last(world).status!.own, []);
+    // A free one with a name like this could be taken for one that costs money.
+    world.text = JSON.stringify({ lenders: { "rented-default": known } });
+    yield* running.home.ask({ at: 0, ask: "status" });
+    assert.deepStrictEqual(last(world).status!.own, []);
     // This machine is no other one.
     world.text = JSON.stringify({ lenders: { home: known } });
     yield* refused("has not allowed", "home");
@@ -441,6 +446,35 @@ it.effect("several workspaces use a machine at the same time, and none disturbs 
     assert.deepStrictEqual(loans().filter((one) => one.problem === null).map((one) => one.machine), [machineOf(1)]);
     yield* pass(world, running, HOUR);
     assert.deepStrictEqual([loans().filter((one) => one.problem === null), world.containers.size], [[], 0]);
+  }),
+);
+
+it.effect("the memory of a container is not promised again before it is gone", () =>
+  Effect.gen(function* () {
+    yield* TestClock.setTime(START);
+    const world = makeWorld();
+    const running = yield* begin(world);
+    world.free = 20;
+    const ask = (n: number) =>
+      running.home.own.create("big", { machine: `roamspace-0000000${n}`, name: `w${n}`, image: "i", publicKey: "ssh-ed25519 A", until: START + HOUR, idleMinutes: 60 });
+    yield* ask(1);
+    yield* pass(world, running, 20_000);
+    // The second one gets the image for a while. Meanwhile, nobody wants the first one anymore, but it is still there.
+    world.slowStart = 25_000;
+    yield* ask(2);
+    yield* pass(world, running, 20_000);
+    yield* running.home.own.remove("roamspace-00000001");
+    yield* pass(world, running, 40_000);
+    const [second] = world.pool().lenders.big!.loans;
+    // Never more than there is, whichever came first.
+    const both = world.containers.has("roamspace-00000001") ? 15 : 0;
+    assert.isAtMost(both + (second?.memoryGb ?? 0), 20);
+    assert.strictEqual(world.containers.size, 1);
+    // A service that starts again still knows what is promised.
+    world.slowStart = 0;
+    running.big = world.startBig();
+    yield* pass(world, running, 70_000);
+    assert.strictEqual(world.pool().lenders.big!.memoryGb, 20 - (second?.memoryGb ?? 0));
   }),
 );
 

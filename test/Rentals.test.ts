@@ -520,12 +520,14 @@ it.effect("machines that are added at the same time get different names", () =>
     Effect.gen(function* () {
       yield* rent;
       const { label: _, ...known } = (yield* file)!;
-      const add = (machine: string, cloud: string, size: string) => files.add({ ...known, machine, cloud }, size);
+      const add = (machine: string, cloud: string, size: string) => files.add({ ...known, machine, cloud, size }, cloud === "c");
       const added = yield* Effect.all(
         [add("a", "c", "small"), add("b", "c", "small"), add("c", "c", "small"), add("d", "own", "big"), add("e", "own", "big")],
         { concurrency: 5 },
       );
       assert.deepStrictEqual(added.slice(0, 3).map((one) => one?.label).sort(), ["rented-small", "rented-small-2", "rented-small-3"]);
+      // If one of that size is enough, it stays with what is there, whoever got that.
+      assert.isUndefined(yield* files.add({ ...known, machine: "f", cloud: "c", size: "small" }, false));
       // The owner has only one with that name.
       assert.strictEqual(added.slice(3).filter((one) => one?.label === "big").length, 1);
       assert.strictEqual((yield* files.all).length, 5);

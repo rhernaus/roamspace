@@ -54,13 +54,10 @@ export const makeLender = (ports: LendingPorts) => {
   /** The loans that are being started. */
   const starting = new Set<string>();
   const problems = new Map<string, number>();
-  /** What each may take, from before the others can read that. */
+  /** What each container may take, from before it starts until it is gone. */
   const given = new Map<string, number>();
-  const promised = (loans: ReadonlyArray<Loan>, except?: string) =>
-    loans.reduce(
-      (sum, { machine, memoryGb = 0 }) => sum + (machine === except ? 0 : (given.get(machine) ?? memoryGb)),
-      0,
-    );
+  const promised = (except?: string) =>
+    [...given].reduce((sum, [machine, memoryGb]) => sum + (machine === except ? 0 : memoryGb), 0);
   /** It does not lend, and nothing is left. Then a look costs nothing. */
   let done = false;
   /** This service told the others that it lends. */
@@ -88,12 +85,11 @@ export const makeLender = (ports: LendingPorts) => {
     // Not twice at the same time: two of them would do all the work twice, in the same folder.
     yield* Semaphore.withPermit(preparing, ports.prepare(loan));
     // Much can have changed meanwhile. What the owner decides here comes last, because the bucket can be slow.
-    const loans = (yield* pool.read).lenders[host]?.loans ?? [];
-    const wanted = loans.some((one) => one.machine === loan.machine);
+    const wanted = (yield* pool.read).lenders[host]?.loans.some((one) => one.machine === loan.machine);
     const lending = yield* ports.lending;
     const seconds = Math.floor((loan.until - (yield* Clock.currentTimeMillis)) / 1000);
     if (lending === undefined || !wanted || seconds <= 0) return;
-    const { memoryGb, ...load } = yield* Effect.suspend(() => ports.load(promised(loans, loan.machine)));
+    const { memoryGb, ...load } = yield* Effect.suspend(() => ports.load(promised(loan.machine)));
     const busy = whyBusy({ ...load, memoryGb });
     if (busy !== undefined) return yield* fail(loan, busy);
     given.set(loan.machine, memoryGb);
@@ -126,14 +122,16 @@ export const makeLender = (ports: LendingPorts) => {
     const mine = (yield* pool.read).lenders[host];
     if (mine !== undefined) isListed = true;
     const now = yield* Clock.currentTimeMillis;
+    // This service can have started after them.
+    for (const { machine, memoryGb = 0 } of mine?.loans ?? [])
+      if (!given.has(machine) && kept.some((one) => one.machine === machine)) given.set(machine, memoryGb);
+    for (const machine of given.keys())
+      if (!early.has(machine) && !starting.has(machine) && !kept.some((one) => one.machine === machine)) given.delete(machine);
     // Another version of this program told what it can do. This one first does that itself.
     const isMine = mine?.version === packageJson.version;
     if (isMine) yield* match(mine, kept.filter(({ machine }) => !early.has(machine)), early, now);
     if (isMine && Math.abs(now - mine.at) < REFRESH_MS) return;
-    const loans = mine?.loans ?? [];
-    for (const machine of given.keys())
-      if (!loans.some((one) => one.machine === machine)) given.delete(machine);
-    const load = yield* ports.load(promised(loans));
+    const load = yield* ports.load(promised());
     if ((yield* ports.lending) === undefined) return;
     isListed = true;
     yield* pool.change(host, (known) => ({
