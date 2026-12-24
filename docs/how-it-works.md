@@ -80,31 +80,21 @@ be empty, while the other side counts on what was there.
 
 ## Commands on a machine that only you can reach
 
-[The six steps](../README.md#run-commands-on-a-machine-that-only-you-can-reach) are in the README. The other machine is never
-connected to. `relay.sh` looks in the bucket every two seconds, and stops when you do.
+[The picture](../README.md#run-commands-on-a-machine-that-only-you-can-reach) is in the README. Nothing connects to the other
+machine: `relay.sh` looks in the bucket every two seconds.
 
-**What you paste** has a new secret, what you asked for, and two links that work for 8 hours: one to read one object, the
-command, and one to write another, the answer. So that machine gets no key of the bucket, and cannot see anything else in it.
-
-**Each message is encrypted and signed** with that secret (AES-256-CBC, then HMAC-SHA256), and the signature covers the
-session, the direction and a number. Someone who can only reach the bucket, or a proxy that looks into the traffic, cannot
-read a message, change it, add one or use one again. They can hold it back, and a command from more than 15 minutes ago does
-not run. Each number is used once, and written down on your machine before the command is sent. So is the first answer that
-comes back, and that one counts. If a session ends without one, the agent hears that nobody knows whether the command ran.
-
-**The secret stays out of the workspace.** `away --relay` puts the question in the folder that the service reads, as it does for
-a machine. The service has the secret, your request and the history, so an agent cannot change those, or send anything past
-the service. The reviewer has to run in the workspace, because the sign-in is there. It starts from the image's own program,
-without tools, settings, or notes that an agent can write. A program that is really hostile could still get in its way,
-because it runs as the same user.
-
-**`relay.sh` trusts nobody.** It accepts only a command of one line with at most 300 plain characters, and everything else
-in one exact form. It stops when it gets anything else. So also someone with the secret cannot run something that
-you did not see. What a command prints is shown without its control characters, and with a mark in front of each line, so it
-cannot look like a question.
-
-Automatic approval of a low risk does not exist. An AI does not always give the same score and can be misled, so that would
-need fixed rules on the other machine first.
+- **What you paste** has a secret for this session, and two links for 8 hours: one to read the command, one to write the
+  answer. So that machine gets no key of the bucket.
+- **Messages are encrypted and signed** with that secret (AES-256-CBC, then HMAC-SHA256), with the session, the direction and
+  a number. Someone with only the bucket or the proxy can hold them back, but not read, change, add or repeat them.
+- **The secret, your request and the history stay outside the workspace**, with the service. An agent cannot change them.
+- **`relay.sh` trusts nobody**, also not someone with the secret. It takes one line of at most 300 plain characters, not older
+  than 15 minutes, and stops at anything else. So nothing runs that you did not see.
+- **The first answer to a command is written down, and counts.** If a session ends without one, the agent hears that nobody
+  knows whether the command ran.
+- **The reviewer runs in the workspace**, because the sign-in is there. It starts from the image's own program, without tools,
+  settings, or notes that an agent can write. A hostile program could still get in its way, as it runs as the same user.
+- **Nothing is approved automatically**, also not a low risk. An AI can be misled, and does not always give the same score.
 
 ## The rules it keeps
 

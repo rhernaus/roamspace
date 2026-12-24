@@ -1,6 +1,6 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="720" height="451" viewBox="0 0 720 451" role="img" aria-labelledby="title desc">
+<svg xmlns="http://www.w3.org/2000/svg" width="720" height="497" viewBox="0 0 720 497" role="img" aria-labelledby="title desc">
   <title id="title">How an agent works on a machine that only you can reach</title>
-  <desc id="desc">An agent in the workspace asks for one command, and says why. roamspace on your machine lets a second AI give it a risk score, and puts it in your S3 bucket, encrypted and signed. relay.sh on the other machine, where you logged in yourself, gets it from there. Nothing connects to that machine. You see the command there, and it runs only if you allow it. You see the output, and choose whether to send it. It goes back through the bucket, and roamspace gives it to the agent.</desc>
+  <desc id="desc">An agent in the workspace asks for one command, and says why. roamspace on your machine uploads it to your S3 bucket, encrypted, with the risk score of a second AI. relay.sh on the other machine, where you logged in yourself, fetches it. Nothing connects to that machine. You allow the command, or not. relay.sh sends the output, if you say so. roamspace reads the answer, and tells the agent.</desc>
   <style>
     text { font-family: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", system-ui, sans-serif; fill: #f5f5f5; }
     .label { font-size: 16px; font-weight: 600; }
@@ -17,69 +17,80 @@
     .line { fill: none; stroke: #737373; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
     .later { fill: none; stroke: #737373; stroke-width: 1.5; stroke-dasharray: 4 5; stroke-linecap: round; }
   </style>
-  <rect width="720" height="451" rx="16" fill="#000"/>
-  <rect x="16.5" y="16.5" width="216" height="256" rx="14" class="host"/>
+  <rect width="720" height="497" rx="16" fill="#000"/>
+  <rect x="16.5" y="16.5" width="186" height="276" rx="14" class="host"/>
   <text x="32.5" y="41" class="note">Your machine</text>
-  <rect x="32.5" y="56.5" width="184" height="96" rx="10" class="card"/>
-  <text x="46" y="82.5" class="label">roamspace</text>
-  <text x="46" y="102.5" class="note">Keeps the secret</text>
-  <rect x="32.5" y="192.5" width="184" height="64" rx="10" class="space"/>
-  <text x="46" y="218.5" class="label">Workspace</text>
-  <text x="46" y="238.5" class="note">The agent works here</text>
-  <path d="M78.5 191.5 L78.5 153.5" class="line"/>
-  <path d="M84 159 L78.5 153.5 L73 159" class="line"/>
-  <circle cx="78.5" cy="173" r="10" class="step"/>
-  <text x="78.5" y="177.2" class="num">1</text>
-  <path d="M170.5 153.5 L170.5 191.5" class="line"/>
-  <path d="M165 186 L170.5 191.5 L176 186" class="line"/>
-  <circle cx="170.5" cy="172" r="10" class="step"/>
-  <text x="170.5" y="176.2" class="num">6</text>
-  <rect x="284.5" y="16.5" width="167" height="256" rx="14" class="host"/>
-  <text x="300.5" y="41" class="note">Your S3 bucket</text>
-  <rect x="300.5" y="56.5" width="135" height="64" rx="10" class="card"/>
-  <text x="314" y="82.5" class="label">Command</text>
-  <text x="314" y="102.5" class="note">Encrypted, signed</text>
-  <rect x="300.5" y="192.5" width="135" height="64" rx="10" class="card"/>
-  <text x="314" y="218.5" class="label">Answer</text>
-  <text x="314" y="238.5" class="note">Encrypted, signed</text>
-  <rect x="503.5" y="16.5" width="200" height="256" rx="14" class="lost"/>
-  <text x="519.5" y="41" class="note">Where only you can log in</text>
-  <rect x="519.5" y="56.5" width="168" height="200" rx="10" class="card"/>
-  <text x="533" y="82.5" class="label">relay.sh</text>
-  <text x="533" y="102.5" class="note">You started it there</text>
-  <circle cx="543.5" cy="136.5" r="10" class="step"/>
-  <text x="543.5" y="140.7" class="num">4</text>
-  <text x="561" y="141" class="note">You allow it, or not</text>
-  <path d="M217.5 88.5 L299.5 88.5" class="line"/>
-  <path d="M294 83 L299.5 88.5 L294 94" class="line"/>
-  <circle cx="258.5" cy="88.5" r="10" class="step"/>
-  <text x="258.5" y="92.7" class="num">2</text>
-  <path d="M436.5 88.5 L518.5 88.5" class="line"/>
-  <path d="M513 83 L518.5 88.5 L513 94" class="line"/>
-  <circle cx="477.5" cy="88.5" r="10" class="step"/>
-  <text x="477.5" y="92.7" class="num">3</text>
-  <path d="M518.5 224.5 L436.5 224.5" class="line"/>
-  <path d="M442 230 L436.5 224.5 L442 219" class="line"/>
-  <circle cx="477.5" cy="224.5" r="10" class="step"/>
-  <text x="477.5" y="228.7" class="num">5</text>
-  <path d="M299.5 224.5 L266.5 224.5 Q258.5 224.5 258.5 216.5 L258.5 136.5 Q258.5 128.5 250.5 128.5 L217.5 128.5" class="line"/>
-  <path d="M223 134 L217.5 128.5 L223 123" class="line"/>
-  <circle cx="26.5" cy="300" r="10" class="step"/>
-  <text x="26.5" y="304.2" class="num">1</text>
-  <text x="46.5" y="304.5" class="note">The agent asks for one command, and says why</text>
-  <circle cx="26.5" cy="325" r="10" class="step"/>
-  <text x="26.5" y="329.2" class="num">2</text>
-  <text x="46.5" y="329.5" class="note">A second AI gives a risk score. The command goes to the bucket</text>
-  <circle cx="26.5" cy="350" r="10" class="step"/>
-  <text x="26.5" y="354.2" class="num">3</text>
-  <text x="46.5" y="354.5" class="note">relay.sh gets it there. Nothing ever connects to that machine</text>
-  <circle cx="26.5" cy="375" r="10" class="step"/>
-  <text x="26.5" y="379.2" class="num">4</text>
-  <text x="46.5" y="379.5" class="note">You see the command and the score. It runs only if you allow it</text>
-  <circle cx="26.5" cy="400" r="10" class="step"/>
-  <text x="26.5" y="404.2" class="num">5</text>
-  <text x="46.5" y="404.5" class="note">You see the output, and choose whether to send it</text>
-  <circle cx="26.5" cy="425" r="10" class="step"/>
-  <text x="26.5" y="429.2" class="num">6</text>
-  <text x="46.5" y="429.5" class="note">The agent gets what you sent</text>
+  <rect x="28.5" y="56.5" width="162" height="96" rx="10" class="card"/>
+  <text x="42" y="82.5" class="label">roamspace</text>
+  <text x="42" y="102.5" class="note">Keeps the secret</text>
+  <rect x="28.5" y="212.5" width="162" height="64" rx="10" class="space"/>
+  <text x="42" y="238.5" class="label">Workspace</text>
+  <text x="42" y="258.5" class="note">The agent works here</text>
+  <path d="M52.5 211.5 L52.5 153.5" class="line"/>
+  <path d="M58 159 L52.5 153.5 L47 159" class="line"/>
+  <circle cx="52.5" cy="184" r="10" class="step"/>
+  <text x="52.5" y="188.2" class="num">1</text>
+  <text x="68" y="188.5" class="note" text-anchor="start">asks</text>
+  <path d="M134.5 153.5 L134.5 211.5" class="line"/>
+  <path d="M129 206 L134.5 211.5 L140 206" class="line"/>
+  <circle cx="134.5" cy="181" r="10" class="step"/>
+  <text x="134.5" y="185.2" class="num">7</text>
+  <text x="150" y="185.5" class="note" text-anchor="start">tells</text>
+  <rect x="300.5" y="16.5" width="150" height="276" rx="14" class="host"/>
+  <text x="316.5" y="41" class="note">Your S3 bucket</text>
+  <rect x="312.5" y="56.5" width="126" height="64" rx="10" class="card"/>
+  <text x="326" y="82.5" class="label">Command</text>
+  <text x="326" y="102.5" class="note">Encrypted</text>
+  <rect x="312.5" y="212.5" width="126" height="64" rx="10" class="card"/>
+  <text x="326" y="238.5" class="label">Answer</text>
+  <text x="326" y="258.5" class="note">Encrypted</text>
+  <rect x="540.5" y="16.5" width="163" height="276" rx="14" class="lost"/>
+  <text x="556.5" y="41" class="note">Only you log in here</text>
+  <rect x="552.5" y="56.5" width="139" height="220" rx="10" class="card"/>
+  <text x="566" y="82.5" class="label">relay.sh</text>
+  <text x="566" y="102.5" class="note">You started it</text>
+  <circle cx="576.5" cy="166.5" r="10" class="step"/>
+  <text x="576.5" y="170.7" class="num">4</text>
+  <text x="592" y="171" class="note" text-anchor="start">you allow it</text>
+  <path d="M191.5 88.5 L311.5 88.5" class="line"/>
+  <path d="M306 83 L311.5 88.5 L306 94" class="line"/>
+  <circle cx="251.5" cy="88.5" r="10" class="step"/>
+  <text x="251.5" y="92.7" class="num">2</text>
+  <text x="251.5" y="114" class="note" text-anchor="middle">uploads</text>
+  <path d="M439.5 88.5 L551.5 88.5" class="line"/>
+  <path d="M546 83 L551.5 88.5 L546 94" class="line"/>
+  <circle cx="495.5" cy="88.5" r="10" class="step"/>
+  <text x="495.5" y="92.7" class="num">3</text>
+  <text x="495.5" y="114" class="note" text-anchor="middle">fetches</text>
+  <path d="M551.5 244.5 L439.5 244.5" class="line"/>
+  <path d="M445 250 L439.5 244.5 L445 239" class="line"/>
+  <circle cx="495.5" cy="244.5" r="10" class="step"/>
+  <text x="495.5" y="248.7" class="num">5</text>
+  <text x="495.5" y="270" class="note" text-anchor="middle">sends</text>
+  <path d="M311.5 244.5 L250.5 244.5 Q242.5 244.5 242.5 236.5 L242.5 140.5 Q242.5 132.5 234.5 132.5 L191.5 132.5" class="line"/>
+  <path d="M197 138 L191.5 132.5 L197 127" class="line"/>
+  <circle cx="242.5" cy="192" r="10" class="step"/>
+  <text x="242.5" y="196.2" class="num">6</text>
+  <text x="258" y="196.5" class="note" text-anchor="start">reads</text>
+  <circle cx="26.5" cy="321" r="10" class="step"/>
+  <text x="26.5" y="325.2" class="num">1</text>
+  <text x="46.5" y="325.5" class="note">Asks for one command, and says why</text>
+  <circle cx="26.5" cy="346" r="10" class="step"/>
+  <text x="26.5" y="350.2" class="num">2</text>
+  <text x="46.5" y="350.5" class="note">Uploads it, with the risk score of a second AI</text>
+  <circle cx="26.5" cy="371" r="10" class="step"/>
+  <text x="26.5" y="375.2" class="num">3</text>
+  <text x="46.5" y="375.5" class="note">Fetches it. Nothing ever connects to that machine</text>
+  <circle cx="26.5" cy="396" r="10" class="step"/>
+  <text x="26.5" y="400.2" class="num">4</text>
+  <text x="46.5" y="400.5" class="note">You allow it, or not. Without that, it never runs</text>
+  <circle cx="26.5" cy="421" r="10" class="step"/>
+  <text x="26.5" y="425.2" class="num">5</text>
+  <text x="46.5" y="425.5" class="note">Sends the output, if you say so</text>
+  <circle cx="26.5" cy="446" r="10" class="step"/>
+  <text x="26.5" y="450.2" class="num">6</text>
+  <text x="46.5" y="450.5" class="note">Reads the answer</text>
+  <circle cx="26.5" cy="471" r="10" class="step"/>
+  <text x="26.5" y="475.2" class="num">7</text>
+  <text x="46.5" y="475.5" class="note">Tells the agent</text>
 </svg>

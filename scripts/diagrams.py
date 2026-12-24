@@ -269,29 +269,32 @@ def rented():
 
 
 def relay():
-    f = Fig("relay", 451, "How an agent works on a machine that only you can reach",
-            "An agent in the workspace asks for one command, and says why. roamspace on your machine lets a second AI give it a risk score, and puts it in your S3 bucket, encrypted and signed. relay.sh on the other machine, where you logged in yourself, gets it from there. Nothing connects to that machine. You see the command there, and it runs only if you allow it. You see the output, and choose whether to send it. It goes back through the bucket, and roamspace gives it to the agent.")
-    f.host("Your machine", 16.5, 16.5, 232.5, 272.5)
-    f.card("roamspace", "Keeps the secret", 32.5, 56.5, 216.5, 152.5)
-    f.card("Workspace", "The agent works here", 32.5, 192.5, 216.5, cls="space")
-    f.line((78.5, 191.5), (78.5, 153.5)); f.step(1, 78.5, 173)
-    f.line((170.5, 153.5), (170.5, 191.5)); f.step(6, 170.5, 172)
-    f.host("Your S3 bucket", 284.5, 16.5, 451.5, 272.5)
-    f.card("Command", "Encrypted, signed", 300.5, 56.5, 435.5)
-    f.card("Answer", "Encrypted, signed", 300.5, 192.5, 435.5)
-    f.host("Where only you can log in", 503.5, 16.5, 703.5, 272.5, "lost")
-    f.card("relay.sh", "You started it there", 519.5, 56.5, 687.5, 256.5)
-    f.step(4, 543.5, 136.5); f.text("note", 561, 141, "You allow it, or not")
-    f.line((217.5, 88.5), (299.5, 88.5)); f.step(2, 258.5, 88.5)
-    f.line((436.5, 88.5), (518.5, 88.5)); f.step(3, 477.5, 88.5)
-    f.line((518.5, 224.5), (436.5, 224.5)); f.step(5, 477.5, 224.5)
-    f.line((299.5, 224.5), (258.5, 224.5), (258.5, 128.5), (217.5, 128.5))
-    f.steps(16.5, 300, [(1, "The agent asks for one command, and says why"),
-                        (2, "A second AI gives a risk score. The command goes to the bucket"),
-                        (3, "relay.sh gets it there. Nothing ever connects to that machine"),
-                        (4, "You see the command and the score. It runs only if you allow it"),
-                        (5, "You see the output, and choose whether to send it"),
-                        (6, "The agent gets what you sent")])
+    f = Fig("relay", 497, "How an agent works on a machine that only you can reach",
+            "An agent in the workspace asks for one command, and says why. roamspace on your machine uploads it to your S3 bucket, encrypted, with the risk score of a second AI. relay.sh on the other machine, where you logged in yourself, fetches it. Nothing connects to that machine. You allow the command, or not. relay.sh sends the output, if you say so. roamspace reads the answer, and tells the agent.")
+    def verb(x, y, s, anchor="middle"):
+        f.text("note", x, y, s, f' text-anchor="{anchor}"')
+    f.host("Your machine", 16.5, 16.5, 202.5, 292.5)
+    f.card("roamspace", "Keeps the secret", 28.5, 56.5, 190.5, 152.5)
+    f.card("Workspace", "The agent works here", 28.5, 212.5, 190.5, cls="space")
+    f.line((52.5, 211.5), (52.5, 153.5)); f.step(1, 52.5, 184); verb(68, 188.5, "asks", "start")
+    f.line((134.5, 153.5), (134.5, 211.5)); f.step(7, 134.5, 181); verb(150, 185.5, "tells", "start")
+    f.host("Your S3 bucket", 300.5, 16.5, 450.5, 292.5)
+    f.card("Command", "Encrypted", 312.5, 56.5, 438.5)
+    f.card("Answer", "Encrypted", 312.5, 212.5, 438.5)
+    f.host("Only you log in here", 540.5, 16.5, 703.5, 292.5, "lost")
+    f.card("relay.sh", "You started it", 552.5, 56.5, 691.5, 276.5)
+    f.step(4, 576.5, 166.5); verb(592, 171, "you allow it", "start")
+    f.line((191.5, 88.5), (311.5, 88.5)); f.step(2, 251.5, 88.5); verb(251.5, 114, "uploads")
+    f.line((439.5, 88.5), (551.5, 88.5)); f.step(3, 495.5, 88.5); verb(495.5, 114, "fetches")
+    f.line((551.5, 244.5), (439.5, 244.5)); f.step(5, 495.5, 244.5); verb(495.5, 270, "sends")
+    f.line((311.5, 244.5), (242.5, 244.5), (242.5, 132.5), (191.5, 132.5)); f.step(6, 242.5, 192); verb(258, 196.5, "reads", "start")
+    f.steps(16.5, 321, [(1, "Asks for one command, and says why"),
+                        (2, "Uploads it, with the risk score of a second AI"),
+                        (3, "Fetches it. Nothing ever connects to that machine"),
+                        (4, "You allow it, or not. Without that, it never runs"),
+                        (5, "Sends the output, if you say so"),
+                        (6, "Reads the answer"),
+                        (7, "Tells the agent")])
     f.save()
 
 

@@ -217,31 +217,16 @@ budget, wherever the workspace runs. Agents are told to tell you what they use a
 
 ### Run commands on a machine that only you can reach
 
-You can log in to some machines yourself, but your workspace cannot reach them, such as a server behind a jump host that
-only gets out through a web proxy. An agent can still work there, one command at a time, and you approve each one:
-
 ```sh
 roamspace relay demo "Find out why the disk is full. Change nothing yet."
 ```
 
-That shows a text. Log in to the other machine as you always do, run [`relay.sh`](relay.sh) there, and paste it. An agent in
-`demo` can then ask for a command with `away --relay --why "<reason>" '<command>'`. You see this on that machine:
+![The agent asks for one command. roamspace uploads it to your S3 bucket, with a risk score. relay.sh, which you started on the other machine, fetches it. You allow it, or not. relay.sh sends the output, if you say so. roamspace reads it, and tells the agent.](docs/images/relay.svg)
 
-```text
-Agent says: free up space
-Risk:       *** HIGH *** This is not what you asked for. This empties the log, and cannot be undone.
-Command:    truncate -s 0 /var/log/shop/debug.log
-[yes] run   [n] refuse   [q] stop >
-```
+For a server behind a jump host, for example. Log in as you always do, start [`relay.sh`](relay.sh) there, and paste what the
+command above shows. Agents then ask with `away --relay`. **Nothing runs, and no output leaves, before you say so.**
 
-![An agent in the workspace asks for one command, and says why. roamspace lets a second AI give it a risk score, and puts it in your S3 bucket, encrypted and signed. relay.sh, which you started on the other machine, gets it there. Nothing connects to that machine. The command runs only if you allow it, and the agent gets the output only if you send it.](docs/images/relay.svg)
-
-Nothing runs before you allow it, and the agent gets the output only if you send it. The risk score comes from a second AI
-that knows what you asked for. It is advice, and can be wrong. Nothing gets installed on that machine, no port opens, and
-it ends with your login.
-
-**Ask whoever manages that network first.** What you send leaves it, and goes to the provider of your agent.
-
+Ask whoever manages that network first.
 [Commands on a machine that only you can reach](docs/guide.md#commands-on-a-machine-that-only-you-can-reach)
 
 ### Use Docker in a workspace

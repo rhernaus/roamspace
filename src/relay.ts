@@ -176,6 +176,7 @@ const decodeVerdict = Schema.decodeUnknownEffect(
     }),
   ),
 );
+const FIRST = "The last command has no answer yet, so this one was not sent. Use `away --relay --wait`.";
 const AWAY = "The bucket cannot be reached now, so this was not sent. Try again later.";
 const NOTES = { yes: "", no: "This is not what you asked for. ", unsure: "It is not clear that you asked for this. " };
 
@@ -434,15 +435,14 @@ export const makeRelay = ({ root, objects, workspace, check, review, waitMs = WA
     };
   });
 
+  const isWaiting = ({ steps }: Known) => steps.length > 0 && steps.at(-1)!.decision === undefined;
   /** Whether the owner is there and can get a next command. */
   const ready = Effect.fn("relay.ready")(function* (name: string, id: string) {
     const session = load(name);
     const secret = session && secretOf(session);
     if (session?.id !== id || secret === undefined || (yield* Clock.currentTimeMillis) / 1000 > session.until)
       return yield* fail("The session is over, so this was not sent. Ask the user to start a new one.");
-    const last = session.steps.at(-1);
-    if (last !== undefined && last.decision === undefined)
-      return yield* fail("The last command has no answer yet, so this one was not sent. Use `away --relay --wait`.");
+    if (isWaiting(session)) return yield* fail(FIRST);
     const open = { ...session, secret };
     const n = session.steps.length + 1;
     const found = yield* Effect.mapError(objects.read(objectOf(id, "out")), () => new RelayError({ detail: AWAY }));
@@ -456,6 +456,7 @@ export const makeRelay = ({ root, objects, workspace, check, review, waitMs = WA
   });
   const add = Effect.fn("relay.add")(function* (name: string, why: string, command: string) {
     const { session, isAway } = yield* find(name);
+    if (isWaiting(session)) return yield* fail(FIRST);
     if (isAway) return yield* fail(AWAY);
     const { id, folder } = session;
     yield* alone(name, ready(name, id));

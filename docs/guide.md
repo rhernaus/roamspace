@@ -228,52 +228,57 @@ print. Rent only from a provider that may see that. [More on security](how-it-wo
 
 ## Commands on a machine that only you can reach
 
-With `roamspace relay`, agents ask for commands on a machine that you log in to yourself, and that your workspace cannot
-reach. You see each command there, and decide. That machine needs:
+[How this works in one picture](../README.md#run-commands-on-a-machine-that-only-you-can-reach).
 
-- to reach your bucket over HTTPS, directly or through a web proxy
-- bash 4.4, curl and openssl 1.1.1 or newer. It is tested on Rocky Linux 8 and Debian 12
-- [`relay.sh`](../relay.sh) of the same roamspace version. It is one file of about 180 lines, to read before you use it.
-  It needs no installation and no root
+**Ask whoever manages that network first.** Commands come from outside, and what you send goes to your bucket and to the
+provider of your agent. Show them [`relay.sh`](../relay.sh): one file of about 200 lines, without installation or root.
 
-**Ask whoever manages that network first**, and show them that file. Commands come from outside, and what you send goes to
-your bucket and to the provider of your agent.
-
-1. On the machine that runs the workspace, in a terminal of your own:
+1. **Start** on the machine that runs the workspace, in your own words, without accents:
 
    ```sh
    roamspace relay demo "Find out why the disk is full. Change nothing yet."
    ```
 
-   Say it in your own words, because the risk score depends on them, and without accents, because the other machine shows
-   only plain letters. This shows a text with a secret. It works for 8 hours, on one machine.
-2. Log in to the other machine, and run `bash relay.sh`. Behind a proxy: `https_proxy=http://proxy:3128 bash relay.sh`. Paste
-   the text there. It shows which address it connects to.
-3. Tell an agent in the workspace what you want done there. It knows `away --relay`.
+2. **Copy** `relay.sh` of the same roamspace version to the other machine, and run it. Then **paste** the text of step 1. It
+   works for 8 hours, on one machine. Keep it secret.
 
-For each command you see the agent's reason, a risk score, and the command itself:
+   ```sh
+   bash relay.sh
+   https_proxy=http://proxy:3128 bash relay.sh   # behind a web proxy
+   ```
 
-- **`y`** runs it. If the risk is high or unknown, type `yes`. **`n`** refuses it, and you can tell the agent why. **`q`** ends
-  the session.
-- **You see the output first**, page by page. **`s`** sends it to the agent. **`x`** keeps it, and the agent only hears the exit
-  code. Look for passwords and personal data before you send it.
-- **Ctrl-C** ends a command. After 120 seconds it ends by itself. `RELAY_LIMIT=600 bash relay.sh` allows ten minutes.
+3. **Tell** an agent in `demo` what you want done there. It knows `away --relay`.
 
-Each command runs in a new shell without a terminal, so `sudo` works only if it asks for no password. At most the first
-50,000 bytes of output are kept. If something is missing, you and the agent both see that.
+You then see each command on that machine:
 
-`roamspace relay demo` shows what was asked, the scores, and what you decided. The other machine keeps that too, in
-`~/relay.log`, without the output. If your home folder is full there: `RELAY_LOG=/dev/shm/relay.log bash relay.sh`.
+```text
+Agent says: free up space
+Risk:       *** HIGH *** This is not what you asked for. This empties the log, and cannot be undone.
+Command:    truncate -s 0 /var/log/shop/debug.log
+[yes] run   [n] refuse   [q] stop >
+```
 
-**The risk score** comes from Claude Code in the workspace, with your sign-in there. It gets your request, the command, the
-reason, and the commands before it with what you decided, but never any output. If Claude Code is not signed in, the risk is
-unknown, and you decide without it. It is advice: it can be wrong, and nothing is ever approved because of it.
+| Key | What it does |
+| --- | --- |
+| `y`, or `yes` if the risk is high or unknown | Runs it, and shows you the output |
+| `n` | Refuses it. You can tell the agent why |
+| `s` | Sends the output. Look for passwords and personal data first |
+| `x` | Keeps the output. The agent only hears the exit code |
+| Ctrl-C | Ends the command |
+| `q` | Ends the session |
 
-**If your connection breaks**, your login on the jump host can go on, and so do `relay.sh` and the command. Connect again
-and look there first. When the login itself ends, the command ends too, except a program that really wants to stay, such
-as a service that it started. For a new session, run `roamspace relay` again. That ends the one before.
+`roamspace relay demo` shows what was asked, the scores, and what you decided.
 
-The session also ends when the workspace stops, starts again or moves. Start a new one where it runs then.
+**Good to know**
+
+- **The risk score is advice.** It comes from Claude Code in the workspace, with your sign-in, and can be wrong. It never sees
+  output. Without a sign-in, the risk is unknown.
+- **A command has no terminal**, so `sudo` works only without a password. It ends after 120 seconds, or what you set with
+  `RELAY_LIMIT=600 bash relay.sh`. The first 50,000 bytes of output are kept.
+- **If your connection breaks**, your login on the jump host can go on, and so do `relay.sh` and the command. Look there first.
+- **The session ends** when you start another one, and when the workspace stops, starts again or moves.
+- **The other machine** needs HTTPS to your bucket, bash 4.4, curl and openssl 1.1.1. It is tested on Rocky Linux 8 and
+  Debian 12. It keeps a log in `~/relay.log`, or where `RELAY_LOG` says, without the output.
 
 ## Threads on a laptop
 
