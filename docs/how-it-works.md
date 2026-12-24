@@ -22,6 +22,9 @@ There are two SSH keys:
   reports its public part, through a link that can only write this one report in your bucket, for an hour. This does not
   protect against the provider, which runs the machine and can read the start script.
 
+To get the image, the script on Cloudflare R2 also has a key that only reads the workspace images, for an hour. On another
+bucket, the machine builds the image itself.
+
 After the report, roamspace asks the provider for the address, and tries to connect until the machine answers with the
 right key. Then it puts the address, the private part of the rental key and the public part of the machine's key in a
 folder that the workspace can only read.
