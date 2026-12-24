@@ -39,12 +39,12 @@ files and those are unchanged there. Otherwise it waits, so that none starts wit
 brings that back.
 
 What Git ignores goes with `rsync`, if someone names it with `--send`. Git would compress large files for minutes, and
-keep them twice on both sides. Only what changed is sent, and it waits next to the copy until no other command uses that.
-Then it stays there, like the packages that a command installed. A folder without Git has nothing else, so there is no
-commit.
+keep them twice on both sides. Only what changed is sent, and it waits next to the copy, for the command that sent it,
+until no other command uses the copy. Then it stays there, like the packages that a command installed. A folder without
+Git has nothing else, so there is no commit.
 
-Such a file can become older than the one at home. So `--back` leaves out what is still as it was sent, and does not
-replace a file that changed at home after it was sent.
+Such a file can become older than the one at home. So the copy remembers which version of each file it has. `--back`
+leaves out what is still as it was sent or came back, and does not replace a file of which home has another version now.
 
 **Agents never get your provider's key.** `away --rent` puts a small file in a folder that the service reads once a
 second. The service checks it against the workspace's budget, and rents. Its answer is in a folder that the workspace can

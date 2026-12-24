@@ -569,7 +569,7 @@ it("never replaces a file here with an older one that was sent before", () => {
   assert.deepStrictEqual([idle.code, read("dist/in"), read("dist/out")], [0, "newer\n", "made\n"], idle.said);
   const both = away(["--back", "dist", "echo there >> dist/in"]);
   assert.strictEqual(both.code, 75);
-  assert.include(both.said, "dist/in changed here after it was sent.");
+  assert.include(both.said, "dist/in changed here after it was sent or came back.");
   assert.strictEqual(read("dist/in"), "newer\n");
   // Sent again, it comes back, also twice in a row.
   assert.strictEqual(away(["--send", "dist", "--back", "dist", "echo 1 >> dist/in"]).code, 0);
@@ -641,12 +641,60 @@ it("goes on with sending when the agent stops waiting for it", async () => {
   const child = spawn(process.execPath, [AWAY, "--send", "dist", "cat dist/big"], { cwd: home, env, stdio: "ignore" });
   await until(() => fs.existsSync(path.join(home, "../sending")));
   child.kill("SIGKILL");
-  const own = () => fs.readdirSync(path.join(there, "store")).find((one) => fs.existsSync(path.join(there, "store", one, "arriving/dist/big")));
-  await until(() => own() !== undefined);
+  const store = path.join(there, "store");
+  await until(() => fs.existsSync(store) && fs.readdirSync(store, { recursive: true }).some((one) => /arriving.*files\/dist\/big$/u.test(String(one))));
   // It waits there for the next command.
   assert.isFalse(fs.existsSync(copy("dist/big")));
   assert.strictEqual(away(["--send", "dist", "cat dist/big"]).out, "big");
 }, 30_000);
+
+it("keeps later work here when a sent file changes there, whoever sent it", async () => {
+  write("dist/in", "old\n");
+  away(["--send", "dist", "true"]);
+  write("dist/in", "edit\n");
+  // Another command sends that edit, while this one still has the old one.
+  const one = later(["--back", "dist", `touch up; ${waits("go")}; echo there >> dist/in`]);
+  await until(() => fs.existsSync(copy("up")));
+  const two = later(["--send", "dist", "cat dist/in"]);
+  await new Promise((resolve) => setTimeout(resolve, 2500));
+  fs.writeFileSync(copy("go"), "");
+  assert.include((await one).said, "dist/in changed here after it was sent");
+  assert.strictEqual(read("dist/in"), "edit\n");
+  // What that command changed in its copy does not count for who sent the file.
+  assert.strictEqual((await two).out, "edit");
+
+  // What came back can be older than work here too.
+  assert.strictEqual(away(["--back", "dist", "echo made > dist/out"]).code, 0);
+  write("dist/out", "better\n");
+  assert.strictEqual(away(["--back", "dist", "true"]).code, 0);
+  assert.strictEqual(read("dist/out"), "better\n");
+  assert.strictEqual(away(["--back", "dist", "echo more >> dist/out"]).code, 75);
+  assert.strictEqual(read("dist/out"), "better\n");
+}, 40_000);
+
+it("gives each waiting command the files that it sent itself", async () => {
+  write("dist/in", "0\n");
+  const first = later(["--send", "dist", `touch up; ${waits("go")}`]);
+  await until(() => fs.existsSync(copy("up")));
+  const waiting = [];
+  for (const text of ["1\n", "2\n"]) {
+    write("dist/in", text);
+    waiting.push(later(["--send", "dist", "cat dist/in"]));
+    await new Promise((resolve) => setTimeout(resolve, 2500));
+  }
+  fs.writeFileSync(copy("go"), "");
+  await first;
+  assert.deepStrictEqual((await Promise.all(waiting)).map(({ out }) => out), ["1", "2"]);
+}, 40_000);
+
+it("sends a file that Git knew until now", () => {
+  away(["true"]);
+  git("rm", "-q", "--cached", "a.txt");
+  write(".gitignore", "node_modules\ndist\n.env.test\na.txt\n");
+  git("add", "-A");
+  git("commit", "-qm", "Ignore it");
+  assert.strictEqual(away(["--send", "a.txt", "cat a.txt"]).out, "one");
+});
 
 it("does not change the files under a command that still runs", async () => {
   write("dist/in", "old\n");
