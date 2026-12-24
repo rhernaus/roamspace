@@ -147,6 +147,8 @@ export class WorkspaceMachine extends Context.Service<
       cloud: string,
       key: string,
     ) => Effect.Effect<void, WorkspaceSetupError | CloudError>;
+    /** The only provider that was added here, unless one is named. */
+    readonly cloudNamed: (cloud: string | null) => Effect.Effect<string, WorkspaceSetupError>;
     /** What agents may rent from a provider that was added, and what they rented. */
     readonly budget: (
       cloud: string,
@@ -166,6 +168,11 @@ export class WorkspaceMachine extends Context.Service<
       | BudgetError
       | Rentals.RentalFileError
       | WorkspaceHost.WorkspaceHostError
+    >;
+    /** What a workspace here can use: the owner's machines that lend, and what each provider rents out. */
+    readonly offers: Effect.Effect<
+      ReadonlyArray<Pick<Offers, "currency" | "offers"> & { readonly cloud: string; readonly problem: string | null }>,
+      WorkspaceSetupError
     >;
     /** Rents a machine for a workspace's heavy commands. If that fails, nothing stays rented. */
     readonly burst: (
@@ -528,6 +535,18 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
       });
     return yield* connect(key).pipe(Effect.provideContext(context));
   });
+  const cloudNamed = Effect.fn("WorkspaceMachine.cloudNamed")(function* (name: string | null) {
+    if (name !== null) return name;
+    const added = Object.keys((yield* load(files.clouds, Clouds)) ?? {});
+    const [only] = added;
+    if (only !== undefined && added.length === 1) return only;
+    return yield* new WorkspaceSetupError({
+      detail:
+        only === undefined
+          ? "Add a cloud provider first, with `roamspace cloud add`."
+          : `Name one of your cloud providers: ${added.join(", ")}.`,
+    });
+  });
   const addCloud = Effect.fn("WorkspaceMachine.addCloud")(function* (name: string, key: string) {
     const connect = CLOUDS[name];
     if (connect === undefined)
@@ -560,7 +579,7 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
       Effect.mapError(
         () =>
           new WorkspaceSetupError({
-            detail: `${name} still runs an older version. Restart it with \`roamspace release ${name} && roamspace start ${name}\`. If it has an image of your own, first build that again from the newest workspace image.`,
+            detail: `${name} still runs an older version. Restart it with \`roamspace restart ${name}\`. If it has an image of your own, first build that again from the newest workspace image.`,
           }),
       ),
       Effect.asVoid,
@@ -618,6 +637,22 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
       return { ...known, ...(yield* cloud.offers) };
     },
   );
+  const offers = Effect.gen(function* () {
+    const own = ownOf(yield* built).offers;
+    const added = Object.keys((yield* load(files.clouds, Clouds)) ?? {});
+    const ask = <E extends Error>(cloud: string, known: Effect.Effect<Pick<Offers, "currency" | "offers">, E>) =>
+      Effect.match(known, {
+        onSuccess: ({ currency, offers }) => ({ cloud, currency, offers, problem: null }),
+        onFailure: ({ message }) => ({ cloud, currency: "", offers: [], problem: message }),
+      });
+    return yield* Effect.all(
+      [
+        ask(OWN, Effect.map(own, (offers) => ({ currency: "", offers }))),
+        ...added.map((name) => ask(name, Effect.flatMap(cloudOf(name), (cloud) => cloud.offers))),
+      ],
+      { concurrency: "unbounded" },
+    );
+  });
   const setBudget: WorkspaceMachine["Service"]["setBudget"] = Effect.fn(
     "WorkspaceMachine.setBudget",
   )(function* (name, names, limits) {
@@ -725,14 +760,7 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
       const refuse = (detail: string) => new WorkspaceSetupError({ detail });
       const ports = yield* built;
       const workspaces = Context.get(ports, WorkspaceHost.WorkspaceHost);
-      const added = Object.keys((yield* load(files.clouds, Clouds)) ?? {});
-      const cloudName = input.cloud ?? (added.length === 1 ? added[0]! : null);
-      if (cloudName === null)
-        return yield* refuse(
-          added.length === 0
-            ? "Add a cloud first, with `roamspace cloud add`."
-            : `Choose one with --cloud: ${added.join(", ")}.`,
-        );
+      const cloudName = yield* cloudNamed(input.cloud);
       const { record, owned } = yield* workspaces.status(name);
       if (record === undefined) return yield* refuse("The bucket cannot be reached.");
       if (record?.state !== "active" || !owned)
@@ -1159,8 +1187,10 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
     run,
     problem,
     addCloud,
+    cloudNamed,
     budget,
     setBudget,
+    offers,
     burst,
     stopBurst: (rental) =>
       Rentals.stop({ files: rentalFiles, door: Rentals.makeDoor(fs, asks.folders) }, rental),

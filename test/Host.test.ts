@@ -83,6 +83,7 @@ const makeWorld = Effect.gen(function* () {
     const ports = Layer.mergeAll(
       Layer.succeed(WorkspaceRecords.WorkspaceRecords, {
         read: (name) => reach(Effect.sync(() => objects.get(name))),
+        names: reach(Effect.sync(() => [...objects.keys()])),
         write: (name, record, etag) =>
           reach(
             Effect.suspend(() => {
@@ -254,6 +255,7 @@ const makeWorld = Effect.gen(function* () {
         use((host) => host.remove({ name: NAME, force, planned })),
       supervise: use((host) => host.supervise(NAME)),
       status: use((host) => host.status(NAME)),
+      all: use((host) => host.all),
       disk: path.join(directory, label),
       running,
       /** What a user on this machine sees, or undefined when nothing runs here. */
@@ -458,6 +460,40 @@ it.effect("continuing after a loss fences the lost machine and keeps its later w
         return crashed;
       }),
     ),
+  ).pipe(provide),
+);
+
+it.effect("an interrupted restart keeps the work, and the service brings the workspace back", () =>
+  atEveryStep((at, when) =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const world = yield* makeWorld;
+        const a = world.machine("a");
+        yield* a.start({ create: { image } });
+        yield* a.write("one");
+        const crashed = yield* world.crashing(at, when, a.start({ restart: true }));
+        yield* a.supervise;
+        assert.strictEqual(yield* a.work, "one\n", `step ${at} ${when}`);
+        return crashed;
+      }),
+    ),
+  ).pipe(provide),
+);
+
+it.effect("every machine sees all workspaces, also after the one that ran them is lost", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const world = yield* makeWorld;
+      const [a, b] = [world.machine("a"), world.machine("b")];
+      const seen = Effect.map(b.all, ({ workspaces }) => workspaces.map(({ name, record, owned }) => [name, record?.machine, owned]));
+      yield* a.start({ create: { image } });
+      assert.deepStrictEqual(yield* seen, [[NAME, "a", false]]);
+      world.offline.add("b");
+      assert.include((yield* b.all).missing, "offline");
+      world.offline.delete("b");
+      yield* a.remove();
+      assert.deepStrictEqual(yield* seen, []);
+    }),
   ).pipe(provide),
 );
 
