@@ -19,7 +19,7 @@ import packageJson from "../package.json" with { type: "json" };
 import { money } from "./agents.ts";
 import { spentIn } from "./budget.ts";
 import { CLOUDS, type Offer } from "./clouds.ts";
-import type { WorkspaceHost } from "./Host.ts";
+import type { WorkspaceHost, WorkspaceStatus } from "./Host.ts";
 import { describeImage, imageForT3 } from "./image.ts";
 import { OWN } from "./pool.ts";
 import { labelOf, type Rental } from "./Rentals.ts";
@@ -274,7 +274,7 @@ const restartCommand = Command.make("restart", {
   name: nameArgument,
 }).pipe(
   Command.withDescription(
-    "Save a workspace, stop it and start it again here, on the newest image of this roamspace version.",
+    "Save a workspace, stop it and start it again here, on the newest image of this roamspace version. Its extra machines end.",
   ),
   Command.withHandler((flags) =>
     withMachine(
@@ -387,7 +387,7 @@ const moveCommand = Command.make("move", {
     Argument.withDescription("A machine added with `roamspace machine add`."),
   ),
 }).pipe(
-  Command.withDescription("Release a workspace here and start it on another of your machines."),
+  Command.withDescription("Release a workspace here and start it on another of your machines. Its extra machines end."),
   Command.withHandler((flags) =>
     withMachine(
       flags,
@@ -426,6 +426,56 @@ const moveCommand = Command.make("move", {
   ),
 );
 
+const lastSave = (record: WorkspaceStatus["record"]) =>
+  record?.savedAt ? clockTime(Date.parse(record.savedAt)) : "never";
+const problemOf = Effect.fnUntraced(function* (
+  machine: WorkspaceMachine.WorkspaceMachine["Service"],
+  { name, record, owned, container }: WorkspaceStatus,
+) {
+  const now = yield* Clock.currentTimeMillis;
+  return (
+    (yield* machine.problem(name)) ??
+    // Seen from here, so it also shows when the service is dead or the disk is full.
+    (owned && container === "running" && now - Date.parse(record?.savedAt ?? "") > OVERDUE_MS
+      ? "It is saved every five minutes, but not lately. See `journalctl --user -u roamspace`."
+      : undefined)
+  );
+});
+
+const saveCommand = Command.make("save", {
+  ...homeFlag,
+  name: nameArgument,
+}).pipe(
+  Command.withDescription("Show when a workspace was last saved. Saving itself needs no command."),
+  Command.withHandler((flags) =>
+    withMachine(
+      flags,
+      Effect.fnUntraced(function* (machine) {
+        const { name } = flags;
+        yield* checkName(name);
+        const status = yield* (yield* machine.host).status(name);
+        const { record, owned } = status;
+        if (record === undefined) return yield* usage("The bucket does not answer, so the last save is unknown.");
+        if (record === null || record.state === "deleted" || record.state === "deleting")
+          return yield* usage(`There is no workspace named ${name}.`);
+        const problem = yield* problemOf(machine, status);
+        yield* Console.log(
+          [
+            `Last save of ${name}: ${lastSave(record)}.${problem === undefined ? "" : ` ${problem}`}`,
+            ...(record.state === "saved"
+              ? ["It has not run since."]
+              : [
+                  "roamspace saves it by itself: when its agents are done, and about every five minutes. This command saves nothing.",
+                  `To save it now and stop it, run \`roamspace release ${name}\`${owned ? "" : ` on ${record.machine}, where it runs`}.`,
+                ]),
+            "You can only continue from the last save. For a point to go back to, commit your work in Git.",
+          ].join("\n"),
+        );
+      }),
+    ),
+  ),
+);
+
 const listCommand = Command.make("list", homeFlag).pipe(
   Command.withDescription("Show all your workspaces and where they are, and the extra machines in use from here."),
   Command.withHandler((flags) =>
@@ -436,16 +486,9 @@ const listCommand = Command.make("list", homeFlag).pipe(
         const workspaces = yield* host.all;
         const rentals = yield* machine.rentals;
         if (workspaces.length === 0 && rentals.length === 0) yield* Console.log("No workspaces yet.");
-        for (const { name, record, owned, container, kept } of workspaces) {
-          const now = yield* Clock.currentTimeMillis;
-          const problem =
-            (yield* machine.problem(name)) ??
-            // Seen from here, so it also shows when the service is dead or the disk is full.
-            (owned &&
-            container === "running" &&
-            now - Date.parse(record?.savedAt ?? "") > OVERDUE_MS
-              ? "It is saved every five minutes, but not lately. See `journalctl --user -u roamspace`."
-              : undefined);
+        for (const workspace of workspaces) {
+          const { name, record, owned, container, kept } = workspace;
+          const problem = yield* problemOf(machine, workspace);
           const where =
             record === undefined
               ? `the bucket does not answer. Here: ${container}`
@@ -467,7 +510,7 @@ const listCommand = Command.make("list", homeFlag).pipe(
               record?.state === "deleting" ||
               record?.state === "deleted"
                 ? []
-                : [`  last save: ${record?.savedAt ? clockTime(Date.parse(record.savedAt)) : "never"}`]),
+                : [`  last save: ${lastSave(record)}`]),
               ...(problem === undefined ? [] : [`  problem: ${problem}`]),
               ...kept.map((directory) => `  unsaved work: ${directory}`),
             ].join("\n"),
@@ -711,7 +754,7 @@ const burstCommand = Command.make("burst", {
   ),
   on: Flag.String("on").pipe(
     Flag.withMetavar("machine"),
-    Flag.withDescription("Use this machine of yours, for free. Run `roamspace machine lend` on it first. With --stop: the one to end."),
+    Flag.withDescription("Use this machine of yours, for free. Run `roamspace machine lend` on it first. With --stop: the one to end, also if it is rented."),
     Flag.optional,
   ),
   hours: Flag.Int("hours").pipe(
@@ -1028,6 +1071,7 @@ export const command = Command.make("roamspace").pipe(
     relayCommand,
     startCommand,
     restartCommand,
+    saveCommand,
     releaseCommand,
     deleteCommand,
     machineCommand,
