@@ -10,18 +10,18 @@ import { makeShared, type SharedRecords } from "./shared.ts";
 /** Money is in millionths of the provider's currency, so that sums are exact. */
 const Money = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0));
 
-const Policy = Schema.Struct({
+const Limits = Schema.Struct({
   /** For each calendar month, in UTC. */
   month: Money,
   /** In the provider's own words. */
   sizes: Schema.Array(Schema.NonEmptyString),
   /** One rental at most. */
   hours: Schema.Int,
-  /** The workspaces whose agents may rent. A new one with an old name does not count. */
-  for: Schema.Array(
-    Schema.Struct({ name: Schema.NonEmptyString, workspace: Schema.NonEmptyString }),
-  ),
 });
+export type Limits = typeof Limits.Type;
+/** A new workspace with an old name is another one. */
+const Whose = Schema.Struct({ name: Schema.NonEmptyString, workspace: Schema.NonEmptyString });
+const Policy = Schema.Struct({ ...Whose.fields, ...Limits.fields });
 export type Policy = typeof Policy.Type;
 
 const Entry = Schema.Struct({
@@ -44,11 +44,23 @@ const Entry = Schema.Struct({
 export type Entry = typeof Entry.Type;
 
 const Budget = Schema.Struct({
-  /** Null if agents may not rent. */
-  policy: Schema.NullOr(Policy),
+  /** One for each workspace whose agents may rent. */
+  policies: Schema.Array(Policy),
   rentals: Schema.Array(Entry),
 });
 export type Budget = typeof Budget.Type;
+/** Until 0.6.1, the workspaces shared one amount. */
+const Shared = Schema.Struct({
+  policy: Schema.NullOr(Schema.Struct({ ...Limits.fields, for: Schema.Array(Whose) })),
+  rentals: Schema.Array(Entry),
+});
+/** If more than one shared it, the owner has to say again how much each may spend. */
+const renewed = (stored: Budget | typeof Shared.Type): Budget => {
+  if ("policies" in stored) return stored;
+  const { for: whose = [], ...limits } = stored.policy ?? {};
+  const policies = whose.length === 1 ? [{ ...whose[0]!, ...(limits as Limits) }] : [];
+  return { policies, rentals: stored.rentals };
+};
 
 /** What agents ask for. */
 export interface Wish extends Pick<Entry, "workspace" | "size" | "price" | "from"> {
@@ -88,29 +100,30 @@ export const costOf = (price: number, ms: number) =>
 
 const monthOf = (at: number) => new Date(at).toISOString().slice(0, 7);
 
-/** What the rentals of one month cost. One that crosses into the next counts in full in both. */
-export const spentIn = (budget: Budget, at: number) =>
-  budget.rentals
+/** What a workspace's rentals of one month cost. One that crosses into the next counts in full in both. */
+export const spentIn = ({ rentals }: Pick<Budget, "rentals">, workspace: string, at: number) =>
+  rentals
+    .filter((one) => one.workspace === workspace)
     .filter(({ from, until }) => monthOf(from) <= monthOf(at) && monthOf(at) <= monthOf(until))
     .reduce((sum, { cost }) => sum + cost, 0);
 
 /** Why this may not be rented, or undefined. */
 export const whyNot = (
-  { policy, rentals }: Budget,
+  { policies, rentals }: Budget,
   { workspace, size, price, from, hours }: Wish,
 ): string | undefined => {
-  if (policy === null) return "The owner has not set a budget for agents.";
-  if (!policy.for.some((one) => one.workspace === workspace))
-    return "The owner's budget is not for this workspace.";
+  const policy = policies.find((one) => one.workspace === workspace);
+  if (policy === undefined) return "The owner has not set a budget for this workspace.";
   if (!policy.sizes.includes(size))
     return `The owner allows only these sizes: ${policy.sizes.join(", ")}.`;
   if (!(Number.isInteger(hours) && hours >= 1 && hours <= policy.hours))
     return `The owner allows 1 to ${policy.hours} whole hours at a time.`;
-  if (rentals.filter((one) => one.from > from - DAY_MS).length >= PER_DAY)
-    return `Agents rented ${PER_DAY} machines in the last 24 hours, and that is the limit.`;
+  const recent = rentals.filter((one) => one.workspace === workspace && one.from > from - DAY_MS);
+  if (recent.length >= PER_DAY)
+    return `Agents in this workspace rented ${PER_DAY} machines in the last 24 hours, and that is the limit.`;
   const cost = costOf(price, hours * HOUR_MS);
   for (const at of [from, from + hours * HOUR_MS + LATE_MS])
-    if (spentIn({ policy, rentals }, at) + cost > policy.month)
+    if (spentIn({ rentals }, workspace, at) + cost > policy.month)
       return `It could cost more than what is left of the budget for ${monthOf(at)}.`;
   return undefined;
 };
@@ -121,25 +134,34 @@ export const makeBudgets = (records: SharedRecords) => {
       records,
       key: `budgets/${cloud}`,
       what: "budget",
-      schema: Budget,
-      empty: { policy: null, rentals: [] },
+      schema: Schema.Union([Budget, Shared]),
+      empty: { policies: [], rentals: [] },
       failed: (detail, refused, cause) => new BudgetError({ detail, refused, cause }),
     });
   const change = (cloud: string, now: number, next: (budget: Budget) => Budget | BudgetError) =>
-    budgetOf(cloud).change((budget) => {
+    budgetOf(cloud).change((stored) => {
+      const budget = renewed(stored);
       const changed = next(budget);
       if (changed instanceof BudgetError) return Effect.fail(changed);
-      if (changed === budget) return Effect.succeed(budget);
+      if (changed === budget) return Effect.succeed(stored);
       const rentals = changed.rentals.filter(({ until }) => until > now - KEEP_MS);
       return Effect.succeed({ ...changed, rentals });
     });
 
   return {
-    read: (cloud: string) => budgetOf(cloud).read,
-    setPolicy: (cloud: string, now: number, policy: Policy | null) =>
-      change(cloud, now, (budget) =>
-        budget.policy === null && policy === null ? budget : { ...budget, policy },
-      ),
+    read: (cloud: string) => Effect.map(budgetOf(cloud).read, renewed),
+    /** Replaces what these workspaces had. */
+    allow: (cloud: string, now: number, policies: ReadonlyArray<Policy>) =>
+      change(cloud, now, (budget) => {
+        const others = budget.policies.filter(({ name }) => !policies.some((one) => one.name === name));
+        return { ...budget, policies: [...others, ...policies] };
+      }),
+    /** For the workspaces with these names, or for all. */
+    forbid: (cloud: string, now: number, names: ReadonlyArray<string> | null) =>
+      change(cloud, now, (budget) => {
+        const policies = budget.policies.filter(({ name }) => names !== null && !names.includes(name));
+        return policies.length === budget.policies.length ? budget : { ...budget, policies };
+      }),
     /** Sets the full price aside. Only after this may the machine be made. */
     reserve: (cloud: string, wish: Wish & Pick<Entry, "machine" | "name" | "host">) => {
       const { hours, ...entry } = wish;
