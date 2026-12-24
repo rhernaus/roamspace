@@ -30,6 +30,8 @@ const hash = (recipe: Readonly<Record<string, string>>) =>
 
 /** How a workspace's record names the image built here for a T3 Code release. */
 export const imageForT3 = (version: string) => `${PREFIX}${version}`;
+export const describeImage = (image: string) =>
+  image.startsWith(PREFIX) ? `T3 Code ${image.slice(PREFIX.length)}` : `the image ${image}`;
 
 /** Docker's own rootless engine, for workspaces that may run containers. */
 export const HELPER_RECIPE = {

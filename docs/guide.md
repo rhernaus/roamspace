@@ -206,6 +206,7 @@ roamspace cloud add boat --key boat.key
 **You can rent one for a workspace:**
 
 ```sh
+roamspace burst demo                          # shows the machines it has and can get, with prices
 roamspace burst demo --size large --hours 2   # or --on my-server instead of --size, for one of your own
 roamspace burst demo --stop                   # or --stop --on rented-large
 ```

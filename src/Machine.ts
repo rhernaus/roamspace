@@ -167,6 +167,11 @@ export class WorkspaceMachine extends Context.Service<
       | Rentals.RentalFileError
       | WorkspaceHost.WorkspaceHostError
     >;
+    /** What a workspace here can use: the owner's machines that lend, and what each provider rents out. */
+    readonly offers: Effect.Effect<
+      ReadonlyArray<Pick<Offers, "currency" | "offers"> & { readonly cloud: string; readonly problem: string | null }>,
+      WorkspaceSetupError
+    >;
     /** Rents a machine for a workspace's heavy commands. If that fails, nothing stays rented. */
     readonly burst: (
       input: BurstInput,
@@ -560,7 +565,7 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
       Effect.mapError(
         () =>
           new WorkspaceSetupError({
-            detail: `${name} still runs an older version. Restart it with \`roamspace release ${name} && roamspace start ${name}\`. If it has an image of your own, first build that again from the newest workspace image.`,
+            detail: `${name} still runs an older version. Restart it with \`roamspace restart ${name}\`. If it has an image of your own, first build that again from the newest workspace image.`,
           }),
       ),
       Effect.asVoid,
@@ -618,6 +623,22 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
       return { ...known, ...(yield* cloud.offers) };
     },
   );
+  const offers = Effect.gen(function* () {
+    const own = ownOf(yield* built).offers;
+    const added = Object.keys((yield* load(files.clouds, Clouds)) ?? {});
+    const ask = <E extends Error>(cloud: string, known: Effect.Effect<Pick<Offers, "currency" | "offers">, E>) =>
+      Effect.match(known, {
+        onSuccess: ({ currency, offers }) => ({ cloud, currency, offers, problem: null }),
+        onFailure: ({ message }) => ({ cloud, currency: "", offers: [], problem: message }),
+      });
+    return yield* Effect.all(
+      [
+        ask(OWN, Effect.map(own, (offers) => ({ currency: "", offers }))),
+        ...added.map((name) => ask(name, Effect.flatMap(cloudOf(name), (cloud) => cloud.offers))),
+      ],
+      { concurrency: "unbounded" },
+    );
+  });
   const setBudget: WorkspaceMachine["Service"]["setBudget"] = Effect.fn(
     "WorkspaceMachine.setBudget",
   )(function* (name, names, limits) {
@@ -1161,6 +1182,7 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
     addCloud,
     budget,
     setBudget,
+    offers,
     burst,
     stopBurst: (rental) =>
       Rentals.stop({ files: rentalFiles, door: Rentals.makeDoor(fs, asks.folders) }, rental),
