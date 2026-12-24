@@ -240,4 +240,32 @@ def agents():
     f.save()
 
 
-overview(); parts(); move(); lost(); burst(); agents()
+def rented():
+    f = Fig("rented-machine", 625, "How a rented machine gets ready",
+            "roamspace at home makes an SSH key for this rental, the rental key. It asks the cloud provider for a machine, and sends a start script along that allows this key. The provider makes the machine, which runs the script. The script gets or builds the workspace image, and starts an empty container. It then reports in your S3 bucket that the machine is ready, with the public part of the machine's own SSH key. roamspace reads the report, asks the provider for the address, and checks that the machine answers with that key. It gives the workspace the address and the keys, in a folder that is read-only there. From then on, away connects to the machine over SSH, and enters the container.")
+    f.host("Your machine", 16.5, 16.5, 232.5, 496.5)
+    f.card("roamspace", "Makes the rental key", 32.5, 56.5, 216.5, 336.5)
+    f.card("Workspace", "An agent uses away", 32.5, 416.5, 216.5, cls="space")
+    f.card("Cloud provider", "Makes the machine", 284.5, 56.5, 451.5)
+    f.host("Your S3 bucket", 284.5, 152.5, 451.5, 352.5)
+    f.card("Image", "Encrypted", 300.5, 192.5, 435.5)
+    f.card("Report", "Its public key", 300.5, 272.5, 435.5)
+    f.host("Rented machine", 503.5, 16.5, 703.5, 496.5, "lost")
+    f.card("Start script", "Allows the rental key", 519.5, 56.5, 687.5, 336.5)
+    f.card("Empty container", "Runs the commands", 519.5, 416.5, 687.5, cls="next")
+    f.line((217.5, 88.5), (283.5, 88.5)); f.step(1, 248.5, 88.5)
+    f.line((452.5, 88.5), (518.5, 88.5)); f.step(2, 483.5, 88.5)
+    f.line((436.5, 224.5), (518.5, 224.5)); f.step(3, 477.5, 224.5)
+    f.line((603.5, 337.5), (603.5, 415.5)); f.step(4, 603.5, 373)
+    f.line((518.5, 304.5), (436.5, 304.5)); f.step(5, 477.5, 304.5)
+    f.line((299.5, 304.5), (217.5, 304.5)); f.step(6, 258.5, 304.5)
+    f.line((124.5, 337.5), (124.5, 415.5)); f.step(7, 124.5, 373)
+    f.line((217.5, 448.5), (502.5, 448.5)); f.step(8, 368, 448.5)
+    f.steps(16.5, 524, [(1, "Asks for a machine, and sends a start script"), (2, "Makes it, and the machine runs the script"),
+                        (3, "Gets or builds the workspace image"), (4, "Starts an empty container")])
+    f.steps(360, 524, [(5, "Reports that it is ready, with the machine's key"), (6, "Gets the address, and checks the machine's key"),
+                       (7, "Gives the workspace the address and the keys"), (8, "Connects over SSH, and enters the container")])
+    f.save()
+
+
+overview(); parts(); move(); lost(); burst(); agents(); rented()

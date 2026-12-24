@@ -10,11 +10,27 @@ from the bucket or by building it, so the workspace keeps running during that wa
 
 ## Renting a machine
 
-`roamspace burst` asks a cloud provider for a machine and gives it a script to run at its first start. The
-script gets the workspace image, starts one empty container from it, and reports the machine's own SSH key
-through a link that can write one object in your bucket. The service at home then puts an SSH configuration in a
-folder that the workspace can only read, with a key made for this rental. That is all that `away` needs to find
-the machine.
+This happens after `roamspace burst`, or when an agent rents a machine with `away --rent`:
+
+![Eight steps: roamspace at home makes a rental key, asks the cloud provider for a machine, and sends a start script along that allows this key. The provider makes the machine, which runs the script. It gets or builds the workspace image, starts an empty container, and reports in the bucket that it is ready, with the machine's own SSH key. roamspace gets the address and checks that key. It gives the workspace the address and the keys. Then away connects over SSH, and enters the container.](images/rented-machine.svg)
+
+There are two SSH keys:
+
+- **The rental key** is made at home, for this rental only. The start script has its public part, and allows it. It opens
+  the rented machine itself. `away` then runs each command in the container there, with `docker exec`.
+- **The machine's own key** lets `away` notice when something else on the network pretends to be that machine. The script
+  reports its public part, through a link that can only write this one report in your bucket, for an hour. This does not
+  protect against the provider, which runs the machine and can read the start script.
+
+To get the image, the script on Cloudflare R2 also has a key that only reads the workspace images, for an hour. On another
+bucket, the machine builds the image itself.
+
+After the report, roamspace asks the provider for the address, and tries to connect until the machine answers with the
+right key. Then it puts the address, the private part of the rental key and the public part of the machine's key in a
+folder that the workspace can only read.
+
+If the script fails, it tries to report the end of its log instead. Then, and also if the machine is not ready within 30
+minutes, the service at home deletes it, and repeats that until it is gone.
 
 `away` makes a Git commit of the project as it is now. The commit is in no branch, and its objects are not in
 the project's repository. It pushes that commit over SSH, checks it out there, runs the command, and streams
