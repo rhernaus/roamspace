@@ -687,19 +687,25 @@ const statesOf = (project, paths) => {
 const bringBack = async (project, snapshot, wanted, extra, states, id) => {
   const box = fs.mkdtempSync(path.join(DIR, "back-"));
   try {
-    const archive = path.join(box, "files.tar.gz");
-    await withConnection(async () => {
-      const out = fs.openSync(archive, "w");
-      try {
-        await askThere("fetch", { id }, { stdio: ["ignore", out, "pipe"] });
-      } finally {
-        fs.closeSync(out);
-      }
-    });
-    const packed = JSON.parse(await withConnection(() => askThere("packed", { id })));
     const files = path.join(box, "files");
     fs.mkdirSync(files);
-    await call("tar", ["-xzf", archive, "-C", files, "--no-same-owner"]);
+    const archive = path.join(box, "files.tar.gz");
+    const get = async (mode, input, list) => {
+      await withConnection(async () => {
+        const out = fs.openSync(archive, "w");
+        try {
+          await askThere(mode, input, { stdio: [list ? "pipe" : "ignore", out, "pipe"], input: list });
+        } finally {
+          fs.closeSync(out);
+        }
+      });
+      await call("tar", ["-xzf", archive, "-C", files, "--no-same-owner"]);
+    };
+    await get("fetch", { id });
+    const packed = JSON.parse(await withConnection(() => askThere("packed", { id })));
+    // What an earlier command made comes too, if it is not here.
+    const missing = Object.keys(packed.files).filter((file) => !packed.files[file].touched && !statOf(path.join(project.root, file)));
+    if (missing.length > 0) await get("more", { root: project.root }, missing.map((file) => `./${file}\0`).join(""));
     await call("chmod", ["-R", "u+rwX", files]);
     const came = new Set();
     const others = new Set();
@@ -718,14 +724,12 @@ const bringBack = async (project, snapshot, wanted, extra, states, id) => {
     // for what the command wrote, and only if the command started with the same or without one.
     const [newer, idle] = [new Set(), []];
     for (const [file, { start, touched }] of Object.entries(packed.files)) {
-      const [target, source] = [project.root, files].map((root) => path.join(root, file));
-      if (!came.has(file) || !statOf(target)?.isFile() || (touched && start === undefined)) continue;
+      const target = path.join(project.root, file);
+      if (!statOf(target)?.isFile() || start === undefined) continue;
       const here = await digest(target).catch(() => undefined);
-      if (here === (await digest(source))) continue;
-      if (touched && here !== start) newer.add(file);
-      if (touched) continue;
-      came.delete(file);
-      idle.push(file);
+      if (here === start) continue;
+      if (!touched) idle.push(file);
+      else if (came.has(file) && here !== (await digest(path.join(files, file)))) newer.add(file);
     }
 
     const refused = [];
@@ -1237,7 +1241,7 @@ const there = {
           if (!file.split(path.sep).includes(".git")) packed.files[file] = { start: start?.sum, touched: stateOf(stat) !== start?.state };
         });
         fs.writeFileSync(`${result}.json`, JSON.stringify(packed));
-        const files = Object.keys(packed.files);
+        const files = Object.keys(packed.files).filter((file) => packed.files[file].touched);
         const rest = input.commit === undefined ? [] : input.back.filter((one) => !names.includes(one) || !statOf(path.join(root, one)));
         if (rest.length > 0) {
           const changed = await list("--modified", "--others", "--exclude-standard", "--", ...rest);
@@ -1279,6 +1283,11 @@ const there = {
     const file = `${resultOf(id)}.json`;
     if (!fs.existsSync(file)) throw new Failure("the command was killed, or its files could not be packed.");
     await call("cat", [file], { stdio: ["ignore", "inherit", "pipe"] });
+    return 0;
+  },
+  /** What no command touches now, so it need not be packed before the next one. */
+  more: async ({ root }) => {
+    await call("tar", ["-czf", "-", "-C", placed(root), "--null", "--files-from=-"], { stdio: ["inherit", "inherit", "pipe"] });
     return 0;
   },
   fetch: async ({ id }) => {
