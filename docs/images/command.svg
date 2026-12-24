@@ -1,0 +1,86 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="720" height="372" viewBox="0 0 720 372" role="img" aria-labelledby="title desc">
+  <title id="title">What one command with away does</title>
+  <desc id="desc">The workspace makes a Git commit of the project as it is now, which is in no branch. It sends only what the other machine does not have yet, over SSH. A copy that is new is set up once, with the project&#x27;s tools and its Setup action. The command runs, and its output streams back. Then the files that were named come back.</desc>
+  <style>
+    text { font-family: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", system-ui, sans-serif; fill: #f5f5f5; }
+    .label { font-size: 16px; font-weight: 600; }
+    .note { font-size: 13px; fill: #a3a3a3; }
+    .word { font-size: 13px; font-weight: 600; fill: #d4d4d4; }
+    .no { font-size: 13px; font-weight: 600; fill: #f87171; }
+    .name { fill: #f5f5f5; font-weight: 600; }
+    .num { font-size: 12px; font-weight: 600; text-anchor: middle; }
+    .code { font-size: 12.5px; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; fill: #d4d4d4; }
+    .good { font-size: 13px; font-weight: 600; fill: #2dd4bf; }
+    .paid { font-size: 13px; font-weight: 600; fill: #fbbf24; }
+    .card { fill: #141414; stroke: #3a3a3a; }
+    .space { fill: #10201d; stroke: #2dd4bf; }
+    .next { fill: #080808; stroke: #2dd4bf; stroke-dasharray: 4 4; }
+    .off { fill: #080808; stroke: #3a3a3a; stroke-dasharray: 4 4; }
+    .host { fill: #080808; stroke: #2a2a2a; }
+    .lost { fill: #080808; stroke: #4a4a4a; stroke-dasharray: 4 4; }
+    .money { fill: #1c1608; stroke: #fbbf24; stroke-dasharray: 4 4; }
+    .step { fill: #000; stroke: #737373; }
+    .dot { fill: #2dd4bf; }
+    .go { fill: none; stroke: #2dd4bf; stroke-width: 2.5; stroke-linecap: round; }
+    .bad { fill: none; stroke: #f87171; stroke-width: 2.5; stroke-linecap: round; }
+    .line { fill: none; stroke: #737373; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
+    .later { fill: none; stroke: #737373; stroke-width: 1.5; stroke-dasharray: 4 5; stroke-linecap: round; }
+  </style>
+  <rect width="720" height="372" rx="16" fill="#000"/>
+  <rect x="16.5" y="16.5" width="240" height="210" rx="14" class="host"/>
+  <text x="32.5" y="41" class="note">Your machine</text>
+  <rect x="32.5" y="56.5" width="208" height="154" rx="10" class="space"/>
+  <text x="46" y="82.5" class="label">Workspace</text>
+  <text x="46" y="102.5" class="note">away pnpm test</text>
+  <rect x="463.5" y="16.5" width="240" height="210" rx="14" class="lost"/>
+  <text x="479.5" y="41" class="note">Another machine</text>
+  <rect x="479.5" y="56.5" width="208" height="158" rx="10" class="next"/>
+  <text x="493" y="82.5" class="label">Container</text>
+  <text x="493" y="102.5" class="note">Empty at first</text>
+  <rect x="493.5" y="114.5" width="180" height="88" rx="10" class="card"/>
+  <text x="507" y="140.5" class="label">Copy of the project</text>
+  <text x="507" y="160.5" class="note">It stays there</text>
+  <path d="M241.5 92.5 L478.5 92.5" class="line"/>
+  <path d="M473 87 L478.5 92.5 L473 98" class="line"/>
+  <circle cx="360" cy="92.5" r="10" class="step"/>
+  <text x="360" y="96.7" class="num">2</text>
+  <text x="360" y="76.5" class="word" text-anchor="middle">sends</text>
+  <path d="M492.5 142.5 L241.5 142.5" class="line"/>
+  <path d="M247 148 L241.5 142.5 L247 137" class="line"/>
+  <circle cx="360" cy="142.5" r="10" class="step"/>
+  <text x="360" y="146.7" class="num">5</text>
+  <text x="360" y="126.5" class="word" text-anchor="middle">shows</text>
+  <path d="M492.5 188.5 L241.5 188.5" class="later"/>
+  <path d="M247 194 L241.5 188.5 L247 183" class="line"/>
+  <circle cx="360" cy="188.5" r="10" class="step"/>
+  <text x="360" y="192.7" class="num">6</text>
+  <text x="360" y="172.5" class="word" text-anchor="middle">brings back</text>
+  <circle cx="56" cy="132" r="10" class="step"/>
+  <text x="56" y="136.2" class="num">1</text>
+  <text x="73" y="136.5" class="word" text-anchor="start">commits</text>
+  <circle cx="517" cy="181" r="10" class="step"/>
+  <text x="517" y="185.2" class="num">3</text>
+  <text x="534" y="185.5" class="word" text-anchor="start">sets up</text>
+  <circle cx="599" cy="181" r="10" class="step"/>
+  <text x="599" y="185.2" class="num">4</text>
+  <text x="616" y="185.5" class="word" text-anchor="start">runs</text>
+  <circle cx="26.5" cy="256" r="10" class="step"/>
+  <text x="26.5" y="260.2" class="num">1</text>
+  <text x="46.5" y="260.5" class="note">Commits your files as they are now, in no branch</text>
+  <circle cx="26.5" cy="281" r="10" class="step"/>
+  <text x="26.5" y="285.2" class="num">2</text>
+  <text x="46.5" y="285.5" class="note">Sends only what is not there yet, over SSH</text>
+  <circle cx="26.5" cy="306" r="10" class="step"/>
+  <text x="26.5" y="310.2" class="num">3</text>
+  <text x="46.5" y="310.5" class="note">Sets a new copy up, once: tools and Setup action</text>
+  <circle cx="384" cy="256" r="10" class="step"/>
+  <text x="384" y="260.2" class="num">4</text>
+  <text x="404" y="260.5" class="note">Runs the command</text>
+  <circle cx="384" cy="281" r="10" class="step"/>
+  <text x="384" y="285.2" class="num">5</text>
+  <text x="404" y="285.5" class="note">Shows its output while it runs</text>
+  <circle cx="384" cy="306" r="10" class="step"/>
+  <text x="384" y="310.2" class="num">6</text>
+  <text x="404" y="310.5" class="note">Brings back the files that you named</text>
+  <text x="16.5" y="346" class="note">The next command in this project sends only what changed since then.</text>
+</svg>

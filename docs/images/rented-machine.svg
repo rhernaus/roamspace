@@ -5,30 +5,39 @@
     text { font-family: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", system-ui, sans-serif; fill: #f5f5f5; }
     .label { font-size: 16px; font-weight: 600; }
     .note { font-size: 13px; fill: #a3a3a3; }
+    .word { font-size: 13px; font-weight: 600; fill: #d4d4d4; }
+    .no { font-size: 13px; font-weight: 600; fill: #f87171; }
     .name { fill: #f5f5f5; font-weight: 600; }
     .num { font-size: 12px; font-weight: 600; text-anchor: middle; }
+    .code { font-size: 12.5px; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; fill: #d4d4d4; }
+    .good { font-size: 13px; font-weight: 600; fill: #2dd4bf; }
+    .paid { font-size: 13px; font-weight: 600; fill: #fbbf24; }
     .card { fill: #141414; stroke: #3a3a3a; }
     .space { fill: #10201d; stroke: #2dd4bf; }
     .next { fill: #080808; stroke: #2dd4bf; stroke-dasharray: 4 4; }
     .off { fill: #080808; stroke: #3a3a3a; stroke-dasharray: 4 4; }
     .host { fill: #080808; stroke: #2a2a2a; }
     .lost { fill: #080808; stroke: #4a4a4a; stroke-dasharray: 4 4; }
+    .money { fill: #1c1608; stroke: #fbbf24; stroke-dasharray: 4 4; }
     .step { fill: #000; stroke: #737373; }
+    .dot { fill: #2dd4bf; }
+    .go { fill: none; stroke: #2dd4bf; stroke-width: 2.5; stroke-linecap: round; }
+    .bad { fill: none; stroke: #f87171; stroke-width: 2.5; stroke-linecap: round; }
     .line { fill: none; stroke: #737373; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
     .later { fill: none; stroke: #737373; stroke-width: 1.5; stroke-dasharray: 4 5; stroke-linecap: round; }
   </style>
   <rect width="720" height="625" rx="16" fill="#000"/>
-  <rect x="16.5" y="16.5" width="216" height="480" rx="14" class="host"/>
+  <rect x="16.5" y="16.5" width="196" height="480" rx="14" class="host"/>
   <text x="32.5" y="41" class="note">Your machine</text>
-  <rect x="32.5" y="56.5" width="184" height="280" rx="10" class="card"/>
-  <text x="46" y="82.5" class="label">roamspace</text>
-  <text x="46" y="102.5" class="note">Makes the rental key</text>
-  <rect x="32.5" y="416.5" width="184" height="64" rx="10" class="space"/>
-  <text x="46" y="442.5" class="label">Workspace</text>
-  <text x="46" y="462.5" class="note">An agent uses away</text>
+  <rect x="28.5" y="56.5" width="172" height="280" rx="10" class="card"/>
+  <text x="42" y="82.5" class="label">roamspace</text>
+  <text x="42" y="102.5" class="note">Makes the rental key</text>
+  <rect x="28.5" y="416.5" width="172" height="64" rx="10" class="space"/>
+  <text x="42" y="442.5" class="label">Workspace</text>
+  <text x="42" y="462.5" class="note">An agent uses away</text>
   <rect x="284.5" y="56.5" width="167" height="64" rx="10" class="card"/>
   <text x="298" y="82.5" class="label">Cloud provider</text>
-  <text x="298" y="102.5" class="note">Makes the machine</text>
+  <text x="298" y="102.5" class="note">Has machines to rent</text>
   <rect x="284.5" y="152.5" width="167" height="200" rx="14" class="host"/>
   <text x="300.5" y="177" class="note">Your S3 bucket</text>
   <rect x="300.5" y="192.5" width="135" height="64" rx="10" class="card"/>
@@ -37,46 +46,54 @@
   <rect x="300.5" y="272.5" width="135" height="64" rx="10" class="card"/>
   <text x="314" y="298.5" class="label">Report</text>
   <text x="314" y="318.5" class="note">Its public key</text>
-  <rect x="503.5" y="16.5" width="200" height="480" rx="14" class="lost"/>
-  <text x="519.5" y="41" class="note">Rented machine</text>
-  <rect x="519.5" y="56.5" width="168" height="280" rx="10" class="card"/>
-  <text x="533" y="82.5" class="label">Start script</text>
-  <text x="533" y="102.5" class="note">Allows the rental key</text>
-  <rect x="519.5" y="416.5" width="168" height="64" rx="10" class="next"/>
-  <text x="533" y="442.5" class="label">Empty container</text>
-  <text x="533" y="462.5" class="note">Runs the commands</text>
-  <path d="M217.5 88.5 L283.5 88.5" class="line"/>
+  <rect x="523.5" y="16.5" width="180" height="480" rx="14" class="lost"/>
+  <text x="539.5" y="41" class="note">Rented machine</text>
+  <rect x="535.5" y="56.5" width="156" height="280" rx="10" class="card"/>
+  <text x="549" y="82.5" class="label">Start script</text>
+  <text x="549" y="102.5" class="note">Allows the rental key</text>
+  <rect x="535.5" y="416.5" width="156" height="64" rx="10" class="money"/>
+  <text x="549" y="442.5" class="label">Empty container</text>
+  <text x="549" y="462.5" class="note">Runs the commands</text>
+  <path d="M201.5 88.5 L283.5 88.5" class="line"/>
   <path d="M278 83 L283.5 88.5 L278 94" class="line"/>
   <circle cx="248.5" cy="88.5" r="10" class="step"/>
   <text x="248.5" y="92.7" class="num">1</text>
-  <path d="M452.5 88.5 L518.5 88.5" class="line"/>
-  <path d="M513 83 L518.5 88.5 L513 94" class="line"/>
-  <circle cx="483.5" cy="88.5" r="10" class="step"/>
-  <text x="483.5" y="92.7" class="num">2</text>
-  <path d="M436.5 224.5 L518.5 224.5" class="line"/>
-  <path d="M513 219 L518.5 224.5 L513 230" class="line"/>
-  <circle cx="477.5" cy="224.5" r="10" class="step"/>
-  <text x="477.5" y="228.7" class="num">3</text>
-  <path d="M603.5 337.5 L603.5 415.5" class="line"/>
-  <path d="M598 410 L603.5 415.5 L609 410" class="line"/>
-  <circle cx="603.5" cy="373" r="10" class="step"/>
-  <text x="603.5" y="377.2" class="num">4</text>
-  <path d="M518.5 304.5 L436.5 304.5" class="line"/>
+  <text x="248.5" y="72.5" class="word" text-anchor="middle">asks</text>
+  <path d="M452.5 88.5 L534.5 88.5" class="line"/>
+  <path d="M529 83 L534.5 88.5 L529 94" class="line"/>
+  <circle cx="487.5" cy="88.5" r="10" class="step"/>
+  <text x="487.5" y="92.7" class="num">2</text>
+  <text x="487.5" y="72.5" class="word" text-anchor="middle">makes</text>
+  <path d="M436.5 224.5 L534.5 224.5" class="line"/>
+  <path d="M529 219 L534.5 224.5 L529 230" class="line"/>
+  <circle cx="487.5" cy="224.5" r="10" class="step"/>
+  <text x="487.5" y="228.7" class="num">3</text>
+  <text x="487.5" y="208.5" class="word" text-anchor="middle">gets</text>
+  <path d="M613.5 337.5 L613.5 415.5" class="line"/>
+  <path d="M608 410 L613.5 415.5 L619 410" class="line"/>
+  <circle cx="613.5" cy="373" r="10" class="step"/>
+  <text x="613.5" y="377.2" class="num">4</text>
+  <text x="630.5" y="377.5" class="word" text-anchor="start">starts</text>
+  <path d="M534.5 304.5 L436.5 304.5" class="line"/>
   <path d="M442 310 L436.5 304.5 L442 299" class="line"/>
-  <circle cx="477.5" cy="304.5" r="10" class="step"/>
-  <text x="477.5" y="308.7" class="num">5</text>
-  <path d="M299.5 304.5 L217.5 304.5" class="line"/>
-  <path d="M223 310 L217.5 304.5 L223 299" class="line"/>
-  <circle cx="258.5" cy="304.5" r="10" class="step"/>
-  <text x="258.5" y="308.7" class="num">6</text>
-  <path d="M124.5 337.5 L124.5 415.5" class="line"/>
-  <path d="M119 410 L124.5 415.5 L130 410" class="line"/>
-  <circle cx="124.5" cy="373" r="10" class="step"/>
-  <text x="124.5" y="377.2" class="num">7</text>
-  <path d="M217.5 448.5 L502.5 448.5" class="line"/>
-  <path d="M497 443 L502.5 448.5 L497 454" class="line"/>
+  <circle cx="487.5" cy="304.5" r="10" class="step"/>
+  <text x="487.5" y="308.7" class="num">5</text>
+  <text x="487.5" y="288.5" class="word" text-anchor="middle">reports</text>
+  <path d="M299.5 304.5 L201.5 304.5" class="line"/>
+  <path d="M207 310 L201.5 304.5 L207 299" class="line"/>
+  <circle cx="248.5" cy="304.5" r="10" class="step"/>
+  <text x="248.5" y="308.7" class="num">6</text>
+  <text x="248.5" y="288.5" class="word" text-anchor="middle">checks</text>
+  <path d="M114.5 337.5 L114.5 415.5" class="line"/>
+  <path d="M109 410 L114.5 415.5 L120 410" class="line"/>
+  <circle cx="114.5" cy="373" r="10" class="step"/>
+  <text x="114.5" y="377.2" class="num">7</text>
+  <text x="131.5" y="377.5" class="word" text-anchor="start">gives keys</text>
+  <path d="M201.5 448.5 L522.5 448.5" class="line"/>
+  <path d="M517 443 L522.5 448.5 L517 454" class="line"/>
   <circle cx="368" cy="448.5" r="10" class="step"/>
   <text x="368" y="452.7" class="num">8</text>
+  <text x="368" y="432.5" class="word" text-anchor="middle">connects</text>
   <circle cx="26.5" cy="524" r="10" class="step"/>
   <text x="26.5" y="528.2" class="num">1</text>
   <text x="46.5" y="528.5" class="note">Asks for a machine, and sends a start script</text>
@@ -94,7 +111,7 @@
   <text x="390" y="528.5" class="note">Reports that it is ready, with the machine&#x27;s key</text>
   <circle cx="370" cy="549" r="10" class="step"/>
   <text x="370" y="553.2" class="num">6</text>
-  <text x="390" y="553.5" class="note">Gets the address, and checks the machine&#x27;s key</text>
+  <text x="390" y="553.5" class="note">Checks that the machine answers with this key</text>
   <circle cx="370" cy="574" r="10" class="step"/>
   <text x="370" y="578.2" class="num">7</text>
   <text x="390" y="578.5" class="note">Gives the workspace the address and the keys</text>

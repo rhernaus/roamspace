@@ -1,0 +1,79 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="720" height="508" viewBox="0 0 720 508" role="img" aria-labelledby="title desc">
+  <title id="title">What goes to the other machine, and what comes back</title>
+  <desc id="desc">To the other machine go tracked files as they are now, new files and the Git history. What Git ignores, such as data or dist, goes only with --send. Files that tend to hold secrets, such as .env and keys, go only if you name them yourself with --send. Your sign-ins and everything outside the project never go. The output always comes back. Files come back only if you name them with --back, and never over newer work at home.</desc>
+  <style>
+    text { font-family: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", system-ui, sans-serif; fill: #f5f5f5; }
+    .label { font-size: 16px; font-weight: 600; }
+    .note { font-size: 13px; fill: #a3a3a3; }
+    .word { font-size: 13px; font-weight: 600; fill: #d4d4d4; }
+    .no { font-size: 13px; font-weight: 600; fill: #f87171; }
+    .name { fill: #f5f5f5; font-weight: 600; }
+    .num { font-size: 12px; font-weight: 600; text-anchor: middle; }
+    .code { font-size: 12.5px; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; fill: #d4d4d4; }
+    .good { font-size: 13px; font-weight: 600; fill: #2dd4bf; }
+    .paid { font-size: 13px; font-weight: 600; fill: #fbbf24; }
+    .card { fill: #141414; stroke: #3a3a3a; }
+    .space { fill: #10201d; stroke: #2dd4bf; }
+    .next { fill: #080808; stroke: #2dd4bf; stroke-dasharray: 4 4; }
+    .off { fill: #080808; stroke: #3a3a3a; stroke-dasharray: 4 4; }
+    .host { fill: #080808; stroke: #2a2a2a; }
+    .lost { fill: #080808; stroke: #4a4a4a; stroke-dasharray: 4 4; }
+    .money { fill: #1c1608; stroke: #fbbf24; stroke-dasharray: 4 4; }
+    .step { fill: #000; stroke: #737373; }
+    .dot { fill: #2dd4bf; }
+    .go { fill: none; stroke: #2dd4bf; stroke-width: 2.5; stroke-linecap: round; }
+    .bad { fill: none; stroke: #f87171; stroke-width: 2.5; stroke-linecap: round; }
+    .line { fill: none; stroke: #737373; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
+    .later { fill: none; stroke: #737373; stroke-width: 1.5; stroke-dasharray: 4 5; stroke-linecap: round; }
+  </style>
+  <rect width="720" height="508" rx="16" fill="#000"/>
+  <rect x="16.5" y="16.5" width="284" height="475" rx="14" class="host"/>
+  <text x="32.5" y="41" class="note">Your project at home</text>
+  <rect x="487.5" y="16.5" width="216" height="475" rx="14" class="lost"/>
+  <text x="503.5" y="41" class="note">Copy on the other machine</text>
+  <rect x="32.5" y="52.5" width="252" height="60" rx="10" class="card"/>
+  <text x="46" y="78.5" class="label">Tracked and new files</text>
+  <text x="46" y="98.5" class="note">As they are now, also uncommitted</text>
+  <path d="M285.5 82.5 L486.5 82.5" class="line"/>
+  <path d="M481 77 L486.5 82.5 L481 88" class="line"/>
+  <text x="386" y="74.5" class="word" text-anchor="middle">go along</text>
+  <rect x="32.5" y="122.5" width="252" height="60" rx="10" class="card"/>
+  <text x="46" y="148.5" class="label">Git history</text>
+  <text x="46" y="168.5" class="note">All of it</text>
+  <path d="M285.5 152.5 L486.5 152.5" class="line"/>
+  <path d="M481 147 L486.5 152.5 L481 158" class="line"/>
+  <text x="386" y="144.5" class="word" text-anchor="middle">goes along</text>
+  <rect x="32.5" y="192.5" width="252" height="60" rx="10" class="card"/>
+  <text x="46" y="218.5" class="label">What Git ignores</text>
+  <text x="46" y="238.5" class="note">data, dist, node_modules</text>
+  <path d="M285.5 222.5 L486.5 222.5" class="later"/>
+  <path d="M481 217 L486.5 222.5 L481 228" class="line"/>
+  <text x="386" y="213.5" class="code" text-anchor="middle">--send data</text>
+  <rect x="32.5" y="262.5" width="252" height="60" rx="10" class="card"/>
+  <text x="46" y="288.5" class="label">Possible secrets</text>
+  <text x="46" y="308.5" class="note">.env, keys, unless Git tracks them</text>
+  <path d="M285.5 292.5 L486.5 292.5" class="later"/>
+  <path d="M481 287 L486.5 292.5 L481 298" class="line"/>
+  <text x="386" y="283.5" class="code" text-anchor="middle">--send .env</text>
+  <rect x="32.5" y="332.5" width="252" height="60" rx="10" class="off"/>
+  <text x="46" y="358.5" class="label">Outside the project</text>
+  <text x="46" y="378.5" class="note">Your sign-ins, other projects</text>
+  <path d="M368 355.5 L382 369.5 M382 355.5 L368 369.5" class="bad"/>
+  <text x="394" y="367" class="note">never</text>
+  <text x="503.5" y="87" class="note">Go along by themselves,</text>
+  <text x="503.5" y="106" class="note">only what changed since</text>
+  <text x="503.5" y="125" class="note">the last command</text>
+  <text x="503.5" y="227" class="note">Go only if you name them.</text>
+  <text x="503.5" y="246" class="note">Then they stay there</text>
+  <rect x="32.5" y="410.5" width="252" height="65" rx="10" class="space"/>
+  <text x="46" y="436.5" class="label">Comes back</text>
+  <text x="46" y="456.5" class="note">Never over newer work of yours</text>
+  <path d="M486.5 430 L285.5 430" class="line"/>
+  <path d="M291 435.5 L285.5 430 L291 424.5" class="line"/>
+  <text x="386" y="422" class="word" text-anchor="middle">the output returns</text>
+  <path d="M486.5 460 L285.5 460" class="later"/>
+  <path d="M291 465.5 L285.5 460 L291 454.5" class="line"/>
+  <text x="386" y="453" class="code" text-anchor="middle">--back dist</text>
+  <text x="503.5" y="434" class="note">Always</text>
+  <text x="503.5" y="464" class="note">Only if you name it</text>
+</svg>

@@ -1,70 +1,85 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="720" height="457" viewBox="0 0 720 457" role="img" aria-labelledby="title desc">
+<svg xmlns="http://www.w3.org/2000/svg" width="720" height="477" viewBox="0 0 720 477" role="img" aria-labelledby="title desc">
   <title id="title">How roamspace fits together</title>
   <desc id="desc">Your devices reach each workspace through T3 Connect or Tailscale, with one address per workspace. A workspace runs T3 Code, your agents and your code in a container on one of your machines. The roamspace service on each machine starts, saves and restarts the workspaces there. The services check ownership in your S3 bucket and upload encrypted saves to it.</desc>
   <style>
     text { font-family: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", system-ui, sans-serif; fill: #f5f5f5; }
     .label { font-size: 16px; font-weight: 600; }
     .note { font-size: 13px; fill: #a3a3a3; }
+    .word { font-size: 13px; font-weight: 600; fill: #d4d4d4; }
+    .no { font-size: 13px; font-weight: 600; fill: #f87171; }
     .name { fill: #f5f5f5; font-weight: 600; }
     .num { font-size: 12px; font-weight: 600; text-anchor: middle; }
+    .code { font-size: 12.5px; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; fill: #d4d4d4; }
+    .good { font-size: 13px; font-weight: 600; fill: #2dd4bf; }
+    .paid { font-size: 13px; font-weight: 600; fill: #fbbf24; }
     .card { fill: #141414; stroke: #3a3a3a; }
     .space { fill: #10201d; stroke: #2dd4bf; }
     .next { fill: #080808; stroke: #2dd4bf; stroke-dasharray: 4 4; }
     .off { fill: #080808; stroke: #3a3a3a; stroke-dasharray: 4 4; }
     .host { fill: #080808; stroke: #2a2a2a; }
     .lost { fill: #080808; stroke: #4a4a4a; stroke-dasharray: 4 4; }
+    .money { fill: #1c1608; stroke: #fbbf24; stroke-dasharray: 4 4; }
     .step { fill: #000; stroke: #737373; }
+    .dot { fill: #2dd4bf; }
+    .go { fill: none; stroke: #2dd4bf; stroke-width: 2.5; stroke-linecap: round; }
+    .bad { fill: none; stroke: #f87171; stroke-width: 2.5; stroke-linecap: round; }
     .line { fill: none; stroke: #737373; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
     .later { fill: none; stroke: #737373; stroke-width: 1.5; stroke-dasharray: 4 5; stroke-linecap: round; }
   </style>
-  <rect width="720" height="457" rx="16" fill="#000"/>
-  <rect x="16.5" y="132.5" width="168" height="64" rx="10" class="card"/>
-  <text x="30" y="158.5" class="label">Your devices</text>
-  <text x="30" y="178.5" class="note">Phone, web, desktop</text>
-  <path d="M100.5 197.5 L100.5 215.5" class="line"/>
+  <rect width="720" height="477" rx="16" fill="#000"/>
+  <rect x="16.5" y="116.5" width="168" height="64" rx="10" class="card"/>
+  <text x="30" y="142.5" class="label">Your devices</text>
+  <text x="30" y="162.5" class="note">Phone, web, desktop</text>
+  <path d="M100.5 181.5 L100.5 215.5" class="line"/>
   <path d="M95 210 L100.5 215.5 L106 210" class="line"/>
+  <text x="109" y="201.5" class="word" text-anchor="start">use</text>
   <rect x="16.5" y="216.5" width="168" height="64" rx="10" class="card"/>
   <text x="30" y="242.5" class="label">Your address</text>
   <text x="30" y="262.5" class="note">T3 Connect or Tailscale</text>
-  <rect x="224.5" y="16.5" width="243" height="204" rx="14" class="host"/>
-  <text x="240.5" y="41" class="note">Machine A</text>
-  <rect x="240.5" y="56.5" width="211" height="64" rx="10" class="space"/>
-  <text x="254" y="82.5" class="label">Workspace</text>
-  <text x="254" y="102.5" class="note">T3 Code, agents, your code</text>
-  <rect x="240.5" y="140.5" width="211" height="64" rx="10" class="card"/>
-  <text x="254" y="166.5" class="label">roamspace</text>
-  <text x="254" y="186.5" class="note">Starts, saves, restarts</text>
-  <path d="M346.5 139.5 L346.5 121.5" class="line"/>
-  <path d="M352 127 L346.5 121.5 L341 127" class="line"/>
-  <path d="M185.5 248.5 L196.5 248.5 Q204.5 248.5 204.5 240.5 L204.5 96.5 Q204.5 88.5 212.5 88.5 L239.5 88.5" class="line"/>
-  <path d="M234 83 L239.5 88.5 L234 94" class="line"/>
-  <path d="M452.5 172.5 L479.5 172.5 Q487.5 172.5 487.5 180.5 L487.5 220.5 Q487.5 228.5 495.5 228.5 L506.5 228.5" class="line"/>
-  <path d="M501 223 L506.5 228.5 L501 234" class="line"/>
-  <rect x="224.5" y="236.5" width="243" height="204" rx="14" class="host"/>
-  <text x="240.5" y="261" class="note">Machine B</text>
-  <rect x="240.5" y="276.5" width="211" height="64" rx="10" class="space"/>
-  <text x="254" y="302.5" class="label">Workspace</text>
-  <text x="254" y="322.5" class="note">T3 Code, agents, your code</text>
-  <rect x="240.5" y="360.5" width="211" height="64" rx="10" class="card"/>
-  <text x="254" y="386.5" class="label">roamspace</text>
-  <text x="254" y="406.5" class="note">Starts, saves, restarts</text>
-  <path d="M346.5 359.5 L346.5 341.5" class="line"/>
-  <path d="M352 347 L346.5 341.5 L341 347" class="line"/>
-  <path d="M185.5 248.5 L196.5 248.5 Q204.5 248.5 204.5 256.5 L204.5 300.5 Q204.5 308.5 212.5 308.5 L239.5 308.5" class="line"/>
-  <path d="M234 303 L239.5 308.5 L234 314" class="line"/>
-  <path d="M452.5 392.5 L479.5 392.5 Q487.5 392.5 487.5 384.5 L487.5 236.5 Q487.5 228.5 495.5 228.5 L506.5 228.5" class="line"/>
-  <path d="M501 223 L506.5 228.5 L501 234" class="line"/>
-  <rect x="507.5" y="126.5" width="196" height="204" rx="14" class="host"/>
-  <text x="523.5" y="151" class="note">Your S3 bucket</text>
-  <rect x="523.5" y="166.5" width="164" height="64" rx="10" class="card"/>
-  <text x="537" y="192.5" class="label">Ownership</text>
-  <text x="537" y="212.5" class="note">Who runs what</text>
-  <rect x="523.5" y="250.5" width="164" height="64" rx="10" class="card"/>
-  <text x="537" y="276.5" class="label">Saves</text>
-  <text x="537" y="296.5" class="note">Encrypted</text>
+  <text x="207" y="239" class="word" text-anchor="middle">opens</text>
+  <rect x="250.5" y="16.5" width="227" height="214" rx="14" class="host"/>
+  <text x="266.5" y="41" class="note">Machine A</text>
+  <rect x="262.5" y="52.5" width="203" height="64" rx="10" class="space"/>
+  <text x="276" y="78.5" class="label">Workspace</text>
+  <text x="276" y="98.5" class="note">T3 Code, agents, your code</text>
+  <rect x="262.5" y="150.5" width="203" height="64" rx="10" class="card"/>
+  <text x="276" y="176.5" class="label">roamspace</text>
+  <text x="276" y="196.5" class="note">Starts, saves, restarts</text>
+  <path d="M364 149.5 L364 117.5" class="line"/>
+  <path d="M369.5 123 L364 117.5 L358.5 123" class="line"/>
+  <text x="373" y="138" class="word" text-anchor="start">runs</text>
+  <path d="M185.5 248.5 L222.5 248.5 Q230.5 248.5 230.5 240.5 L230.5 92.5 Q230.5 84.5 238.5 84.5 L261.5 84.5" class="line"/>
+  <path d="M256 79 L261.5 84.5 L256 90" class="line"/>
+  <path d="M466.5 182.5 L484.5 182.5 Q492.5 182.5 492.5 190.5 L492.5 220.5 Q492.5 228.5 500.5 228.5 L546.5 228.5" class="line"/>
+  <path d="M541 223 L546.5 228.5 L541 234" class="line"/>
+  <rect x="250.5" y="246.5" width="227" height="214" rx="14" class="host"/>
+  <text x="266.5" y="271" class="note">Machine B</text>
+  <rect x="262.5" y="282.5" width="203" height="64" rx="10" class="space"/>
+  <text x="276" y="308.5" class="label">Workspace</text>
+  <text x="276" y="328.5" class="note">T3 Code, agents, your code</text>
+  <rect x="262.5" y="380.5" width="203" height="64" rx="10" class="card"/>
+  <text x="276" y="406.5" class="label">roamspace</text>
+  <text x="276" y="426.5" class="note">Starts, saves, restarts</text>
+  <path d="M364 379.5 L364 347.5" class="line"/>
+  <path d="M369.5 353 L364 347.5 L358.5 353" class="line"/>
+  <text x="373" y="368" class="word" text-anchor="start">runs</text>
+  <path d="M185.5 248.5 L222.5 248.5 Q230.5 248.5 230.5 256.5 L230.5 306.5 Q230.5 314.5 238.5 314.5 L261.5 314.5" class="line"/>
+  <path d="M256 309 L261.5 314.5 L256 320" class="line"/>
+  <path d="M466.5 412.5 L484.5 412.5 Q492.5 412.5 492.5 404.5 L492.5 236.5 Q492.5 228.5 500.5 228.5 L546.5 228.5" class="line"/>
+  <path d="M541 223 L546.5 228.5 L541 234" class="line"/>
+  <text x="520" y="220" class="word" text-anchor="middle">checks</text>
+  <text x="520" y="247" class="word" text-anchor="middle">saves</text>
+  <rect x="547.5" y="126.5" width="156" height="204" rx="14" class="host"/>
+  <text x="563.5" y="151" class="note">Your S3 bucket</text>
+  <rect x="559.5" y="166.5" width="132" height="64" rx="10" class="card"/>
+  <text x="573" y="192.5" class="label">Ownership</text>
+  <text x="573" y="212.5" class="note">Who runs what</text>
+  <rect x="559.5" y="250.5" width="132" height="64" rx="10" class="card"/>
+  <text x="573" y="276.5" class="label">Saves</text>
+  <text x="573" y="296.5" class="note">Encrypted</text>
   <text x="16.5" y="305" class="note">One per workspace.</text>
   <text x="16.5" y="324" class="note">It moves along.</text>
-  <text x="507.5" y="355" class="note">Each machine checks</text>
-  <text x="507.5" y="374" class="note">ownership and uploads</text>
-  <text x="507.5" y="393" class="note">encrypted saves.</text>
+  <text x="547.5" y="355" class="note">Each machine checks</text>
+  <text x="547.5" y="374" class="note">ownership and uploads</text>
+  <text x="547.5" y="393" class="note">encrypted saves.</text>
 </svg>

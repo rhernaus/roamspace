@@ -1,0 +1,79 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="720" height="500" viewBox="0 0 720 500" role="img" aria-labelledby="title desc">
+  <title id="title">How agents use several machines</title>
+  <desc id="desc">Two workspaces run on your machine, home and site. An agent in home runs three commands at the same time: one on my-server and one on old-pc, which are yours and free, and one on rented-large, which is paid by the hour. An agent in site uses my-server at the same time. Each workspace has a container of its own there, with a copy of its project. The agents and their sign-in stay at home.</desc>
+  <style>
+    text { font-family: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", system-ui, sans-serif; fill: #f5f5f5; }
+    .label { font-size: 16px; font-weight: 600; }
+    .note { font-size: 13px; fill: #a3a3a3; }
+    .word { font-size: 13px; font-weight: 600; fill: #d4d4d4; }
+    .no { font-size: 13px; font-weight: 600; fill: #f87171; }
+    .name { fill: #f5f5f5; font-weight: 600; }
+    .num { font-size: 12px; font-weight: 600; text-anchor: middle; }
+    .code { font-size: 12.5px; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; fill: #d4d4d4; }
+    .good { font-size: 13px; font-weight: 600; fill: #2dd4bf; }
+    .paid { font-size: 13px; font-weight: 600; fill: #fbbf24; }
+    .card { fill: #141414; stroke: #3a3a3a; }
+    .space { fill: #10201d; stroke: #2dd4bf; }
+    .next { fill: #080808; stroke: #2dd4bf; stroke-dasharray: 4 4; }
+    .off { fill: #080808; stroke: #3a3a3a; stroke-dasharray: 4 4; }
+    .host { fill: #080808; stroke: #2a2a2a; }
+    .lost { fill: #080808; stroke: #4a4a4a; stroke-dasharray: 4 4; }
+    .money { fill: #1c1608; stroke: #fbbf24; stroke-dasharray: 4 4; }
+    .step { fill: #000; stroke: #737373; }
+    .dot { fill: #2dd4bf; }
+    .go { fill: none; stroke: #2dd4bf; stroke-width: 2.5; stroke-linecap: round; }
+    .bad { fill: none; stroke: #f87171; stroke-width: 2.5; stroke-linecap: round; }
+    .line { fill: none; stroke: #737373; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
+    .later { fill: none; stroke: #737373; stroke-width: 1.5; stroke-dasharray: 4 5; stroke-linecap: round; }
+  </style>
+  <rect width="720" height="500" rx="16" fill="#000"/>
+  <rect x="16.5" y="16.5" width="256" height="467" rx="14" class="host"/>
+  <text x="32.5" y="41" class="note">Your machine</text>
+  <rect x="32.5" y="52.5" width="224" height="90" rx="10" class="space"/>
+  <text x="46" y="78.5" class="label">Workspace site</text>
+  <text x="46" y="98.5" class="note">Its agents work here</text>
+  <text x="46" y="126" class="code">away --on my-server …</text>
+  <rect x="32.5" y="168.5" width="224" height="299" rx="10" class="space"/>
+  <text x="46" y="194.5" class="label">Workspace home</text>
+  <text x="46" y="214.5" class="note">Agents and their sign-in stay here</text>
+  <rect x="440.5" y="16.5" width="263" height="184" rx="14" class="host"/>
+  <text x="456.5" y="41" class="note">my-server</text>
+  <text x="688" y="41" class="good" text-anchor="end">Free</text>
+  <rect x="456.5" y="52.5" width="231" height="64" rx="10" class="next"/>
+  <text x="470" y="78.5" class="label">Container for site</text>
+  <text x="470" y="98.5" class="note">Copy of the project</text>
+  <rect x="456.5" y="124.5" width="231" height="64" rx="10" class="next"/>
+  <text x="470" y="150.5" class="label">Container for home</text>
+  <text x="470" y="170.5" class="note">Copy of the project</text>
+  <rect x="440.5" y="216.5" width="263" height="116" rx="14" class="host"/>
+  <text x="456.5" y="241" class="note">old-pc</text>
+  <text x="688" y="241" class="good" text-anchor="end">Free</text>
+  <rect x="456.5" y="252.5" width="231" height="64" rx="10" class="next"/>
+  <text x="470" y="278.5" class="label">Container for home</text>
+  <text x="470" y="298.5" class="note">Copy of the project</text>
+  <rect x="440.5" y="348.5" width="263" height="116" rx="14" class="lost"/>
+  <text x="456.5" y="373" class="note">rented-large</text>
+  <text x="688" y="373" class="paid" text-anchor="end">Paid by the hour</text>
+  <rect x="456.5" y="384.5" width="231" height="64" rx="10" class="money"/>
+  <text x="470" y="410.5" class="label">Container for home</text>
+  <text x="470" y="430.5" class="note">Copy of the project</text>
+  <path d="M257.5 84.5 L455.5 84.5" class="line"/>
+  <path d="M450 79 L455.5 84.5 L450 90" class="line"/>
+  <text x="392" y="76" class="word" text-anchor="middle">tests</text>
+  <text x="46" y="250" class="code">away --on my-server</text>
+  <text x="46" y="268" class="code">  pnpm test --shard 1/2</text>
+  <path d="M257.5 255 L307 255 Q315 255 315 247 L315 164.5 Q315 156.5 323 156.5 L455.5 156.5" class="line"/>
+  <path d="M450 151 L455.5 156.5 L450 162" class="line"/>
+  <text x="392" y="148.5" class="word" text-anchor="middle">tests</text>
+  <text x="46" y="324" class="code">away --on old-pc</text>
+  <text x="46" y="342" class="code">  pnpm test --shard 2/2</text>
+  <path d="M257.5 329 L332 329 Q340 329 340 321 L340 292.5 Q340 284.5 348 284.5 L455.5 284.5" class="line"/>
+  <path d="M450 279 L455.5 284.5 L450 290" class="line"/>
+  <text x="392" y="276.5" class="word" text-anchor="middle">tests</text>
+  <text x="46" y="398" class="code">away --on rented-large</text>
+  <text x="46" y="416" class="code">  pnpm build</text>
+  <path d="M257.5 403 L337 403 Q345 403 345 411 L345 408.5 Q345 416.5 353 416.5 L455.5 416.5" class="line"/>
+  <path d="M450 411 L455.5 416.5 L450 422" class="line"/>
+  <text x="392" y="408.5" class="word" text-anchor="middle">builds</text>
+  <text x="440.5" y="484" class="note">Yours, or rented within your budget</text>
+</svg>
