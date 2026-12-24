@@ -28,7 +28,7 @@
   </style>
   <rect width="720" height="200" rx="16" fill="#000"/>
   <rect x="16.5" y="44.5" width="159" height="139" rx="10" class="card"/>
-  <text x="30" y="82.5" class="label">Bucket</text>
+  <text x="30" y="82.5" class="label">Make a bucket</text>
   <circle cx="96.0" cy="22" r="10" class="step"/>
   <text x="96" y="26.2" class="num">1</text>
   <text x="30" y="112" class="code">bucket.json</text>
@@ -36,29 +36,26 @@
   <text x="30" y="161" class="note">and a key for only that</text>
   <rect x="192.5" y="44.5" width="159" height="139" rx="10" class="card"/>
   <text x="206" y="82.5" class="label">Set up</text>
+  <path d="M106.5 22 L261.5 22" class="line"/>
   <circle cx="272.0" cy="22" r="10" class="step"/>
   <text x="272" y="26.2" class="num">2</text>
   <text x="206" y="112" class="code">roamspace setup</text>
   <text x="206" y="142" class="note">Once for this machine.</text>
   <text x="206" y="161" class="note">Keep the save key!</text>
-  <path d="M177.0 114 L191.5 114" class="line"/>
-  <path d="M186 108.5 L191.5 114 L186 119.5" class="line"/>
   <rect x="368.5" y="44.5" width="159" height="139" rx="10" class="space"/>
   <text x="382" y="82.5" class="label">Create</text>
+  <path d="M282.5 22 L437.5 22" class="line"/>
   <circle cx="448.0" cy="22" r="10" class="step"/>
   <text x="448" y="26.2" class="num">3</text>
   <text x="382" y="112" class="code">roamspace create</text>
   <text x="382" y="142" class="note">Starts a container</text>
   <text x="382" y="161" class="note">with T3 Code</text>
-  <path d="M353.0 114 L367.5 114" class="line"/>
-  <path d="M362 108.5 L367.5 114 L362 119.5" class="line"/>
   <rect x="544.5" y="44.5" width="159" height="139" rx="10" class="space"/>
   <text x="558" y="82.5" class="label">Connect</text>
+  <path d="M458.5 22 L613.5 22" class="line"/>
   <circle cx="624.0" cy="22" r="10" class="step"/>
   <text x="624" y="26.2" class="num">4</text>
   <text x="558" y="112" class="code">roamspace connect</text>
   <text x="558" y="142" class="note">An address for your</text>
   <text x="558" y="161" class="note">phone and desktop</text>
-  <path d="M529.0 114 L543.5 114" class="line"/>
-  <path d="M538 108.5 L543.5 114 L538 119.5" class="line"/>
 </svg>

@@ -69,7 +69,8 @@
   <text x="510" y="266.5" class="note">Builds, tests, installs</text>
   <path d="M403.5 252.5 L495.5 252.5" class="line"/>
   <path d="M490 247 L495.5 252.5 L490 258" class="line"/>
-  <text x="456.5" y="243" class="code" text-anchor="middle">away</text>
+  <text x="456.5" y="244" class="word" text-anchor="middle">runs</text>
+  <text x="456.5" y="271" class="code" text-anchor="middle">away</text>
   <rect x="480.5" y="316.5" width="223" height="432" rx="14" class="host"/>
   <text x="496.5" y="341" class="note">Your S3 bucket</text>
   <rect x="496.5" y="356.5" width="191" height="64" rx="10" class="card"/>

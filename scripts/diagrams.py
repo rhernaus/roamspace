@@ -109,17 +109,17 @@ def overview():
             "Your devices reach each workspace through T3 Connect or Tailscale, with one address per workspace. A workspace runs T3 Code, your agents and your code in a container on one of your machines. The roamspace service on each machine starts, saves and restarts the workspaces there. The services check ownership in your S3 bucket and upload encrypted saves to it.")
     f.card("Your devices", "Phone, web, desktop", 16.5, 116.5, 184.5)
     f.line((100.5, 181.5), (100.5, 215.5)); f.word("use", 92, 197, "right")
-    f.card("Your address", "T3 Connect or Tailscale", 16.5, 216.5, 184.5)
+    f.card("Your addresses", "T3 Connect or Tailscale", 16.5, 216.5, 184.5)
     f.word("opens", 207, 255)
-    for i, name in enumerate(["Machine A", "Machine B"]):
+    for i, (name, space) in enumerate([("Machine A", "demo"), ("Machine B", "site")]):
         y = 16.5 + 230 * i
         f.host(name, 250.5, y, 477.5, y + 214)
-        f.card("Workspace", "T3 Code, agents, your code", 262.5, y + 36, 465.5, cls="space")
+        f.card(f"Workspace {space}", "T3 Code, agents, your code", 262.5, y + 36, 465.5, cls="space")
         f.card("roamspace", "Starts, saves, restarts", 262.5, y + 134, 465.5)
         f.line((364, y + 133), (364, y + 101)); f.word("runs", 356, y + 117, "right")
         f.line((185.5, 248.5), (230.5, 248.5), (230.5, y + 68), (261.5, y + 68))
         f.line((466.5, y + 166), (492.5, y + 166), (492.5, 228.5), (546.5, 228.5))
-    f.word("checks", 520, 236); f.word("saves", 520, 222, "down")
+    f.word("checks", 520, 236); f.word("uploads", 520, 222, "down")
     f.host("Your S3 bucket", 547.5, 126.5, 703.5, 330.5)
     f.card("Ownership", "Who runs what", 559.5, 166.5, 691.5)
     f.card("Saves", "Encrypted", 559.5, 250.5, 691.5)
@@ -148,7 +148,7 @@ def parts():
     f.card("roamspace", "Starts, saves, restarts", 232.5, 668.5, 416.5)
     f.host("Extra machines, if needed", 480.5, 180.5, 703.5, 300.5, "lost")
     f.card("Copy of a project", "Builds, tests, installs", 496.5, 220.5, 687.5, cls="next")
-    f.line((403.5, 252.5), (495.5, 252.5)); f.text("code", 456.5, 243, "away", ' text-anchor="middle"')
+    f.line((403.5, 252.5), (495.5, 252.5)); f.word("runs", 456.5, 260); f.text("code", 456.5, 271, "away", ' text-anchor="middle"')
     f.host("Your S3 bucket", 480.5, 316.5, 703.5, 748.5)
     for i, (label, note) in enumerate([("Ownership", "Which machine runs what"), ("Saves", "Encrypted"), ("Workspace image", "Encrypted"),
                                        ("Budgets", "What agents may spend"), ("Lent machines", "How busy, who uses which")]):
@@ -199,7 +199,7 @@ def lost():
             "Machine A is lost. You continue from the last save on machine B, where the command downloads the save, claims ownership and starts the workspace. You then remove the old address and give the new copy a new one. If machine A returns, its roamspace service checks ownership and stops the old copy, whose files are kept.")
     frame(f, ("roamspace", "Background service", "Old copy", "Files are kept", "off"), (*COMMAND, "Workspace", "Running again", "space"), "lost")
     f.card("You", None, M[0], 336.5, M[1])
-    f.card("Your address", "Connect or Tailscale", M[0] - 10, 444.5, M[1] + 10)
+    f.card("Your address", "T3 Connect or Tailscale", M[0] - 18, 444.5, M[1] + 18)
     f.line((M[1] + 1, 368.5), (BC, 368.5), (BC, 278.5), (R[0] - 1, 278.5)); f.step(1, BC, 326, "continue", "left")
     f.line((M[1] + 1, 252.5), (R[0] - 1, 252.5)); f.step(2, BC, 252.5, "downloads")
     f.line((R[0] - 1, 172.5), (M[1] + 1, 172.5)); f.step(3, BC, 172.5, "claims")
@@ -208,13 +208,13 @@ def lost():
     f.line((L[1] + 1, 172.5), (M[0] - 1, 172.5), cls="later"); f.step(6, AB, 172.5, "checks")
     f.line((101.5, 293.5), (101.5, 335.5), cls="later"); f.step(7, 101.5, 312, "stops", "right")
     f.steps(16.5, 444, [(None, "If machine A returns:"), (6, "Checks ownership"), (7, "Stops the old copy")])
-    f.steps(467, 444, [(1, "You continue from the last save"), (2, "Downloads the save"), (3, "Claims ownership"), (4, "Starts the workspace"), (5, "You connect it again")])
+    f.steps(467, 444, [(1, "You continue from the last save"), (2, "Downloads the save"), (3, "Claims ownership"), (4, "Starts the workspace"), (5, "You connect a new address")])
     f.save()
 
 
 def moving():
     f = Fig("moving", 330, "What moves with a workspace, and what stays",
-            "A workspace moves from machine A to machine B as a whole: your threads with their history, your code with uncommitted work, the agents' memory, installed tools, and its address. On machine A stay the sign-in of Claude Code and Codex, caches, Docker's images and volumes, and running programs. Machine B needs its own sign-in.")
+            "A workspace moves from machine A to machine B as a whole: your threads with their history, your code with uncommitted work, the agents' memory, installed tools, and its address. On machine A stay the sign-in of Claude Code and Codex, caches, Docker's images and volumes, and running programs. On machine B, you sign in to Claude Code and Codex again, caches fill again, and Docker pulls its images again.")
     f.host("Machine A", 16.5, 16.5, 212.5, 313.5)
     f.card("Workspace", "Stopped", 32.5, 56.5, 196.5, cls="off")
     f.card("Stays here", None, 32.5, 144.5, 196.5, 297.5, "off")
@@ -225,8 +225,8 @@ def moving():
         f.o.append(f'  <text x="274" y="{127 + 36 * i}" class="note"><tspan class="name">{escape(a)}</tspan>  {escape(b)}</text>')
     f.host("Machine B", 507.5, 16.5, 703.5, 313.5)
     f.card("Workspace", "Goes on in the thread", 523.5, 56.5, 687.5, cls="space")
-    f.card("Has its own", None, 523.5, 144.5, 687.5, 297.5, "off")
-    for i, t in enumerate(["Claude, Codex sign-in", "Caches", "Docker's images"]):
+    f.card("Not there yet", None, 523.5, 144.5, 687.5, 297.5, "off")
+    for i, t in enumerate(["Claude, Codex: sign in", "Caches: fill again", "Docker's images: pull"]):
         f.text("note", 537, 205 + 22 * i, t)
     f.line((197.5, 88.5), (259.5, 88.5)); f.word("leaves", 236, 96)
     f.line((460.5, 88.5), (522.5, 88.5)); f.word("arrives", 483.5, 96)
@@ -235,9 +235,9 @@ def moving():
 
 def saves():
     f = Fig("saves", 290, "How you continue after a machine breaks",
-            "While agents work on machine A, roamspace saves the workspace in your bucket after each turn and about every five minutes. Then machine A breaks. You continue from the last save on machine B. Only the work after that save is missing there. If machine A returns, it stops its copy and keeps that work.")
+            "While agents work on machine A, roamspace saves the workspace in your bucket when they are done, and about every five minutes. Then machine A breaks. You continue from the last save on machine B. Only the work after that save is missing there. If machine A returns, it stops its copy and keeps that work.")
     y, z = 96, 206
-    f.text("label", 16.5, 34, "Machine A"); f.text("note", 104, 34, "A save after each turn, and about every 5 minutes while agents work")
+    f.text("label", 16.5, 34, "Machine A"); f.text("note", 104, 34, "A save when its agents are done, and about every 5 minutes")
     f.o.append(f'  <path d="M24 {y} L404 {y}" class="go"/>')
     for i, x in enumerate((60, 146, 232, 318, 404)):
         f.o.append(f'  <circle cx="{x}" cy="{y}" r="6.5" class="dot"/>')
@@ -249,28 +249,28 @@ def saves():
     f.text("note", 420, y + 45, "It stays on machine A.")
     f.line((404, y + 8), (404, z), (440, z)); f.word("continue", 396, 172, "right"); f.o.append(f'  <path d="M448 {z} L690 {z}" class="go"/>')
     f.text("label", 440, z + 32, "Machine B"); f.text("note", 440, z + 52, "The same threads, from the last save")
-    f.text("code", 16.5, z - 1, "roamspace start demo"); f.text("code", 16.5, z + 18, "  --continue-from-last-save")
+    f.text("code", 16.5, z - 1, "roamspace start demo \\"); f.text("code", 16.5, z + 18, "  --continue-from-last-save")
     f.text("note", 16.5, z + 46, "You decide this. A silent machine"); f.text("note", 16.5, z + 65, "can still be working.")
     f.save()
 
 
 def machines():
     f = Fig("machines", 500, "How agents use several machines",
-            "Two workspaces run on your machine, home and site. An agent in home runs three commands at the same time: one on my-server and one on old-pc, which are yours and free, and one on rented-large, which is paid by the hour. An agent in site uses my-server at the same time. Each workspace has a container of its own there, with a copy of its project. The agents and their sign-in stay at home.")
+            "Two workspaces run on your machine, demo and site. An agent in demo runs three commands at the same time: one on my-server and one on old-pc, which are yours and free, and one on rented-default, which is paid by the hour. An agent in site uses my-server at the same time. Each workspace has a container of its own there, with a copy of its project. The agents and their sign-in stay at home.")
     f.host("Your machine", 16.5, 16.5, 272.5, 483.5)
     f.card("Workspace site", "Its agents work here", 32.5, 52.5, 256.5, 142.5, "space")
-    f.text("code", 46, 126, "away --on my-server …")
-    f.card("Workspace home", "Agents and their sign-in stay here", 32.5, 168.5, 256.5, 467.5, "space")
+    f.text("code", 46, 126, "away --on my-server make")
+    f.card("Workspace demo", "Agents and their sign-in stay here", 32.5, 168.5, 256.5, 467.5, "space")
     f.host("my-server", 440.5, 16.5, 703.5, 200.5); f.text("good", 688, 41, "Free", ' text-anchor="end"')
     f.card("Container for site", "Copy of the project", 456.5, 52.5, 687.5, 116.5, "next")
-    f.card("Container for home", "Copy of the project", 456.5, 124.5, 687.5, 188.5, "next")
+    f.card("Container for demo", "Copy of the project", 456.5, 124.5, 687.5, 188.5, "next")
     f.host("old-pc", 440.5, 216.5, 703.5, 332.5); f.text("good", 688, 241, "Free", ' text-anchor="end"')
-    f.card("Container for home", "Copy of the project", 456.5, 252.5, 687.5, 316.5, "next")
-    f.host("rented-large", 440.5, 348.5, 703.5, 464.5, "lost"); f.text("paid", 688, 373, "Paid by the hour", ' text-anchor="end"')
-    f.card("Container for home", "Copy of the project", 456.5, 384.5, 687.5, 448.5, "money")
-    f.line((257.5, 84.5), (455.5, 84.5)); f.word("tests", 392, 92)
-    for y, y2, x, a, b, does in ((250, 156.5, 315, "away --on my-server", "pnpm test --shard 1/2", "tests"), (324, 284.5, 340, "away --on old-pc", "pnpm test --shard 2/2", "tests"), (398, 416.5, 345, "away --on rented-large", "pnpm build", "builds")):
-        f.text("code", 46, y, a); f.text("code", 46, y + 18, "  " + b)
+    f.card("Container for demo", "Copy of the project", 456.5, 252.5, 687.5, 316.5, "next")
+    f.host("rented-default", 440.5, 348.5, 703.5, 464.5, "lost"); f.text("paid", 688, 373, "Paid by the hour", ' text-anchor="end"')
+    f.card("Container for demo", "Copy of the project", 456.5, 384.5, 687.5, 448.5, "money")
+    f.line((257.5, 84.5), (455.5, 84.5)); f.word("builds", 392, 92)
+    for y, y2, x, a, b, does in ((250, 156.5, 315, "away --on my-server", "pnpm test --shard 1/2", "tests"), (324, 284.5, 340, "away --on old-pc", "pnpm test --shard 2/2", "tests"), (398, 416.5, 345, "away --on rented-default", "pnpm build", "builds")):
+        f.text("code", 46, y, a + " \\"); f.text("code", 46, y + 18, "  " + b)
         f.line((257.5, y + 5), (x, y + 5), (x, y2), (455.5, y2)); f.word(does, 392, y2 + 8)
     f.text("note", 440.5, 484, "Yours, or rented within your budget")
     f.save()
@@ -279,23 +279,23 @@ def machines():
 def setup():
     f = Fig("setup", 200, "Four steps to your first workspace",
             "One: make a private S3 bucket and a key for it. Two: run roamspace setup, which tells the machine about the bucket. Three: run roamspace create, which starts a workspace. Four: run roamspace connect, which gives it an address for your devices.")
-    for i, (label, code, one, two) in enumerate([("Bucket", "bucket.json", "A private S3 bucket,", "and a key for only that"), ("Set up", "roamspace setup", "Once for this machine.", "Keep the save key!"),
+    for i, (label, code, one, two) in enumerate([("Make a bucket", "bucket.json", "A private S3 bucket,", "and a key for only that"), ("Set up", "roamspace setup", "Once for this machine.", "Keep the save key!"),
                                                  ("Create", "roamspace create", "Starts a container", "with T3 Code"), ("Connect", "roamspace connect", "An address for your", "phone and desktop")]):
         x = 16.5 + 176 * i
         f.card(label, None, x, 44.5, x + 159, 183.5, "space" if i > 1 else "card")
+        if i: f.line((x - 86, 22), (x + 69, 22), arrow=False)
         f.step(i + 1, x + 79.5, 22)
         f.text("code", x + 13.5, 112, code); f.text("note", x + 13.5, 142, one); f.text("note", x + 13.5, 161, two)
-        if i: f.line((x - 15.5, 114), (x - 1, 114))
     f.save()
 
 
 def files():
     f = Fig("files", 508, "What goes to the other machine, and what comes back",
-            "To the other machine go tracked files as they are now, new files and the Git history. What Git ignores, such as data or dist, goes only with --send. Files that tend to hold secrets, such as .env and keys, go only if you name them yourself with --send. Your sign-ins and everything outside the project never go. The output always comes back. Files come back only if you name them with --back, and never over newer work at home.")
+            "To the other machine go tracked files as they are now, new files and the Git history. What Git ignores, such as data or dist, goes only with --send. New files with names that often mean secrets, such as .env and *.pem, go only if you name them yourself with --send. Your sign-ins and everything outside the project never go. The output always comes back. Files come back only if you name them with --back, and never over newer work at home.")
     f.host("Your project at home", 16.5, 16.5, 300.5, 491.5)
     f.host("Copy on the other machine", 487.5, 16.5, 703.5, 491.5, "lost")
-    rows = [("Tracked and new files", "As they are now, also uncommitted", 1, None), ("Git history", "All of it", 1, None),
-            ("What Git ignores", "data, dist, node_modules", 2, "--send data"), ("Possible secrets", ".env, keys, unless Git tracks them", 2, "--send .env"),
+    rows = [("Tracked and new files", "As they are now, also uncommitted", 1, None), ("Git history", "Also what you deleted later", 1, None),
+            ("What Git ignores", "data, dist, node_modules", 2, "--send data"), ("New .env and key files", ".env, .env.local, *.pem, *.key", 2, "--send .env"),
             ("Outside the project", "Your sign-ins, other projects", 0, None)]
     for i, (a, b, how, code) in enumerate(rows):
         y = 52.5 + 70 * i
@@ -307,12 +307,12 @@ def files():
             f.line((285.5, m), (486.5, m), cls="line" if how == 1 else "later")
             if code: f.text("code", 386, m - 9, code, ' text-anchor="middle"')
             else: f.word("goes along" if i else "go along", 386, m + 8)
-    for y, t in ((87, "Go along by themselves,"), (106, "only what changed since"), (125, "the last command"), (227, "Go only if you name them."), (246, "Then they stay there")):
+    for y, t in ((87, "Go along by themselves,"), (106, "only what changed since"), (125, "the last command"), (227, "Go only if you name them."), (246, "They stay there until"), (265, "the machine ends")):
         f.text("note", 503.5, y, t)
     f.card("Comes back", "Never over newer work of yours", 32.5, 410.5, 284.5, 475.5, "space")
     f.line((486.5, 430), (285.5, 430)); f.word("the output returns", 386, 438)
     f.line((486.5, 460), (285.5, 460), cls="later"); f.text("code", 386, 453, "--back dist", ' text-anchor="middle"')
-    f.text("note", 503.5, 434, "Always"); f.text("note", 503.5, 464, "Only if you name it")
+    f.text("note", 503.5, 434, "While it runs"); f.text("note", 503.5, 464, "Only if you name it")
     f.save()
 
 
@@ -323,26 +323,26 @@ def command():
     f.card("Workspace", "away pnpm test", 32.5, 56.5, 240.5, 210.5, "space")
     f.host("Another machine", 463.5, 16.5, 703.5, 226.5, "lost")
     f.card("Container", "Empty at first", 479.5, 56.5, 687.5, 214.5, "next")
-    f.card("Copy of the project", "It stays there", 493.5, 114.5, 673.5, 202.5)
+    f.card("Copy of the project", "Until the machine ends", 493.5, 114.5, 673.5, 202.5)
     f.line((240.5 + 1, 92.5), (478.5, 92.5)); f.step(2, 360, 92.5, "sends")
-    f.line((492.5, 142.5), (241.5, 142.5)); f.step(5, 360, 142.5, "shows")
+    f.line((492.5, 142.5), (241.5, 142.5)); f.step(5, 360, 142.5, "streams")
     f.line((492.5, 188.5), (241.5, 188.5), cls="later"); f.step(6, 360, 188.5, "brings back")
     f.step(1, 56, 132, "commits", "right")
     f.step(3, 517, 181, "sets up", "right"); f.step(4, 599, 181, "runs", "right")
     f.steps(16.5, 256, [(1, "Commits your files as they are now, in no branch"), (2, "Sends only what is not there yet, over SSH"), (3, "Sets a new copy up, once: tools and Setup action")])
-    f.steps(374, 256, [(4, "Runs the command"), (5, "Shows its output while it runs"), (6, "Brings back the files that you named")])
+    f.steps(374, 256, [(4, "Runs the command"), (5, "Streams the output while it runs"), (6, "Brings back the files that you named")])
     f.text("note", 16.5, 346, "The next command in this project sends only what changed since then.")
     f.save()
 
 
 def owner():
-    f = Fig("owner", 300, "Why two machines never run the same workspace",
+    f = Fig("owner", 300, "Why a workspace has only one owner",
             "Your bucket has a record that says which machine runs the workspace demo, with a version number. Machine A and machine B both want to start it, and both saw version 7. The bucket accepts a change only from who saw the current version. Machine A writes first, and the record is now version 8. The write of machine B, which was based on version 7, is refused, so it starts nothing.")
     f.host("Your S3 bucket", 262.5, 16.5, 457.5, 226.5)
     f.card("Ownership of demo", "One small record", 274.5, 56.5, 445.5, 210.5)
     f.text("note", 288, 140, "Version 7: nobody"); f.text("good", 288, 168, "Version 8: machine A")
-    f.host("Machine A", 16.5, 56.5, 174.5, 186.5); f.card("Workspace", "Starts it", 32.5, 104.5, 158.5, cls="space")
-    f.host("Machine B", 545.5, 56.5, 703.5, 186.5); f.card("Workspace", "Starts nothing", 561.5, 104.5, 687.5, cls="off")
+    f.host("Machine A", 16.5, 56.5, 174.5, 186.5); f.card("roamspace", "Starts demo", 32.5, 104.5, 158.5, cls="space")
+    f.host("Machine B", 545.5, 56.5, 703.5, 186.5); f.card("roamspace", "Starts nothing", 561.5, 104.5, 687.5, cls="off")
     f.line((159.5, 136.5), (273.5, 136.5)); f.step(1, 218.5, 136.5, "claims"); f.word("accepted", 218.5, 136.5, "down", "good")
     f.line((560.5, 136.5), (446.5, 136.5), cls="later"); f.step(2, 501.5, 136.5, "claims"); f.word("refused", 501.5, 136.5, "down", "no")
     f.steps(16.5, 254, [(1, "\"I saw version 7. Now it is mine.\" The bucket accepts that."), (2, "\"I saw version 7. Now it is mine.\" Refused: it is version 8 by now.")])
@@ -351,7 +351,7 @@ def owner():
 
 def agents():
     f = Fig("agents", 465, "How an agent gets another machine",
-            "An agent in the workspace asks the roamspace service on your machine for another machine. For one of your own, roamspace writes the request in your S3 bucket. That machine sees it there and starts an empty container, for free. For a rented one, roamspace first sets the price of all its hours aside in the budget in your bucket, and then rents it from the cloud provider. The agent gets an SSH key for this use only.")
+            "An agent in the workspace asks the roamspace service on your machine for another machine. For one of your own, roamspace writes the request in your S3 bucket. That machine reads it there and starts an empty container, for free. For a rented one, roamspace first sets the price of all its hours aside in the budget in your bucket, and then rents it from the cloud provider. The agent gets an SSH key for this use only.")
     f.host("Your machine", 16.5, 16.5, 212.5, 432.5)
     f.card("roamspace", "Has the provider's key", 28.5, 56.5, 200.5, 272.5)
     f.card("Workspace", "The agent works here", 28.5, 352.5, 200.5, cls="space")
@@ -365,12 +365,12 @@ def agents():
     f.host("Cloud provider", 523.5, 168.5, 703.5, 288.5, "lost")
     f.card("Rented machine", "Paid by the hour", 535.5, 208.5, 691.5, cls="money")
     f.line((201.5, 88.5), (299.5, 88.5)); f.step("2a", 248.5, 88.5, "writes")
-    f.line((436.5, 88.5), (534.5, 88.5)); f.step("3a", 487.5, 88.5, "starts")
+    f.line((522.5, 88.5), (436.5, 88.5)); f.step("3a", 487.5, 88.5, "reads")
     f.line((201.5, 168.5), (299.5, 168.5)); f.step("2b", 248.5, 168.5, "sets aside")
     f.line((201.5, 248.5), (534.5, 248.5)); f.step("3b", 368, 248.5, "rents")
     f.steps(284.5, 318, [(1, "The agent asks roamspace for a machine"), ("2a", "One of yours: writes down who wants to use it"),
-                         ("3a", "That machine sees it there, and starts a container"), ("2b", "Or a rented one: sets aside the price of all its hours"),
-                         ("3b", "Rents it from the provider, if that fits in the budget"), (4, "Gives the agent an SSH key for this use only")])
+                         ("3a", "That machine reads it there, and starts a container"), ("2b", "Or a rented one: sets its price aside, if the budget allows"),
+                         ("3b", "Rents it from the provider"), (4, "Gives the agent an SSH key for this use only")])
     f.save()
 
 
@@ -392,12 +392,12 @@ def rented():
     f.line((436.5, 224.5), (534.5, 224.5)); f.step(3, 487.5, 224.5, "gets")
     f.line((613.5, 337.5), (613.5, 415.5)); f.step(4, 613.5, 373, "starts", "right")
     f.line((534.5, 304.5), (436.5, 304.5)); f.step(5, 487.5, 304.5, "reports")
-    f.line((299.5, 304.5), (201.5, 304.5)); f.step(6, 248.5, 304.5, "checks")
+    f.line((299.5, 304.5), (201.5, 304.5)); f.step(6, 248.5, 304.5, "reads")
     f.line((114.5, 337.5), (114.5, 415.5)); f.step(7, 114.5, 373, "gives keys", "right")
     f.line((201.5, 448.5), (522.5, 448.5)); f.step(8, 368, 448.5, "connects")
     f.steps(16.5, 524, [(1, "Asks for a machine, and sends a start script"), (2, "Makes it, and the machine runs the script"),
                         (3, "Gets or builds the workspace image"), (4, "Starts an empty container")])
-    f.steps(360, 524, [(5, "Reports that it is ready, with the machine's key"), (6, "Checks that the machine answers with this key"),
+    f.steps(360, 524, [(5, "Reports that it is ready, with the machine's key"), (6, "Reads that, and checks the key of the machine"),
                        (7, "Gives the workspace the address and the keys"), (8, "Connects over SSH, and enters the container")])
     f.save()
 

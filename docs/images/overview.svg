@@ -34,13 +34,13 @@
   <path d="M95 210 L100.5 215.5 L106 210" class="line"/>
   <text x="109" y="201.5" class="word" text-anchor="start">use</text>
   <rect x="16.5" y="216.5" width="168" height="64" rx="10" class="card"/>
-  <text x="30" y="242.5" class="label">Your address</text>
+  <text x="30" y="242.5" class="label">Your addresses</text>
   <text x="30" y="262.5" class="note">T3 Connect or Tailscale</text>
   <text x="207" y="239" class="word" text-anchor="middle">opens</text>
   <rect x="250.5" y="16.5" width="227" height="214" rx="14" class="host"/>
   <text x="266.5" y="41" class="note">Machine A</text>
   <rect x="262.5" y="52.5" width="203" height="64" rx="10" class="space"/>
-  <text x="276" y="78.5" class="label">Workspace</text>
+  <text x="276" y="78.5" class="label">Workspace demo</text>
   <text x="276" y="98.5" class="note">T3 Code, agents, your code</text>
   <rect x="262.5" y="150.5" width="203" height="64" rx="10" class="card"/>
   <text x="276" y="176.5" class="label">roamspace</text>
@@ -55,7 +55,7 @@
   <rect x="250.5" y="246.5" width="227" height="214" rx="14" class="host"/>
   <text x="266.5" y="271" class="note">Machine B</text>
   <rect x="262.5" y="282.5" width="203" height="64" rx="10" class="space"/>
-  <text x="276" y="308.5" class="label">Workspace</text>
+  <text x="276" y="308.5" class="label">Workspace site</text>
   <text x="276" y="328.5" class="note">T3 Code, agents, your code</text>
   <rect x="262.5" y="380.5" width="203" height="64" rx="10" class="card"/>
   <text x="276" y="406.5" class="label">roamspace</text>
@@ -68,7 +68,7 @@
   <path d="M466.5 412.5 L484.5 412.5 Q492.5 412.5 492.5 404.5 L492.5 236.5 Q492.5 228.5 500.5 228.5 L546.5 228.5" class="line"/>
   <path d="M541 223 L546.5 228.5 L541 234" class="line"/>
   <text x="520" y="220" class="word" text-anchor="middle">checks</text>
-  <text x="520" y="247" class="word" text-anchor="middle">saves</text>
+  <text x="520" y="247" class="word" text-anchor="middle">uploads</text>
   <rect x="547.5" y="126.5" width="156" height="204" rx="14" class="host"/>
   <text x="563.5" y="151" class="note">Your S3 bucket</text>
   <rect x="559.5" y="166.5" width="132" height="64" rx="10" class="card"/>

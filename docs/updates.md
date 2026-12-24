@@ -4,11 +4,21 @@
 
 Do this on all machines at the same time. They all need the same version.
 
-1. End what is in use on other machines: `roamspace burst demo --stop`.
-2. Download the new version, as in the [README](../README.md#set-it-up).
-3. Run `systemctl --user restart roamspace`. Your workspaces keep running.
-4. Restart each workspace once: `roamspace release demo && roamspace start demo`. That gives it the new image, with the
-   newest `away`. If it has [your own image](guide.md#your-own-image), build that again first.
+1. End what is in use on other machines: `roamspace burst demo --stop`. Wait until `roamspace list` shows none.
+2. Install the new version. Your workspaces keep running.
+
+   ```sh
+   cd "$(mktemp -d)"
+   curl -fLO https://github.com/rhernaus/roamspace/releases/latest/download/roamspace-linux-x64
+   install -m 755 roamspace-linux-x64 ~/.local/bin/roamspace
+   systemctl --user restart roamspace
+   ```
+
+3. Restart each workspace once: `roamspace release demo && roamspace start demo`. That gives it the new image, with the
+   newest `away`.
+
+A workspace with [your own image](guide.md#your-own-image) keeps that one. Build it again from the new version's image, push it
+under a new tag, and start the workspace with `--image`.
 
 ## T3 Code in a workspace
 
@@ -27,7 +37,7 @@ Read the ones between your version and the new one.
 | --- | --- |
 | **0.8.0** | A workspace can use several extra machines, and one that lends can help several workspaces. Machines with an older version do not see the new ones. `away` finds no extra machine until its workspace was restarted |
 | **0.7.0** | Each workspace has its own budget. Before you update, run `roamspace cloud budget boat --off`, and set the budget again when all machines are updated. `away` gets a machine that lends by itself if the workspace's own one is overloaded, and runs the project's Setup action in a new copy. What `--send` sends now stays there |
-| **0.6.1** | A machine that an agent rented is for all projects of the workspace. So first move a project that must not go to a provider to a workspace without a budget |
+| **0.6.1** | A machine that an agent rented is for all projects of the workspace. So first move a project that must not go to a provider to a workspace for which nobody rents |
 | **0.6.0** | Workspaces can use your other machines |
 | **0.5.0** | Agents can rent within a budget |
 | **0.4.0** | `burst` runs single commands on a rented machine, and does not move the workspace anymore. End rentals of 0.3.0 with 0.3.0. If `agents.env` has the token of a Claude subscription, replace it with an API key, or sign in inside the workspace |

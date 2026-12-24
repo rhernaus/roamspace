@@ -1,5 +1,5 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="720" height="300" viewBox="0 0 720 300" role="img" aria-labelledby="title desc">
-  <title id="title">Why two machines never run the same workspace</title>
+  <title id="title">Why a workspace has only one owner</title>
   <desc id="desc">Your bucket has a record that says which machine runs the workspace demo, with a version number. Machine A and machine B both want to start it, and both saw version 7. The bucket accepts a change only from who saw the current version. Machine A writes first, and the record is now version 8. The write of machine B, which was based on version 7, is refused, so it starts nothing.</desc>
   <style>
     text { font-family: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", system-ui, sans-serif; fill: #f5f5f5; }
@@ -37,12 +37,12 @@
   <rect x="16.5" y="56.5" width="158" height="130" rx="14" class="host"/>
   <text x="32.5" y="81" class="note">Machine A</text>
   <rect x="32.5" y="104.5" width="126" height="64" rx="10" class="space"/>
-  <text x="46" y="130.5" class="label">Workspace</text>
-  <text x="46" y="150.5" class="note">Starts it</text>
+  <text x="46" y="130.5" class="label">roamspace</text>
+  <text x="46" y="150.5" class="note">Starts demo</text>
   <rect x="545.5" y="56.5" width="158" height="130" rx="14" class="host"/>
   <text x="561.5" y="81" class="note">Machine B</text>
   <rect x="561.5" y="104.5" width="126" height="64" rx="10" class="off"/>
-  <text x="575" y="130.5" class="label">Workspace</text>
+  <text x="575" y="130.5" class="label">roamspace</text>
   <text x="575" y="150.5" class="note">Starts nothing</text>
   <path d="M159.5 136.5 L273.5 136.5" class="line"/>
   <path d="M268 131 L273.5 136.5 L268 142" class="line"/>

@@ -83,7 +83,7 @@
   <path d="M207 310 L201.5 304.5 L207 299" class="line"/>
   <circle cx="248.5" cy="304.5" r="10" class="step"/>
   <text x="248.5" y="308.7" class="num">6</text>
-  <text x="248.5" y="288.5" class="word" text-anchor="middle">checks</text>
+  <text x="248.5" y="288.5" class="word" text-anchor="middle">reads</text>
   <path d="M114.5 337.5 L114.5 415.5" class="line"/>
   <path d="M109 410 L114.5 415.5 L120 410" class="line"/>
   <circle cx="114.5" cy="373" r="10" class="step"/>
@@ -111,7 +111,7 @@
   <text x="390" y="528.5" class="note">Reports that it is ready, with the machine&#x27;s key</text>
   <circle cx="370" cy="549" r="10" class="step"/>
   <text x="370" y="553.2" class="num">6</text>
-  <text x="390" y="553.5" class="note">Checks that the machine answers with this key</text>
+  <text x="390" y="553.5" class="note">Reads that, and checks the key of the machine</text>
   <circle cx="370" cy="574" r="10" class="step"/>
   <text x="370" y="578.2" class="num">7</text>
   <text x="390" y="578.5" class="note">Gives the workspace the address and the keys</text>

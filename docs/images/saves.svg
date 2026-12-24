@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="720" height="290" viewBox="0 0 720 290" role="img" aria-labelledby="title desc">
   <title id="title">How you continue after a machine breaks</title>
-  <desc id="desc">While agents work on machine A, roamspace saves the workspace in your bucket after each turn and about every five minutes. Then machine A breaks. You continue from the last save on machine B. Only the work after that save is missing there. If machine A returns, it stops its copy and keeps that work.</desc>
+  <desc id="desc">While agents work on machine A, roamspace saves the workspace in your bucket when they are done, and about every five minutes. Then machine A breaks. You continue from the last save on machine B. Only the work after that save is missing there. If machine A returns, it stops its copy and keeps that work.</desc>
   <style>
     text { font-family: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", system-ui, sans-serif; fill: #f5f5f5; }
     .label { font-size: 16px; font-weight: 600; }
@@ -28,7 +28,7 @@
   </style>
   <rect width="720" height="290" rx="16" fill="#000"/>
   <text x="16.5" y="34" class="label">Machine A</text>
-  <text x="104" y="34" class="note">A save after each turn, and about every 5 minutes while agents work</text>
+  <text x="104" y="34" class="note">A save when its agents are done, and about every 5 minutes</text>
   <path d="M24 96 L404 96" class="go"/>
   <circle cx="60" cy="96" r="6.5" class="dot"/>
   <text x="60" y="78" class="note" text-anchor="middle">Save</text>
@@ -51,7 +51,7 @@
   <path d="M448 206 L690 206" class="go"/>
   <text x="440" y="238" class="label">Machine B</text>
   <text x="440" y="258" class="note">The same threads, from the last save</text>
-  <text x="16.5" y="205" class="code">roamspace start demo</text>
+  <text x="16.5" y="205" class="code">roamspace start demo \</text>
   <text x="16.5" y="224" class="code">  --continue-from-last-save</text>
   <text x="16.5" y="252" class="note">You decide this. A silent machine</text>
   <text x="16.5" y="271" class="note">can still be working.</text>

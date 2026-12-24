@@ -39,7 +39,7 @@
   <text x="493" y="102.5" class="note">Empty at first</text>
   <rect x="493.5" y="114.5" width="180" height="88" rx="10" class="card"/>
   <text x="507" y="140.5" class="label">Copy of the project</text>
-  <text x="507" y="160.5" class="note">It stays there</text>
+  <text x="507" y="160.5" class="note">Until the machine ends</text>
   <path d="M241.5 92.5 L478.5 92.5" class="line"/>
   <path d="M473 87 L478.5 92.5 L473 98" class="line"/>
   <circle cx="360" cy="92.5" r="10" class="step"/>
@@ -49,7 +49,7 @@
   <path d="M247 148 L241.5 142.5 L247 137" class="line"/>
   <circle cx="360" cy="142.5" r="10" class="step"/>
   <text x="360" y="146.7" class="num">5</text>
-  <text x="360" y="126.5" class="word" text-anchor="middle">shows</text>
+  <text x="360" y="126.5" class="word" text-anchor="middle">streams</text>
   <path d="M492.5 188.5 L241.5 188.5" class="later"/>
   <path d="M247 194 L241.5 188.5 L247 183" class="line"/>
   <circle cx="360" cy="188.5" r="10" class="step"/>
@@ -78,7 +78,7 @@
   <text x="404" y="260.5" class="note">Runs the command</text>
   <circle cx="384" cy="281" r="10" class="step"/>
   <text x="384" y="285.2" class="num">5</text>
-  <text x="404" y="285.5" class="note">Shows its output while it runs</text>
+  <text x="404" y="285.5" class="note">Streams the output while it runs</text>
   <circle cx="384" cy="306" r="10" class="step"/>
   <text x="384" y="310.2" class="num">6</text>
   <text x="404" y="310.5" class="note">Brings back the files that you named</text>

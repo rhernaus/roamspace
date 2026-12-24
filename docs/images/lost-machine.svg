@@ -53,9 +53,9 @@
   <text x="307" y="266.5" class="note">Encrypted</text>
   <rect x="293.5" y="336.5" width="133" height="64" rx="10" class="card"/>
   <text x="307" y="374.5" class="label">You</text>
-  <rect x="283.5" y="444.5" width="153" height="64" rx="10" class="card"/>
-  <text x="297" y="470.5" class="label">Your address</text>
-  <text x="297" y="490.5" class="note">Connect or Tailscale</text>
+  <rect x="275.5" y="444.5" width="169" height="64" rx="10" class="card"/>
+  <text x="289" y="470.5" class="label">Your address</text>
+  <text x="289" y="490.5" class="note">T3 Connect or Tailscale</text>
   <path d="M427.5 368.5 L480 368.5 Q488 368.5 488 360.5 L488 286.5 Q488 278.5 496 278.5 L548.5 278.5" class="line"/>
   <path d="M543 273 L548.5 278.5 L543 284" class="line"/>
   <circle cx="488" cy="326" r="10" class="step"/>
@@ -112,5 +112,5 @@
   <text x="497" y="523.5" class="note">Starts the workspace</text>
   <circle cx="477" cy="544" r="10" class="step"/>
   <text x="477" y="548.2" class="num">5</text>
-  <text x="497" y="548.5" class="note">You connect it again</text>
+  <text x="497" y="548.5" class="note">You connect a new address</text>
 </svg>

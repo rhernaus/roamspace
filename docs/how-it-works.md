@@ -1,8 +1,8 @@
 # How it works
 
-For who wants to know what happens inside. To use roamspace, you only need the [guide](guide.md).
+This is what happens inside. To use roamspace, you only need the [guide](guide.md).
 
-[Parts](#the-parts) · [Ownership](#one-machine-at-a-time) · [Moving](#moving) ·
+[Parts](#the-parts) · [Ownership](#one-owner-at-a-time) · [Moving](#moving) ·
 [Extra machines](#extra-machines) · [Limits](#what-it-does-not-promise) · [Security](#security)
 
 ## The parts
@@ -20,12 +20,14 @@ which machine runs that folder, and copies it to your bucket. There is no centra
 | **Budgets**, and what agents rented | No |
 | **Machines that lend**, how busy they are and who uses them | No |
 
-## One machine at a time
+## One owner at a time
 
 ![Machine A and machine B both want to start the workspace demo, and both saw version 7 of the ownership record. The bucket accepts the write of machine A, which makes it version 8. It refuses the one of machine B, which starts nothing.](images/owner.svg)
 
 - **One conditional write decides.** The bucket changes the ownership record only for who saw its current version. So two
   machines can never both win.
+- **After you continue elsewhere, the old copy can still run** on a machine that cannot reach the bucket. It stops as soon as that
+  machine sees the new owner. So continue elsewhere only if the old machine is really gone.
 - **Every start needs a new claim.** Without the bucket, running work goes on, but nothing new starts.
 - **A copy older than the last save is refused**, also from a restored backup. Of two copies made *after* that save, the
   first to start wins, because they look the same.
@@ -84,7 +86,7 @@ machine that runs a script and ends by itself, tell its address, find one by nam
 
 - **The commit is in no branch**, and its objects stay out of the project's repository.
 - **A command joins one that still runs** only if it needs the same files, and those are unchanged there. Otherwise it waits.
-- **`--send` uses `rsync`**, because Git would compress large files for minutes and keep them twice. The files wait next to the
+- **For what Git ignores, `--send` uses `rsync`**, because Git would compress large files for minutes and keep them twice. The files wait next to the
   copy until no other command uses it.
 - **`--back` replaces a file at home** only with what the command wrote, and only if the command started with that same file, or
   without one. `away` names the files that it left where they are.
@@ -101,9 +103,9 @@ machine that runs a script and ends by itself, tell its address, find one by nam
 
 | Who | Can | Cannot |
 | --- | --- | --- |
-| **A machine that you add** | Read, change and delete every workspace: it has the bucket's keys and the save key | |
-| **An agent in a workspace** | Use its agent sign-in, the network, and machines that lend. With a budget, send any project of the workspace to the provider | Get the bucket's keys, the save key or the provider's key |
-| **A container on a machine that lends** | Run any command, and use that machine's network | See your files, or reach other containers directly |
+| **A machine that you add** | Read, change and delete every workspace: it has the bucket's keys and the save key | Nothing is out of its reach |
+| **An agent in a workspace** | Use its agent sign-in, the network, and machines that lend. Send any project of the workspace to a provider, if you rented a machine or gave it a budget | Get the bucket's keys, the save key or the provider's key |
+| **A container on a machine that lends** | Run any command, and use that machine's network | See that machine's own files, or reach other containers directly |
 | **A rented machine and its provider** | See the projects sent there, with their Git history, and what commands print | Open your saves, or get your sign-ins |
 | **A device on your tailnet** | Open the workspace's address | Use it before you pair it in T3 Code |
 
@@ -112,14 +114,14 @@ machine that runs a script and ends by itself, tell its address, find one by nam
 - **An agent can be misled** by something that it reads. It can then do everything in its row above.
 - **An agent outside a workspace**, on the machine itself, can read all keys there, like any program of yours.
 - **Do not keep secrets in tracked files.** `away` leaves out what Git ignores, and new files with names such as `.env` or
-  `*.pem`.
+  `*.pem`. It does not look at contents.
 - **What comes back is as trustworthy as the machine it came from**, and so is the output that agents read. Only files named with
   `--back` are written at home. Files that can start programs or hold secrets, such as `.husky` or `.env`, must be named
   themselves. Git's own files never come back, and nothing does from a command that was cut off.
 - **Saves contain sign-ins:** the T3 home's own keys and sessions, the workspace's Tailscale key, `gh`'s, and
   [those of other agents or a second account](guide.md#other-agents-and-accounts). The normal one of Claude Code and Codex is
   left out.
-- **A machine that lends opens one SSH port**, by default on its Tailscale address, for the one key of each use. Docker opens that port
+- **Each container on a machine that lends opens one SSH port**, by default on the Tailscale address, for one key. Docker opens that port
   past `ufw`, so be careful with `--address` on a machine that is reachable from the internet.
 - **Containers run as your user**, without extra privileges. They are not a boundary against a hostile agent.
 - **The Docker helper has fewer locks:** no system call filter, no AppArmor profile, and the two capabilities that map users. It

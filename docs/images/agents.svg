@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="720" height="465" viewBox="0 0 720 465" role="img" aria-labelledby="title desc">
   <title id="title">How an agent gets another machine</title>
-  <desc id="desc">An agent in the workspace asks the roamspace service on your machine for another machine. For one of your own, roamspace writes the request in your S3 bucket. That machine sees it there and starts an empty container, for free. For a rented one, roamspace first sets the price of all its hours aside in the budget in your bucket, and then rents it from the cloud provider. The agent gets an SSH key for this use only.</desc>
+  <desc id="desc">An agent in the workspace asks the roamspace service on your machine for another machine. For one of your own, roamspace writes the request in your S3 bucket. That machine reads it there and starts an empty container, for free. For a rented one, roamspace first sets the price of all its hours aside in the budget in your bucket, and then rents it from the cloud provider. The agent gets an SSH key for this use only.</desc>
   <style>
     text { font-family: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", system-ui, sans-serif; fill: #f5f5f5; }
     .label { font-size: 16px; font-weight: 600; }
@@ -68,11 +68,11 @@
   <circle cx="248.5" cy="88.5" r="10" class="step"/>
   <text x="248.5" y="92.7" class="num">2a</text>
   <text x="248.5" y="72.5" class="word" text-anchor="middle">writes</text>
-  <path d="M436.5 88.5 L534.5 88.5" class="line"/>
-  <path d="M529 83 L534.5 88.5 L529 94" class="line"/>
+  <path d="M522.5 88.5 L436.5 88.5" class="line"/>
+  <path d="M442 94 L436.5 88.5 L442 83" class="line"/>
   <circle cx="487.5" cy="88.5" r="10" class="step"/>
   <text x="487.5" y="92.7" class="num">3a</text>
-  <text x="487.5" y="72.5" class="word" text-anchor="middle">starts</text>
+  <text x="487.5" y="72.5" class="word" text-anchor="middle">reads</text>
   <path d="M201.5 168.5 L299.5 168.5" class="line"/>
   <path d="M294 163 L299.5 168.5 L294 174" class="line"/>
   <circle cx="248.5" cy="168.5" r="10" class="step"/>
@@ -91,13 +91,13 @@
   <text x="314.5" y="347.5" class="note">One of yours: writes down who wants to use it</text>
   <circle cx="294.5" cy="368" r="10" class="step"/>
   <text x="294.5" y="372.2" class="num">3a</text>
-  <text x="314.5" y="372.5" class="note">That machine sees it there, and starts a container</text>
+  <text x="314.5" y="372.5" class="note">That machine reads it there, and starts a container</text>
   <circle cx="294.5" cy="393" r="10" class="step"/>
   <text x="294.5" y="397.2" class="num">2b</text>
-  <text x="314.5" y="397.5" class="note">Or a rented one: sets aside the price of all its hours</text>
+  <text x="314.5" y="397.5" class="note">Or a rented one: sets its price aside, if the budget allows</text>
   <circle cx="294.5" cy="418" r="10" class="step"/>
   <text x="294.5" y="422.2" class="num">3b</text>
-  <text x="314.5" y="422.5" class="note">Rents it from the provider, if that fits in the budget</text>
+  <text x="314.5" y="422.5" class="note">Rents it from the provider</text>
   <circle cx="294.5" cy="443" r="10" class="step"/>
   <text x="294.5" y="447.2" class="num">4</text>
   <text x="314.5" y="447.5" class="note">Gives the agent an SSH key for this use only</text>

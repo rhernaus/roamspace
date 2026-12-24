@@ -41,19 +41,21 @@ roamspace connect demo --for you@example.com   # or --tailscale
 ## Move a workspace
 
 ```sh
+roamspace machine add my-server --share-login   # once, over SSH
 roamspace move demo my-server
 ```
 
-![Threads, code, agent memory, tools and the address move from machine A to machine B as a whole. The sign-in of Claude Code and Codex, caches, Docker's images and running programs stay behind. Machine B has its own.](docs/images/moving.svg)
+![Threads, code, agent memory, tools and the address move from machine A to machine B as a whole. The sign-in of Claude Code and Codex, caches, Docker's images and running programs stay behind. On machine B, you sign in to Claude Code and Codex again.](docs/images/moving.svg)
 
-A small workspace is offline for about 12 seconds. A move waits for you: it is refused while an agent works.
+In our tests, a small workspace is offline for about 12 seconds. A move is refused while an agent works or waits for your
+answer. With a subscription, sign in to Claude Code and Codex again after it.
 [Add a machine and move](docs/guide.md#add-a-machine-move-a-workspace)
 
 ## When a machine breaks
 
-![roamspace saves a workspace after each turn and about every five minutes. When machine A breaks, you continue from the last save on machine B. Work after that save stays on machine A.](docs/images/saves.svg)
+![roamspace saves a workspace when its agents are done, and about every five minutes. When machine A breaks, you continue from the last save on machine B. Work after that save stays on machine A.](docs/images/saves.svg)
 
-If the old machine returns, it stops its copy and keeps those files. Two machines never run the same workspace.
+Only one machine owns a workspace. If the old one returns, it sees that, stops its copy and keeps those files.
 [What to do then](docs/guide.md#when-a-machine-is-lost)
 
 ## Use all your machines
@@ -61,18 +63,20 @@ If the old machine returns, it stops its copy and keeps those files. Two machine
 Agents put `away` in front of heavy commands. Those run on another machine, on a copy of the project. The rest, and
 your sign-ins, stay where they are.
 
-![Two workspaces on your machine. Agents in home run a part of the tests on my-server, a part on old-pc and a build on a rented machine, all at the same time. Agents in site use my-server too. Each workspace has its own container there.](docs/images/machines.svg)
+![Two workspaces on your machine. Agents in demo run a part of the tests on my-server, a part on old-pc and a build on a rented machine, all at the same time. Agents in site use my-server too. Each workspace has its own container there.](docs/images/machines.svg)
 
-- **Your own machines are free.** Run `roamspace machine lend` on each. Your own work there goes first.
+- **Your own machines are free.** Add each with `roamspace machine add`, and run `roamspace machine lend` there. Your own
+  work on it goes first.
 - **Agents see all of them** with `away --status`: CPU, load, memory, and which are free.
-- **They choose themselves**, and tell you which they use. If this machine is overloaded, `away` gets another of yours
-  by itself.
+- **They choose a machine**, and tell you which. If this one is overloaded, `away` gets another of yours by itself.
 - **Renting needs a budget.** Agents can only rent, for now from [Boat](https://boat.dev), after you set one:
 
 ```sh
 roamspace cloud add boat --key boat.key
 roamspace cloud budget boat --month 5 --sizes small,default --hours 2 --for demo
 ```
+
+Agents in `demo` can then rent these two sizes, for two hours at a time, and at most $5 per calendar month.
 
 [Lend your machines](docs/guide.md#lend-your-own-machines) · [Rent](docs/guide.md#rent-a-machine) ·
 [What goes along](docs/guide.md#what-goes-along)
@@ -88,7 +92,7 @@ roamspace cloud budget boat --month 5 --sizes small,default --hours 2 --for demo
 
 - **Every machine you add can read and change all your workspaces.** Add only machines you trust.
 - **A provider can see the projects that agents send there**, with their Git history. Agents that may rent do that
-  without asking. Keep a project that must stay home in a workspace without a budget.
+  without asking. Keep a project that must stay on your machines in a workspace for which nobody rents.
 - **A workspace is no cage for a hostile agent.** It can use your agent sign-in and the network.
 - **It is for one owner.** There are no users or permissions.
 
