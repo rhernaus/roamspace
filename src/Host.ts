@@ -86,6 +86,8 @@ export interface StartInput {
   readonly image?: string | undefined;
   /** Switches Docker inside it on or off. */
   readonly docker?: boolean | undefined;
+  /** Also if it runs here already, with nothing to change. */
+  readonly restart?: boolean | undefined;
   /** The owner's explicit decision after losing the machine that has it. */
   readonly continueFromLastSave?: boolean | undefined;
 }
@@ -468,6 +470,7 @@ const make = Effect.fn("WorkspaceHost.make")(function* (options: {
             if (container === "paused") yield* containers.unpause(lease.id);
             if (container === "paused" || container === "running") {
               if (
+                input.restart !== true &&
                 record.image === stored.record.image &&
                 record.docker === (stored.record.docker === true)
               )
@@ -923,17 +926,16 @@ const make = Effect.fn("WorkspaceHost.make")(function* (options: {
 
   const all = Effect.gen(function* () {
     const here: ReadonlyArray<string> = yield* localNames;
-    const { stored, missing } = yield* Effect.match(records.names, {
+    const look = (names: ReadonlyArray<string>) => Effect.forEach(names, status, { concurrency: 10 });
+    const names = Effect.match(records.names, {
       onSuccess: (stored) => ({ stored, missing: null }),
       onFailure: ({ message }) => ({ stored: [], missing: message }),
     });
-    const others = stored.filter((name) => !here.includes(name));
-    const found = yield* Effect.forEach([...here, ...others], status, { concurrency: 10 });
-    // Of a deleted one, only files on this machine matter.
-    const workspaces = found.filter(
-      ({ name, record }) => here.includes(name) || (record !== null && record?.state !== "deleted"),
-    );
-    return { workspaces, missing };
+    // At the same time, because without an answer each waits a while.
+    const [{ stored, missing }, mine] = yield* Effect.all([names, look(here)], { concurrency: 2 });
+    const others = yield* look(stored.filter((name) => !here.includes(name)));
+    const exists = others.filter(({ record }) => record !== null && record?.state !== "deleted");
+    return { workspaces: [...mine, ...exists], missing };
   });
 
   return WorkspaceHost.of({

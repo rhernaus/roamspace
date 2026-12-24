@@ -463,6 +463,23 @@ it.effect("continuing after a loss fences the lost machine and keeps its later w
   ).pipe(provide),
 );
 
+it.effect("an interrupted restart keeps the work, and the service brings the workspace back", () =>
+  atEveryStep((at, when) =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const world = yield* makeWorld;
+        const a = world.machine("a");
+        yield* a.start({ create: { image } });
+        yield* a.write("one");
+        const crashed = yield* world.crashing(at, when, a.start({ restart: true }));
+        yield* a.supervise;
+        assert.strictEqual(yield* a.work, "one\n", `step ${at} ${when}`);
+        return crashed;
+      }),
+    ),
+  ).pipe(provide),
+);
+
 it.effect("every machine sees all workspaces, also after the one that ran them is lost", () =>
   Effect.scoped(
     Effect.gen(function* () {

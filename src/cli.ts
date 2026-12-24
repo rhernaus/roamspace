@@ -159,15 +159,10 @@ const createCommand = Command.make("create", {
         yield* checkName(flags.name);
         yield* machine.ensureService;
         const host = yield* machine.host;
-        yield* host.start({
-          name: flags.name,
-          create: {
-            image: Option.getOrElse(flags.image, () => imageForT3(flags.t3)),
-            docker: flags.docker,
-          },
-        });
+        const image = Option.getOrElse(flags.image, () => imageForT3(flags.t3));
+        yield* host.start({ name: flags.name, create: { image, docker: flags.docker } });
         yield* Console.log(
-          `✓ ${flags.name} is running here.\n\nReach it from your devices with:\n  roamspace connect ${flags.name} --for you@example.com   (T3 Connect)\n  roamspace connect ${flags.name} --tailscale             (your tailnet)`,
+          `✓ ${flags.name} is running here, with ${describeImage(image)}.\n\nReach it from your devices with:\n  roamspace connect ${flags.name} --for you@example.com   (T3 Connect)\n  roamspace connect ${flags.name} --tailscale             (your tailnet)`,
         );
       }),
     ),
@@ -274,7 +269,7 @@ const restartCommand = Command.make("restart", {
   name: nameArgument,
 }).pipe(
   Command.withDescription(
-    "Save a workspace, stop it and start it again here, on the image of this roamspace version. Its extra machines end. To change T3 Code, use `start --t3`.",
+    "Stop a workspace and start it again here, on the image of this roamspace version. To change T3 Code, use `start --t3`.",
   ),
   Command.withHandler((flags) =>
     withMachine(
@@ -284,20 +279,10 @@ const restartCommand = Command.make("restart", {
         yield* checkName(name);
         yield* machine.ensureService;
         const host = yield* machine.host;
-        const { record, owned } = yield* host.status(name);
-        // Building an image takes minutes. Do it while the workspace still runs.
-        if (record && owned) yield* machine.prepareImage(record.image, record.docker === true);
-        const extra = yield* extraOf(machine, name);
-        const without = yield* host.release(name);
-        yield* Console.log(`✓ ${name} is saved. Starting it again…`);
-        yield* tellEnded(extra);
-        yield* tellLeftBehind(without);
-        yield* host.start({ name }).pipe(
-          Effect.tapError(() => Console.error(`${name} did not start. Its work is saved. Try \`roamspace start ${name}\`.`)),
-          Effect.andThen(tellRunning(host, name)),
-          // The service can have missed that it was away. They cost money, so this also happens after a failure.
-          Effect.ensuring(Effect.ignore(Effect.forEach(extra, machine.stopBurst, { concurrency: "unbounded" }))),
-        );
+        if ((yield* host.status(name)).record?.state === "saved")
+          return yield* usage(`${name} is not running. Start it with \`roamspace start ${name}\`.`);
+        yield* host.start({ name, restart: true });
+        yield* tellRunning(host, name);
       }),
     ),
   ),
@@ -427,6 +412,8 @@ const moveCommand = Command.make("move", {
   ),
 );
 
+const isGone = (record: WorkspaceStatus["record"]): record is null =>
+  record === null || record?.state === "deleted" || record?.state === "deleting";
 const lastSave = (record: WorkspaceStatus["record"]) =>
   record?.savedAt ? clockTime(Date.parse(record.savedAt)) : "never";
 const problemOf = Effect.fnUntraced(function* (
@@ -457,7 +444,7 @@ const saveCommand = Command.make("save", {
         const status = yield* (yield* machine.host).status(name);
         const { record, owned } = status;
         if (record === undefined) return yield* usage("The bucket does not answer, so the last save is unknown.");
-        if (record === null || record.state === "deleted" || record.state === "deleting")
+        if (isGone(record))
           return yield* usage(`There is no workspace named ${name}.`);
         const problem = yield* problemOf(machine, status);
         yield* Console.log(
@@ -726,19 +713,18 @@ const showExtra = Effect.fnUntraced(function* (
 ) {
   const extra = yield* extraOf(machine, name);
   const { record, owned } = yield* (yield* machine.host).status(name);
-  if (record === null) return yield* usage(`There is no workspace named ${name}.`);
+  if (isGone(record)) return yield* usage(`There is no workspace named ${name}.`);
   yield* Console.log(extra.length === 0 ? `${name} has no extra machine from here.` : extra.map(lineOf).join("\n"));
-  if (record !== undefined && !owned)
-    return yield* Console.log(
-      record.state === "active" ? `It is on ${record.machine}. Run this there.` : "It is not running.",
-    );
-  for (const { cloud, currency, offers, problem } of yield* machine.offers) {
+  if (record?.state === "saved") return yield* Console.log("It is not running.");
+  if (record && !owned) return yield* Console.log(`It is on ${record.machine}. Run this there.`);
+  const all = yield* machine.offers;
+  for (const { cloud, currency, offers, problem } of all) {
     const isOwn = cloud === OWN;
-    const how = `roamspace burst ${name} ${isOwn ? "--on <machine>" : "--size <size>"}`;
+    const how = `roamspace burst ${name} ${isOwn ? "--on <machine>" : `${all.length > 2 ? `--cloud ${cloud} ` : ""}--size <size>`}`;
     yield* Console.log(
       problem !== null
         ? `\n${isOwn ? "Your own machines" : cloud}: ${problem}`
-        : offers.length === 0
+        : isOwn && offers.length === 0
           ? "\nNone of your other machines lends. To change that, run `roamspace machine lend` on one."
           : `\n${isOwn ? "Your own machines, for free" : `To rent from ${cloud}`}: ${how}\n${listOffers(offers, isOwn ? null : currency)}`,
     );

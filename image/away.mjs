@@ -362,7 +362,7 @@ const showStatus = async () => {
   if (closed !== null) print(closed);
   else print(`You may rent for this workspace. ${amount(left, currency)} of ${amount(month, currency)} is left this month, ${hours} h at a time at most.`);
   if (offers.length > 0) {
-    if (closed !== null) print("The owner can rent one with `roamspace burst`:");
+    if (closed !== null) print("The owner can rent one with `roamspace burst <workspace> --size <size>`:");
     for (const { size, cpus: there, memoryGb, price, unavailable } of offers)
       print(
         `  ${size.padEnd(10)}${String(there).padStart(3)} CPUs ${String(memoryGb).padStart(4)} GB  ${price === null ? "price unknown" : `${amount(price, currency)} per hour`}${unavailable === null ? "" : `  (not now: ${unavailable})`}`,
@@ -1025,7 +1025,7 @@ const main = async (args) => {
   if (!canGo && on !== undefined) throw new Failure(`this is not a Git project, so it cannot go to ${on}.${hint} Nothing ran.`);
   const machine = await choose(on, project);
   if (machine === undefined) {
-    say("no extra machine is in use, so this runs here. See which are free with `away --status`, and use one with --on.");
+    say(`no extra machine is in use, so this runs here.${canGo ? " See which are free with `away --status`, and use one with --on." : ""}`);
     await relieve();
     return runHere(command);
   }

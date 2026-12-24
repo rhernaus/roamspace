@@ -188,7 +188,7 @@ overloaded, `away` gets the best free one by itself, for the next commands. It n
 | **Your own work goes first** | Your programs keep about half of the CPUs or more. If you do nothing there, the containers get all |
 | **Memory** | A container gets at most half, and only what is free. If it runs out, the system normally ends programs in the containers first |
 | **Not lent** | While it is overloaded, has less than 3 GB of memory to give, or less than 20 GB of free disk |
-| **It ends** | For agents: after an hour without a command, and after 12 hours at the latest. For your own `burst`: [as if rented](#rent-a-machine). Also if less than 5 GB of disk is free, or with `away --stop my-server`. After that last one, `away` gets none by itself for 12 hours |
+| **It ends** | For agents: after an hour without a command, and after 12 hours at the latest. They can also end it with `away --stop my-server`, and then `away` gets none by itself for 12 hours. For your own `burst`: [as if rented](#rent-a-machine). For both, also if less than 5 GB of disk is free |
 | **They must reach each other** | Through Tailscale, or an address that you name with `--address` |
 
 All machines need the same roamspace version. `roamspace list` shows who uses a machine. Lending costs about 300,000
