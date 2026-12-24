@@ -14,7 +14,7 @@ A **workspace** is a container with T3 Code, your agents, their tools and your p
 [Move](#move-a-workspace-to-another-machine) · [Restore](#restore-a-workspace-when-its-machine-dies) ·
 [Several on one machine](#run-several-workspaces-on-one-machine) ·
 [Your other machines](#use-your-other-machines-for-free) · [Rented machines](#rent-a-machine-when-you-need-more) ·
-**[Set it up](#set-it-up)**
+[Where only you can log in](#run-commands-where-only-you-can-log-in) · **[Set it up](#set-it-up)**
 
 ### Move a workspace to another machine
 
@@ -95,6 +95,20 @@ roamspace burst demo --size large --hours 2
 ```
 
 [Rent a machine, and what a budget covers](docs/guide.md#rent-a-machine)
+
+### Run commands where only you can log in
+
+![The workspace demo cannot connect to a machine where only you can log in. Its agent asks for a command, which waits encrypted in your S3 bucket. relay.sh, which you started on that machine, fetches it. It runs only if you allow it.](docs/images/feature-relay.svg)
+
+For a server behind a jump host, for example. Log in as you always do, start [`relay.sh`](relay.sh) there, and paste what
+this command shows. You allow each command, and choose whether the agent gets its output. Ask whoever manages that
+network first.
+
+```sh
+roamspace relay demo "Find out why the disk is full. Change nothing yet."
+```
+
+[Commands where only you can log in](docs/guide.md#run-commands-where-only-you-can-log-in)
 
 ## Set it up
 

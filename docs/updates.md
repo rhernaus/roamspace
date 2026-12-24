@@ -34,6 +34,7 @@ roamspace start demo --t3 0.1.17
 
 | From | What changes |
 | --- | --- |
+| **0.9.0** | Agents can ask for [commands where only you can log in](guide.md#run-commands-where-only-you-can-log-in), with `away --relay`. That works after a restart of the workspace |
 | **0.8.0** | A workspace can use several extra machines, and one that lends can help several workspaces. Machines with an older version do not see the new ones. `away` finds no extra machine until its workspace was restarted |
 | **0.7.0** | Each workspace has its own budget. Before you update, run `roamspace cloud budget boat --off`, and set the budget again when all machines are updated. `away` gets a machine that lends by itself if the workspace's own one is overloaded, and runs the project's Setup action in a new copy. What `--send` sends now stays there |
 | **0.6.1** | A machine that an agent rented is for all projects of the workspace. So first move a project that must not go to a provider to a workspace for which nobody rents |

@@ -93,6 +93,18 @@ export class WorkspaceRecords extends Context.Service<
     ) => Effect.Effect<string, StorageUnavailableError>;
     readonly report: (machine: string) => Effect.Effect<string | undefined, StorageUnavailableError>;
     readonly forgetReport: (machine: string) => Effect.Effect<void, StorageUnavailableError>;
+    /** For src/relay.ts. Its messages are encrypted, and each is written over the one before. */
+    readonly objects: {
+      /** Lets a machine without any key do this one thing for `seconds`. */
+      readonly link: (
+        method: "GET" | "PUT",
+        key: string,
+        seconds: number,
+      ) => Effect.Effect<string, StorageUnavailableError>;
+      readonly read: (key: string) => Effect.Effect<string | undefined, StorageUnavailableError>;
+      readonly write: (key: string, text: string) => Effect.Effect<void, StorageUnavailableError>;
+      readonly remove: (key: string) => Effect.Effect<void, StorageUnavailableError>;
+    };
     /** See src/shared.ts. */
     readonly readShared: (
       key: string,
@@ -223,16 +235,13 @@ const make = Effect.fn("WorkspaceRecords.make")(function* (storage: WorkspaceSto
     yield* check.pipe(Effect.ensuring(Effect.ignore(request("DELETE", key))));
   });
 
-  const reportKey = (machine: string) => `reports/${machine}.txt`;
-  const reportLink = (machine: string, seconds: number) =>
+  const link = (method: "GET" | "PUT", key: string, seconds: number) =>
     Effect.tryPromise({
       try: async () => {
-        const url = new URL(
-          `${storage.endpoint}/${storage.bucket}/${storage.prefix}/${reportKey(machine)}`,
-        );
+        const url = new URL(`${storage.endpoint}/${storage.bucket}/${storage.prefix}/${key}`);
         url.searchParams.set("X-Amz-Expires", String(seconds));
         const signer = new AwsV4Signer({
-          method: "PUT",
+          method,
           url: url.toString(),
           signQuery: true,
           accessKeyId: storage.accessKeyId,
@@ -246,19 +255,29 @@ const make = Effect.fn("WorkspaceRecords.make")(function* (storage: WorkspaceSto
       catch: (cause) =>
         new StorageUnavailableError({ detail: "request signing failed", rejected: false, cause }),
     });
-  const report = (machine: string) =>
-    Effect.map(request("GET", reportKey(machine)), ({ status, text }) =>
-      status === 200 ? text : undefined,
-    );
-  const forgetReport = (machine: string) => Effect.asVoid(request("DELETE", reportKey(machine)));
+  const readText = (key: string) =>
+    Effect.map(request("GET", key), ({ status, text }) => (status === 200 ? text : undefined));
+  const remove = (key: string) => Effect.asVoid(request("DELETE", key));
+  const reportKey = (machine: string) => `reports/${machine}.txt`;
 
   return WorkspaceRecords.of({
     read,
     write,
     verify,
-    reportLink,
-    report,
-    forgetReport,
+    reportLink: (machine, seconds) => link("PUT", reportKey(machine), seconds),
+    report: (machine) => readText(reportKey(machine)),
+    forgetReport: (machine) => remove(reportKey(machine)),
+    objects: {
+      link,
+      read: readText,
+      write: (key, body) =>
+        Effect.flatMap(request("PUT", key, { body }), ({ status }) =>
+          status === 200 || status === 204
+            ? Effect.void
+            : Effect.fail(new StorageUnavailableError({ detail: `HTTP ${status}`, rejected: false })),
+        ),
+      remove,
+    },
     readShared: (key) => get(`${key}.json`),
     writeShared: (key, text, etag) => put(`${key}.json`, text, etag),
   });

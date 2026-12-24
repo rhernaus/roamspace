@@ -292,6 +292,7 @@ const deleteCommand = Command.make("delete", {
           if (!confirmed) return yield* Console.log("Left as is.");
         }
         yield* host.remove({ name, force, planned });
+        yield* (yield* machine.relay).forget(name);
         if (scope === "files") return yield* Console.log("✓ The old files are gone.");
         yield* Console.log(
           `✓ ${name} is deleted.\n\nIf you connected it, also remove it from T3 Connect in the app or from your Tailscale machines.\nAnother machine that ran it keeps its old files until you run this there too.`,
@@ -684,6 +685,59 @@ const burstCommand = Command.make("burst", {
   ),
 );
 
+const relayCommand = Command.make("relay", {
+  ...homeFlag,
+  name: nameArgument,
+  request: Argument.String("request").pipe(
+    Argument.withDescription("What you want done there, in your own words. Without it, this shows the latest session."),
+    Argument.optional,
+  ),
+}).pipe(
+  Command.withDescription(
+    "Let agents ask for commands on a machine that only you can reach. You approve each one there.",
+  ),
+  Command.withHandler((flags) =>
+    withMachine(
+      flags,
+      Effect.fnUntraced(function* (machine) {
+        const { name } = flags;
+        yield* checkName(name);
+        const relay = yield* machine.relay;
+        if (Option.isNone(flags.request)) {
+          const session = yield* relay.history(name);
+          if (session === undefined) return yield* Console.log(`There was no session for ${name} on this machine.`);
+          yield* Console.log(`You asked: ${session.goal}`);
+          for (const { command, risk, reason, decision, code } of session.steps)
+            yield* Console.log(
+              `\n${command}\n  Risk: ${risk}. ${reason}\n  ${decision === undefined ? `No answer yet${session.isAway ? ", as far as this machine knows. The bucket cannot be reached now" : ""}` : DECISIONS[decision]}${code === undefined ? "" : `, exit code ${code}`}`,
+            );
+          return;
+        }
+        // What an agent or a script runs ends up in a transcript.
+        if (!(process.stdin.isTTY && process.stdout.isTTY))
+          return yield* usage("Run this yourself, in a terminal. It shows a secret that only you may have.");
+        yield* machine.ensureService;
+        const { paste, hours, unknown } = yield* relay.start(name, flags.request.value);
+        if (unknown !== undefined)
+          yield* Console.log(
+            `The session before this one is over. Nobody here knows whether its last command ran, so look on the other side:\n  ${unknown}\n`,
+          );
+        yield* Console.log(
+          `1. On the other machine, run \`bash relay.sh\`. You find it here, for this version of roamspace:\n   https://raw.githubusercontent.com/rhernaus/roamspace/v${version}/relay.sh\n2. Paste this there. It works for ${hours} hours. Keep it secret: whoever has it can read the commands, and answer in your place.\n\n${paste}\n\n3. Tell an agent in ${name} what you want done, and that it can use \`away --relay\`.`,
+        );
+      }),
+    ),
+  ),
+);
+const DECISIONS = {
+  ran: "Ran, and you sent the output",
+  withheld: "Ran, and you kept the output",
+  refused: "You refused it",
+  expired: "Did not run, because it waited too long",
+  bye: "Did not run, because you stopped",
+  unknown: "Nobody here knows whether it ran",
+};
+
 const encodeInvite = Schema.encodeEffect(Schema.fromJsonString(WorkspaceMachine.MachineInvite));
 const decodeInvite = Schema.decodeEffect(Schema.fromJsonString(WorkspaceMachine.MachineInvite));
 const JoinReply = Schema.fromJsonString(
@@ -857,6 +911,7 @@ export const command = Command.make("roamspace").pipe(
     listCommand,
     moveCommand,
     burstCommand,
+    relayCommand,
     startCommand,
     releaseCommand,
     deleteCommand,

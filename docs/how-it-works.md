@@ -3,7 +3,7 @@
 This is what happens inside. To use roamspace, you only need the [guide](guide.md).
 
 [Parts](#the-parts) · [Ownership](#one-owner-at-a-time) · [Moving](#moving) · [Extra machines](#extra-machines) ·
-[Limits](#what-it-does-not-promise) · [Security](#security)
+[Relay](#commands-where-only-you-can-log-in) · [Limits](#what-it-does-not-promise) · [Security](#security)
 
 ## The parts
 
@@ -16,6 +16,7 @@ decides which machine runs that folder, and copies it to your bucket. There is n
 | --- | --- |
 | **Saves**, made with [restic](https://restic.net) | Yes, on your machine, with the save key |
 | **Workspace images**, the last three, of about 1.5 GB each | Yes, in the same way |
+| **The last command and answer** of a `roamspace relay` session | Yes, with a secret of that session |
 | **Who runs which workspace** | No |
 | **Budgets**, and what agents rented | No |
 | **Machines that lend**, how busy they are and who uses them | No |
@@ -95,6 +96,28 @@ create a machine that runs a script and ends by itself, tell its address, find o
 - **`--back` replaces a file at home** only with what the command wrote, and only if the command started with that same
   file, or without one. `away` names the files that it left where they are.
 
+## Commands where only you can log in
+
+[The seven steps](guide.md#run-commands-where-only-you-can-log-in) are in the guide. Nothing connects to the other
+machine: `relay.sh` looks in the bucket every two seconds.
+
+| What | Who has it | What it can do |
+| --- | --- | --- |
+| **Secret** of the session | The service at home, and what you paste | Encrypt and sign messages (AES-256-CBC, then HMAC-SHA256) |
+| **Two links**, for 8 hours | What you paste | Read the command, and write the answer. Nothing else in the bucket |
+| **Your request, and the history** | The service at home | An agent cannot change them |
+
+- **Someone with only the bucket or the proxy** can hold a message back, but not read, change, add or repeat one. Each
+  has a number, and belongs to one session and one direction.
+- **`relay.sh` trusts nobody**, also not someone with the secret. It takes one line of at most 300 plain characters, not
+  older than 15 minutes, and stops at anything else. So nothing runs that you did not see.
+- **The first answer to a command is written down, and counts.** If a session ends without one, the agent hears that
+  nobody knows whether the command ran.
+- **The reviewer runs in the workspace**, because the sign-in is there. It starts from the image's own program, without
+  tools, settings, or notes that an agent can write.
+- **Nothing is approved automatically**, also not a low risk. An AI can be misled, and does not always give the same
+  score.
+
 ## What it does not promise
 
 - **The last moments before a crash.** A message sent then can be missing or, after a takeover, run twice. What an agent
@@ -111,11 +134,14 @@ create a machine that runs a script and ends by itself, tell its address, find o
 | **An agent in a workspace** | Use its agent sign-in, the network, and machines that lend. Send any project of the workspace to a provider, if you rented a machine or gave it a budget | Get the bucket's keys, the save key or the provider's key |
 | **A container on a machine that lends** | Run any command, and use that machine's network | See that machine's own files, or reach other containers directly |
 | **A rented machine and its provider** | See the projects sent there, with their Git history, and what commands print | Open your saves, or get your sign-ins |
+| **An agent, with `roamspace relay`** | Ask for commands on the machine where you started it. Those that you allow have all the rights of your account there | Run one that you did not allow, or see output that you did not send |
 | **A device on your tailnet** | Open the workspace's address | Use it before you pair it in T3 Code |
 
 **Keep in mind:**
 
 - **An agent can be misled** by something that it reads. It can then do everything in its row above.
+- **What you paste for `roamspace relay` is a key.** Whoever has it can read the commands and answer in your place, for
+  8 hours.
 - **An agent outside a workspace**, on the machine itself, can read all keys there, like any program of yours.
 - **Do not keep secrets in tracked files.** `away` leaves out what Git ignores, and new files with names such as `.env`
   or `*.pem`. It does not look at contents.

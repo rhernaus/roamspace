@@ -211,6 +211,19 @@ def feature_rent():
     f.save()
 
 
+def feature_relay():
+    f = Fig("feature-relay", 209, "Run commands where only you can log in",
+            "The workspace demo cannot connect to a machine where only you can log in, such as a server behind a jump host. Its agent asks for a command, which waits encrypted in your S3 bucket. relay.sh, which you started on that machine, fetches it. It runs only if you allow it, and the agent gets the output only if you send it.")
+    f.host("Your machine", 16.5, 16.5, 206.5, 192.5); f.card("Workspace demo", "An agent works here", 32.5, 56.5, 190.5, 176.5, "space")
+    f.card("Your S3 bucket", "Passes it on, encrypted", 262.5, 56.5, 440.5)
+    f.host("Only you can log in here", 503.5, 16.5, 703.5, 192.5, "lost"); f.card("relay.sh", "You started it", 519.5, 56.5, 687.5, 176.5, "next")
+    f.text("code", 533, 126, "df -h /var"); f.text("good", 533, 152, "Runs if you allow it")
+    f.line((191.5, 88.5), (261.5, 88.5)); f.word("asks", 234, 96)
+    f.line((518.5, 88.5), (441.5, 88.5)); f.word("fetches", 472, 96)
+    f.line((191.5, 156.5), (502.5, 156.5), cls="later"); f.cross(347, 156.5); f.word("cannot connect", 347, 164, "down", "no")
+    f.save()
+
+
 def parts():
     f = Fig("parts", 765, "The parts of roamspace",
             "Your devices reach a workspace through T3 Connect or Tailscale. The workspace is a container on one of your machines, with an unmodified T3 Code server and one folder. The folder holds all threads, your code, the agents' own sessions, the keys and address, and installed tools. It is saved and moves as a whole. The normal sign-in of Claude Code and Codex, and caches, are not saved. Beside it run an optional Docker helper and the roamspace service, which works with your S3 bucket. The bucket holds the ownership records, the saves, the workspace image, the budgets, and the list of machines that lend. Heavy commands can run on an extra machine, on a copy of the project.")
@@ -484,6 +497,34 @@ def rented():
     f.save()
 
 
-overview(); feature_move(); feature_restore(); feature_several(); feature_lend(); feature_rent()
+def relay():
+    f = Fig("relay", 497, "How an agent works where only you can log in",
+            "An agent in the workspace asks for one command, and says why. roamspace on your machine uploads it to your S3 bucket, encrypted, with the risk score of a second AI. relay.sh on the other machine, where you logged in yourself, fetches it. Nothing connects to that machine. You allow the command, or not. relay.sh sends the output, if you say so. roamspace reads the answer, and tells the agent.")
+    f.host("Your machine", 16.5, 16.5, 202.5, 292.5)
+    f.card("roamspace", "Keeps the secret", 28.5, 56.5, 190.5, 152.5)
+    f.card("Workspace", "The agent works here", 28.5, 212.5, 190.5, cls="space")
+    f.line((48.5, 211.5), (48.5, 153.5)); f.step(1, 48.5, 184, "asks", "right")
+    f.line((130.5, 153.5), (130.5, 211.5)); f.step(7, 130.5, 181, "tells", "right")
+    f.host("Your S3 bucket", 300.5, 16.5, 450.5, 292.5)
+    f.card("Command", "Encrypted", 312.5, 56.5, 438.5)
+    f.card("Answer", "Encrypted", 312.5, 212.5, 438.5)
+    f.host("Only you log in here", 540.5, 16.5, 703.5, 292.5, "lost")
+    f.card("relay.sh", "You started it", 552.5, 56.5, 691.5, 276.5)
+    f.step(4, 576.5, 166.5, "you allow", "right")
+    f.line((191.5, 88.5), (311.5, 88.5)); f.step(2, 251.5, 88.5, "uploads")
+    f.line((551.5, 88.5), (439.5, 88.5)); f.step(3, 495.5, 88.5, "fetches")
+    f.line((551.5, 244.5), (439.5, 244.5)); f.step(5, 495.5, 244.5, "sends")
+    f.line((191.5, 132.5), (242.5, 132.5), (242.5, 244.5), (311.5, 244.5)); f.step(6, 242.5, 192, "reads", "right")
+    f.steps(16.5, 321, [(1, "The agent asks for one command, and says why"),
+                        (2, "roamspace uploads it, with the risk score of a second AI"),
+                        (3, "relay.sh fetches it. Nothing ever connects to that machine"),
+                        (4, "You allow it, or not. Without that, it never runs"),
+                        (5, "relay.sh sends the output, if you say so"),
+                        (6, "roamspace reads the answer"),
+                        (7, "It tells the agent")])
+    f.save()
+
+
+overview(); feature_move(); feature_restore(); feature_several(); feature_lend(); feature_rent(); feature_relay()
 setup(); moving(); saves(); machines(); files()
-parts(); owner(); move(); lost(); command(); agents(); rented()
+parts(); owner(); move(); lost(); command(); agents(); rented(); relay()

@@ -16,10 +16,13 @@ export const ASKS = "/run/away";
 /** `away` touches a file in here, named after the machine, while a command runs there. */
 export const USED = "used";
 
+/** The owner has to see exactly what it is, at a glance. */
+const Line = Schema.String.check(Schema.isPattern(/^(?=.*\S)[\x20-\x7e]{1,300}$/u));
+
 const Ask = Schema.Struct({
   at: Schema.Finite,
   /** `borrow` is for a free machine of the owner. It never rents. */
-  ask: Schema.Literals(["status", "rent", "borrow", "stop"]),
+  ask: Schema.Literals(["status", "rent", "borrow", "stop", "relay"]),
   /** A size of a provider, or the name of a machine. */
   size: Schema.optionalKey(Schema.String.check(Schema.isPattern(/^[\w.-]{1,40}$/u))),
   /** Also if this workspace has one of that size already. */
@@ -29,6 +32,9 @@ const Ask = Schema.Struct({
   ),
   /** Only one that has more CPUs left than this. */
   above: Schema.optionalKey(Schema.Int),
+  /** For `relay`. Without them, it waits on for the answer to the last command. */
+  why: Schema.optionalKey(Schema.String.check(Schema.isPattern(/^(?=.*\S).{1,500}$/su))),
+  command: Schema.optionalKey(Line),
 });
 export type Ask = typeof Ask.Type;
 const decode = Schema.decodeUnknownSync(Schema.fromJsonString(Ask));
@@ -38,6 +44,8 @@ export interface Answer {
   /** `working` is followed by one of the others. */
   readonly state: "done" | "working" | "ready" | "refused" | "failed";
   readonly text?: string;
+  /** What a command printed on the machine that only the owner can reach, in base64. */
+  readonly relay?: { readonly command: string; readonly code: number; readonly output: string };
   readonly status?: {
     readonly machine: string;
     /** For the `away` of 0.7, which shows nothing else if this is not null. */

@@ -5,6 +5,7 @@
 | Start | [Set up](#set-up-the-first-machine) · [Reach a workspace](#reach-a-workspace) |
 | Change machines | [Move](#add-a-machine-move-a-workspace) · [From a laptop](#threads-on-a-laptop) · [After a breakdown](#when-a-machine-is-lost) |
 | Work faster | [Commands on other machines](#run-commands-on-other-machines) · [Lend](#lend-your-own-machines) · [Rent](#rent-a-machine) |
+| Work elsewhere | [Commands where only you can log in](#run-commands-where-only-you-can-log-in) |
 | Change a workspace | [Agents](#other-agents-and-accounts) · [Docker](#docker-in-a-workspace) · [Your own image](#your-own-image) |
 | Look after it | [Update](updates.md) · [Delete](#delete) · [Remove roamspace](#remove-roamspace) |
 
@@ -214,6 +215,64 @@ size gives the same machine, unless they add `--another`. [How that works](how-i
   your own `burst`. Check the provider's dashboard now and then. Agents only rent at Boat while it cannot charge for
   extra starts. Boat's own tool turns that off: `boat billing extra-starts fail`.
 - **If the machine at home is off,** the provider still ends a rented one when its hours are over.
+
+## Run commands where only you can log in
+
+For a machine that your workspace cannot reach, such as a server behind a jump host. Agents ask for one command at a
+time, and you approve each one there.
+
+![Seven steps: the agent asks roamspace for one command. roamspace uploads it to your S3 bucket, with the risk score of a second AI. relay.sh, which you started on the other machine, fetches it. You allow it, or not. relay.sh sends the output, if you say so. roamspace reads the answer, and tells the agent.](images/relay.svg)
+
+**Ask whoever manages that network first.** Commands come from outside, and what you send goes to your bucket and to the
+provider of your agent. Show them [`relay.sh`](../relay.sh): one file of about 200 lines, without installation or root.
+
+1. **Start** on the machine that runs the workspace, in your own words, without accents:
+
+   ```sh
+   roamspace relay demo "Find out why the disk is full. Change nothing yet."
+   ```
+
+2. **Copy** `relay.sh` of the same roamspace version to the other machine, and run it. Then **paste** the text that you
+   just got. It works for 8 hours, on one machine. Keep it secret.
+
+   ```sh
+   bash relay.sh
+   https_proxy=http://proxy:3128 bash relay.sh   # behind a web proxy
+   ```
+
+3. **Tell** an agent in `demo` what you want done there. It knows `away --relay`.
+
+You then see each command on that machine:
+
+```text
+Agent says: free up space
+Risk:       *** HIGH *** This is not what you asked for. This empties the log.
+Command:    truncate -s 0 /var/log/shop/debug.log
+[yes] run   [n] refuse   [q] stop >
+```
+
+| Key | What it does |
+| --- | --- |
+| `y`, or `yes` if the risk is high or unknown | Runs it, and shows you the output |
+| `n` | Refuses it. You can tell the agent why |
+| `s` | Sends the output. Look for passwords and personal data first |
+| `x` | Keeps the output. The agent only hears the exit code |
+| Ctrl-C | Ends the command |
+| `q` | Ends the session |
+
+`roamspace relay demo` shows what was asked, the scores, and what you decided.
+
+- **The risk score is advice.** It comes from Claude Code in the workspace, with your sign-in, and can be wrong. It
+  never sees output. Without a sign-in, the risk is unknown.
+- **A command has no terminal**, so `sudo` works only without a password. It ends after 120 seconds, or what you set
+  with `RELAY_LIMIT=600 bash relay.sh`. The first 50,000 bytes of output are kept.
+- **If your connection breaks**, your login on the jump host can go on, and so do `relay.sh` and the command. Look there
+  first.
+- **The session ends** when you start another one, and when the workspace stops, starts again or moves.
+- **The other machine** needs HTTPS to your bucket, bash 4.4, curl and openssl 1.1.1. It is tested on Rocky Linux 8 and
+  Debian 12. It keeps a log in `~/relay.log`, or where `RELAY_LOG` says, without the output.
+
+[How it keeps that safe](how-it-works.md#commands-where-only-you-can-log-in)
 
 ## Other agents and accounts
 
