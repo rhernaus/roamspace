@@ -170,13 +170,13 @@ def feature_restore():
 
 def feature_several():
     f = Fig("feature-several", 331, "Run several workspaces on one machine",
-            "Three workspaces run on one machine: work, home and lab. Each has its own projects, accounts and budget for renting. Your devices open each one at its own address.")
+            "Three workspaces run on one machine: work, home and lab. Each has its own projects, sign-ins and budget for renting. Your devices open each one at its own address.")
     f.card("Your devices", "One address for each workspace", 238.5, 16.5, 481.5)
     f.host("One machine", 16.5, 130.5, 703.5, 314.5)
-    rows = [("work", "app, api", "of your company", "$20 a month"), ("home", "website, photos", "your own", "no"), ("lab", "experiments", "only an API key", "$5 a month")]
+    rows = [("work", "app, api", "company account", "$20 a month"), ("home", "website, photos", "your own account", "no"), ("lab", "experiments", "a test account", "$5 a month")]
     for i, (name, projects, accounts, rent) in enumerate(rows):
         x = 32.5 + 224 * i
-        f.part(f"Workspace {name}", None, x, 170.5, x + 207, [("Projects", projects), ("Accounts", accounts), ("May rent", rent)], "space")
+        f.part(f"Workspace {name}", None, x, 170.5, x + 207, [("Projects", projects), ("Signed in", accounts), ("May rent", rent)], "space")
         f.line((360, 81.5), (360, 105.5), (x + 103.5, 105.5), (x + 103.5, 169.5)) if i != 1 else f.line((360, 81.5), (360, 169.5))
     f.word("open", 352, 93, "right")
     f.save()
@@ -184,14 +184,14 @@ def feature_several():
 
 def feature_lend():
     f = Fig("feature-lend", 317, "Use your other machines for free",
-            "The workspace demo runs on your machine, which is busy. Its agents run the tests on my-server and a build on old-pc, two other machines of yours that have little to do. That is free.")
+            "The workspace demo runs on your machine, which is busy. Its agents choose to run the tests on my-server and a build on old-pc, two other machines of yours that have little to do. That is free.")
     f.host("Your machine", 16.5, 16.5, 262.5, 300.5)
     f.card("Workspace demo", "Its agents stay here", 32.5, 56.5, 246.5, 254.5, "space")
     f.meter("CPU", 32.5, 277, 246.5, 0.94, "busy")
-    f.text("note", 46, 152, "This machine is busy, so heavy"); f.text("note", 46, 171, "commands run elsewhere")
+    f.text("note", 46, 152, "They choose where their"); f.text("note", 46, 171, "heavy commands run")
     for i, (name, does, note, used) in enumerate([("my-server", "tests", "Runs the tests", 0.12), ("old-pc", "builds", "Runs a build", 0.05)]):
         y = 16.5 + 148 * i
-        f.host(name, 457.5, y, 703.5, y + 136); f.text("good", 688, y + 24.5, "Free", ' text-anchor="end"')
+        f.host(name, 457.5, y, 703.5, y + 136); f.text("good", 688, y + 24.5, "No cost", ' text-anchor="end"')
         f.card("Copy of the project", note, 473.5, y + 36, 687.5, cls="next")
         f.meter("CPU", 473.5, y + 117, 687.5, used)
         f.line((247.5, y + 68), (472.5, y + 68)); f.word(does, 360, y + 76)
@@ -200,13 +200,13 @@ def feature_lend():
 
 def feature_rent():
     f = Fig("feature-rent", 209, "Rent a machine when you need more",
-            "An agent in the workspace demo asks for a machine. If it fits in your budget, such as $5 per month, roamspace rents one from a cloud provider, by the hour. The agent runs a build there, and the machine ends by itself.")
+            "An agent in the workspace demo asks roamspace for a machine. If it fits in the budget that you gave the agents, such as $5 per month, roamspace rents one from a cloud provider, by the hour. The agent runs a build there, and the machine ends by itself.")
     f.host("Your machine", 16.5, 16.5, 206.5, 192.5); f.card("Workspace demo", "Its agents stay here", 32.5, 56.5, 190.5, 176.5, "space")
-    f.card("Your budget", "$5 per month", 273.5, 42.5, 446.5, 134.5); f.meter("Used", 287, 113, 433, 0.35, "spent")
+    f.card("roamspace", "Agents' budget: $5 a month", 262.5, 42.5, 457.5, 134.5); f.meter("Used", 276, 113, 444, 0.35, "spent")
     f.host("Cloud provider", 513.5, 16.5, 703.5, 192.5, "lost"); f.card("Rented machine", "Paid by the hour", 529.5, 56.5, 687.5, 176.5, "money")
     f.text("note", 543, 157, "Ends by itself")
-    f.line((191.5, 88.5), (272.5, 88.5)); f.word("asks", 240, 96)
-    f.line((447.5, 88.5), (528.5, 88.5)); f.word("rents", 480, 96)
+    f.line((191.5, 88.5), (261.5, 88.5)); f.word("asks", 234, 96)
+    f.line((458.5, 88.5), (528.5, 88.5)); f.word("rents", 486, 96)
     f.line((191.5, 160.5), (528.5, 160.5)); f.word("builds", 360, 168)
     f.save()
 
@@ -343,10 +343,10 @@ def machines():
     f.card("Workspace site", "Its agents work here", 32.5, 52.5, 256.5, 142.5, "space")
     f.text("code", 46, 126, "away --on my-server make")
     f.card("Workspace demo", "Agents and their sign-in stay here", 32.5, 168.5, 256.5, 467.5, "space")
-    f.host("my-server", 440.5, 16.5, 703.5, 200.5); f.text("good", 688, 41, "Free", ' text-anchor="end"')
+    f.host("my-server", 440.5, 16.5, 703.5, 200.5); f.text("good", 688, 41, "No cost", ' text-anchor="end"')
     f.card("Container for site", "Copy of the project", 456.5, 52.5, 687.5, 116.5, "next")
     f.card("Container for demo", "Copy of the project", 456.5, 124.5, 687.5, 188.5, "next")
-    f.host("old-pc", 440.5, 216.5, 703.5, 332.5); f.text("good", 688, 241, "Free", ' text-anchor="end"')
+    f.host("old-pc", 440.5, 216.5, 703.5, 332.5); f.text("good", 688, 241, "No cost", ' text-anchor="end"')
     f.card("Container for demo", "Copy of the project", 456.5, 252.5, 687.5, 316.5, "next")
     f.host("rented-default", 440.5, 348.5, 703.5, 464.5, "lost"); f.text("paid", 688, 373, "Paid by the hour", ' text-anchor="end"')
     f.card("Container for demo", "Copy of the project", 456.5, 384.5, 687.5, 448.5, "money")

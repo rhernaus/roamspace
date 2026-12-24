@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="720" height="331" viewBox="0 0 720 331" role="img" aria-labelledby="title desc">
   <title id="title">Run several workspaces on one machine</title>
-  <desc id="desc">Three workspaces run on one machine: work, home and lab. Each has its own projects, accounts and budget for renting. Your devices open each one at its own address.</desc>
+  <desc id="desc">Three workspaces run on one machine: work, home and lab. Each has its own projects, sign-ins and budget for renting. Your devices open each one at its own address.</desc>
   <style>
     text { font-family: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", system-ui, sans-serif; fill: #f5f5f5; }
     .label { font-size: 16px; font-weight: 600; }
@@ -39,21 +39,21 @@
   <rect x="32.5" y="170.5" width="207" height="132" rx="10" class="space"/>
   <text x="46" y="208.5" class="label">Workspace work</text>
   <text x="46" y="242.5" class="note"><tspan class="name">Projects</tspan>  app, api</text>
-  <text x="46" y="264.5" class="note"><tspan class="name">Accounts</tspan>  of your company</text>
+  <text x="46" y="264.5" class="note"><tspan class="name">Signed in</tspan>  company account</text>
   <text x="46" y="286.5" class="note"><tspan class="name">May rent</tspan>  $20 a month</text>
   <path d="M360 81.5 L360 97.5 Q360 105.5 352 105.5 L144 105.5 Q136.0 105.5 136 113.5 L136.0 169.5" class="line"/>
   <path d="M130.5 164 L136.0 169.5 L141.5 164" class="line"/>
   <rect x="256.5" y="170.5" width="207" height="132" rx="10" class="space"/>
   <text x="270" y="208.5" class="label">Workspace home</text>
   <text x="270" y="242.5" class="note"><tspan class="name">Projects</tspan>  website, photos</text>
-  <text x="270" y="264.5" class="note"><tspan class="name">Accounts</tspan>  your own</text>
+  <text x="270" y="264.5" class="note"><tspan class="name">Signed in</tspan>  your own account</text>
   <text x="270" y="286.5" class="note"><tspan class="name">May rent</tspan>  no</text>
   <path d="M360 81.5 L360 169.5" class="line"/>
   <path d="M354.5 164 L360 169.5 L365.5 164" class="line"/>
   <rect x="480.5" y="170.5" width="207" height="132" rx="10" class="space"/>
   <text x="494" y="208.5" class="label">Workspace lab</text>
   <text x="494" y="242.5" class="note"><tspan class="name">Projects</tspan>  experiments</text>
-  <text x="494" y="264.5" class="note"><tspan class="name">Accounts</tspan>  only an API key</text>
+  <text x="494" y="264.5" class="note"><tspan class="name">Signed in</tspan>  a test account</text>
   <text x="494" y="286.5" class="note"><tspan class="name">May rent</tspan>  $5 a month</text>
   <path d="M360 81.5 L360 97.5 Q360 105.5 368 105.5 L576 105.5 Q584.0 105.5 584 113.5 L584.0 169.5" class="line"/>
   <path d="M578.5 164 L584.0 169.5 L589.5 164" class="line"/>

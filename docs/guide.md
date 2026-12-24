@@ -30,7 +30,7 @@ only reach this bucket. Put them in `bucket.json`:
 ```
 
 **2 and 3. Set up and create.** With API keys, put them in `agents.env`, one per line, such as `ANTHROPIC_API_KEY=…`.
-With a subscription, leave out `--login agents.env`.
+All workspaces on this machine get them. With a subscription, leave out `--login agents.env`.
 
 ```sh
 roamspace setup --storage bucket.json --login agents.env
@@ -87,8 +87,7 @@ roamspace runs on Linux, so it cannot move threads from a Mac. You can:
 
 ![roamspace saves a workspace when its agents are done, and about every five minutes. When machine A breaks, you continue from the last save on machine B. Work after that save stays on machine A.](images/saves.svg)
 
-A workspace is saved when its agents are done, and about every five minutes. That usually stops it for less than a
-second, or for a few seconds above 1 GB. `roamspace list` shows the last save and any problem. If the bucket cannot be
+A save usually stops the workspace for less than a second, or for a few seconds above 1 GB. `roamspace list` shows the last save and any problem. If the bucket cannot be
 reached, work goes on and saves resume later. Old saves stay in the bucket until you delete the workspace.
 
 ## When a machine is lost
