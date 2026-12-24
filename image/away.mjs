@@ -947,6 +947,16 @@ const main = async (args) => {
 const resultOf = (id) => path.join(STORE, "results", id);
 /** Who uses a copy now. Not on the disk: after a restart, the numbers mean other programs. */
 const runningIn = (root) => path.join(os.tmpdir(), "away-running", hash(root));
+/** False if they are on different disks, as with a project in /tmp. */
+const move = (source, target) => {
+  try {
+    fs.renameSync(source, target);
+    return true;
+  } catch (error) {
+    if (error.code !== "EXDEV") throw error;
+    return false;
+  }
+};
 /** Where files from rsync wait for one command. */
 const boxOf = (root, id) => path.join(STORE, hash(root), "arriving", id);
 const runnerOf = (id) => {
@@ -1109,17 +1119,17 @@ const there = {
         fs.rmSync(target, { recursive: true, force: true });
         fs.mkdirSync(path.dirname(target), { recursive: true });
         const source = path.join(box, "files", file);
+        if (!keep && move(source, target)) continue;
         const stat = fs.lstatSync(source);
-        if (!keep) fs.renameSync(source, target);
-        else if (stat.isSymbolicLink()) fs.symlinkSync(fs.readlinkSync(source), target);
+        if (stat.isSymbolicLink()) fs.symlinkSync(fs.readlinkSync(source), target);
         else {
-          fs.copyFileSync(source, target);
-          fs.utimesSync(target, stat.atime, stat.mtime);
+          // If this stops halfway, half a file must not look like the file. The next try replaces it.
+          const beside = `${target}.away-new`;
+          fs.copyFileSync(source, beside);
+          fs.utimesSync(beside, stat.atime, stat.mtime);
+          fs.renameSync(beside, target);
         }
       }
-      if (keep) return;
-      arrived.length = 0;
-      fs.rmSync(box, { recursive: true, force: true });
     };
     const mayJoin = async () =>
       !alone &&
@@ -1176,10 +1186,11 @@ const there = {
       await setUp(root, log, steps);
       // It can also change files that Git knows. What Git ignores stays, such as installed packages.
       await place();
+      receive(false);
     }
     // Without Git, the setup can still come with a later command.
     if (steps.length > 0 || commit !== undefined) fs.writeFileSync(ready, "");
-    receive(false);
+    fs.rmSync(box, { recursive: true, force: true });
     if (!isAlive(runner)) return 0;
     if (fs.existsSync(`${log}.failed`)) {
       say(fs.readFileSync(`${log}.failed`, "utf8"));

@@ -690,6 +690,23 @@ it("brings back a build over an old one of here, and only what the command chang
   assert.include(away(["--back", "dist", "true"]).said, "brought back 0 changed files.");
 });
 
+const hasOtherDisk = fs.existsSync("/dev/shm") && fs.statSync("/dev/shm").dev !== fs.statSync(base).dev;
+it.skipIf(!hasOtherDisk)("sends to a project that is on another disk than what waits for it", () => {
+  const store = (env.AWAY_STORE = fs.mkdtempSync("/dev/shm/away-"));
+  try {
+    write("dist/in", "echo sent\n");
+    fs.chmodSync(path.join(home, "dist/in"), 0o755);
+    fs.symlinkSync("in", path.join(home, "dist/link"));
+    // The first command in a copy never moves them, because a setup can change them.
+    away(["true"]);
+    const { code, out, said } = away(["--send", "dist", "dist/link; readlink dist/link; ls -A dist"]);
+    assert.deepStrictEqual([code, out], [0, "sent\nin\nin\nlink"], said);
+    assert.isFalse(fs.readdirSync(store, { recursive: true }).some((one) => /arriving\/./u.test(String(one))));
+  } finally {
+    fs.rmSync(store, { recursive: true });
+  }
+});
+
 it("counts a link here as another version, and leaves other things than files alone", () => {
   write("dist/in", "sent\n");
   away(["--send", "dist", "mkfifo dist/pipe; ln -s in dist/link"]);
