@@ -12,6 +12,17 @@ dies, continue on another one from the last save.
 > affiliated with T3 Tools, Inc. It runs the regular T3 Code release, unmodified. This is a preview for
 > one owner on Linux x64: keep pushing work you care about to Git.
 
+## What it does
+
+| You want to | How roamspace does it |
+| --- | --- |
+| [Work from any device](#work-from-any-device) | Each workspace has its own address, through T3 Connect or Tailscale |
+| [Change machines](#move-a-workspace) | It moves everything, and you carry on in the same thread |
+| [Survive a broken machine](#continue-when-a-machine-is-lost) | You continue from the last encrypted save, on another machine |
+| [Build and test faster](#run-heavy-commands-on-another-machine) | Heavy commands run on another machine of yours, or on a rented one |
+| [Let agents arrange that](#let-agents-get-a-machine-themselves) | They see which machines are busy, and get another one within your limits |
+| [Use containers](#use-docker-in-a-workspace) | A workspace can have its own Docker |
+
 ## Set it up with a prompt
 
 Paste this in a T3 Code thread on the Linux machine that should run your workspaces, or
@@ -41,32 +52,165 @@ roamspace connect demo --tailscale             # or your own tailnet
 
 roamspace machine add my-server                # copies roamspace there over SSH
 roamspace move demo my-server
-
-roamspace cloud add boat --key boat.key        # or rent a machine for heavy commands
-roamspace burst demo
 ```
 
-Heavy commands can also run on [your own other machines](docs/guide.md#use-your-own-other-machines), for free. And
-agents can [rent by themselves](docs/guide.md#let-agents-rent-by-themselves), within a monthly budget that you set.
+## Architecture
 
-## What to expect
+A **workspace** is an ordinary T3 Code server in a container. Everything it must keep is in one folder. roamspace
+decides which machine runs that folder, and copies it to your S3 bucket. There is no central server.
 
-- **Moving** takes a small workspace offline for about 12 seconds in our tests. A larger one takes as long
-  as its changes need to upload. A move is refused while an agent works.
-- **Agents get a full toolbox:** compilers, Postgres, Redis, `gh`, T3 Code's built-in browser, and `mise` to
-  install any language without root. `docker compose` works with [one option](docs/guide.md#docker-in-a-workspace).
-  There is no Linux desktop to control.
-- **Saves** happen after each turn and at least every five minutes while things change. They are
-  encrypted on your machine.
-- **Nothing takes over by itself.** A silent machine may still be working, so you decide.
-- **Running programs stop** when a workspace moves. Files and threads move, processes do not.
-- **Every machine you add can read and change all your workspaces.** Add only machines you trust. A
-  [rented machine](docs/guide.md#rent-a-machine) gets none of your keys or sign-ins.
+![A workspace is a container on one of your machines, with an unmodified T3 Code server and one folder that is saved and moves as a whole: threads, code, agent memory, identity and tools. Agent sign-ins and caches stay on the machine. Beside it run an optional Docker helper and the roamspace service, which works with your S3 bucket. Heavy commands can go to an extra machine.](docs/images/parts.svg)
+
+| Part | How many | What it does |
+| --- | --- | --- |
+| **Workspace** | As many as you like | A container with T3 Code, Claude Code, Codex and their tools. It can hold many projects |
+| **roamspace service** | One per machine | Starts, saves and restarts the workspaces there, and stops a copy that it no longer owns |
+| **S3 bucket** | One | The only thing that your machines share |
+| **Docker helper** | One per workspace, if you turn it on | A second container with its own Docker, for the agents in that workspace |
+| **Extra machine** | One per workspace, when needed | Runs heavy commands, on a copy of the project |
+
+**In the bucket** are the saves and the workspace image, both encrypted on your machine. The rest is small and not
+encrypted: who runs which workspace, what agents may spend, and which machines lend themselves out.
+
+**The ownership record decides who runs a workspace.** Before a machine starts one, it must write its name there. The
+bucket accepts that only from a machine that saw the latest version of the record, so two can never both win. A machine
+that lost a workspace stops its old copy as soon as it sees that.
+
+### What moves, and what stays
+
+T3 Code can already continue one thread on another machine, with its code and most recent messages. roamspace moves the
+whole environment instead.
+
+| Moves with the workspace | Stays on the machine |
+| --- | --- |
+| All threads, with their full history | Your agents' API keys, and the sign-in of Claude Code and Codex |
+| Your code, with uncommitted and ignored files | Caches, such as downloaded packages |
+| The agents' own sessions and memory | Running programs, which stop |
+| Its address, so your devices stay paired | Docker's images, containers and volumes |
+| Tools that agents installed, and sign-ins such as `gh`'s | |
+
+## Features
+
+### Work from any device
+
+Each workspace is one environment in T3 Code, on your phone, the web or your desktop. Its address belongs to the
+workspace and not to the machine, so it stays the same after a move.
+
+```sh
+roamspace connect demo --for you@example.com   # T3 Connect: from anywhere
+roamspace connect demo --tailscale             # Tailscale: from your own tailnet
+```
+
+[Reach a workspace](docs/guide.md#reach-a-workspace)
+
+### Move a workspace
+
+```sh
+roamspace machine add my-server   # once: copies roamspace there over SSH
+roamspace move demo my-server
+```
+
+![Eight steps: roamspace on machine A stops the workspace, uploads the save and releases ownership, then asks machine B over SSH to start it. Machine B downloads the save, claims ownership and starts it.](docs/images/move.svg)
+
+A small workspace is offline for about 12 seconds in our tests. A larger one takes as long as its changes need to
+upload. A move is refused while an agent works. If machine B cannot start the workspace, machine A does.
+
+[Add a machine, move a workspace](docs/guide.md#add-a-machine-move-a-workspace)
+
+### Continue when a machine is lost
+
+roamspace saves a workspace after each turn, and at least every five minutes while things change. If the machine
+breaks, continue from the last save on another one:
+
+```sh
+roamspace start demo --continue-from-last-save
+```
+
+![You continue from the last save on machine B and connect the new copy. If machine A returns, its service sees that it lost ownership and stops the old copy, keeping its files.](docs/images/lost-machine.svg)
+
+You decide this yourself, because a silent machine may still be working. Work after the last save is not in the new copy.
+That copy also needs a new address, because the old machine may still answer at the old one. If the old machine returns,
+it stops its copy and keeps those files.
+
+[When a machine is lost](docs/guide.md#when-a-machine-is-lost)
+
+### Run heavy commands on another machine
+
+The workspace, its agents and their sign-in stay where they are. Only a command with `away` in front runs somewhere
+else, on a copy of the Git project:
+
+```sh
+away pnpm test
+away --back pnpm-lock.yaml pnpm install   # and bring back what changed in this file
+```
+
+![The workspace with its agents and their sign-in stays on your machine. roamspace gets an empty container on another machine of yours, or on a rented one. A command with away in front runs there on a copy of the project. Its output comes back, and what changed in the files that you name. roamspace ends it when nobody uses it.](docs/images/burst.svg)
+
+Agents are told to use `away` for builds, tests and installs. If there is no other machine, the same command runs
+in the workspace. There are two kinds of machines:
+
+| | Another machine of yours | A rented machine |
+| --- | --- | --- |
+| Costs | Nothing | What the provider asks per hour. For now that is [Boat](https://boat.dev) |
+| Set up, once | `roamspace machine lend`, on that machine | `roamspace cloud add boat --key boat.key` |
+| Use it for a workspace | `roamspace burst demo --on my-server` | `roamspace burst demo` |
+
+Both get a copy of the project and none of your sign-ins. `burst` ends after 30 minutes without a command, after its
+hours, or when you say so.
+
+[Rent a machine](docs/guide.md#rent-a-machine) · [Use your own other machines](docs/guide.md#use-your-own-other-machines)
+
+### Let agents get a machine themselves
+
+An agent sees with `away --status` how busy this machine is, and what else it can use. With `away --rent` it asks for
+one. Your own machines that lend are always allowed, because they are free. Agents can only rent after you set a budget:
+
+```sh
+roamspace cloud budget boat --month 5 --sizes small,default --hours 2 --for demo
+```
+
+This allows the agents in `demo` at most $5 per calendar month, for these two sizes, and two hours at a time.
+
+![An agent in the workspace asks the roamspace service for a machine. For one of your own, roamspace writes the request in your S3 bucket, where that machine sees it and starts an empty container. For a rented one, roamspace first sets the full price aside in the budget, and then rents it. The agent gets a key for this use only.](docs/images/agents.svg)
+
+Agents in a workspace never get the provider's key. The service at home has it, and refuses what does not fit in the
+budget, which counts for all your machines together. Agents are told to tell you what they use and what it costs at most.
+
+[Let agents rent by themselves](docs/guide.md#let-agents-rent-by-themselves)
+
+### Use Docker in a workspace
+
+```sh
+roamspace start demo --docker   # the workspace restarts
+```
+
+Agents can then use `docker` and `docker compose`. They get a Docker of their own, in a second container beside the
+workspace, and cannot reach the Docker of your machine.
+
+[Docker in a workspace](docs/guide.md#docker-in-a-workspace)
+
+### Tools for agents
+
+The image has compilers, Postgres, Redis, `git`, `gh`, `glab`, and what T3 Code's built-in browser needs. Agents
+install languages and other tools without root, with `mise`, `uv` and `npm`. There is no Linux desktop to control.
+
+[What agents can use](docs/guide.md#what-agents-can-use)
+
+## Good to know
+
+- **Every machine you add can read and change all your workspaces.** Add only machines you trust. A rented machine is
+  different: it gets no sign-in and no key of yours, only the projects in which someone uses `away`.
+- **Agents that may rent can send a project to the provider without asking you.** That is why you name the workspaces.
+- **A workspace is not a cage for a hostile agent.** It has no extra privileges, but it can use your agent sign-in and
+  the network.
+- **It is for one owner.** There are no users or permissions.
+
+[All rules, limits and security details](docs/how-it-works.md)
 
 ## Learn more
 
 - [Guide](docs/guide.md): set up, move, recover, update, delete
-- [How it works](docs/how-it-works.md): the design, its guarantees and its limits
+- [How it works](docs/how-it-works.md): the details, the guarantees, the limits and security
 - [Agent setup](docs/agent-setup.md): what the prompt makes an agent do
 
 ## Working with T3 Code updates

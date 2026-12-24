@@ -114,27 +114,29 @@ def overview():
 
 
 def parts():
-    f = Fig("parts", 850, "The parts of T3 Code and what roamspace adds",
-            "A workspace is a container with an unmodified T3 Code server and one folder. The folder holds all threads, your code, the agents' own sessions, the keys and address, and installed tools. It moves as a whole from machine A to machine B, through encrypted saves in your S3 bucket. An ownership record there decides which machine may run it. Agent sign-ins and caches stay on each machine.")
-    f.card("Your devices", "Phone, web and desktop show the threads", 200.5, 16.5, 519.5)
-    f.line((184.5, 122.5), (184.5, 143.5)); f.line((535.5, 122.5), (535.5, 143.5), cls="later")
-    f.line((360, 81.5), (360, 122.5), (184.5, 122.5), arrow=False)
-    f.line((360, 81.5), (360, 122.5), (535.5, 122.5), cls="later", arrow=False)
-    f.text("note", 376, 106, "T3 Connect or Tailscale, one address per workspace")
-    server = [("Orchestrator", "records every step"), ("Agents", "Claude Code, Codex, others"), ("Git", "worktrees and checkpoints")]
-    folder = [("Threads", "with their full history"), ("Your code", "with uncommitted work"), ("Agent memory", "their own sessions"), ("Identity", "keys and address"), ("Tools", "from mise, npm and uv")]
-    for name, x, title, note, cls in (("Machine A", 16.5, "Workspace", "T3 Code in a container", "space"),
-                                      ("Machine B", 367.5, "Same workspace, after a move", "Runs on one machine at a time", "next")):
-        f.host(name, x, 144.5, x + 336, 676.5)
-        f.card(title, note, x + 16, 184.5, x + 320, 580.5, cls)
-        y = f.part("T3 Code server", "Not modified", x + 30, 248.5, x + 306, server)
-        f.part("Workspace folder", "Moves as a whole", x + 30, y + 12, x + 306, folder)
-        f.card("roamspace", "Starts, saves, restarts", x + 16, 596.5, x + 320)
-    f.line((184.5, 677.5), (184.5, 721.5)); f.text("note", 200.5, 703, "Saves, then releases it")
-    f.line((535.5, 721.5), (535.5, 677.5)); f.text("note", 551.5, 703, "Restores, then claims it")
-    f.host("Your S3 bucket", 16.5, 722.5, 703.5, 833.5)
-    f.card("Ownership", "Which machine may run it", 32.5, 756.5, 352.5)
-    f.card("Saves", "Encrypted copies of the folder", 367.5, 756.5, 687.5)
+    f = Fig("parts", 749, "The parts of roamspace",
+            "Your devices reach a workspace through T3 Connect or Tailscale. The workspace is a container on one of your machines, with an unmodified T3 Code server and one folder. The folder holds all threads, your code, the agents' own sessions, the keys and address, and installed tools. It is saved and moves as a whole. Agent sign-ins and caches are not saved. Beside it run an optional Docker helper and the roamspace service, which works with your S3 bucket. The bucket holds the ownership records, the saves, the workspace image, the budgets, and the list of machines that lend. Heavy commands can run on an extra machine, on a copy of one project.")
+    f.card("Your devices", "Phone, web and desktop show the threads", 16.5, 16.5, 432.5)
+    f.host("One of your machines", 16.5, 122.5, 432.5, 732.5)
+    f.card("Workspace", "A container. You can have several", 32.5, 162.5, 416.5, 636.5, "space")
+    f.line((224.5, 81.5), (224.5, 161.5))
+    f.text("note", 240.5, 107, "T3 Connect or Tailscale")
+    f.part("T3 Code server", "Not modified", 46.5, 226.5, 402.5, [
+        ("Orchestrator", "records every step"), ("Agents", "Claude Code and Codex"), ("Git", "worktrees and checkpoints")])
+    f.part("Workspace folder", "Saved, and moves as a whole", 46.5, 370.5, 402.5, [
+        ("Threads", "with their full history"), ("Your code", "with uncommitted work"), ("Agent memory", "their own sessions"),
+        ("Identity", "keys and address"), ("Tools", "from mise, npm and uv")])
+    f.card("Stays on this machine", "Agent sign-ins and caches", 46.5, 558.5, 402.5, cls="off")
+    f.card("Docker helper", "Only if you turn it on", 32.5, 652.5, 216.5, cls="off")
+    f.card("roamspace", "Starts, saves, restarts", 232.5, 652.5, 416.5)
+    f.host("Extra machine, if needed", 480.5, 180.5, 703.5, 300.5, "lost")
+    f.card("Copy of a project", "Builds, tests, installs", 496.5, 220.5, 687.5, cls="next")
+    f.line((403.5, 252.5), (495.5, 252.5)); f.text("note", 440, 243, "away")
+    f.host("Your S3 bucket", 480.5, 316.5, 703.5, 732.5)
+    for i, (label, note) in enumerate([("Ownership", "Which machine runs what"), ("Saves", "Encrypted"), ("Workspace image", "For your other machines"),
+                                       ("Budgets", "What agents may spend"), ("Lent machines", "How busy, and who uses it")]):
+        f.card(label, note, 496.5, 356.5 + 72 * i, 687.5)
+    f.line((417.5, 684.5), (479.5, 684.5))
     f.save()
 
 
@@ -191,4 +193,49 @@ def lost():
     f.save()
 
 
-overview(); parts(); move(); lost()
+def burst():
+    f = Fig("burst", 409, "How heavy commands run on another machine",
+            "The workspace with its agents and their sign-in stays on your machine. roamspace gets an empty container on another machine of yours, or on a rented one. A command with away in front runs there on a copy of the project. Its output comes back, and what changed in the files that are named. roamspace ends it when nobody uses it.")
+    f.host("Your machine", 16.5, 16.5, 296.5, 280.5)
+    f.card("roamspace", "Service", 32.5, 56.5, 280.5, 128.5)
+    f.card("Workspace", "T3 Code, agents and their sign-in", 32.5, 144.5, 280.5, 264.5, "space")
+    f.text("note", 46, 210.5, "Your project and its Git history")
+    f.text("note", 46, 230.5, "Every command without away")
+    f.host("Another one of yours, or a rented one", 439.5, 16.5, 703.5, 280.5, "lost")
+    f.card("Empty container", "Ends by itself", 455.5, 56.5, 687.5, 264.5, "next")
+    f.card("Copy of the project", "Builds, tests and installs", 469.5, 144.5, 673.5, 250.5)
+    f.text("note", 483, 210.5, "None of your sign-ins")
+    for n, y, x, x2, cls in ((1, 78.5, 281.5, 454.5, "line"), (4, 108.5, 281.5, 454.5, "later"),
+                             (2, 172.5, 281.5, 468.5, "line"), (3, 222.5, 468.5, 281.5, "line")):
+        f.line((x, y), (x2, y), cls=cls); f.step(n, 368, y)
+    f.steps(16.5, 308, [(1, "Gets a machine, when you or an agent asks for one"), (2, "Sends the project as it is now, and the command: away pnpm test"),
+                        (3, "Output comes back, and what changed in the files that you name with --back"), (4, "Ends it when no command ran for a while, or when you say so")])
+    f.save()
+
+
+def agents():
+    f = Fig("agents", 465, "How an agent gets another machine",
+            "An agent in the workspace asks the roamspace service on your machine for another machine. For one of your own, roamspace writes the request in your S3 bucket. That machine sees it there and starts an empty container, for free. For a rented one, roamspace first sets the full price aside in the budget in your bucket, and then rents it from the cloud provider. The agent gets a key for this use only.")
+    f.host("Your machine", 16.5, 16.5, 232.5, 432.5)
+    f.card("roamspace", "Has the provider's key", 32.5, 56.5, 216.5, 272.5)
+    f.card("Workspace", "The agent works here", 32.5, 352.5, 216.5, cls="space")
+    f.line((78.5, 351.5), (78.5, 273.5)); f.step(1, 78.5, 316)
+    f.line((170.5, 273.5), (170.5, 351.5)); f.step(6, 170.5, 309)
+    f.host("Your S3 bucket", 284.5, 16.5, 451.5, 216.5)
+    f.card("Lent machines", "Who uses which", 300.5, 56.5, 435.5)
+    f.card("Budget", "What is left", 300.5, 136.5, 435.5)
+    f.host("Another machine of yours", 503.5, 16.5, 703.5, 136.5)
+    f.card("Empty container", "Free", 519.5, 56.5, 687.5, cls="next")
+    f.host("Cloud provider", 503.5, 168.5, 703.5, 288.5, "lost")
+    f.card("Rented machine", "Paid by the hour", 519.5, 208.5, 687.5, cls="next")
+    f.line((217.5, 88.5), (299.5, 88.5)); f.step(2, 258.5, 88.5)
+    f.line((502.5, 88.5), (436.5, 88.5)); f.step(3, 477.5, 88.5)
+    f.line((217.5, 168.5), (299.5, 168.5)); f.step(4, 258.5, 168.5)
+    f.line((217.5, 248.5), (518.5, 248.5)); f.step(5, 368, 248.5)
+    f.steps(284.5, 318, [(1, "The agent asks roamspace for a machine"), (2, "One of yours: writes down who wants to use it"),
+                         (3, "That machine sees it there, and starts a container"), (4, "A rented one: first sets the full price aside, if it fits"),
+                         (5, "Then rents it from the provider"), (6, "The agent gets a key that was made for this use only")])
+    f.save()
+
+
+overview(); parts(); move(); lost(); burst(); agents()
