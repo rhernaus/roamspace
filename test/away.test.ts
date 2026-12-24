@@ -616,6 +616,38 @@ it("sends nothing through a link that leads out of the project", () => {
   assert.include(linked.said, "dist/.credentials.json");
 });
 
+it("sends exactly the files that may go, whatever their names are", () => {
+  const names = ["a\\b.pem", "c\nd/.env", "e*[f]?.key", "-g", " h ", "#i", "\u00e9"];
+  for (const name of names) write(`dist/${name}`, "x\n");
+  write("dist/closed", "x\n");
+  fs.chmodSync(path.join(home, "dist/closed"), 0o000);
+  const { code, said } = away(["--send", "dist", "true"]);
+  assert.strictEqual(code, 0, said);
+  const there = fs.readdirSync(copy("dist"), { recursive: true }).map(String).sort();
+  assert.deepStrictEqual(there, [" h ", "#i", "-g", "\u00e9"].sort());
+  for (const name of ["a\\b.pem", "e*[f]?.key", "dist/closed"]) assert.include(said, name);
+  fs.chmodSync(path.join(home, "dist/closed"), 0o600);
+  assert.include(away(["--send", "dist/missing", "true"]).said, "dist/missing does not exist.");
+  // Git knows this one, so it did go.
+  write("dist/.env", "x\n");
+  git("add", "-f", "dist/.env");
+  assert.notInclude(away(["--send", "dist", "true"]).said, "dist/.env");
+});
+
+it("goes on with sending when the agent stops waiting for it", async () => {
+  const real = spawnSync("which", ["rsync"], { encoding: "utf8" }).stdout.trim();
+  script("rsync", `case "$*" in *--server*) ;; *) touch "${home}/../sending"; sleep 3;; esac; exec ${real} "$@"`);
+  write("dist/big", "big\n");
+  const child = spawn(process.execPath, [AWAY, "--send", "dist", "cat dist/big"], { cwd: home, env, stdio: "ignore" });
+  await until(() => fs.existsSync(path.join(home, "../sending")));
+  child.kill("SIGKILL");
+  const own = () => fs.readdirSync(path.join(there, "store")).find((one) => fs.existsSync(path.join(there, "store", one, "arriving/dist/big")));
+  await until(() => own() !== undefined);
+  // It waits there for the next command.
+  assert.isFalse(fs.existsSync(copy("dist/big")));
+  assert.strictEqual(away(["--send", "dist", "cat dist/big"]).out, "big");
+}, 30_000);
+
 it("does not change the files under a command that still runs", async () => {
   write("dist/in", "old\n");
   away(["--send", "dist/in", "true"]);
