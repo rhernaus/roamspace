@@ -31,8 +31,9 @@ only reach this bucket. Put them in `bucket.json`:
 ```
 
 **2 and 3. Set up and create.** With API keys, put them in `agents.env`, one per line, such as `ANTHROPIC_API_KEY=…`.
-All workspaces on this machine get them. With a subscription, leave out `--login agents.env`. Do your agents or projects
-use addresses that only exist in your tailnet? Then add `--dns 100.100.100.100 --dns 1.1.1.1`.
+All workspaces on this machine get them. With a subscription, leave out `--login agents.env`. Is this machine on your
+tailnet, and do your agents or projects use addresses that only exist there? Then add
+`--dns 100.100.100.100 --dns 1.1.1.1` to `setup`.
 
 ```sh
 roamspace setup --storage bucket.json --login agents.env
@@ -57,8 +58,8 @@ Providers**, and again after each move. roamspace does not copy or save that sig
 | Know | Each workspace counts as one machine in your T3 Connect plan | Needs [MagicDNS and HTTPS](https://tailscale.com/docs/how-to/set-up-https-certificates). Not with an *ephemeral* key. If its key expires, run the command again |
 
 **From T3 Connect to Tailscale:** run the Tailscale command as well. Then open **Settings → Environments → demo → Add
-route** in T3 Code, and paste the second link there. You can keep both. To leave T3 Connect, run `t3 connect logout` in a
-T3 Code terminal of the workspace, and deregister it in your T3 account.
+route** in T3 Code, and paste the second link there. You can keep both. To leave T3 Connect, run `t3 connect logout` in
+a T3 Code terminal of the workspace, and deregister it in your T3 account.
 
 The address belongs to the workspace, and stays the same after a move. One workspace can hold many projects. You only
 need another one to keep projects, sign-ins or budgets apart.
@@ -106,8 +107,8 @@ A save usually stops the workspace for less than a second, or for a few seconds 
 last save and any problem. If the bucket cannot be reached, work goes on and saves resume later. Old saves stay in the
 bucket until you delete the workspace.
 
-**Caches are not saved**, and do not move: what is in `/state/cache`, and folders that a tool marks as its cache, such as
-`target` of a Rust project. Put other large build output in `/state/cache` too, because a save cannot finish while
+**Caches are not saved**, and do not move: what is in `/state/cache`, and folders that a tool marks as its cache, such
+as `target` of a Rust project. Put other large build output in `/state/cache` too, because a save cannot finish while
 gigabytes keep changing.
 
 ## When a machine is lost
