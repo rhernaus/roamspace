@@ -56,9 +56,9 @@ Providers**, and again after each move. roamspace does not copy or save that sig
 | Then | In T3 Code: **Settings → your account picture → Manage account → T3 Connect**. Check the code and add it | Sign in with the first link, or pass `--auth-key <file>`. Then open the second link, to pair T3 Code |
 | Know | Each workspace counts as one machine in your T3 Connect plan | Needs [MagicDNS and HTTPS](https://tailscale.com/docs/how-to/set-up-https-certificates). Not with an *ephemeral* key. If its key expires, run the command again |
 
-**To use both,** or to change from one to the other, connect the second one as well. In T3 Code, add it to the workspace
-that you already have: **Settings → Environments → demo → Add route**, and paste the link. To leave T3 Connect after
-that, run `t3 connect logout` in a T3 Code terminal of the workspace, and deregister it in your T3 account.
+**From T3 Connect to Tailscale:** run the Tailscale command as well. Then open **Settings → Environments → demo → Add
+route** in T3 Code, and paste the second link there. You can keep both. To leave T3 Connect, run `t3 connect logout` in a
+T3 Code terminal of the workspace, and deregister it in your T3 account.
 
 The address belongs to the workspace, and stays the same after a move. One workspace can hold many projects. You only
 need another one to keep projects, sign-ins or budgets apart.
@@ -86,7 +86,7 @@ roamspace move demo my-server
 
 ```sh
 gh auth login      # or glab auth login
-git clone https://github.com/me/my-project
+git clone https://github.com/me/my-project /state/workspaces/my-project
 t3 project add /state/workspaces/my-project
 ```
 
@@ -94,7 +94,7 @@ Files that Git ignores, such as `.env`, do not come along. Copy those yourself.
 
 **A thread:** move it to the workspace with T3 Code's own [Continue on another
 machine](https://github.com/pingdotgg/t3code/blob/main/docs/user/remote-access.md#continue-a-thread-on-another-machine).
-The code and the recent conversation go along. `.env` files and running programs stay behind.
+The code and the recent conversation go along. Files that Git ignores and running programs stay behind.
 
 This also works from a Mac. roamspace itself runs on Linux, so your laptop is then only the screen.
 
@@ -106,8 +106,8 @@ A save usually stops the workspace for less than a second, or for a few seconds 
 last save and any problem. If the bucket cannot be reached, work goes on and saves resume later. Old saves stay in the
 bucket until you delete the workspace.
 
-**What is in `/state/cache` is not saved**, and does not move. The large files of a Rust build go there by themselves.
-Put other build output there too if it is large, because a save cannot finish while gigabytes keep changing.
+**What is in `/state/cache` is not saved**, and does not move. Cargo 1.91 and newer put the intermediate files of a build
+there. Put other large build output there too: a save cannot finish while gigabytes keep changing.
 
 ## When a machine is lost
 

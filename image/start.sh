@@ -12,15 +12,20 @@ printf 't3:x:%s:\n' "$(id -g)" >> /tmp/group
 cat /tmp/passwd > /etc/passwd && cat /tmp/group > /etc/group
 ulimit -n "$(ulimit -Hn)" || true
 mkdir -p "$HOME/.local/bin" "$XDG_CACHE_HOME" "$T3CODE_HOME" "$CLAUDE_CONFIG_DIR" "$CODEX_SQLITE_HOME" /state/workspaces
-# Keeps Codex's note current, with the user's own rules below it, unless someone edited the note itself.
-note=$CODEX_HOME/AGENTS.md ours=$CODEX_HOME/.roamspace-agents.md
+# Codex has one file for rules. Its first part is our note, and stays current. What the user added below it stays too.
+# If the user changed the first part, the file is theirs.
+new=/etc/claude-code/CLAUDE.md note=$CODEX_HOME/AGENTS.md ours=$CODEX_HOME/.roamspace-agents.md
+starts_with() { [ -s "$2" ] && head -c "$(stat -c %s "$2")" "$1" | cmp -s - "$2"; }
 if [ ! -e "$note" ]; then
-  cp /etc/claude-code/CLAUDE.md "$note"
-elif [ -e "$ours" ] && head -c "$(stat -c %s "$ours")" "$note" | cmp -s - "$ours"; then
-  { cat /etc/claude-code/CLAUDE.md && tail -c "+$(($(stat -c %s "$ours") + 1))" "$note"; } > "$note.next"
-  mv "$note.next" "$note"
+  cp "$new" "$note"
+elif ! starts_with "$note" "$new" && starts_with "$note" "$ours"; then
+  rules=$(mktemp)
+  tail -c "+$(($(stat -c %s "$ours") + 1))" "$note" > "$rules"
+  # Into the same file, which can be a link or have a mode of its own.
+  cat "$new" "$rules" > "$note"
+  rm "$rules"
 fi
-cp /etc/claude-code/CLAUDE.md "$ours"
+cmp -s "$new" "$ours" || cp "$new" "$ours"
 # Left by the last run. The helper makes it again.
 rm -f "$XDG_CACHE_HOME/docker.sock"
 # Its device identity and what it serves are in /state, so the address moves along.
