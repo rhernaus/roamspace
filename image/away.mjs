@@ -1178,15 +1178,16 @@ const setupOf = (root) => {
   }
 };
 /** Undefined if it cannot say so, or not soon. The command then tells what is wrong. */
-const askMise = (args, cwd) =>
-  Promise.race([call("mise", args, { cwd }).catch(() => undefined), sleep(MISE_MS)]);
+const askMise = (args, cwd, limit = MISE_MS) =>
+  Promise.race([call("mise", args, { cwd }).catch(() => undefined), sleep(limit)]);
 const missingTools = async (cwd) => (await askMise(["ls", "--current", "--missing", "--no-header"], cwd)) ?? "";
 const miseFile = (...name) => path.join(os.homedir(), ".config/mise", ...name);
 /** What `mise use -g` installed here. The same file can also have variables and settings, which stay here. */
 const toolsHere = async () => {
   if (!fs.existsSync(miseFile("config.toml"))) return "";
-  const tools = await askMise(["config", "get", "-f", miseFile("config.toml"), "tools"]);
-  return tools === undefined ? undefined : `[tools]\n${tools.replace(/^\[+/gmu, "$&tools.")}\n`;
+  const tools = await askMise(["config", "get", "-f", miseFile("config.toml"), "tools"], undefined, Math.min(MISE_MS, 10_000));
+  // It leaves out the name of the table that it shows.
+  return tools === undefined ? undefined : `[tools]\n${tools.replace(/^\[\[?(?=[^\s\][][^\n]*\]$)/gmu, "$&tools.")}\n`;
 };
 /** Those of the workspace, in a file of their own: a command can also install tools there. */
 const workspaceTools = () => (fs.existsSync(miseFile("conf.d/workspace.toml")) ? fs.readFileSync(miseFile("conf.d/workspace.toml"), "utf8") : "");
@@ -1229,7 +1230,8 @@ const startGroup = (command, options) => {
 const setUp = async (root, log, steps, isNew) => {
   say(`${isNew ? "this copy is new" : "tools are missing in this copy"}, so this runs there first: ${steps.join(", then ")}. If you stop waiting, it goes on.`);
   const output = fs.openSync(log, "w");
-  const setup = startGroup(steps.map((step) => `bash -c ${quote(step)}`).join(" && "), {
+  // Each of them, also if the one before it failed: that can be a tool that this project does not need.
+  const setup = startGroup(`${steps.map((step) => `bash -c ${quote(step)} || failed=$?`).join("; ")}; exit \${failed:-0}`, {
     cwd: root,
     env: { ...process.env, T3CODE_PROJECT_ROOT: root, T3CODE_WORKTREE_PATH: root },
     stdio: ["ignore", output, output],
@@ -1461,7 +1463,7 @@ const there = {
     const missing = await missingTools(cwd);
     if (missing !== "") {
       const tools = missing.split("\n").map((line) => line.split(/\s+/u, 2).join(" "));
-      say(`this project asks for tools that are not there: ${tools.join(", ")}. Install them with \`away mise install\`.`);
+      say(`these tools are not there: ${tools.join(", ")}. Install them with \`away mise install\`.`);
     }
     const root = placed(input.root);
     const names = input.commit === undefined ? input.back : [...new Set([...input.ignored, ...(await ignoredNames(root, input.back))])];

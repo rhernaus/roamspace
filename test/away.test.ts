@@ -1341,10 +1341,10 @@ it("brings the tools that were installed here, also later ones, and installs wha
   fs.mkdirSync(mise, { recursive: true });
   fs.writeFileSync(path.join(mise, "config.toml"), "");
   script("mise", `case "$1" in config) cat "${list}";; ls) cat "${missing}" 2> /dev/null;; install) echo install >> "${log}"; [ -e "${list}-broken" ] || rm "${missing}";; esac`);
-  fs.writeFileSync(list, 'node = "26"\n\n[rust]\nversion = "1.94.1"\n\n[[python]]\nversion = "3.13"\n');
+  fs.writeFileSync(list, 'node = "26"\n\n[rust]\nversion = "1.94.1"\npostinstall = """\n[ -d x ]\n"""\n\n[["npm:a[b]"]]\nversion = "3.13"\n');
   fs.writeFileSync(missing, "node  26.0.0 (missing)");
   assert.include(away(["true"]).said, "this copy is new, so this runs there first: mise install.");
-  assert.strictEqual(there(), '[tools]\nnode = "26"\n\n[tools.rust]\nversion = "1.94.1"\n\n[[tools.python]]\nversion = "3.13"\n');
+  assert.strictEqual(there(), '[tools]\nnode = "26"\n\n[tools.rust]\nversion = "1.94.1"\npostinstall = """\n[ -d x ]\n"""\n\n[[tools."npm:a[b]"]]\nversion = "3.13"\n');
   assert.notInclude(away(["true"]).said, "first");
   // A command that still runs keeps its tools.
   const running = later(["touch node_modules; sleep 4"]);
@@ -1364,6 +1364,14 @@ it("brings the tools that were installed here, also later ones, and installs wha
   assert.strictEqual(there(), '[tools]\njq = "1.7"\n');
   assert.strictEqual(fs.readFileSync(log, "utf8"), "install\ninstall\n");
 }, 30_000);
+
+it("runs the Setup action also if a tool cannot be installed, and says why", () => {
+  script("mise", 'case "$1" in ls) echo "x  1 (missing)";; install) echo "no such tool"; exit 5;; esac');
+  setup("touch node_modules");
+  const { code, out, said } = away(["ls"]);
+  assert.deepStrictEqual([code, out], [0, "a.txt\nnode_modules\nsub\nt3.json"]);
+  assert.include(said, "failed with exit code 5, so commands run without it. no such tool");
+});
 
 it("goes on with the setup of a copy when the agent stops waiting for it", async () => {
   const log = path.join(home, "../setup-log");
