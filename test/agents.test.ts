@@ -240,7 +240,9 @@ it.effect("an agent rents, uses and ends a machine, and pays for the time", () =
     // The machine is for the whole workspace, so asking again rents no second one.
     yield* service.ask({ ...RENT, size: "small" });
     assert.strictEqual(last(world).state, "ready");
-    assert.include(last(world).text, "This workspace already has default");
+    // It hears which one, because that is not what it asked for, and costs money.
+    assert.include(last(world).text, "this workspace has one: a default machine from c can be used until");
+    assert.include(last(world).text, "It costs money.");
     assert.strictEqual(world.machines.length, 1);
 
     yield* pass(world, service, 20 * MINUTE, true);
@@ -714,7 +716,7 @@ it.effect("the owner's own machine is not for agents to end", () =>
     world.door = { usedAt: START };
     yield* TestClock.setTime(START);
     yield* service.ask(RENT);
-    assert.include(last(world).text, "The owner chose a machine for this workspace already");
+    assert.include(last(world).text, "The owner got it for all projects of this workspace.");
     // Near its end, it takes no new commands.
     yield* TestClock.setTime(START + 59 * MINUTE);
     yield* service.ask(RENT);

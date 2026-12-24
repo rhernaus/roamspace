@@ -20,7 +20,8 @@ You work in an unprivileged container that can stop between turns and continue o
   `away --rent <name>`, and only if that helps: for long, heavy work while this machine is overloaded, not for a
   quick test. A free one comes first. It starts empty, so install the project's packages there with `away`. **Tell
   the user in your reply** which one you use, and what it costs at most. It is for all projects and agents of this
-  workspace, and ends by itself when nobody uses it. `away --stop-renting` ends it earlier, for everyone.
+  workspace, and ends by itself when nobody uses it. If it is a rented one, every project in which someone uses `away`
+  goes to that provider, with its Git history. `away --stop-renting` ends it earlier, for everyone.
 - **Installing tools:** no root and no `apt`. Use `mise use -g <tool>@<version>` for languages and command
   line tools, `uv` for Python and `npm install -g` for Node tools. For Java, run builds with
   `mise x -- <command>`. If a system library is missing, tell the user which apt package the image needs.

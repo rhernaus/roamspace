@@ -114,7 +114,7 @@ const HOUR_MS = 3_600_000;
 const DECIDED_WITHIN_MS = 60_000;
 const READY_WITHIN_MS = 100_000;
 
-const inWords = (rental: Rental, now: number, currency: string) => {
+const inWords = (rental: Rental, now: number, currency?: string) => {
   const { agent, access, until } = rental;
   const what =
     rental.cloud === OWN
@@ -132,7 +132,9 @@ const inWords = (rental: Rental, now: number, currency: string) => {
       ? ""
       : rental.cloud === OWN
         ? " It is free."
-        : ` It cost ${money(billOf(rental, now).cost, currency)} so far.`;
+        : currency === undefined
+          ? " It costs money."
+          : ` It cost ${money(billOf(rental, now).cost, currency)} so far.`;
   return `${what} ${state}. ${who} got it for all projects of this workspace.${cost}`;
 };
 export const money = (millionths: number, currency: string) =>
@@ -153,13 +155,11 @@ export const answerAsk = Effect.fn("agents.answerAsk")(function* (
   if (ask !== "status") yield* reply({ state: "working" });
   const current = Effect.map(ports.rentals, (all) => all.find((one) => one.name === name));
   const rental = yield* current;
-  const ready = ({ agent }: Rental) =>
+  /** It can be another one than was asked for, and one that costs money. */
+  const ready = (other: Rental) =>
     reply({
       state: "ready",
-      text:
-        agent === undefined
-          ? "The owner chose a machine for this workspace already."
-          : `This workspace already has ${agent.size}, so you did not get another one.`,
+      text: `You did not get another machine, because this workspace has one: ${inWords(other, now)}`,
     });
   /** For whoever asks when there is a machine already, or almost. Nobody rents a second one. */
   const share = Effect.gen(function* () {
@@ -183,7 +183,9 @@ export const answerAsk = Effect.fn("agents.answerAsk")(function* (
     if (rental?.agent === undefined)
       return yield* refuse(
         rental === undefined
-          ? "Nothing is rented."
+          ? ports.renting.has(name)
+            ? "A machine is getting ready. End it when it is there."
+            : "Nothing is rented."
           : "The owner rented this machine, so only the owner ends it.",
       );
     return yield* reply({
@@ -237,7 +239,7 @@ export const answerAsk = Effect.fn("agents.answerAsk")(function* (
         own,
         rented:
           rental !== undefined
-            ? inWords(rental, now, market?.currency ?? "")
+            ? inWords(rental, now, market?.currency)
             : ports.renting.has(name)
               ? "a machine is getting ready."
               : null,
