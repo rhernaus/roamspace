@@ -4,7 +4,7 @@
 | --- | --- |
 | Start | [Set up](#set-up-the-first-machine) · [Reach a workspace](#reach-a-workspace) |
 | Work faster | [Commands on other machines](#run-commands-on-other-machines) · [Lend](#lend-your-own-machines) · [Rent](#rent-a-machine) |
-| Change machines | [Move](#add-a-machine-move-a-workspace) · [From a laptop](#threads-on-a-laptop) · [After a breakdown](#when-a-machine-is-lost) |
+| Change machines | [Move](#add-a-machine-move-a-workspace) · [Bring projects and threads](#bring-projects-and-threads-along) · [After a breakdown](#when-a-machine-is-lost) |
 | Work elsewhere | [Commands where only you can log in](#run-commands-where-only-you-can-log-in) |
 | Change a workspace | [Agents](#other-agents-and-accounts) · [Docker](#docker-in-a-workspace) · [Your own image](#your-own-image) |
 | Look after it | [Update](updates.md) · [Delete](#delete) · [Remove roamspace](#remove-roamspace) |
@@ -31,7 +31,9 @@ only reach this bucket. Put them in `bucket.json`:
 ```
 
 **2 and 3. Set up and create.** With API keys, put them in `agents.env`, one per line, such as `ANTHROPIC_API_KEY=…`.
-All workspaces on this machine get them. With a subscription, leave out `--login agents.env`.
+All workspaces on this machine get them. With a subscription, leave out `--login agents.env`. Is this machine on your
+tailnet, and do your agents or projects use addresses that only exist there? Then add
+`--dns 100.100.100.100 --dns 1.1.1.1` to `setup`.
 
 ```sh
 roamspace setup --storage bucket.json --login agents.env
@@ -50,9 +52,14 @@ Providers**, and again after each move. roamspace does not copy or save that sig
 | | T3 Connect | Tailscale |
 | --- | --- | --- |
 | Works | From anywhere | From your own tailnet, without a T3 account |
+| Notifications on your phone | Yes | No |
 | Run | `roamspace connect demo --for you@example.com` | `roamspace connect demo --tailscale` |
 | Then | In T3 Code: **Settings → your account picture → Manage account → T3 Connect**. Check the code and add it | Sign in with the first link, or pass `--auth-key <file>`. Then open the second link, to pair T3 Code |
-| Know | Uses one of your T3 Connect tunnels | Needs [MagicDNS and HTTPS](https://tailscale.com/docs/how-to/set-up-https-certificates). Not with an *ephemeral* key. If its key expires, run the command again |
+| Know | Each workspace counts as one machine in your T3 Connect plan | Needs [MagicDNS and HTTPS](https://tailscale.com/docs/how-to/set-up-https-certificates). Not with an *ephemeral* key. If its key expires, run the command again |
+
+**From T3 Connect to Tailscale:** run the Tailscale command as well. Then open **Settings → Environments → demo → Add
+route** in T3 Code, and paste the second link there. You can keep both. To leave T3 Connect, run `t3 connect logout` in
+a T3 Code terminal of the workspace, and deregister it in your T3 account.
 
 The address belongs to the workspace, and stays the same after a move. One workspace can hold many projects. You only
 need another one to keep projects, sign-ins or budgets apart.
@@ -74,14 +81,23 @@ roamspace move demo my-server
 
 ![Threads, code, agent memory, tools and the address move from machine A to machine B as a whole. The sign-in of Claude Code and Codex, caches, Docker's images and running programs stay behind. On machine B, you sign in to Claude Code and Codex again.](images/moving.svg)
 
-## Threads on a laptop
+## Bring projects and threads along
 
-roamspace runs on Linux, so it cannot move threads from a Mac. You can:
+**A project:** first push the work that is only on your old machine. Then, in a T3 Code terminal of the workspace:
 
-- **start long work in a workspace**, and use the laptop as the screen, or
-- **move a thread** to a workspace with T3 Code's own [Continue on another
-  machine](https://github.com/pingdotgg/t3code/blob/main/docs/user/remote-access.md#continue-a-thread-on-another-machine).
-  The code and the recent conversation go along. `.env` files and running programs stay behind.
+```sh
+gh auth login      # or glab auth login
+git clone https://github.com/me/my-project /state/workspaces/my-project
+t3 project add /state/workspaces/my-project
+```
+
+Files that Git ignores, such as `.env`, do not come along. Copy those yourself.
+
+**A thread:** move it to the workspace with T3 Code's own [Continue on another
+machine](https://github.com/pingdotgg/t3code/blob/main/docs/user/remote-access.md#continue-a-thread-on-another-machine).
+The code and the recent conversation go along. Files that Git ignores and running programs stay behind.
+
+This also works from a Mac. roamspace itself runs on Linux, so your laptop is then only the screen.
 
 ## Saves
 
@@ -90,6 +106,9 @@ roamspace runs on Linux, so it cannot move threads from a Mac. You can:
 A save usually stops the workspace for less than a second, or for a few seconds above 1 GB. `roamspace list` shows the
 last save and any problem. If the bucket cannot be reached, work goes on and saves resume later. Old saves stay in the
 bucket until you delete the workspace.
+
+**Not saved, and not moved:** what is in `/state/cache`, and Rust's `target` folders. Put other large build output in
+`/state/cache` too, because a save cannot finish while gigabytes keep changing.
 
 ## When a machine is lost
 
@@ -133,7 +152,8 @@ This is what happens with one command:
 ![Tracked files, new files and the Git history go along by themselves. What Git ignores, and new files with names such as .env, go only if you name them with --send. Nothing outside the project goes. The output comes back, and files that you name with --back.](images/files.svg)
 
 - **The first command** in a project sends its whole Git history. After that, only changes go.
-- **A new copy sets itself up, once.** It gets the project's tools through `mise`, and runs the Setup action from
+- **A new copy sets itself up, once.** It gets the project's tools through `mise`, also from files such as
+  `rust-toolchain.toml` and `.nvmrc`, and runs the Setup action from
   [`t3.json`](https://github.com/pingdotgg/t3code/blob/main/docs/user/t3-json.md) (`runOnWorktreeCreate`). If there is
   none, run the install with `away`. Do that again when packages change.
 - **Each machine has its own copy**, with what was installed there. So a project stays on one machine, unless `--on`
@@ -290,7 +310,8 @@ does not do that itself. roamspace's own tests only cover Claude Code.
 So use one Claude account for each workspace.
 
 Agents install languages and tools without root, with [mise](https://mise.jdx.dev), `uv` and `npm`. Those move along. A
-[short note](../image/agents.md) tells them how a workspace works.
+[short note](../image/agents.md) tells them how a workspace works. Your own rules for Claude Code go in
+`/state/claude/CLAUDE.md`. For Codex, put them below the note in `/state/codex/AGENTS.md`.
 
 **Very large projects** can need more file watchers on each machine:
 

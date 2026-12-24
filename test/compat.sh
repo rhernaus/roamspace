@@ -57,7 +57,11 @@ ok "a device resumes from the server's own position"
 
 docker stop -t 30 "$name" > /dev/null
 probe continue
+printf 'An older note\n' > "$work/state/codex/.roamspace-agents.md"
+printf 'An older note\nMy own rule\n' > "$work/state/codex/AGENTS.md"
 start
+{ cat image/agents.md; echo "My own rule"; } | cmp -s - "$work/state/codex/AGENTS.md" || fail "Codex gets the new note, above the user's own rules"
+ok "Codex gets the new note, above the user's own rules"
 inside t3 project add /state/workspaces --title Second > /dev/null
 # The lost copy went on past the save, so its devices hold later positions than the save has.
 for position in $((head - 1)) $((head + 50)); do
