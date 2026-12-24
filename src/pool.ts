@@ -42,12 +42,14 @@ const Lender = Schema.Struct({
   at: Schema.Finite,
   version: Schema.NonEmptyString,
   cpus: Schema.Int,
-  /** For the container. The rest stays free for the owner. */
+  /** The most that a new container can get now. The rest stays free for the owner. */
   memoryGb: Schema.Finite,
+  memory: Schema.Struct({ total: Schema.Finite, used: Schema.Finite }),
   /** How many CPUs have work. Can be more than there are. */
   busy: Schema.Finite,
   overloaded: Schema.Boolean,
-  loan: Schema.NullOr(Loan),
+  /** One for each workspace that uses it. */
+  loans: Schema.Array(Loan),
 });
 export type Lender = typeof Lender.Type;
 
@@ -66,7 +68,8 @@ const refuse = (detail: string) => new CloudError({ detail, refused: true });
 export const makePool = (records: SharedRecords) => {
   const shared = makeShared({
     records,
-    key: "pool",
+    // Until 0.7.1 it was `pool`, with one loan for each machine.
+    key: "lenders",
     what: "list of machines that lend",
     schema: Pool,
     empty: { lenders: {} },
@@ -93,23 +96,21 @@ export const makePool = (records: SharedRecords) => {
 };
 export type PoolPorts = ReturnType<typeof makePool>;
 
-export const BUSY = "it is overloaded itself";
-/** For the workspace `name` on `host`, which asks only if it has no machine. */
-const whyNot = (
-  lender: Lender,
-  now: number,
-  { host, name }: { readonly host: string; readonly name: string },
-): string | undefined => {
+/** With less than this, a container is of little use, and could take what the owner's own work needs. */
+const LEAST_MEMORY_GB = 4;
+/** Why it takes no work from others now. */
+export const whyBusy = ({ overloaded, memoryGb }: Pick<Lender, "overloaded" | "memoryGb">) =>
+  overloaded
+    ? "it is overloaded itself"
+    : memoryGb < LEAST_MEMORY_GB
+      ? "it has too little free memory"
+      : undefined;
+const whyNot = (lender: Lender, now: number): string | undefined => {
   const minutes = Math.floor((now - lender.at) / 60_000);
   if (now - lender.at > SILENT_MS) return `nothing was heard of it for ${minutes} minutes`;
   if (lender.version !== packageJson.version)
     return `it has roamspace ${lender.version}, and this machine ${packageJson.version}`;
-  const { loan } = lender;
-  // One of its own that it does not know anymore keeps nobody out.
-  if (loan !== null && !(loan.from === host && loan.name === name))
-    return `${loan.name} on ${loan.from} uses it`;
-  if (lender.overloaded) return BUSY;
-  return undefined;
+  return whyBusy(lender);
 };
 
 /** Since when this machine keeps seeing the same sign of life of a lender, by its own clock. */
@@ -133,42 +134,41 @@ export const makeOwn = (
   };
   const loanOf = (machine: string) =>
     Effect.map(pool.read, ({ lenders }) => {
-      for (const [name, lender] of Object.entries(lenders))
-        if (lender.loan?.machine === machine) return { name, lender, loan: lender.loan };
+      for (const [name, lender] of Object.entries(lenders)) {
+        const loan = lender.loans.find((one) => one.machine === machine);
+        if (loan !== undefined) return { name, lender, loan };
+      }
       return undefined;
     });
   return {
-    /** What the workspace `name` can use. */
-    offers: (name: string) =>
-      Effect.gen(function* () {
-        const now = yield* Clock.currentTimeMillis;
-        const { lenders } = yield* pool.read;
-        return Object.entries(lenders)
-          .filter(([one, { at }]) => one !== host && now - at < FORGET_MS)
-          .map(
-            ([size, lender]): Offer => ({
-              size,
-              cpus: lender.cpus,
-              memoryGb: lender.memoryGb,
-              price: 0,
-              busy: lender.busy,
-              unavailable: whyNot(lender, now, { host, name }) ?? null,
-            }),
-          );
-      }),
+    /** What workspaces here can use. */
+    offers: Effect.gen(function* () {
+      const now = yield* Clock.currentTimeMillis;
+      const { lenders } = yield* pool.read;
+      return Object.entries(lenders)
+        .filter(([one, { at }]) => one !== host && now - at < FORGET_MS)
+        .map(
+          ([size, { cpus, memoryGb, memory, busy, ...lender }]): Offer => ({
+            ...{ size, cpus, memoryGb, memory, busy, price: 0 },
+            unavailable: whyNot({ cpus, memoryGb, memory, busy, ...lender }, now) ?? null,
+          }),
+        );
+    }),
     /** Asks for a container there. Safe to repeat. */
     create: (lender: string, asked: Omit<Loan, "from" | "ready" | "problem">) =>
       Effect.gen(function* () {
         const now = yield* Clock.currentTimeMillis;
         yield* pool.change(lender, (known) => {
-          if (known?.loan?.machine === asked.machine) return known;
+          if (known?.loans.some((one) => one.machine === asked.machine)) return known;
           if (known === undefined || lender === host)
             return refuse(`${lender} does not lend. Run \`roamspace machine lend\` on it.`);
-          const reason = whyNot(known, now, { host, name: asked.name });
+          const reason = whyNot(known, now);
           if (reason !== undefined) return refuse(`${lender} cannot be used now: ${reason}.`);
           // Without the comment at its end.
           const publicKey = asked.publicKey.split(" ").slice(0, 2).join(" ");
-          return { ...known, loan: { ...asked, publicKey, from: host, ready: null, problem: null } };
+          // An earlier one of this workspace that it does not know anymore has no use.
+          const others = known.loans.filter((one) => !(one.from === host && one.name === asked.name));
+          return { ...known, loans: [...others, { ...asked, publicKey, from: host, ready: null, problem: null }] };
         });
       }),
     /** How to reach it. Undefined until it runs. */
@@ -201,7 +201,9 @@ export const makeOwn = (
         const found = yield* loanOf(machine);
         if (found !== undefined)
           yield* pool.change(found.name, (known) =>
-            known?.loan?.machine === machine ? { ...known, loan: null } : known,
+            known?.loans.some((one) => one.machine === machine)
+              ? { ...known, loans: known.loans.filter((one) => one.machine !== machine) }
+              : known,
           );
       }),
   };

@@ -126,7 +126,7 @@ export interface ContainerOptions {
 const containerName = (id: string) => `roamspace-${id}`;
 const helperName = (id: string) => `${containerName(id)}-docker`;
 const LENT = "-lent";
-const LENT_NETWORK = "roamspace-lent";
+const LENT_NETWORK = "roamspace-lent-apart";
 
 const parseContainerStatus = (states: ReadonlyArray<string>): ContainerStatus | undefined => {
   if (states.length === 0) return "absent";
@@ -576,9 +576,13 @@ const make = Effect.fn("WorkspaceContainers.make")(function* (options: Container
     function* ({ machine, host, image, address, seconds, idleMinutes, publicKey, memoryBytes }) {
       const operation = "start a container to lend";
       yield* endLent(machine);
-      // Without this, it could reach the other containers here. With Podman, each is alone already.
-      if (!podman && (yield* Effect.result(call(operation, ["network", "inspect", LENT_NETWORK])))._tag === "Failure")
-        yield* call(operation, ["network", "create", LENT_NETWORK]);
+      // Without this, it could reach the other containers here, also those for other workspaces. With Podman,
+      // each is alone already.
+      if (!podman && (yield* Effect.result(call(operation, ["network", "inspect", LENT_NETWORK])))._tag === "Failure") {
+        const apart = "com.docker.network.bridge.enable_icc=false";
+        // Two can be started at the same time.
+        yield* Effect.ignore(call(operation, ["network", "create", "--opt", apart, LENT_NETWORK]));
+      }
       const name = `${machine}${LENT}`;
       yield* call(operation, [
         "run",

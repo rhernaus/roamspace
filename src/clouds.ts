@@ -31,8 +31,14 @@ export interface Offer {
   readonly price: number | null;
   /** Why the owner's account cannot rent it now. */
   readonly unavailable: string | null;
-  /** How many of its CPUs have work now, if it is a machine that also does other things. */
+  /** For a machine that also does other things: how many of its CPUs have work now, and its memory. */
   readonly busy?: number;
+  readonly memory?: Memory;
+}
+/** In gigabytes. */
+export interface Memory {
+  readonly total: number;
+  readonly used: number;
 }
 export interface Offers {
   /** What prices are in, such as "$". Budgets are in the same currency. */

@@ -25,7 +25,7 @@ import * as WorkspaceHost from "./Host.ts";
 import * as WorkspaceRecords from "./Records.ts";
 import * as Rentals from "./Rentals.ts";
 import { PREPARED_WITHIN_MS, type Rental } from "./Rentals.ts";
-import { type AgentPorts, answerAsk, endUnready, forbid, FREE, makeBudgetPort } from "./agents.ts";
+import { type AgentPorts, answerAsk, endUnready, forbid, FREE, freeLabel, makeBudgetPort } from "./agents.ts";
 import { type Answer, ASKS, makeAsks } from "./asks.ts";
 import { type Budget, type BudgetError, type Limits, makeBudgets, type Policy } from "./budget.ts";
 import { localImage } from "./image.ts";
@@ -72,6 +72,8 @@ export class WorkspaceSetupError extends Schema.TaggedError<WorkspaceSetupError>
 
 export interface BurstInput {
   readonly name: string;
+  /** What agents will call it. Without one, it gets the name of its size or of the owner's machine. */
+  readonly label?: string;
   /** Null for the only one that was added. */
   readonly cloud: string | null;
   readonly size: string | undefined;
@@ -93,7 +95,7 @@ const SHARE_IMAGES_EVERY_MS = 60_000;
 const SHARE_IMAGES_RETRY_MS = 2 * 60 * 60_000;
 const SUPERVISE_EVERY = "10 seconds";
 /** Of one workspace at the same time. Each one asks the bucket and the provider. */
-const MOST_QUESTIONS = 5;
+const MOST_QUESTIONS = 10;
 const SAVE_AT_LEAST_EVERY_MS = 5 * 60_000;
 const SAVE_RETRY_MAX_MS = 5 * 60_000;
 const SLOW_SAVE_MS = 15 * 60_000;
@@ -712,9 +714,11 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
             ? `${name} is on ${record.machine}. Run this there.`
             : `${name} does not run here. Start it first with \`roamspace start ${name}\`.`,
         );
+      const taken = (yield* rentalFiles.all).filter((one) => one.name === name).map(Rentals.labelOf);
+      if (cloudName === OWN && taken.includes(input.size!))
+        return yield* refuse(`${name} uses ${input.size} already.`);
       // An older `away` looks elsewhere, and would run everything at home.
-      const knows = cloudName === OWN ? "machine of the owner" : "--stop-renting";
-      const ready = `test -d ${ASKS}/out && away --help | grep -q -e '${knows}'`;
+      const ready = `test -d ${ASKS}/out && away --help | grep -q -e '--on <machine>'`;
       yield* workspaces.exec(name, ["sh", "-c", ready]).pipe(
         Effect.mapError(() =>
           refuse(
@@ -731,6 +735,7 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
         name,
         workspace: record.workspace,
         machine,
+        label: input.label ?? freeLabel(input.size ?? "machine", taken),
         cloud: cloudName,
         id: null,
         until: now + seconds * 1000,
@@ -757,10 +762,7 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
               ...{ size: input.size, seconds, publicKey },
             });
       // Before it exists, so that the service finds it if this command dies.
-      if (!(yield* rentalFiles.write(rental)))
-        return yield* refuse(
-          `This machine already rented one for ${name}. See \`roamspace list\`.`,
-        );
+      yield* rentalFiles.write(rental);
       return yield* Rentals.rent(
         yield* rentalPorts(ports, cloudName),
         rental,
@@ -775,7 +777,6 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
   const lenderOf = (ports: Effect.Success<typeof built>) => {
     const containers = Context.get(ports, WorkspaceContainers.WorkspaceContainers);
     const workspaces = Context.get(ports, WorkspaceHost.WorkspaceHost);
-    const memoryBytes = Math.floor(NodeOS.totalmem() / 2);
     const host = NodeOS.hostname();
     return makeLender({
       host,
@@ -783,8 +784,11 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
       pool: poolOf(ports),
       kept: containers.lent,
       prepare: ({ image }) => workspaces.prepare(image, false),
-      start: ({ machine, image, publicKey, idleMinutes }, { address, seconds }) =>
-        containers.lend({ machine, image, publicKey, idleMinutes, host, address, seconds, memoryBytes }),
+      start: ({ machine, image, publicKey, idleMinutes }, { address, seconds, memoryGb }) =>
+        containers.lend({
+          ...{ machine, image, publicKey, idleMinutes, host, address, seconds },
+          memoryBytes: memoryGb * 1024 ** 3,
+        }),
       end: containers.endLent,
       load: Effect.sync(() => {
         const [cpus, [busy = 0]] = [NodeOS.availableParallelism(), NodeOS.loadavg()];
@@ -793,10 +797,13 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
           const pressure = NodeFS.readFileSync("/proc/pressure/cpu", "utf8");
           waiting = Number(/^some .*avg60=([\d.]+)/mu.exec(pressure)?.[1] ?? 0);
         } catch {}
+        const [total, free] = [NodeOS.totalmem(), NodeOS.freemem()].map((bytes) => bytes / 1024 ** 3) as [number, number];
         return {
           cpus,
           busy,
-          memoryGb: Math.round(memoryBytes / 1024 ** 3),
+          memory: { total: Math.round(total), used: Math.round(total - free) },
+          // What is in use by others already does not count twice, because that is not free.
+          memoryGb: Math.floor(Math.min(total / 2, free)),
           // As in `away`: that much work, and it has to wait for a CPU often.
           overloaded: busy >= cpus && waiting >= 25,
         };
@@ -1058,8 +1065,8 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
     );
     return yield* Effect.gen(function* () {
       for (const rental of yield* rentalFiles.all) {
-        if (tending.has(rental.name)) continue;
-        tending.add(rental.name);
+        if (tending.has(rental.machine)) continue;
+        tending.add(rental.machine);
         yield* Effect.forkDetach(
           rentalPorts(ports, rental.cloud).pipe(
             Effect.flatMap((known) => Rentals.tend(known, rental)),
@@ -1071,7 +1078,7 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
                     Effect.ignore(rentalFiles.change(rental, { problem: error.message })),
                   ),
             ),
-            Effect.ensuring(Effect.sync(() => tending.delete(rental.name))),
+            Effect.ensuring(Effect.sync(() => tending.delete(rental.machine))),
           ),
         );
       }

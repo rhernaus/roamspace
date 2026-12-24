@@ -76,6 +76,7 @@ const makeWorld = Effect.gen(function* () {
       name: "demo",
       workspace: "w1",
       machine: "rented",
+      label: "large",
       cloud: "test",
       id: null,
       until: now + HOUR,
@@ -94,7 +95,7 @@ const makeWorld = Effect.gen(function* () {
   );
   const rent = Effect.gen(function* () {
     const rental = yield* asked;
-    assert.isTrue(yield* files.write(rental));
+    yield* files.write(rental);
     const request = { seconds: 3600, create: answer(Effect.suspend(() => world.create)) };
     const renting = yield* Effect.forkChild(
       Effect.exit(Rentals.rent(ports, rental, request, "KEY", () => Effect.void)),
@@ -107,15 +108,16 @@ const makeWorld = Effect.gen(function* () {
     return (yield* Fiber.join(renting))._tag;
   });
   /** What `away` would do: here or there. */
-  const goesThere = () => Effect.orDie(fs.exists(`${out}/door/ssh_config`));
+  const goesThere = () => Effect.orDie(fs.exists(`${out}/doors/rented/ssh_config`));
   /** The clock of the files is the real one, so a use is a time that the test sets. */
   const use = Effect.gen(function* () {
     const now = new Date(yield* Clock.currentTimeMillis);
-    yield* Effect.orDie(fs.writeFileString(`${into}/used`, ""));
-    for (const file of [`${into}/used`, `${out}/door/known_hosts`])
+    yield* Effect.orDie(fs.makeDirectory(`${into}/used`, { recursive: true }));
+    yield* Effect.orDie(fs.writeFileString(`${into}/used/rented`, ""));
+    for (const file of [`${into}/used/rented`, `${out}/doors/rented/known_hosts`])
       yield* Effect.orDie(fs.utimes(file, now, now));
   });
-  return Object.assign(world, { into, out, ports, files, door, file, tend, rent, goesThere, use });
+  return Object.assign(world, { folder: `${root}/rentals`, into, out, ports, files, door, file, tend, rent, goesThere, use });
 });
 
 type World = Effect.Success<typeof makeWorld>;
@@ -146,7 +148,7 @@ it.effect("a wrong time on a file of the workspace does not keep a machine", () 
       const later = new Date("2099-01-01");
       yield* rent;
       yield* use;
-      yield* fs.utimes(`${into}/used`, later, later);
+      yield* fs.utimes(`${into}/used/rented`, later, later);
       yield* TestClock.adjust("20 minutes");
       yield* tend;
       assert.strictEqual(machines.size, 1);
@@ -156,7 +158,7 @@ it.effect("a wrong time on a file of the workspace does not keep a machine", () 
       // The next one starts with the same file.
       yield* rent;
       yield* use;
-      yield* fs.utimes(`${into}/used`, later, later);
+      yield* fs.utimes(`${into}/used/rented`, later, later);
       yield* TestClock.adjust("31 minutes");
       yield* tend;
       assert.strictEqual(machines.size, 0);
@@ -265,27 +267,23 @@ it.effect("the service writes only where the workspace cannot, whatever that put
       const fs = yield* FileSystem.FileSystem;
       const { into, out, rent, tend, goesThere, use } = world;
       yield* fs.writeFileString(`${into}/../mine`, "mine");
-      for (const file of ["used", "ssh_config", "door"]) yield* fs.symlink("../mine", `${into}/${file}`);
+      for (const file of ["used", "ssh_config", "doors"]) yield* fs.symlink("../mine", `${into}/${file}`);
       yield* rent;
       yield* tend;
       assert.isTrue(yield* goesThere());
       assert.strictEqual(yield* fs.readFileString(`${into}/../mine`), "mine");
-      assert.deepStrictEqual((yield* fs.readDirectory(into)).sort(), ["door", "ssh_config", "used"]);
+      assert.deepStrictEqual((yield* fs.readDirectory(into)).sort(), ["doors", "ssh_config", "used"]);
       // Only this user may read the key.
-      assert.strictEqual((yield* fs.stat(`${out}/door/id`)).mode & 0o077, 0);
+      assert.strictEqual((yield* fs.stat(`${out}/doors/rented/id`)).mode & 0o077, 0);
 
       // Closed by accident, or after a restore: the next look opens it again.
-      yield* world.door.clear("demo");
+      assert.strictEqual(yield* fs.readFileString(`${out}/doors/rented/label`), "large");
+      yield* world.door.clear((yield* world.file)!);
       yield* fs.remove(`${into}/used`);
       yield* tend;
       yield* use;
       assert.isTrue(yield* goesThere());
 
-      // Until 0.6.0, this kept the workspace's other projects out.
-      yield* fs.writeFileString(`${out}/door/project`, "/state/p/.git");
-      yield* tend;
-      assert.isTrue(yield* goesThere());
-      assert.isFalse(yield* fs.exists(`${out}/door/project`));
     }),
   ),
 );
@@ -438,7 +436,7 @@ it.effect("a look that began before the owner stopped it does not open the door"
       const { ports, files, door, file, rent, goesThere } = world;
       yield* rent;
       const seen = (yield* file)!;
-      yield* door.close("demo");
+      yield* door.close(seen);
       yield* files.change(seen, { stop: true });
       yield* Rentals.tend(ports, seen);
       assert.isFalse(yield* goesThere());
@@ -513,8 +511,8 @@ it.effect("a command that died while renting leaves nothing behind", () =>
   ),
 );
 
-it.effect("an old rental cannot change or remove the file of a newer one", () =>
-  withWorld(({ files, rent, file }) =>
+it.effect("each rental has its own file, also one from before 0.8.0", () =>
+  withWorld(({ files, rent, file, folder }) =>
     Effect.gen(function* () {
       yield* rent;
       const old = (yield* file)!;
@@ -522,14 +520,20 @@ it.effect("an old rental cannot change or remove the file of a newer one", () =>
       yield* files.change(old, { problem: "p" });
       assert.deepInclude(yield* file, { problem: "p", id: "id1" });
       const newer = { ...old, machine: "newer" };
-      assert.isFalse(yield* files.write(newer));
+      yield* files.write(newer);
       yield* files.forget(old);
       assert.isUndefined(yield* files.change(old, { problem: "late" }));
-      assert.isTrue(yield* files.write(newer));
-      yield* files.forget(old);
-      assert.isUndefined(yield* files.change(old, { problem: "late" }));
-      assert.isFalse(yield* files.write(old));
       assert.deepStrictEqual(yield* files.all, [newer]);
+
+      // Then the file had the name of the workspace, and the rental no label.
+      const fs = yield* FileSystem.FileSystem;
+      const { label: _, ...before } = newer;
+      yield* fs.remove(`${folder}/newer.json`);
+      yield* fs.writeFileString(`${folder}/demo.json`, JSON.stringify(before));
+      assert.deepStrictEqual(yield* files.all, [before]);
+      assert.strictEqual(Rentals.labelOf(before), "machine");
+      yield* files.forget(before);
+      assert.deepStrictEqual(yield* files.all, []);
     }),
   ),
 );

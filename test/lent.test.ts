@@ -21,6 +21,7 @@ import { sshFiles } from "../src/rented.ts";
 const IMAGE = process.env.LENT_IMAGE;
 const [engine = "docker", ...prefix] = (process.env.LENT_ENGINE ?? "docker").split(" ");
 const MACHINE = "roamspace-0e57ed00";
+const SECOND = "roamspace-0000000f";
 const BYTES = 2 * 1024 ** 3;
 
 describe.skipIf(IMAGE === undefined)("a lent container", () => {
@@ -56,14 +57,14 @@ describe.skipIf(IMAGE === undefined)("a lent container", () => {
   };
   const mine = makeKey("mine");
   const other = makeKey("other");
-  const lend = async (seconds: number, idleMinutes: number, key = mine) => {
+  const lend = async (seconds: number, idleMinutes: number, machine = MACHINE) => {
     const { port, hostKey } = await use((containers) =>
       containers.lend({
-        ...{ machine: MACHINE, host: "lender", image: IMAGE!, address: "127.0.0.1", seconds, idleMinutes },
+        ...{ machine, host: "lender", image: IMAGE!, address: "127.0.0.1", seconds, idleMinutes },
         ...{ publicKey: mine.publicKey, memoryBytes: BYTES },
       }),
     );
-    const access = { address: { host: "127.0.0.1", port, user: "t3" }, key: key.key, hostKey, own: "lender" };
+    const access = { address: { host: "127.0.0.1", port, user: "t3" }, key: mine.key, hostKey, own: "lender" };
     const place = fs.mkdtempSync(path.join(folder, "ssh-"));
     for (const [name, text] of Object.entries(sshFiles(access, place)))
       fs.writeFileSync(path.join(place, name), text, { mode: 0o600 });
@@ -78,9 +79,12 @@ describe.skipIf(IMAGE === undefined)("a lent container", () => {
     }
     return false;
   };
-  beforeAll(() => use((containers) => containers.endLent(MACHINE)));
+  const endAll = async () => {
+    for (const machine of [MACHINE, SECOND]) await use((containers) => containers.endLent(machine));
+  };
+  beforeAll(endAll);
   afterAll(async () => {
-    await use((containers) => containers.endLent(MACHINE));
+    await endAll();
     fs.rmSync(folder, { recursive: true, force: true });
   });
 
@@ -101,7 +105,7 @@ describe.skipIf(IMAGE === undefined)("a lent container", () => {
     assert.strictEqual(known.HostConfig.Memory, BYTES);
     assert.isAbove(known.HostConfig.PidsLimit, 0);
     assert.include(["no", ""], known.HostConfig.RestartPolicy.Name);
-    assert.deepStrictEqual(Object.keys(known.NetworkSettings.Networks), ["roamspace-lent"]);
+    assert.deepStrictEqual(Object.keys(known.NetworkSettings.Networks), ["roamspace-lent-apart"]);
 
     // Nobody else, and no way further.
     const wrong = to.map((one) => one.replace(/ssh_config$/u, "wrong"));
@@ -117,6 +121,21 @@ describe.skipIf(IMAGE === undefined)("a lent container", () => {
     ssh(to, "mkdir -p /state/a/b && touch /state/a/b/c && chmod -R a-w /state/a");
     await use((containers) => containers.endLent(MACHINE));
     assert.deepStrictEqual(await use((containers) => containers.lent), []);
+  });
+
+  it("lends to two workspaces at the same time, which cannot reach each other", { timeout: 120_000 }, async () => {
+    const [one, two] = await Promise.all([lend(600, 60), lend(600, 60, SECOND)]);
+    const serve = "nohup node -e 'require(\"net\").createServer((c) => c.end(\"hello\")).listen(8000)' > /dev/null 2>&1 & sleep 2";
+    assert.strictEqual(ssh(one, serve).status, 0);
+    const [known] = JSON.parse(docker("inspect", `${MACHINE}-lent`));
+    const { IPAddress } = known.NetworkSettings.Networks["roamspace-lent-apart"];
+    const reach = (from: string[], host: string) => ssh(from, `timeout 5 bash -c 'cat < /dev/tcp/${host}/8000'`).stdout;
+    assert.strictEqual(reach(one, IPAddress), "hello");
+    assert.strictEqual(reach(two, IPAddress), "");
+    // Ending one leaves the other alone.
+    await use((containers) => containers.endLent(MACHINE));
+    assert.strictEqual(ssh(two, "echo here").stdout, "here\n");
+    await use((containers) => containers.endLent(SECOND));
   });
 
   it("ends by itself when nobody is in it, and not before", { timeout: 120_000 }, async () => {

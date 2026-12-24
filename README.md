@@ -188,11 +188,13 @@ When this machine is overloaded, `away` gets one of your own machines by itself,
 an agent sees with `away --status` how busy this machine is and what it can use, and asks for one by name:
 
 ```sh
-away --rent my-server           # one of yours, for free
-away --rent default --hours 1   # or a rented one, by its size
+away --on my-server pnpm test   # on one of yours, for free
+away --rent default --hours 1   # or rent one, by its size
+away --on default pnpm build    # and use it
 ```
 
-The machine belongs to the workspace, so agents in all its projects use it. Your own machines that lend are always allowed.
+An agent can use several machines at the same time, such as for a part of the tests on each. They belong to the
+workspace, so agents in all its projects can use them. Your own machines that lend are always allowed.
 Agents can only rent after you set a budget:
 
 ```sh

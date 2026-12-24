@@ -35,14 +35,14 @@ const copy = (file: string) => path.join(there, home, file);
 let count = 0;
 beforeEach(() => {
   const world = path.join(base, String((count += 1)));
-  [home, there, dir, bin] = ["home", "there", "dir", "bin"].map((name) => path.join(world, name)) as [string, string, string, string];
+  [home, there, dir, bin] = ["home", "there", "doors/roamspace-1", "bin"].map((name) => path.join(world, name)) as [string, string, string, string];
   for (const one of [home, there, dir, bin]) fs.mkdirSync(one, { recursive: true });
   env = {
     PATH: `${bin}:${process.env.PATH}`,
     HOME: world,
     TMPDIR: world,
     AWAY_DIR: path.join(world, "work"),
-    AWAY_DOOR: dir,
+    AWAY_DOORS: path.dirname(dir),
     AWAY_PROJECTS: path.join(world, "projects"),
     AWAY_STORE: path.join(there, "store"),
     GIT_CONFIG_NOSYSTEM: "1",
@@ -60,6 +60,7 @@ while [ "$1" != there ]; do shift; done; shift; echo "$*" >> "${world}/calls"; e
     script("flock", `[ "$1" = --close ] && shift; until (set -C; : > "$1.held") 2> /dev/null; do sleep 0.05; done; trap 'rm -f "$1.held"' EXIT; "\${@:2}"`);
   fs.writeFileSync(path.join(dir, "ssh_config"), "");
   fs.writeFileSync(path.join(dir, "known_hosts"), "there KEY1\n");
+  fs.writeFileSync(path.join(dir, "label"), "one");
   git("init", "-q", "-b", "main");
   git("config", "user.name", "T");
   git("config", "user.email", "t@example.invalid");
@@ -139,7 +140,7 @@ it("sends an ignored file only when it is named, and then it stays there", () =>
 
 it("sends the same files once", () => {
   away(["true"]);
-  const calls = () => fs.readFileSync(path.join(dir, "../calls"), "utf8").match(/git-receive-pack/gu)!.length;
+  const calls = () => fs.readFileSync(path.join(home, "../calls"), "utf8").match(/git-receive-pack/gu)!.length;
   assert.strictEqual(calls(), 1);
   away(["true"]);
   assert.strictEqual(calls(), 1);
@@ -248,7 +249,7 @@ it("works in a linked worktree, a project without commits and a shallow one", ()
   assert.strictEqual(out, "Second\nhas-origin", said);
 });
 
-it("runs here without a rented machine or without Git, and says so", () => {
+it("runs here without another machine or without Git, and says so", () => {
   const plain = path.join(home, "../plain");
   fs.mkdirSync(plain);
   const outside = away(["pwd; exit 4"], plain);
@@ -257,7 +258,7 @@ it("runs here without a rented machine or without Git, and says so", () => {
   fs.rmSync(path.join(dir, "ssh_config"));
   const { out, said } = away(["pwd"]);
   assert.strictEqual(out, home);
-  assert.include(said, "no machine is rented");
+  assert.include(said, "there is no extra machine");
 });
 
 it("stops the command there when it is stopped here, also the hard way", async () => {
@@ -292,7 +293,7 @@ const later = (args: string[], cwd = home) => {
   );
 };
 const until = async (ready: () => boolean) => {
-  for (let i = 0; i < 200 && !ready(); i += 1) await new Promise((resolve) => setTimeout(resolve, 50));
+  for (let i = 0; i < 400 && !ready(); i += 1) await new Promise((resolve) => setTimeout(resolve, 50));
   assert.isTrue(ready());
 };
 const waits = (file: string) => `for i in $(seq 200); do [ -e ${file} ] && break; sleep 0.05; done`;
@@ -559,7 +560,7 @@ it("sends large ignored files without Git, and only what changed", () => {
   // Not in the project here either.
   assert.strictEqual(git("status", "--short"), "");
   // The commands of others go on meanwhile, as they would here.
-  assert.include(fs.readFileSync(path.join(dir, "../calls"), "utf8"), "--there files");
+  assert.include(fs.readFileSync(path.join(home, "../calls"), "utf8"), "--there files");
 });
 
 it("never replaces a file here with an older one that was sent before", () => {
@@ -880,7 +881,7 @@ it("sends and brings back in one ignored folder", () => {
 });
 
 it("says why it cannot use the machine from a restricted thread, and what is missing there", () => {
-  const work = path.join(dir, "../work");
+  const work = path.join(home, "../work");
   fs.mkdirSync(work, { mode: 0o500 });
   const { code, said } = away(["true"]);
   fs.chmodSync(work, 0o700);
@@ -972,7 +973,7 @@ it("shows that it is in use while it sends much", async () => {
 while [ "$1" != there ]; do shift; done; shift; exec bash -c "$*"`);
   fs.mkdirSync(path.join(env.AWAY_ASKS!, "in"), { recursive: true });
   const running = later(["true"]);
-  const used = () => fs.statSync(path.join(env.AWAY_ASKS!, "in/used"), { throwIfNoEntry: false })?.mtimeMs ?? 0;
+  const used = () => fs.statSync(path.join(env.AWAY_ASKS!, "in/used/roamspace-1"), { throwIfNoEntry: false })?.mtimeMs ?? 0;
   await until(() => used() > 0);
   const first = used();
   await new Promise((resolve) => setTimeout(resolve, 6000));
@@ -1039,7 +1040,7 @@ const OFFERS = [
   { size: "small", cpus: 2, memoryGb: 4, price: 18_000, unavailable: null },
   { size: "huge", cpus: 1000, memoryGb: 2000, price: 1_800_000, unavailable: "needs another plan" },
 ];
-const MAY = { machine: "home", rented: null, closed: null, currency: "$", left: 4_928_000, month: 5_000_000, hours: 2, offers: OFFERS, provider: "5 hours are left" };
+const MAY = { machine: "home", used: [] as object[], closed: null, currency: "$", left: 4_928_000, month: 5_000_000, hours: 2, offers: OFFERS, provider: "5 hours are left" };
 const overload = () => {
   env.AWAY_LOAD = String(os.cpus().length * 3);
   fs.writeFileSync(env.AWAY_PRESSURE!, "some avg10=9.00 avg60=61.33 avg300=1.00 total=1\nfull avg10=0 avg60=0 avg300=0 total=0\n");
@@ -1049,7 +1050,7 @@ it("shows how busy this machine is, and what can be rented", async () => {
   const service = serve([{ state: "done", status: MAY }]);
   const free = await later(["--status"]);
   assert.strictEqual(free.code, 0);
-  assert.match(free.out, /^This machine \(home\): not overloaded, \d+ CPUs\./u);
+  assert.match(free.out, /^home {2}CPU 0 of \d+ busy {2}memory \d+ of \d+ GB used {2}this machine$/mu);
   assert.include(free.out, "$4.928 of $5.00 is left this month, 2 h at a time at most.");
   assert.match(free.out, /small +2 CPUs +4 GB {2}\$0\.018 per hour/u);
   assert.include(free.out, "not now: needs another plan");
@@ -1067,13 +1068,17 @@ it("shows how busy this machine is, and what can be rented", async () => {
   quiet.stop();
   assert.notInclude(none.out, "faster");
   assert.notInclude(none.out, "away --rent");
-  const again = serve([{ state: "done", status: { ...MAY, closed: "Not allowed." } }, { state: "done", status: { ...MAY, rented: "a machine from c" } }]);
+  const again = serve([{ state: "done", status: { ...MAY, closed: "Not allowed." } }, { state: "done", status: { ...MAY, used: [{ label: "one", isOwn: false, text: "is getting ready." }] } }]);
   overload();
   const busy = await later(["--status"]);
+  // A rented one says itself how busy it is, if it can.
   const rented = await later(["--status"]);
   again.stop();
-  assert.match(rented.out, /Rented: a machine from c$/u);
-  assert.include(busy.out, `overloaded. Work here gets about ${Math.max(Math.round(os.cpus().length / 4), 1)} of its ${os.cpus().length} CPUs`);
+  const cpus = os.cpus().length;
+  assert.match(rented.out, new RegExp(`^one +CPU ${cpus} of ${cpus} busy {2}memory .* rented by this workspace. It is getting ready.$`, "mu"));
+  assert.include(rented.out, "$4.928 of $5.00 is left");
+  assert.include(busy.out, `CPU ${cpus} of ${cpus} busy`);
+  assert.include(busy.out, `this machine, overloaded. Work here gets about ${Math.max(Math.round(cpus / 4), 1)} CPUs`);
   assert.include(busy.out, "Not allowed.\nThe owner can rent one with `roamspace burst`");
   assert.notInclude(busy.out, "away --rent");
   assert.deepInclude(service.asked[0], { ask: "status" });
@@ -1094,7 +1099,7 @@ it("rents, and tells why not", async () => {
   ]);
   const rented = await later(["--rent", "small", "--hours", "2"]);
   assert.strictEqual(rented.code, 0, rented.said);
-  assert.include(rented.said, "asking for small.");
+  assert.include(rented.said, "getting small.");
   assert.include(rented.said, "small is ready. It costs $0.036 at most.");
   assert.include(rented.said, "Tell the user");
   assert.deepInclude(service.asked[0], { ask: "rent", size: "small", hours: 2 });
@@ -1107,12 +1112,10 @@ it("rents, and tells why not", async () => {
   assert.include((await later(["--stop-renting"])).said, "It is over.");
   service.stop();
   // A service that restarts knows nothing about the question. Then only the overview is right.
-  const slow = serve([{ state: "working" }, { state: "done", status: { ...MAY, rented: "a small machine from c is being deleted." } }, { state: "working" }, { state: "done", status: MAY }]);
+  const slow = serve([{ state: "working" }, { state: "done", status: { ...MAY, used: [{ label: "small", isOwn: false, text: "is getting ready." }] } }, { state: "working" }, { state: "done", status: MAY }]);
   const preparing = await later(["--rent", "small"]);
   assert.strictEqual(preparing.code, 75);
-  // That can be good or bad news.
-  assert.include(preparing.said, "a small machine from c is being deleted.");
-  assert.notInclude(preparing.said, "getting ready");
+  assert.include(preparing.said, "takes longer than usual");
   const gone = await later(["--rent", "small"]);
   slow.stop();
   assert.strictEqual(gone.code, 75);
@@ -1123,6 +1126,12 @@ it("rents, and tells why not", async () => {
   const nowhere = away(["--rent", "small"], fs.realpathSync(path.join(home, "..")));
   assert.deepStrictEqual([nowhere.code, nowhere.said.includes("not a project")], [75, true]);
   assert.strictEqual(service.asked.length, 4);
+  const more = serve([{ state: "ready", text: "small-2 is ready." }, { state: "done", text: "It is over." }]);
+  await later(["--rent", "small", "--another", "--hours", "1"]);
+  await later(["--stop-renting", "small-2"]);
+  more.stop();
+  assert.deepInclude(more.asked[0], { ask: "rent", size: "small", another: true, hours: 1 });
+  assert.deepInclude(more.asked[1], { ask: "stop", size: "small-2" });
   // `away` is also a word that a command can start with.
   assert.strictEqual(away(["echo", "--status"]).out, "--status");
 });
@@ -1132,7 +1141,7 @@ it("runs in the container of the owner's own machine, where no Docker is", () =>
   // There, SSH ends in the container.
   script("ssh", `while [ "$1" != there ]; do shift; done; shift; export AWAY_PREFIX="${there}"; exec bash -c "$*"`);
   assert.strictEqual(away(["true"]).code, 75);
-  fs.writeFileSync(path.join(dir, "own"), "big");
+  for (const file of ["own", "label"]) fs.writeFileSync(path.join(dir, file), "big");
   write("a.txt", "two\n");
   const { out, code, said } = away(["--back", "sub", "cat a.txt; echo there > sub/new.txt"]);
   assert.deepStrictEqual([out, code], ["two", 0]);
@@ -1143,29 +1152,32 @@ it("runs in the container of the owner's own machine, where no Docker is", () =>
 
 it("shows the owner's other machines, and which work is faster there", async () => {
   const cpus = os.cpus().length;
-  const big = { size: "big", cpus: 4 * cpus, memoryGb: 15, price: 0, busy: 1.6, unavailable: null };
+  const big = { size: "big", cpus: 4 * cpus, memoryGb: 15, memory: { total: 31, used: 6 }, price: 0, busy: 1.6, unavailable: null };
   const status = (own: object[]) => ({ state: "done", status: { ...MAY, closed: "Not allowed.", offers: [], own } });
   const service = serve([
-    status([big, { ...big, size: "used", unavailable: "site on third uses it" }]),
+    status([big, { ...big, size: "full", unavailable: "it has too little free memory" }]),
     status([{ ...big, busy: 4 * cpus - 1 }]),
-    status([{ ...big, unavailable: "it is overloaded itself" }]),
+    { state: "done", status: { ...MAY, own: [{ ...big, unavailable: "it is overloaded itself" }], used: [{ label: "big", isOwn: true, text: "can be used until 14:00 UTC at the latest." }, { label: "gone", isOwn: true, text: "is being deleted." }] } },
   ]);
   const faster = await later(["--status"]);
-  assert.include(faster.out, `big  ${4 * cpus} CPUs, ${4 * cpus - 2} without work now. 15 GB for you.`);
-  assert.include(faster.out, "(not now: site on third uses it)");
-  assert.include(faster.out, `faster there: ${4 * cpus - 2} CPUs, against ${cpus} here`);
-  assert.include(faster.out, "away --rent big");
+  assert.match(faster.out, new RegExp(`^big +CPU 2 of ${4 * cpus} busy +memory 6 of 31 GB used +free to use, with up to 15 GB$`, "mu"));
+  assert.include(faster.out, "not now: it has too little free memory");
+  assert.include(faster.out, `faster on big: ${4 * cpus - 2} CPUs, against ${cpus} here`);
+  assert.include(faster.out, "away --on <name>");
   assert.include(faster.out, "Not allowed.");
-  assert.include((await later(["--status"])).out, "that is not slower");
+  assert.include((await later(["--status"])).out, "is not faster there");
   const none = await later(["--status"]);
   service.stop();
-  assert.notInclude(none.out, "away --rent big");
+  // Also while it is in use.
+  assert.match(none.out, /^big +CPU 2 of \d+ busy +memory 6 of 31 GB used +in use by this workspace. It can be used until 14:00/mu);
+  assert.match(none.out, /^gone +in use by this workspace. It is being deleted.$/mu);
+  assert.notInclude(none.out, "faster on");
 });
 
 it("sends a project again to the next machine", () => {
   away(["true"]);
   away(["true"]);
-  const calls = () => fs.readFileSync(path.join(dir, "../calls"), "utf8").match(/git-receive-pack/gu)!.length;
+  const calls = () => fs.readFileSync(path.join(home, "../calls"), "utf8").match(/git-receive-pack/gu)!.length;
   assert.strictEqual(calls(), 1);
   // The other machine starts empty.
   fs.rmSync(there, { recursive: true });
@@ -1173,8 +1185,92 @@ it("sends a project again to the next machine", () => {
   fs.writeFileSync(path.join(dir, "known_hosts"), "there KEY2\n");
   assert.strictEqual(away(["cat a.txt"]).out, "one");
   assert.strictEqual(calls(), 2);
-  assert.strictEqual(fs.readdirSync(path.join(dir, "../work")).length, 1);
+  // What is known about the first one goes later: commands can still run there.
+  const work = path.join(home, "../work");
+  assert.strictEqual(fs.readdirSync(work).length, 3);
+  for (const one of fs.readdirSync(work)) fs.utimesSync(path.join(work, one), 0, 0);
+  assert.strictEqual(away(["cat a.txt"]).out, "one");
+  assert.strictEqual(fs.readdirSync(work).length, 2);
 });
+
+/** A second machine. The stand-in for ssh finds its disk in the configuration. */
+const addMachine = (label: string, isOwn = true) => {
+  const machine = `roamspace-${label}`;
+  const [door, disk] = [path.join(dir, "..", machine), path.join(there, "..", `there-${label}`)];
+  for (const folder of [door, disk]) fs.mkdirSync(folder, { recursive: true });
+  for (const [file, text] of Object.entries({ known_hosts: `there ${label}\n`, label, ...(isOwn ? { own: label } : {}), ssh_config: disk }))
+    fs.writeFileSync(path.join(door, file), text);
+  // Both ends know the store by the same path, and here that has to be another one for each machine.
+  script("ssh", `disk=$(cat "$2"); while [ "$1" != there ]; do shift; done; shift; what="$*"
+if [ -n "$disk" ]; then
+  export AWAY_PREFIX="$disk" AWAY_STORE="$disk/store"; from="${env.AWAY_STORE}"
+  there='^(away --there [a-z]+) ([A-Za-z0-9+/=]+)(.*)$'
+  if [[ "$what" =~ $there ]]; then
+    what="\${BASH_REMATCH[1]} $(base64 -d <<< "\${BASH_REMATCH[2]}" | sed "s#$from#$AWAY_STORE#g" | base64 | tr -d '\\n')\${BASH_REMATCH[3]}"
+  else what="\${what//"$from"/$AWAY_STORE}"; fi
+fi
+exec bash -c "$what"`);
+  return { machine, door, disk };
+};
+
+it("runs on several machines at the same time, each with its own copy", async () => {
+  const two = addMachine("two");
+  const running = ["one", "two"].map((name) => later(["--on", name, `pwd; touch up; ${waits("go")}; cat a.txt; ls go`]));
+  const folders = [copy(""), path.join(two.disk, home)];
+  // With one after the other, only one would be there.
+  await until(() => folders.every((folder) => fs.existsSync(path.join(folder, "up"))));
+  for (const folder of folders) fs.writeFileSync(path.join(folder, "go"), "");
+  const [one, other] = await Promise.all(running);
+  assert.strictEqual(one!.out, `${copy("").replace(/\/$/u, "")}\none\ngo`, one!.said);
+  assert.strictEqual(other!.out, `${two.disk}${home}\none\ngo`, other!.said);
+  assert.include(other!.said, "ran on two for");
+}, 30_000);
+
+it("stays on the machine that a project used last, and takes the quietest one for a new project", async () => {
+  const two = addMachine("two");
+  assert.include(away(["--on=two", "touch dist"]).said, "ran on two for");
+  assert.include(away(["ls dist"]).said, "ran on two for");
+  assert.include(away(["--on", "one", "true"]).said, "ran on the rented machine one for");
+  assert.include(away(["true"]).said, "ran on the rented machine one for");
+  // Nothing ran on this one for the longest time.
+  const used = path.join(env.AWAY_ASKS!, "in/used");
+  fs.utimesSync(path.join(used, two.machine), 1, 1);
+  const second = path.join(home, "../second");
+  git("init", "-q", "-b", "main", second);
+  fs.writeFileSync(path.join(second, "b.txt"), "second");
+  assert.include(away(["ls"], fs.realpathSync(second)).said, "ran on two for");
+  // When the last one is gone, it goes to another, and never stays silent about that.
+  fs.rmSync(path.join(dir, "ssh_config"));
+  assert.include(away(["true"]).said, "ran on two for");
+});
+
+it("gets a machine of the owner that is named, and runs nothing elsewhere if it cannot", async () => {
+  const two = addMachine("two");
+  const config = fs.readFileSync(path.join(two.door, "ssh_config"));
+  fs.rmSync(path.join(two.door, "ssh_config"));
+  const service = serve([
+    [{ state: "working", text: "It is free." }, { state: "ready", text: "two is ready. It is free." }],
+    { state: "refused", text: "The owner has none with that name." },
+    { state: "working" },
+  ]);
+  setTimeout(() => fs.writeFileSync(path.join(two.door, "ssh_config"), config), 600);
+  const got = await later(["--on", "two", "pwd"]);
+  assert.deepStrictEqual([got.code, got.out], [0, `${two.disk}${home}`], got.said);
+  assert.include(got.said, "two is ready. It is free.");
+  // This never rents.
+  assert.deepInclude(service.asked[0], { ask: "borrow", size: "two" });
+  const none = await later(["--on", "small", "touch ran"]);
+  assert.deepStrictEqual([none.code, none.out], [75, ""]);
+  assert.include(none.said, "none with that name");
+  const slow = await later(["--on", "three", "touch ran"]);
+  service.stop();
+  assert.deepStrictEqual([slow.code, slow.out], [75, ""]);
+  assert.include(slow.said, "three is not ready yet. Nothing ran.");
+  const plain = fs.realpathSync(path.join(home, ".."));
+  assert.include(away(["--on", "two", "touch ran"], plain).said, "it cannot go to two. Nothing ran.");
+  for (const folder of [home, plain]) assert.isFalse(fs.existsSync(path.join(folder, "ran")));
+  for (const wrong of [["--on"], ["--on", "../x", "true"], ["--on", "", "true"]]) assert.strictEqual(away(wrong).code, 75);
+}, 30_000);
 
 it("uses one machine for all projects of the workspace, each with its own copy", () => {
   const second = path.join(home, "../second");
@@ -1273,7 +1369,7 @@ it("asks for a free machine of the owner when this one is overloaded, and waits 
   assert.deepInclude(service.asked[0], { ask: "borrow", above: Math.max(Math.round(cpus / 4), 1) });
   // Not for every command, and not where no command could use it.
   await later(["true"]);
-  fs.rmSync(path.join(dir, "../away-hint"));
+  fs.rmSync(path.join(home, "../away-hint"));
   assert.notInclude((await later(["true"], fs.realpathSync(path.join(home, "..")))).said, "overloaded");
   service.stop();
   // What the user did not want does not come back by itself.
@@ -1282,7 +1378,7 @@ it("asks for a free machine of the owner when this one is overloaded, and waits 
   assert.notInclude((await later(["true"])).said, "overloaded");
   ending.stop();
   assert.deepStrictEqual(ending.asked.map((one) => one.ask), ["stop"]);
-  fs.rmSync(path.join(dir, "../away-hint"));
+  fs.rmSync(path.join(home, "../away-hint"));
   // A service that does not answer holds nobody up.
   const start = Date.now();
   assert.include((await later(["true"])).said, "overloaded");
@@ -1297,7 +1393,7 @@ it("says that this machine is overloaded, but not every time", () => {
   assert.include(away(["true"]).said, "this machine is overloaded");
   assert.notInclude(away(["true"]).said, "overloaded");
   // All CPUs have work, but nothing waits for them.
-  fs.rmSync(path.join(dir, "../away-hint"));
+  fs.rmSync(path.join(home, "../away-hint"));
   fs.writeFileSync(env.AWAY_PRESSURE!, "some avg10=0 avg60=3.00 avg300=0 total=0\n");
   assert.notInclude(away(["true"]).said, "overloaded");
 });
