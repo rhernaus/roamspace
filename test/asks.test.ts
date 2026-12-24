@@ -25,7 +25,8 @@ beforeEach(() => {
 });
 
 it("takes a question once, and only a fresh one", () => {
-  put(1, { at: Date.now(), ask: "rent", size: "small", hours: 1, project: "/state/p/.git" });
+  // `away` of 0.6.0, in a workspace that was not restarted yet, also names a project.
+  put(1, { at: Date.now(), ask: "rent", size: "small", hours: 1, project: "/p" });
   put(2, { at: Date.now() - 61_000, ask: "status" });
   assert.deepStrictEqual(take().map(({ id, ask }) => [id, ask?.ask, ask?.size]), [[`${ID}1`, "rent", "small"]]);
   assert.deepStrictEqual(take(), []);
@@ -40,11 +41,11 @@ it("takes only a few at a time", () => {
 });
 
 it("refuses questions that make no sense", () => {
-  const good = { at: Date.now(), ask: "rent", size: "small", hours: 1, project: "/p" };
+  const good = { at: Date.now(), ask: "rent", size: "small", hours: 1 };
   const bad = [
     { hours: 0 }, { hours: -1 }, { hours: 1.5 }, { hours: 1e9 }, { hours: "1" }, { hours: null },
     { size: "" }, { size: "a b" }, { size: "x".repeat(41) }, { size: "../../x" },
-    { project: "relative" }, { project: "/a\nb" }, { ask: "delete" }, { at: "now" },
+    { ask: "delete" }, { at: "now" },
   ];
   for (const change of bad) {
     put(1, { ...good, ...change });

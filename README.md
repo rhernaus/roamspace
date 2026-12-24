@@ -188,7 +188,8 @@ away --rent my-server           # one of yours, for free
 away --rent default --hours 1   # or a rented one, by its size
 ```
 
-Your own machines that lend are always allowed. Agents can only rent after you set a budget:
+The machine belongs to the workspace, so agents in all its projects use it. Your own machines that lend are always allowed.
+Agents can only rent after you set a budget:
 
 ```sh
 roamspace cloud budget boat --month 5 --sizes small,default --hours 2 --for demo
@@ -238,8 +239,8 @@ install languages and other tools without root, with `mise`, `uv` and `npm`. The
 - **Every machine you add can read and change all your workspaces.** Add only machines you trust.
 - **A rented machine cannot open your saves.** It gets the projects in which someone uses `away`, and on Cloudflare R2 a
   key that only reads the workspace images, for an hour.
-- **Agents that may rent can send a project, with its Git history, to the provider without asking you.** That is why you
-  name the workspaces.
+- **Agents that may rent can send every project of their workspace, with its Git history, to the provider without asking
+  you.** That is why you name the workspaces. Keep a project that must stay home in one that you do not name.
 - **A workspace is not a cage for a hostile agent.** It has no extra privileges, but it can use your agent sign-in and
   the network.
 - **It is for one owner.** There are no users or permissions.

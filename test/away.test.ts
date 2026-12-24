@@ -781,7 +781,7 @@ it("shows how busy this machine is, and what can be rented", async () => {
   assert.include(busy.out, `overloaded. Work here gets about ${Math.max(Math.round(os.cpus().length / 4), 1)} of its ${os.cpus().length} CPUs`);
   assert.include(busy.out, "Not allowed.\nThe owner can rent one with `roamspace burst`");
   assert.notInclude(busy.out, "away --rent");
-  assert.deepInclude(service.asked[0], { ask: "status", project: path.join(home, ".git") });
+  assert.deepInclude(service.asked[0], { ask: "status" });
   // Without a service, the load is still there.
   fs.rmSync(env.AWAY_ASKS!, { recursive: true });
   const alone = away(["--status"]);
@@ -802,7 +802,7 @@ it("rents, and tells why not", async () => {
   assert.include(rented.said, "asking for small.");
   assert.include(rented.said, "small is ready. It costs $0.036 at most.");
   assert.include(rented.said, "Tell the user");
-  assert.deepInclude(service.asked[0], { ask: "rent", size: "small", hours: 2, project: path.join(home, ".git") });
+  assert.deepInclude(service.asked[0], { ask: "rent", size: "small", hours: 2 });
   const refused = await later(["--rent=small"]);
   assert.strictEqual(refused.code, 75);
   assert.include(refused.said, "only these sizes");
@@ -824,6 +824,9 @@ it("rents, and tells why not", async () => {
   assert.include(gone.said, "did not get ready, and is gone");
   for (const wrong of [["--rent"], ["--rent", "small", "--hours", "x"], ["--rent", "small", "--hours", "0"], ["--rent", "small", "--hours", "73"], ["--rent", "../x"], ["--rent", "small", "more"], ["--status", "x"]])
     assert.notStrictEqual(away(wrong).code, 0, wrong.join(" "));
+  // Nobody pays for a machine that no command can use.
+  const nowhere = away(["--rent", "small"], fs.realpathSync(path.join(home, "..")));
+  assert.deepStrictEqual([nowhere.code, nowhere.said.includes("not a Git project")], [75, true]);
   assert.strictEqual(service.asked.length, 4);
   // `away` is also a word that a command can start with.
   assert.strictEqual(away(["echo", "--status"]).out, "--status");
@@ -841,8 +844,6 @@ it("runs in the container of the owner's own machine, where no Docker is", () =>
   assert.include(said, "sending this project to big for the first time");
   assert.include(said, "ran on big for");
   assert.strictEqual(read("sub/new.txt"), "there\n");
-  fs.writeFileSync(path.join(dir, "project"), "/other/.git");
-  assert.include(away(["true"]).said, "big is for another project");
 });
 
 it("shows the owner's other machines, and which work is faster there", async () => {
@@ -880,17 +881,15 @@ it("sends a project again to the next machine", () => {
   assert.strictEqual(fs.readdirSync(path.join(dir, "../work")).length, 1);
 });
 
-it("uses a machine only for the project that it was rented for", () => {
-  fs.writeFileSync(path.join(dir, "project"), path.join(home, "../other/.git"));
-  const { out, said } = away(["pwd"]);
-  assert.strictEqual(out, home);
-  assert.include(said, "for another project, so this runs here");
-  assert.isFalse(fs.existsSync(path.join(home, "../calls")));
-  fs.writeFileSync(path.join(dir, "project"), path.join(home, ".git"));
-  assert.strictEqual(away(["pwd"]).out, copy("."). replace(/\/$/u, ""));
-  // Its worktrees are the same project.
-  git("worktree", "add", "-q", "../tree", "-b", "other");
-  assert.include(away(["pwd"], fs.realpathSync(path.join(home, "../tree"))).out, there);
+it("uses one machine for all projects of the workspace, each with its own copy", () => {
+  const second = path.join(home, "../second");
+  git("init", "-q", "-b", "main", second);
+  fs.writeFileSync(path.join(second, "b.txt"), "second");
+  const [first, other] = [away(["pwd; ls"]).out, away(["pwd; ls"], fs.realpathSync(second)).out];
+  for (const out of [first, other]) assert.include(out, there);
+  assert.include(other, "b.txt");
+  assert.notInclude(first, "b.txt");
+  assert.notInclude(other, "a.txt");
 });
 
 it("says that this machine is overloaded, but not every time", () => {

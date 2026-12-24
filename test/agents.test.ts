@@ -27,7 +27,7 @@ const OFFERS: Offers = {
   ],
 };
 const offline = new StorageUnavailableError({ detail: "no answer", rejected: false });
-const RENT: Ask = { at: 0, ask: "rent", size: "default", hours: 1, project: "/p" };
+const RENT: Ask = { at: 0, ask: "rent", size: "default", hours: 1 };
 
 /**
  * A provider, a bucket and this machine's files, which outlive the service. `start` starts one. It
@@ -44,7 +44,7 @@ const makeWorld = (crashAt = 0, after = false) => {
     } as Budget,
     etag: 1,
     file: undefined as Rental | undefined,
-    door: null as null | { project: string | undefined; usedAt: number },
+    door: null as null | { usedAt: number },
     record: { state: "active", workspace: "w1", machine: "home" } as Record<string, string> | undefined,
     owned: true,
     answers: [] as Answer[],
@@ -147,8 +147,7 @@ const makeWorld = (crashAt = 0, after = false) => {
         forget: (rental) => call(Effect.sync(() => void (mine(rental) && (world.file = undefined)))),
       },
       door: {
-        open: (_directory, _access, project) =>
-          call(Effect.map(Clock.currentTimeMillis, (now) => void (world.door ??= { project, usedAt: now }))),
+        open: () => call(Effect.map(Clock.currentTimeMillis, (now) => void (world.door ??= { usedAt: now }))),
         close: () => call(Effect.sync(() => void (world.door = null))),
         clear: () => call(Effect.sync(() => void (world.door = null))),
         isOpen: () => call(Effect.sync(() => world.door !== null)),
@@ -235,21 +234,19 @@ it.effect("an agent rents, uses and ends a machine, and pays for the time", () =
     yield* pass(world, service, MINUTE, true);
     assert.deepStrictEqual(world.answers.map(({ state }) => state), ["working", "working", "ready"]);
     assert.include(last(world).text, "$0.036 at most");
-    assert.strictEqual(world.door?.project, "/p");
+    assert.isNotNull(world.door);
     assert.strictEqual(world.budget.rentals[0]!.cost, PRICE);
 
-    // Asking again rents no second one, and another project gets none.
+    // The machine is for the whole workspace, so asking again rents no second one.
     yield* service.ask({ ...RENT, size: "small" });
     assert.strictEqual(last(world).state, "ready");
-    assert.include(last(world).text, "This project already has default");
-    yield* service.ask({ ...RENT, project: "/other" });
-    assert.include(last(world).text, "Another project");
-    yield* service.ask({ at: 0, ask: "stop", project: "/other" });
-    assert.include(last(world).text, "another project");
+    // It hears which one, because that is not what it asked for, and costs money.
+    assert.include(last(world).text, "this workspace has one: a default machine from c can be used until");
+    assert.include(last(world).text, "It costs money.");
     assert.strictEqual(world.machines.length, 1);
 
     yield* pass(world, service, 20 * MINUTE, true);
-    yield* Effect.forkDetach(service.ask({ at: 0, ask: "stop", project: "/p" }));
+    yield* Effect.forkDetach(service.ask({ at: 0, ask: "stop" }));
     yield* pass(world, service, 4 * MINUTE);
     assert.strictEqual(last(world).state, "done");
     assert.isNotNull(world.machines[0]!.to);
@@ -273,7 +270,7 @@ it.effect("whenever the service crashes, no machine is left and none is forgotte
         let service = world.start();
         yield* Effect.forkDetach(service.ask(RENT));
         service = yield* pass(world, service, 2 * MINUTE, true);
-        yield* Effect.forkDetach(service.ask({ at: 0, ask: "stop", project: "/p" }));
+        yield* Effect.forkDetach(service.ask({ at: 0, ask: "stop" }));
         // At most the time that a machine may take to show up, and some more.
         for (let i = 0; i < 45 && (i < 3 || world.file !== undefined); i += 1)
           service = yield* pass(world, service, MINUTE);
@@ -397,7 +394,7 @@ it.effect("a clock that is set back does not give money back", () =>
     yield* Effect.forkDetach(service.ask(RENT));
     yield* pass(world, service, 30 * MINUTE, true);
     yield* TestClock.setTime(START + 2 * MINUTE);
-    yield* Effect.forkDetach(service.ask({ at: 0, ask: "stop", project: "/p" }));
+    yield* Effect.forkDetach(service.ask({ at: 0, ask: "stop" }));
     world.door!.usedAt = START - HOUR;
     yield* pass(world, service, 3 * MINUTE);
     assert.isAtLeast(world.budget.rentals[0]!.cost, (PRICE * 28) / 60);
@@ -482,12 +479,12 @@ it.effect("tells about a machine from the moment that it is decided", () =>
     yield* pass(world, service, 20_000);
     assert.isUndefined(world.file);
     const heard: Answer[] = [];
-    yield* service.askFor({ at: 0, ask: "status", project: "/p" }, heard);
+    yield* service.askFor({ at: 0, ask: "status" }, heard);
     assert.include(heard[0]!.status!.rented, "getting ready");
     yield* pass(world, service, MINUTE, true);
     assert.strictEqual(last(world).state, "ready");
     // Nobody looks after it now, so the door stays open.
-    yield* Effect.forkDetach(service.askFor({ at: 0, ask: "stop", project: "/p" }, heard));
+    yield* Effect.forkDetach(service.askFor({ at: 0, ask: "stop" }, heard));
     for (let i = 0; i < 20; i += 1) {
       yield* TestClock.adjust("2 seconds");
       yield* pause;
@@ -561,7 +558,7 @@ it.effect("answers at once, and says that it is over only when it is", () =>
     world.offers = offers;
     yield* pass(world, service, 2 * MINUTE, true);
     assert.strictEqual(last(world).state, "ready");
-    yield* Effect.forkDetach(service.ask({ at: 0, ask: "stop", project: "/p" }));
+    yield* Effect.forkDetach(service.ask({ at: 0, ask: "stop" }));
     while (last(world).state !== "done") {
       assert.isNotNull(world.door);
       yield* pass(world, service, 10_000, true);
@@ -575,7 +572,7 @@ it.effect("says when nothing fits in the budget anymore", () =>
     yield* TestClock.setTime(START);
     const world = makeWorld();
     world.budget = { ...world.budget, policy: { ...world.budget.policy!, month: PRICE - 1 } };
-    yield* world.start().ask({ at: 0, ask: "status", project: "/p" });
+    yield* world.start().ask({ at: 0, ask: "status" });
     const reasons = Object.fromEntries(last(world).status!.offers!.map((one) => [one.size, one.unavailable]));
     assert.isNull(reasons.small);
     assert.include(reasons.default, "left of the budget");
@@ -651,13 +648,12 @@ it.effect("agents that ask at the same time share one machine, and all hear the 
     world.report = undefined;
     const service = world.start();
     const heard = [[], [], []] as Answer[][];
-    for (const [i, project] of ["/p", "/p", "/other"].entries())
-      yield* Effect.forkDetach(service.askFor({ ...RENT, project }, heard[i]!));
+    for (const one of heard) yield* Effect.forkDetach(service.askFor(RENT, one));
     yield* pass(world, service, MINUTE);
     world.report = "ready ssh-ed25519 AAAA";
     yield* pass(world, service, 30_000, true);
     assert.strictEqual(world.machines.length, 1);
-    assert.deepStrictEqual(heard.map((one) => one.at(-1)!.state), ["ready", "ready", "refused"]);
+    assert.deepStrictEqual(heard.map((one) => one.at(-1)!.state), ["ready", "ready", "ready"]);
     // Whoever asks later than anyone waits gets no machine.
     const late = makeWorld();
     late.slow = "65 seconds";
@@ -668,6 +664,27 @@ it.effect("agents that ask at the same time share one machine, and all hear the 
     assert.strictEqual(late.machines.length, 0);
     yield* slow.ask(null);
     assert.include(last(late).text, "does not understand");
+  }),
+);
+
+it.effect("an agent that waits for the provider shares what another one got meanwhile", () =>
+  Effect.gen(function* () {
+    yield* TestClock.setTime(START);
+    const world = makeWorld();
+    const service = world.start();
+    const heard: Answer[] = [];
+    world.slow = "40 seconds";
+    yield* Effect.forkDetach(service.askFor(RENT, heard));
+    yield* pass(world, service, 10_000);
+    world.slow = undefined;
+    world.slowStart = "15 seconds";
+    yield* Effect.forkDetach(service.ask(RENT));
+    yield* pass(world, service, 10_000);
+    yield* service.ask({ at: 0, ask: "stop" });
+    assert.include(last(world).text, "A machine is getting ready");
+    yield* pass(world, service, MINUTE, true);
+    assert.strictEqual(heard.at(-1)!.state, "ready");
+    assert.strictEqual(world.machines.length, 1);
   }),
 );
 
@@ -713,20 +730,18 @@ it.effect("the owner's own machine is not for agents to end", () =>
       ...{ name: "demo", workspace: "w1", cloud: "c", machine: "m", id: "id", access: null, problem: null },
       ...{ until: START + HOUR, startBy: START, idleMs: HOUR, ending: false, stop: false, seenAt: START },
     };
-    yield* service.ask({ at: 0, ask: "stop", project: "/p" });
+    yield* service.ask({ at: 0, ask: "stop" });
     assert.include(last(world).text, "only the owner");
     assert.isFalse(world.file.stop);
-    yield* service.ask({ at: 0, ask: "stop", project: undefined as never });
-    assert.strictEqual(last(world).state, "refused");
     world.file = { ...world.file, access: { address: { host: "h", port: 22, user: "u" }, key: "k", hostKey: "ssh-ed25519 A" } };
-    world.door = { project: undefined, usedAt: START };
+    world.door = { usedAt: START };
     yield* TestClock.setTime(START);
     yield* service.ask(RENT);
-    assert.include(last(world).text, "The owner chose a machine for this workspace already");
+    assert.include(last(world).text, "The owner got it for all projects of this workspace.");
     // Near its end, it takes no new commands.
     yield* TestClock.setTime(START + 59 * MINUTE);
     yield* service.ask(RENT);
-    assert.include(last(world).text, "still being deleted");
+    assert.include(last(world).text, "deleted when its last commands are done");
   }),
 );
 
@@ -735,7 +750,7 @@ it.effect("tells what there is, and only offers what the owner allows", () =>
     yield* TestClock.setTime(START);
     const world = makeWorld();
     const service = world.start();
-    const status = Effect.map(service.ask({ at: 0, ask: "status", project: "/p" }), () => last(world).status!);
+    const status = Effect.map(service.ask({ at: 0, ask: "status" }), () => last(world).status!);
     world.budget = { ...world.budget, policy: { ...world.budget.policy!, sizes: ["small"] } };
     let known = yield* status;
     assert.deepInclude(known, { machine: "home", rented: null, closed: null, left: 5_000_000, hours: 2 });
@@ -744,7 +759,7 @@ it.effect("tells what there is, and only offers what the owner allows", () =>
     yield* pass(world, service, 10 * MINUTE, true);
     known = yield* status;
     assert.include(known.rented, "a small machine from c can be used until 13:00 UTC");
-    assert.include(known.rented, "for this project");
+    assert.include(known.rented, "An agent got it for all projects of this workspace");
     assert.include(known.rented, "$0.003 so far");
     // Without permission, agents can still tell the owner what there is.
     world.budget = { policy: null, rentals: [] };

@@ -263,25 +263,27 @@ it.effect("the service writes only where the workspace cannot, whatever that put
       const fs = yield* FileSystem.FileSystem;
       const { into, out, rent, tend, goesThere, use } = world;
       yield* fs.writeFileString(`${into}/../mine`, "mine");
-      for (const file of ["used", "ssh_config", "door", "project"]) yield* fs.symlink("../mine", `${into}/${file}`);
+      for (const file of ["used", "ssh_config", "door"]) yield* fs.symlink("../mine", `${into}/${file}`);
       yield* rent;
       yield* tend;
       assert.isTrue(yield* goesThere());
       assert.strictEqual(yield* fs.readFileString(`${into}/../mine`), "mine");
-      assert.deepStrictEqual((yield* fs.readDirectory(into)).sort(), ["door", "project", "ssh_config", "used"]);
+      assert.deepStrictEqual((yield* fs.readDirectory(into)).sort(), ["door", "ssh_config", "used"]);
       // Only this user may read the key.
       assert.strictEqual((yield* fs.stat(`${out}/door/id`)).mode & 0o077, 0);
-      assert.isFalse(yield* fs.exists(`${out}/door/project`));
 
       // Closed by accident, or after a restore: the next look opens it again.
       yield* world.door.clear("demo");
       yield* fs.remove(`${into}/used`);
-      const rental = (yield* world.file)!;
-      const agent = { project: "/state/p/.git", size: "small", price: 1, from: 0 };
-      yield* world.files.change(rental, { agent });
       yield* tend;
       yield* use;
-      assert.strictEqual(yield* fs.readFileString(`${out}/door/project`), "/state/p/.git");
+      assert.isTrue(yield* goesThere());
+
+      // Until 0.6.0, this kept the workspace's other projects out.
+      yield* fs.writeFileString(`${out}/door/project`, "/state/p/.git");
+      yield* tend;
+      assert.isTrue(yield* goesThere());
+      assert.isFalse(yield* fs.exists(`${out}/door/project`));
     }),
   ),
 );

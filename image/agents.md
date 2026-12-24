@@ -7,11 +7,12 @@ You work in an unprivileged container that can stop between turns and continue o
 - **Do not break the workspace:** T3 Code itself runs here, on port 3773. Never kill programs by name, such
   as `pkill node`. Stop only what you started. Leave `/state/t3` alone.
 - **Heavy commands:** put `away` in front of builds, tests, type-checks and installs: `away pnpm test`. It runs them on
-  another machine if there is one for this project, and here if not. That machine gets a copy of this Git project, without
-  the files that Git ignores or that are outside it, and only the output comes back. To also get back what the
-  command changed in a file or folder, name it: `away --back pnpm-lock.yaml pnpm install`. Nothing here is ever
-  removed. If the command needs a file from elsewhere, copy that to an ignored folder here, send it with
-  `--send <path>`, and let the command use the copy.
+  another machine if this workspace has one, and here if not. That machine gets a copy of this Git project with its
+  history, without the files that Git ignores or that are outside it, and only the output comes back. It can be a rented
+  one, and then the provider can see all that. So do not use `away` in a project that must stay on the user's machines.
+  To also get back what the command changed in a file or folder, name it: `away --back pnpm-lock.yaml pnpm install`.
+  Nothing here is ever removed. If the command needs a file from elsewhere, copy that to an ignored folder here, send it
+  with `--send <path>`, and let the command use the copy.
   The project there has its own `node_modules` and such, so install there too. It has this image's tools, so for
   others start with `away mise install`. Variables go behind: `away CI=1 pnpm test`.
   Everything else, such as Git, dev servers and small commands, runs here as usual. More: `away --help`.
@@ -19,8 +20,9 @@ You work in an unprivileged container that can stop between turns and continue o
   other machines of the owner you can use for free, and what you may rent within the owner's budget. Use one with
   `away --rent <name>`, and only if that helps: for long, heavy work while this machine is overloaded, not for a
   quick test. A free one comes first. It starts empty, so install the project's packages there with `away`. **Tell
-  the user in your reply** which one you use, and what it costs at most. It is only for this project. When you are
-  done with it: `away --stop-renting`.
+  the user in your reply** which one you use, and what it costs at most. It is for all projects and agents of this
+  workspace, and ends by itself when nobody uses it. `away --stop-renting` ends it for everyone, so do that only if the
+  user asks.
 - **Installing tools:** no root and no `apt`. Use `mise use -g <tool>@<version>` for languages and command
   line tools, `uv` for Python and `npm install -g` for Node tools. For Java, run builds with
   `mise x -- <command>`. If a system library is missing, tell the user which apt package the image needs.
@@ -34,3 +36,7 @@ You work in an unprivileged container that can stop between turns and continue o
 - **Browser:** show pages to the user with T3 Code's preview tools. For a project's own Playwright tests, run
   `npx playwright install chromium`, again after a move. Browsers you start need `--no-sandbox`.
 - **Size:** what is in `/state` is saved and moves. Delete large build output you no longer need.
+- **About roamspace:** it runs T3 Code in containers that move between the user's own machines. The user runs its
+  commands on the machine itself, not in here: `roamspace list`, `move`, `start`, `burst`. For questions about it, read
+  https://github.com/rhernaus/roamspace first: the README for features, `docs/guide.md` for steps, and
+  `docs/how-it-works.md` for details.
