@@ -64,8 +64,8 @@
   <path d="M513 71 L518.5 76.5 L513 82" class="line"/>
   <circle cx="360" cy="76.5" r="10" class="step"/>
   <text x="360" y="80.7" class="num">5</text>
-  <path d="M518.5 252.5 L436.5 252.5" class="line"/>
-  <path d="M442 258 L436.5 252.5 L442 247" class="line"/>
+  <path d="M436.5 252.5 L518.5 252.5" class="line"/>
+  <path d="M513 247 L518.5 252.5 L513 258" class="line"/>
   <circle cx="477.5" cy="252.5" r="10" class="step"/>
   <text x="477.5" y="256.7" class="num">6</text>
   <path d="M518.5 172.5 L436.5 172.5" class="line"/>

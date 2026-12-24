@@ -1,40 +1,14 @@
 # How it works
 
-A workspace is an ordinary T3 Code server in a container. Everything it must keep is one folder: the T3
-home, your code and the agents' own state. roamspace decides which machine runs that folder and copies it
-to your bucket. There is no central server.
-
-| Part | How many | What it does |
-| --- | --- | --- |
-| Workspace | Any number | A container with T3 Code and the agent CLIs, plus its folder |
-| Docker helper | One per workspace, if you turn it on | A container with its own rootless Docker, for the agents in the workspace |
-| S3 bucket | One | One small ownership record per workspace, the encrypted saves, and encrypted copies of the workspace image |
-| roamspace service | One per machine | Starts, saves and restarts the workspaces there, and stops a copy it no longer owns |
-
-## What it adds to T3 Code
-
-![A workspace is a container with an unmodified T3 Code server and one folder with all threads, your code, agent memory, identity and tools. The folder moves as a whole from machine A to machine B, through encrypted saves in your S3 bucket. An ownership record there decides which machine may run it.](images/parts.svg)
-
-T3 Code can already continue one thread on another machine, with its code and most recent messages.
-roamspace moves the whole environment instead: every thread with its full history, the agents' own
-sessions, files that Git ignores, and the address your devices use.
-
-Agent sign-ins and caches stay on each machine. Running programs stop in a move.
+The [README](../README.md#architecture) shows the parts, and has diagrams of the main features. This page has the
+details: why it works that way, what it guarantees and what it does not.
 
 ## Moving
 
-![Eight steps: roamspace on machine A stops the workspace, uploads the save and releases ownership, then asks machine B over SSH to start it. Machine B downloads the save, claims ownership and starts it.](images/move.svg)
-
-Machine B gets the image before step 2, from the bucket or by building it, so the workspace keeps running
-during that wait. If machine B cannot start it, machine A does.
-
-## Losing a machine
-
-![You continue from the last save on machine B and connect the new copy. If machine A returns, its service sees that it lost ownership and stops the old copy, keeping its files.](images/lost-machine.svg)
+[The eight steps of a move](../README.md#move-a-workspace) are in the README. Machine B gets the image before step 2,
+from the bucket or by building it, so the workspace keeps running during that wait.
 
 ## Renting a machine
-
-![The workspace with its agents and their sign-in stays on your machine. roamspace rents a machine. A command with away in front runs there on a copy of the project. Its output comes back, and what changed in the files that you name. roamspace deletes the machine when nobody uses it.](images/burst.svg)
 
 `roamspace burst` asks a cloud provider for a machine and gives it a script to run at its first start. The
 script gets the workspace image, starts one empty container from it, and reports the machine's own SSH key
@@ -127,8 +101,9 @@ be empty, while the other side counts on what was there.
   come back. Neither does anything from a command that was cut off.
   Still, a file that comes back is as trustworthy as the machine it came from. So is the output, which agents read.
 - Saves are encrypted by [restic](https://restic.net) before upload. They contain the T3 home's own keys
-  and sessions, the workspace's Tailscale key, and its home folder with sign-ins such as `gh`'s. The agents'
-  own sign-ins are left out.
+  and sessions, the workspace's Tailscale key, and its home folder with sign-ins such as `gh`'s. The
+  normal sign-in of Claude Code and Codex is left out, but not
+  [that of other agents or a second account](guide.md#other-agents-and-accounts).
 - Containers run as your user, without extra privileges or capabilities. They are not a boundary against
   a hostile agent: it can use your agent sign-in and the network.
 - The Docker helper has fewer locks than the workspace: no system call filter, no AppArmor profile, and

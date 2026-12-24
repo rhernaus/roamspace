@@ -1,0 +1,89 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="720" height="465" viewBox="0 0 720 465" role="img" aria-labelledby="title desc">
+  <title id="title">How an agent gets another machine</title>
+  <desc id="desc">An agent in the workspace asks the roamspace service on your machine for another machine. For one of your own, roamspace writes the request in your S3 bucket. That machine sees it there and starts an empty container, for free. For a rented one, roamspace first sets the price of all its hours aside in the budget in your bucket, and then rents it from the cloud provider. The agent gets an SSH key for this use only.</desc>
+  <style>
+    text { font-family: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", system-ui, sans-serif; fill: #f5f5f5; }
+    .label { font-size: 16px; font-weight: 600; }
+    .note { font-size: 13px; fill: #a3a3a3; }
+    .name { fill: #f5f5f5; font-weight: 600; }
+    .num { font-size: 12px; font-weight: 600; text-anchor: middle; }
+    .card { fill: #141414; stroke: #3a3a3a; }
+    .space { fill: #10201d; stroke: #2dd4bf; }
+    .next { fill: #080808; stroke: #2dd4bf; stroke-dasharray: 4 4; }
+    .off { fill: #080808; stroke: #3a3a3a; stroke-dasharray: 4 4; }
+    .host { fill: #080808; stroke: #2a2a2a; }
+    .lost { fill: #080808; stroke: #4a4a4a; stroke-dasharray: 4 4; }
+    .step { fill: #000; stroke: #737373; }
+    .line { fill: none; stroke: #737373; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
+    .later { fill: none; stroke: #737373; stroke-width: 1.5; stroke-dasharray: 4 5; stroke-linecap: round; }
+  </style>
+  <rect width="720" height="465" rx="16" fill="#000"/>
+  <rect x="16.5" y="16.5" width="216" height="416" rx="14" class="host"/>
+  <text x="32.5" y="41" class="note">Your machine</text>
+  <rect x="32.5" y="56.5" width="184" height="216" rx="10" class="card"/>
+  <text x="46" y="82.5" class="label">roamspace</text>
+  <text x="46" y="102.5" class="note">Has the provider&#x27;s key</text>
+  <rect x="32.5" y="352.5" width="184" height="64" rx="10" class="space"/>
+  <text x="46" y="378.5" class="label">Workspace</text>
+  <text x="46" y="398.5" class="note">The agent works here</text>
+  <path d="M78.5 351.5 L78.5 273.5" class="line"/>
+  <path d="M84 279 L78.5 273.5 L73 279" class="line"/>
+  <circle cx="78.5" cy="316" r="10" class="step"/>
+  <text x="78.5" y="320.2" class="num">1</text>
+  <path d="M170.5 273.5 L170.5 351.5" class="line"/>
+  <path d="M165 346 L170.5 351.5 L176 346" class="line"/>
+  <circle cx="170.5" cy="309" r="10" class="step"/>
+  <text x="170.5" y="313.2" class="num">4</text>
+  <rect x="284.5" y="16.5" width="167" height="200" rx="14" class="host"/>
+  <text x="300.5" y="41" class="note">Your S3 bucket</text>
+  <rect x="300.5" y="56.5" width="135" height="64" rx="10" class="card"/>
+  <text x="314" y="82.5" class="label">Lent machines</text>
+  <text x="314" y="102.5" class="note">Who uses which</text>
+  <rect x="300.5" y="136.5" width="135" height="64" rx="10" class="card"/>
+  <text x="314" y="162.5" class="label">Budget</text>
+  <text x="314" y="182.5" class="note">What is left</text>
+  <rect x="503.5" y="16.5" width="200" height="120" rx="14" class="host"/>
+  <text x="519.5" y="41" class="note">Another machine of yours</text>
+  <rect x="519.5" y="56.5" width="168" height="64" rx="10" class="next"/>
+  <text x="533" y="82.5" class="label">Empty container</text>
+  <text x="533" y="102.5" class="note">Free</text>
+  <rect x="503.5" y="168.5" width="200" height="120" rx="14" class="lost"/>
+  <text x="519.5" y="193" class="note">Cloud provider</text>
+  <rect x="519.5" y="208.5" width="168" height="64" rx="10" class="next"/>
+  <text x="533" y="234.5" class="label">Rented machine</text>
+  <text x="533" y="254.5" class="note">Paid by the hour</text>
+  <path d="M217.5 88.5 L299.5 88.5" class="line"/>
+  <path d="M294 83 L299.5 88.5 L294 94" class="line"/>
+  <circle cx="258.5" cy="88.5" r="10" class="step"/>
+  <text x="258.5" y="92.7" class="num">2a</text>
+  <path d="M436.5 88.5 L518.5 88.5" class="line"/>
+  <path d="M513 83 L518.5 88.5 L513 94" class="line"/>
+  <circle cx="477.5" cy="88.5" r="10" class="step"/>
+  <text x="477.5" y="92.7" class="num">3a</text>
+  <path d="M217.5 168.5 L299.5 168.5" class="line"/>
+  <path d="M294 163 L299.5 168.5 L294 174" class="line"/>
+  <circle cx="258.5" cy="168.5" r="10" class="step"/>
+  <text x="258.5" y="172.7" class="num">2b</text>
+  <path d="M217.5 248.5 L518.5 248.5" class="line"/>
+  <path d="M513 243 L518.5 248.5 L513 254" class="line"/>
+  <circle cx="368" cy="248.5" r="10" class="step"/>
+  <text x="368" y="252.7" class="num">3b</text>
+  <circle cx="294.5" cy="318" r="10" class="step"/>
+  <text x="294.5" y="322.2" class="num">1</text>
+  <text x="314.5" y="322.5" class="note">The agent asks roamspace for a machine</text>
+  <circle cx="294.5" cy="343" r="10" class="step"/>
+  <text x="294.5" y="347.2" class="num">2a</text>
+  <text x="314.5" y="347.5" class="note">One of yours: writes down who wants to use it</text>
+  <circle cx="294.5" cy="368" r="10" class="step"/>
+  <text x="294.5" y="372.2" class="num">3a</text>
+  <text x="314.5" y="372.5" class="note">That machine sees it there, and starts a container</text>
+  <circle cx="294.5" cy="393" r="10" class="step"/>
+  <text x="294.5" y="397.2" class="num">2b</text>
+  <text x="314.5" y="397.5" class="note">Or a rented one: sets the price of all its hours aside</text>
+  <circle cx="294.5" cy="418" r="10" class="step"/>
+  <text x="294.5" y="422.2" class="num">3b</text>
+  <text x="314.5" y="422.5" class="note">Rents it from the provider, if that fits in the budget</text>
+  <circle cx="294.5" cy="443" r="10" class="step"/>
+  <text x="294.5" y="447.2" class="num">4</text>
+  <text x="314.5" y="447.5" class="note">The agent gets an SSH key for this use only</text>
+</svg>
