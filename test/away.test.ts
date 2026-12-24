@@ -315,8 +315,8 @@ it("brings back nothing from a command that was cut off", async () => {
   assert.strictEqual(read("a.txt"), "one\n");
 
   script("docker", `shift 3; export AWAY_PREFIX="${there}"
-case "$*" in *"--there run"*) "$@" < <(exec sleep 1 2> /dev/null); exit 255;; *) exec "$@";; esac`);
-  const { code, said } = away(["--back", "a.txt", command]);
+case "$*" in *"--there run"*) "$@" < <(until [ -e "${copy("again")}" ]; do sleep 0.1; done; exec sleep 0.3 2> /dev/null); exit 255;; *) exec "$@";; esac`);
+  const { code, said } = away(["--back", "a.txt", command.replace("touch up", "touch again")]);
   assert.strictEqual(code, 75);
   assert.include(said, "not known how far");
   assert.strictEqual(read("a.txt"), "one\n");
