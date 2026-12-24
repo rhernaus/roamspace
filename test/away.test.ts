@@ -690,6 +690,15 @@ it("brings back a build over an old one of here, and only what the command chang
   assert.include(away(["--back", "dist", "true"]).said, "brought back 0 changed files.");
 });
 
+it.skipIf(!fs.existsSync("/dev/shm"))("sends to a project that is on another disk than what waits for it", () => {
+  env.AWAY_STORE = fs.mkdtempSync("/dev/shm/away-");
+  write("dist/in", "sent\n");
+  fs.symlinkSync("in", path.join(home, "dist/link"));
+  const { out, said } = away(["--send", "dist", "cat dist/link; readlink dist/link"]);
+  fs.rmSync(env.AWAY_STORE, { recursive: true });
+  assert.strictEqual(out, "sent\nin", said);
+});
+
 it("counts a link here as another version, and leaves other things than files alone", () => {
   write("dist/in", "sent\n");
   away(["--send", "dist", "mkfifo dist/pipe; ln -s in dist/link"]);
