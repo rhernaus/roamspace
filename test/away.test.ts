@@ -824,6 +824,9 @@ it("rents, and tells why not", async () => {
   assert.include(gone.said, "did not get ready, and is gone");
   for (const wrong of [["--rent"], ["--rent", "small", "--hours", "x"], ["--rent", "small", "--hours", "0"], ["--rent", "small", "--hours", "73"], ["--rent", "../x"], ["--rent", "small", "more"], ["--status", "x"]])
     assert.notStrictEqual(away(wrong).code, 0, wrong.join(" "));
+  // Nobody pays for a machine that no command can use.
+  const nowhere = away(["--rent", "small"], fs.realpathSync(path.join(home, "..")));
+  assert.deepStrictEqual([nowhere.code, nowhere.said.includes("not a Git project")], [75, true]);
   assert.strictEqual(service.asked.length, 4);
   // `away` is also a word that a command can start with.
   assert.strictEqual(away(["echo", "--status"]).out, "--status");

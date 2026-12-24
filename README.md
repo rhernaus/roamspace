@@ -240,7 +240,7 @@ install languages and other tools without root, with `mise`, `uv` and `npm`. The
 - **A rented machine cannot open your saves.** It gets the projects in which someone uses `away`, and on Cloudflare R2 a
   key that only reads the workspace images, for an hour.
 - **Agents that may rent can send every project of their workspace, with its Git history, to the provider without asking
-  you.** That is why you name the workspaces. Keep a project that must stay home in another one.
+  you.** That is why you name the workspaces. Keep a project that must stay home in one that you do not name.
 - **A workspace is not a cage for a hostile agent.** It has no extra privileges, but it can use your agent sign-in and
   the network.
 - **It is for one owner.** There are no users or permissions.

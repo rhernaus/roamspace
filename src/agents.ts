@@ -285,7 +285,7 @@ export const answerAsk = Effect.fn("agents.answerAsk")(function* (
   const latest = yield* current;
   const decidedAt = yield* Clock.currentTimeMillis;
   if (latest !== undefined && isOver(latest, decidedAt))
-    return yield* refuse("The machine before this one is still being deleted. Try again in a minute.");
+    return yield* refuse("The machine before this one is deleted when its last commands are done. Try again later.");
   // From here until it is in `renting` without a pause, so that nobody else gets here meanwhile.
   if (latest !== undefined || ports.renting.has(name)) return yield* share;
   const hours = question.hours ?? (mine === undefined ? HOURS : OWN_HOURS);

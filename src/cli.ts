@@ -561,7 +561,7 @@ const cloudBudgetCommand = Command.make("budget", {
             ? `Agents may not rent from ${cloud}. Let them with:\n  roamspace cloud budget ${cloud} --month 5 --sizes small,default --hours 2 --for <workspace>`
             : [
                 `Agents in ${policy.for.map(({ name }) => name).join(", ")} may rent from ${cloud}: ${money(policy.month, currency)} per month, ${policy.sizes.join(" or ")}, ${policy.hours} h at a time.`,
-                "Every project of those workspaces in which an agent uses `away` then goes to that provider, with its Git history. Keep a project that must stay home in another workspace.",
+                "Every project of those workspaces in which an agent uses `away` then goes to that provider, with its Git history. Keep a project that must stay home in a workspace that you do not name.",
               ].join("\n"),
         );
         for (const { size, unavailable } of offers)

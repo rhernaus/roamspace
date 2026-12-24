@@ -273,6 +273,9 @@ const showStatus = async () => {
 const rent = async (size, hours) => {
   if (!/^\w[\w.-]{0,39}$/u.test(size ?? "")) throw new Failure("name a size. `away --status` shows them.");
   if (hours !== undefined && !(/^\d+$/u.test(hours) && Number(hours) >= 1 && Number(hours) <= 72)) throw new Failure("--hours needs a whole number from 1 to 72.");
+  await findProject().catch(() => {
+    throw new Failure("this is not a Git project, so `away` could not use the machine here.");
+  });
   const read = await ask({ ask: "rent", size, ...(hours ? { hours: Number(hours) } : {}) });
   let told = false;
   for (const end = Date.now() + READY_MS; ; await sleep(500)) {

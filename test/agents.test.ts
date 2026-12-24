@@ -741,7 +741,7 @@ it.effect("the owner's own machine is not for agents to end", () =>
     // Near its end, it takes no new commands.
     yield* TestClock.setTime(START + 59 * MINUTE);
     yield* service.ask(RENT);
-    assert.include(last(world).text, "still being deleted");
+    assert.include(last(world).text, "deleted when its last commands are done");
   }),
 );
 

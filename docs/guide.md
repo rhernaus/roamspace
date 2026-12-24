@@ -185,7 +185,8 @@ roamspace cloud budget boat --month 5 --sizes small,default --hours 2 --for demo
   together. The full price of a rental is set aside first. If it does not fit, the agent gets no machine.
 - **`--sizes` and `--hours`** limit each rental. Agents can also not rent more than ten times in a day.
 - **`--for`** names the workspaces whose agents may rent. **The projects in which these agents use `away` go to the
-  provider, with their Git history, without asking you.** Keep a project that must stay home in another workspace.
+  provider, with their Git history, without asking you.** Keep a project that must stay home in a workspace that you do
+  not name here.
 
 Agents then use `away --rent default --hours 1`, and are told to tell you. The machine belongs to the workspace, so
 agents in all its projects use it. It is deleted after 15 minutes without a command. An agent can end it earlier, for
@@ -280,7 +281,8 @@ From 0.6.0 on, workspaces can use [your other machines](#use-your-own-other-mach
 on all of them, and a restart of the workspace. If it has your own image, build that again from the new version's.
 
 From 0.6.1 on, a machine that an agent rented is for all projects of the workspace, and not only for the project of that
-agent. If a project must not go to a provider, move it to a workspace whose agents may not rent.
+agent. That starts when the service restarts. So before you update, move a project that must not go to a provider to a
+workspace whose agents may not rent.
 
 After each update, restart each workspace once: `roamspace release demo && roamspace start demo`. That gives it the
 new image, with the newest `away`. Until then, a rented machine has to build that image itself.
