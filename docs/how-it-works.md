@@ -10,11 +10,19 @@ from the bucket or by building it, so the workspace keeps running during that wa
 
 ## Renting a machine
 
-`roamspace burst` asks a cloud provider for a machine and gives it a script to run at its first start. The
-script gets the workspace image, starts one empty container from it, and reports the machine's own SSH key
-through a link that can write one object in your bucket. The service at home then puts an SSH configuration in a
-folder that the workspace can only read, with a key made for this rental. That is all that `away` needs to find
-the machine.
+![Eight steps: roamspace at home asks the cloud provider for a machine, and sends a start script along. The provider makes the machine, which runs the script. It gets the workspace image from the bucket or builds it, starts an empty container, and reports in the bucket that it is ready, with its own SSH key. roamspace reads that and tries to connect. It gives the workspace the keys and the address, in a folder that is read-only there. Then away connects over SSH, if the machine has that key.](images/rented-machine.svg)
+
+There are two SSH keys, because both sides must know that the other one is right:
+
+- **The key to get in** is made at home, for this rental only. The start script has its public part, and lets it in. The
+  private part never goes to the provider.
+- **The machine's own key** shows that `away` talks to the right machine, and to nobody in between. The script reports
+  the public part through a link that can write one object in your bucket, and nothing else. `away` refuses a machine
+  with another key.
+
+The service at home puts both, with the machine's address, in a folder that the workspace can only read. That is all that
+`away` needs to find the machine. If the script fails, it reports the end of its log instead, and roamspace deletes the
+machine.
 
 `away` makes a Git commit of the project as it is now. The commit is in no branch, and its objects are not in
 the project's repository. It pushes that commit over SSH, checks it out there, runs the command, and streams
