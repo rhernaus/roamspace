@@ -1,8 +1,9 @@
 #!/bin/bash
 # Checks everything src/t3.ts assumes against a real T3 Code release, in a container like the ones
-# roamspace runs. Needs Docker and Node. Usage: test/compat.sh <version>
+# roamspace runs. Needs Docker, Node and `pnpm install`. Usage: test/compat.sh <version>
 set -euo pipefail
 cd "$(dirname "$0")/.."
+[ -x node_modules/.bin/vitest ] || { echo "FAIL  roamspace's own packages are missing: run pnpm install first"; exit 1; }
 version=$1
 work=$(mktemp -d)
 name=roamspace-compat-$$
