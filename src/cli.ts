@@ -709,7 +709,7 @@ const relayCommand = Command.make("relay", {
           yield* Console.log(`You asked: ${session.goal}`);
           for (const { command, risk, reason, decision, code } of session.steps)
             yield* Console.log(
-              `\n${command}\n  Risk: ${risk}. ${reason}\n  ${decision === undefined ? "No answer yet" : DECISIONS[decision]}${code === undefined ? "" : `, exit code ${code}`}`,
+              `\n${command}\n  Risk: ${risk}. ${reason}\n  ${decision === undefined ? `No answer yet${session.isAway ? ", as far as this machine knows. The bucket cannot be reached now" : ""}` : DECISIONS[decision]}${code === undefined ? "" : `, exit code ${code}`}`,
             );
           return;
         }

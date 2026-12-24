@@ -11,11 +11,11 @@ import * as NodePath from "node:path";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
-import * as Semaphore from "effect/Semaphore";
 
 import type { Answer } from "./asks.ts";
 import type { WorkspaceStatus } from "./Host.ts";
-import type { StorageUnavailableError, WorkspaceRecords } from "./Records.ts";
+import { acquireLock } from "./lock.ts";
+import type { WorkspaceRecords } from "./Records.ts";
 
 const HOURS = 8;
 /** Of a command, a reason and a request. The owner has to be able to read it at a glance. */
@@ -24,10 +24,11 @@ export const LONGEST = 300;
 const WAIT_MS = 85_000;
 const LOOK_EVERY = "1500 millis";
 const SEND_AGAIN_MS = 15_000;
-const NEW_MS = 60_000;
 
 export class RelayError extends Schema.TaggedError<RelayError>()("RelayError", {
   detail: Schema.String,
+  /** Something else uses the sessions of this workspace for long. */
+  isBusy: Schema.optionalKey(Schema.Boolean),
 }) {
   override get message(): string {
     return this.detail;
@@ -36,16 +37,6 @@ export class RelayError extends Schema.TaggedError<RelayError>()("RelayError", {
 const fail = (detail: string) => Effect.fail(new RelayError({ detail }));
 
 const Risk = Schema.Literals(["low", "medium", "high", "unknown"]);
-const Session = Schema.Struct({
-  id: Schema.String,
-  /** What `RelayPorts.workspace` gave then. */
-  workspace: Schema.String,
-  goal: Schema.String,
-  /** In seconds, as the other side has it. */
-  until: Schema.Int,
-  /** The ID of the session before this one. */
-  before: Schema.optionalKey(Schema.String),
-});
 const Asked = Schema.Struct({
   command: Schema.String,
   risk: Risk,
@@ -62,9 +53,22 @@ const Decided = Schema.Struct({
    */
   output: Schema.optionalKey(Schema.String),
 });
+const Session = Schema.Struct({
+  id: Schema.String,
+  /** What `RelayPorts.workspace` gave then. */
+  workspace: Schema.String,
+  goal: Schema.String,
+  /** In seconds, as the other side has it. */
+  until: Schema.Int,
+  /** The last command of this workspace in an earlier session. An agent can still wait for it. */
+  before: Schema.optionalKey(Schema.Struct({ command: Schema.String, ...Decided.fields })),
+});
 type Step = typeof Asked.Type & Partial<typeof Decided.Type> & { readonly n: number };
 type Known = typeof Session.Type & { readonly folder: string; readonly steps: ReadonlyArray<Step> };
 type Open = Known & { readonly secret: string };
+
+/** `RelayPorts.workspace` without which start it is. */
+const idOf = (workspace: string) => workspace.split(" ")[0];
 
 /** What the other side shows as it is, so nothing in it can hide or move something on that screen. */
 const plain = (text: string) => {
@@ -172,6 +176,7 @@ const decodeVerdict = Schema.decodeUnknownEffect(
     }),
   ),
 );
+const AWAY = "The bucket cannot be reached now, so this was not sent. Try again later.";
 const NOTES = { yes: "", no: "This is not what you asked for. ", unsure: "It is not clear that you asked for this. " };
 
 /** For `RelayPorts.workspace`. Each start of a workspace has a new epoch. */
@@ -266,18 +271,28 @@ export const makeRelay = ({ root, objects, workspace, check, review, waitMs = WA
     }
   };
 
-  /** One at a time uses the messages of a session, and looks first what is written down. */
-  const locks = new Map<string, Semaphore.Semaphore>();
-  const alone = <A, E>(id: string, use: Effect.Effect<A, E>) => {
-    const lock = locks.get(id) ?? Semaphore.makeUnsafe(1);
-    locks.set(id, lock);
-    return lock.withPermits(1)(use);
-  };
+  /**
+   * One at a time uses the sessions of a workspace, and then looks first what is written down. The service and the
+   * owner's commands are different processes, so this is a lock on disk.
+   */
+  const alone = <A, E>(name: string, use: Effect.Effect<A, E>) =>
+    Effect.acquireUseRelease(
+      Effect.tryPromise({
+        try: () => acquireLock(NodePath.join(place(name), "relay")),
+        catch: (cause) => new RelayError({ detail: (cause as Error).message, isBusy: true }),
+      }),
+      () => use,
+      (release) => Effect.sync(release),
+    );
+  // Everything below that takes a folder is only for whoever is `alone`.
+
   /** Writes down the answer to the last command, if it is there. "away" if the bucket is. */
-  const collect = Effect.fn("relay.collect")(function* (session: Known) {
-    const last = session.steps.at(-1);
-    const secret = secretOf(session);
-    if (last === undefined || last.decision !== undefined || secret === undefined) return "done";
+  const collect = Effect.fn("relay.collect")(function* (folder: string) {
+    const session = loadFrom(folder);
+    const last = session?.steps.at(-1);
+    const secret = session && secretOf(session);
+    if (session === undefined || last === undefined || last.decision !== undefined) return "done";
+    if (secret === undefined) return "waiting";
     const found = yield* Effect.result(objects.read(objectOf(session.id, "out")));
     if (found._tag === "Failure") return "away";
     const answer = yield* unseal({ ...session, secret }, last.n, found.success);
@@ -292,7 +307,8 @@ export const makeRelay = ({ root, objects, workspace, check, review, waitMs = WA
         ...(rest.length === 0 ? {} : { output: rest.toString("base64") }),
       }),
     );
-    return word === "bye" ? "stopped" : "done";
+    if (word === "bye") yield* close(folder);
+    return "done";
   });
   /** True if the messages are gone. The other side sees that, and stops. */
   const clear = Effect.fn("relay.clear")(function* (id: string) {
@@ -302,25 +318,22 @@ export const makeRelay = ({ root, objects, workspace, check, review, waitMs = WA
   });
   /**
    * What was decided stays, for the owner. True if the rest is gone. If not, such as when the bucket is away,
-   * `tidy` tries again. Only for whoever is `alone`.
+   * `tidy` tries again.
    */
-  const closeNow = Effect.fn("relay.closeNow")(function* (folder: string) {
+  const close: (folder: string) => Effect.Effect<boolean> = Effect.fn("relay.close")(function* (folder: string) {
+    // An answer can be there that nobody waited for.
+    if ((yield* Effect.orElseSucceed(collect(folder), () => "changed")) === "away") return false;
     const session = loadFrom(folder);
     if (session === undefined) return true;
-    // An answer can be there that nobody waited for.
-    if ((yield* Effect.orElseSucceed(collect(session), () => "changed")) === "away") return false;
-    yield* Effect.sync(() => {
-      const last = session.steps.at(-1);
-      if (last !== undefined && last.decision === undefined) decide(session, last, { decision: "unknown" });
-      NodeFS.rmSync(NodePath.join(folder, "secret"), { force: true });
-    });
+    const last = session.steps.at(-1);
+    if (last !== undefined && last.decision === undefined) decide(session, last, { decision: "unknown" });
+    NodeFS.rmSync(NodePath.join(folder, "secret"), { force: true });
     const cleared = NodePath.join(folder, "cleared");
     if (NodeFS.existsSync(cleared)) return true;
     if (!(yield* clear(session.id))) return false;
-    yield* Effect.sync(() => NodeFS.writeFileSync(cleared, ""));
+    NodeFS.writeFileSync(cleared, "");
     return true;
   });
-  const close = ({ id, folder }: Known) => alone(id, closeNow(folder));
 
   /**
    * Starts a session for a workspace that runs here, in place of an earlier one. Gives what the owner pastes on the
@@ -346,29 +359,38 @@ export const makeRelay = ({ root, objects, workspace, check, review, waitMs = WA
     ];
     // Without it, the other side knows that the session is over, or that the text was used.
     yield* objects.write(objectOf(id, "in"), "0\n");
-    // A damaged one must not be in the way.
-    const before = readText(current(name));
-    const old = before ? loadIfWhole(NodePath.join(place(name), before)) : undefined;
-    if (old !== undefined) yield* close(old);
-    const last = (old === undefined ? undefined : loadFrom(old.folder))?.steps.at(-1);
-    yield* Effect.try({
-      try: () => {
+    const before = yield* alone(
+      name,
+      Effect.gen(function* () {
+        const old = readText(current(name));
+        const oldFolder = old ? NodePath.join(place(name), old) : undefined;
+        // A damaged one must not be in the way.
+        const isWhole = oldFolder !== undefined && loadIfWhole(oldFolder) !== undefined;
+        if (isWhole) yield* close(oldFolder);
+        const session = isWhole ? loadFrom(oldFolder) : undefined;
+        const last = session?.steps.at(-1) ?? session?.before;
+        const { command, decision = "unknown" as const, code, output } = last ?? {};
+        // A deleted workspace can have had the same name.
+        const before =
+          command === undefined || idOf(session!.workspace) !== idOf(owner)
+            ? undefined
+            : { command, decision, ...(code === undefined ? {} : { code }), ...(output === undefined ? {} : { output }) };
         const folder = NodePath.join(place(name), id);
         NodeFS.mkdirSync(folder, { recursive: true, mode: 0o700 });
-        writeOnce(NodePath.join(folder, "session.json"), { id, workspace: owner, goal, until, ...(before ? { before } : {}) });
+        writeOnce(NodePath.join(folder, "session.json"), { id, workspace: owner, goal, until, ...(before && { before }) });
         NodeFS.writeFileSync(NodePath.join(folder, "secret"), secret, { mode: 0o600 });
         NodeFS.writeFileSync(`${current(name)}.next`, id);
         NodeFS.renameSync(`${current(name)}.next`, current(name));
-      },
-      catch: (cause) => new RelayError({ detail: `The session cannot be kept: ${(cause as Error).message}` }),
-    });
+        return before;
+      }),
+    );
     const text = Buffer.from([id, secret, until, ...links, goal, ""].join("\n")).toString("base64");
     return {
       // The dot is the end. Copying from a terminal can break the text in lines.
       paste: `${text}.`.replace(/.{100}/gu, "$&\n"),
       hours: HOURS,
       /** The last command before this, if nobody knows whether it ran. */
-      unknown: last?.decision === "unknown" || last?.decision === undefined ? last?.command : undefined,
+      unknown: before?.decision === "unknown" ? before.command : undefined,
     };
   });
 
@@ -379,14 +401,16 @@ export const makeRelay = ({ root, objects, workspace, check, review, waitMs = WA
   const find = Effect.fn("relay.find")(function* (name: string, toLookBack = false) {
     const session = load(name);
     const owner = yield* Effect.orElseSucceed(workspace(name), () => "away" as const);
-    const isOther = session !== undefined && owner !== "away" && owner !== session.workspace;
-    if (toLookBack && isOther && owner?.split(" ")[0] === session.workspace.split(" ")[0])
-      return { session, secret: secretOf(session), isAway: false, isOver: true };
-    if (session === undefined || isOther)
+    const isMine =
+      session !== undefined &&
+      (owner === "away" ||
+        owner === session.workspace ||
+        (toLookBack && owner !== undefined && idOf(owner) === idOf(session.workspace)));
+    if (!isMine)
       return yield* fail(
         `There is no session. Only the user can start one, on the machine that runs this workspace: \`roamspace relay ${name} "<what they want done>"\`.`,
       );
-    return { session, secret: secretOf(session), isAway: owner === "away", isOver: false };
+    return { session, isAway: owner === "away" };
   });
 
   /** Without an answer the risk is unknown, and the owner decides as always. */
@@ -410,36 +434,51 @@ export const makeRelay = ({ root, objects, workspace, check, review, waitMs = WA
     };
   });
 
-  const add = Effect.fn("relay.add")(function* (name: string, why: string, command: string) {
-    const { session, secret, isAway } = yield* find(name);
-    const last = session.steps.at(-1);
-    if (secret === undefined || (yield* Clock.currentTimeMillis) / 1000 > session.until)
+  /** Whether the owner is there and can get a next command. */
+  const ready = Effect.fn("relay.ready")(function* (name: string, id: string) {
+    const session = load(name);
+    const secret = session && secretOf(session);
+    if (session?.id !== id || secret === undefined || (yield* Clock.currentTimeMillis) / 1000 > session.until)
       return yield* fail("The session is over, so this was not sent. Ask the user to start a new one.");
+    const last = session.steps.at(-1);
     if (last !== undefined && last.decision === undefined)
       return yield* fail("The last command has no answer yet, so this one was not sent. Use `away --relay --wait`.");
-    if (isAway) return yield* fail("The bucket cannot be reached now, so this was not sent. Try again later.");
     const open = { ...session, secret };
     const n = session.steps.length + 1;
-    const found = yield* objects.read(objectOf(session.id, "out"));
+    const found = yield* Effect.mapError(objects.read(objectOf(id, "out")), () => new RelayError({ detail: AWAY }));
     if ((yield* unseal(open, n, found))?.word === "bye") {
-      yield* close(session);
+      yield* close(session.folder);
       return yield* fail("The user stopped the session, so this was not sent. Ask them to start a new one.");
     }
-    if (last === undefined && (yield* unseal(open, 0, found)) === undefined)
+    if (n === 1 && (yield* unseal(open, 0, found)) === undefined)
       return yield* fail("The user is not there yet. They start `relay.sh` on the other machine first.");
-    const { risk, reason } = yield* judge(name, open, why, command);
-    // That took a while.
-    const after = yield* find(name);
-    if (after.isAway) return yield* fail("The bucket cannot be reached now, so this was not sent. Try again later.");
-    const at = Math.floor((yield* Clock.currentTimeMillis) / 1000);
-    const message = seal(open, n, ["command", at, risk, reason, why, command, ""].join("\n"));
-    // First here. `wait` sends it.
-    if (after.session.id !== session.id || after.secret === undefined || !writeOnce(NodePath.join(session.folder, `${n}.asked.json`), { command, risk, reason, message }))
-      return yield* fail("Another command was asked at the same time, or the session ended. This one was not sent. One at a time.");
-    return { folder: session.folder, n };
+    return { open, n };
+  });
+  const add = Effect.fn("relay.add")(function* (name: string, why: string, command: string) {
+    const { session, isAway } = yield* find(name);
+    if (isAway) return yield* fail(AWAY);
+    const { id, folder } = session;
+    yield* alone(name, ready(name, id));
+    const { risk, reason } = yield* judge(name, session, why, command);
+    // That took a while, so everything can be different.
+    if ((yield* find(name)).isAway) return yield* fail(AWAY);
+    return yield* alone(
+      name,
+      Effect.gen(function* () {
+        const { open, n } = yield* ready(name, id);
+        const at = Math.floor((yield* Clock.currentTimeMillis) / 1000);
+        const message = seal(open, n, ["command", at, risk, reason, why, command, ""].join("\n"));
+        // First here. `wait` sends it.
+        writeOnce(NodePath.join(folder, `${n}.asked.json`), { command, risk, reason, message });
+        return { folder, n };
+      }),
+    );
   });
 
-  const outcomeOf = ({ n, command, decision, code = 0, output = "" }: Step, about: string) => {
+  const outcomeOf = (
+    { n, command, decision, code = 0, output = "" }: Pick<Step, "command"> & Partial<Step>,
+    about: string,
+  ) => {
     const tell = (text: string) => fail(`${about}${text}`);
     const said = Buffer.from(output, "base64").toString();
     switch (decision) {
@@ -476,110 +515,117 @@ export const makeRelay = ({ root, objects, workspace, check, review, waitMs = WA
     asked: { readonly folder: string; readonly n: number } | undefined,
     end: number,
   ) {
+    // Whoever only waits can have been stopped before their own command was written down.
+    const aboutThe = ({ command }: { readonly command: string }, when = "") =>
+      asked === undefined ? `About the last command, \`${command}\`${when}: ` : "";
     let target = asked;
-    let when = "";
-    let isOver = false;
     if (target === undefined) {
-      const found = yield* find(name, true);
-      isOver = found.isOver;
-      const { folder, steps, before } = found.session;
-      const older = steps.length > 0 || before === undefined ? undefined : loadIfWhole(NodePath.join(place(name), before));
-      if (older !== undefined && older.steps.length > 0) {
-        [isOver, when] = [true, ", in the session before this one"];
-        target = { folder: older.folder, n: older.steps.length };
-      } else target = { folder, n: steps.length };
+      const { session } = yield* find(name, true);
+      if (session.steps.length === 0)
+        return yield* session.before === undefined
+          ? fail("Nothing was asked in this session.")
+          : outcomeOf(session.before, aboutThe(session.before, ", in a session before this one"));
+      target = { folder: session.folder, n: session.steps.length };
     }
     const { folder, n } = target;
-    if (n === 0) return yield* fail("Nothing was asked in this session.");
     let sentAt: number | undefined;
-    while (true) {
+    /** Ends with true if something was written down. */
+    const look = Effect.fn("relay.look")(function* (step: Step, now: number) {
+      const state = yield* collect(folder);
+      if (state !== "waiting") return state === "done";
       const session = loadFrom(folder);
-      const step = session?.steps[n - 1];
-      if (session === undefined || step === undefined)
+      if (session === undefined) return true;
+      if (secretOf(session) === undefined || now / 1000 > session.until) return yield* close(folder);
+      // The same message again changes nothing, and it may not have got there.
+      if (sentAt !== undefined && now - sentAt < SEND_AGAIN_MS) return false;
+      const owner = yield* Effect.orElseSucceed(workspace(name), () => "away" as const);
+      if (owner === "away") return false;
+      if (owner !== session.workspace || load(name)?.id !== session.id) return yield* close(folder);
+      if ((yield* Effect.result(objects.write(objectOf(session.id, "in"), step.message)))._tag === "Success") sentAt = now;
+      return false;
+    });
+    while (true) {
+      const step = loadFrom(folder)?.steps[n - 1];
+      if (step === undefined)
         return yield* fail("The user started another session. Nobody here knows whether your command ran. Ask them.");
-      // Whoever only waits can have been stopped before their own command was written down.
-      const about = asked === undefined ? `About the last command, \`${step.command}\`${when}: ` : "";
       // What is written down counts, whoever got it.
-      if (step.decision !== undefined) return yield* outcomeOf(step, about);
+      if (step.decision !== undefined) return yield* outcomeOf(step, aboutThe(step));
       const now = yield* Clock.currentTimeMillis;
-      const again = yield* alone(
-        session.id,
-        Effect.gen(function* () {
-          const latest = loadFrom(folder);
-          if (latest === undefined || latest.steps[n - 1]?.decision !== undefined) return true;
-          const state = yield* collect(latest);
-          const ends = isOver || now / 1000 > latest.until;
-          if (state === "stopped" || secretOf(latest) === undefined || (state === "waiting" && ends))
-            yield* closeNow(folder);
-          if (state !== "waiting" || ends) return state !== "away";
-          // The same message again changes nothing, and it may not have got there.
-          if (sentAt === undefined || now - sentAt > SEND_AGAIN_MS)
-            if ((yield* Effect.result(objects.write(objectOf(latest.id, "in"), step.message)))._tag === "Success") sentAt = now;
-          return false;
-        }),
+      const isDone = yield* Effect.catch(alone(name, look(step, now)), (error) =>
+        error.isBusy === true ? Effect.succeed(false) : Effect.fail(error),
       );
-      if (again) continue;
+      if (isDone) continue;
       if (now > end)
         return yield* fail(
-          `${about}No answer yet. ${sentAt !== undefined ? "The user may still have to decide, or the command runs" : "The bucket cannot be reached now, so nobody here knows whether the user saw it or ran it"}. Go on with \`away --relay --wait\`.`,
+          `${aboutThe(step)}No answer yet. ${sentAt !== undefined ? "The user may still have to decide, or the command runs" : "The bucket cannot be reached now, so nobody here knows whether the user saw it or ran it"}. Go on with \`away --relay --wait\`.`,
         );
       yield* Effect.sleep(LOOK_EVERY);
     }
+  });
+
+  const list = (folder: string) => (NodeFS.existsSync(folder) ? NodeFS.readdirSync(folder) : []);
+  const sessionsOf = (name: string) => list(place(name)).filter((entry) => /^[0-9a-f]{16}$/u.test(entry));
+  const tidyOne = Effect.fn("relay.tidyOne")(function* (name: string, id: string) {
+    const folder = NodePath.join(place(name), id);
+    const isLatest = readText(current(name)) === id;
+    const session = loadIfWhole(folder);
+    const now = yield* Clock.currentTimeMillis;
+    if (isLatest) {
+      // The owner replaces a damaged one.
+      if (session === undefined || NodeFS.existsSync(NodePath.join(folder, "swept"))) return;
+      if (secretOf(session) !== undefined && now / 1000 < session.until) {
+        const owner = yield* Effect.orElseSucceed(workspace(name), () => session.workspace);
+        if (owner === session.workspace) return;
+      }
+    }
+    if (session !== undefined && !(yield* close(folder))) return;
+    // The other side can still write until its link ends. Then this looks once more.
+    if (session !== undefined && now / 1000 < session.until + 60) return;
+    if (!(yield* clear(id))) return;
+    if (isLatest) return NodeFS.writeFileSync(NodePath.join(folder, "swept"), "");
+    NodeFS.rmSync(folder, { recursive: true, force: true });
   });
 
   return {
     start,
     /** Ends sessions that are over, and removes all but the latest of each workspace. */
     tidy: Effect.gen(function* () {
-      const now = yield* Clock.currentTimeMillis;
-      const list = (folder: string) => Effect.sync(() => (NodeFS.existsSync(folder) ? NodeFS.readdirSync(folder) : []));
-      const look = Effect.fn("relay.look")(function* (name: string, id: string) {
-        const folder = NodePath.join(place(name), id);
-        const isLatest = readText(current(name)) === id;
-        // One that is being made is not the latest yet.
-        if (!isLatest && now - NodeFS.statSync(folder).mtimeMs < NEW_MS) return;
-        const session = loadIfWhole(folder);
-        // The owner replaces it with a new one.
-        if (isLatest && session === undefined) return;
-        if (isLatest && session !== undefined && secretOf(session) !== undefined) {
-          const owner = yield* Effect.orElseSucceed(workspace(name), () => session.workspace);
-          if (owner === session.workspace && now / 1000 < session.until) return;
-        }
-        if (session !== undefined && !(yield* close(session))) return;
-        // The other side can still write until its link ends. Then this looks once more.
-        const swept = NodePath.join(folder, "swept");
-        const isDeleted = readText(current(name)) === undefined;
-        if (!isDeleted && session !== undefined && now / 1000 < session.until + 60) return;
-        if (!NodeFS.existsSync(swept) && !(yield* clear(id))) return;
-        if (isLatest) return NodeFS.writeFileSync(swept, "");
-        NodeFS.rmSync(folder, { recursive: true, force: true });
-        locks.delete(id);
-      });
-      for (const name of yield* list(root)) {
-        for (const entry of yield* list(place(name)))
-          if (/^[0-9a-f]{16}$/u.test(entry))
-            yield* Effect.catchCause(look(name, entry), (cause) => Effect.logWarning(cause, { name }));
-        if ((yield* list(place(name))).length === 0) yield* Effect.sync(() => NodeFS.rmdirSync(place(name)));
-      }
+      for (const name of yield* Effect.sync(() => list(root)))
+        yield* Effect.gen(function* () {
+          for (const id of sessionsOf(name))
+            yield* Effect.catchCause(alone(name, tidyOne(name, id)), (cause) => Effect.logWarning(cause, { name }));
+          if (list(place(name)).length === 0) NodeFS.rmdirSync(place(name));
+        }).pipe(Effect.catchCause((cause) => Effect.logWarning(cause, { name })));
     }),
-    /** For a workspace that was deleted. If the bucket is away, `tidy` does the rest. */
+    /** For a workspace that was deleted. Leaves only what `tidy` needs to clean up the bucket. */
     forget: Effect.fn("relay.forget")(function* (name: string) {
-      const id = readText(current(name));
-      NodeFS.rmSync(current(name), { force: true });
-      if (!id) return;
-      const folder = NodePath.join(place(name), id);
-      const session = loadIfWhole(folder);
-      if (session !== undefined && (yield* close(session))) NodeFS.rmSync(folder, { recursive: true, force: true });
+      if (!NodeFS.existsSync(place(name))) return;
+      yield* alone(
+        name,
+        Effect.gen(function* () {
+          NodeFS.rmSync(current(name), { force: true });
+          for (const id of sessionsOf(name)) {
+            const folder = NodePath.join(place(name), id);
+            const session = loadIfWhole(folder);
+            for (const file of list(folder)) if (file !== "cleared") NodeFS.rmSync(NodePath.join(folder, file));
+            if (session !== undefined)
+              writeOnce(NodePath.join(folder, "session.json"), { id, workspace: "", goal: "", until: session.until });
+            yield* clear(id);
+          }
+        }),
+      );
     }),
     /** The latest session of a workspace, for its owner. */
     history: Effect.fn("relay.history")(function* (name: string) {
-      const session = yield* Effect.try({
+      const read = Effect.try({
         try: () => load(name),
         catch: (cause) => new RelayError({ detail: `What is kept of the latest session cannot be read: ${(cause as Error).message}` }),
       });
+      const session = yield* read;
+      if (session === undefined) return undefined;
       // An answer can be there that no agent waited for.
-      if (session !== undefined) yield* Effect.ignore(collect(session));
-      return session && loadFrom(session.folder);
+      const state = yield* Effect.orElseSucceed(alone(name, collect(session.folder)), () => "away");
+      return { ...(yield* read)!, isAway: state === "away" };
     }),
     /** Asks for a command, or without one waits on for the answer to the last. */
     answer: (

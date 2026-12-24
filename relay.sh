@@ -125,14 +125,15 @@ while [[ $pasted != *. ]]; do
   [[ -n $line || -z $pasted ]] || read -r -t 1 line || break
   pasted+=${line//[[:space:]]/}
 done
-forget 1 # What was copied along, also over a slow connection. It can hold the secret, and would look like keys.
-stty echo
 # Never <<< here: bash 4.4 writes that to a file in /tmp.
 mapfile -t given < <(printf '%s' "${pasted%.}" | base64 -d 2> /dev/null)
 id=${given[0]:-} secret=${given[1]:-} until=${given[2]:-} in_link=${given[3]:-} out_link=${given[4]:-} goal=${given[5]:-}
 server=$(printf '%s\n' "$out_link" | cut -d/ -f1-3)
 [[ $id =~ ^[0-9a-f]{16}$ && $secret =~ ^[0-9a-f]{64}$ && $until =~ ^[1-9][0-9]{9}$ && $in_link = "$server"/* ]] &&
-  is_link "$in_link" && is_link "$out_link" && is_plain "$goal" || stop "That is not complete. Copy it again."
+  is_link "$in_link" && is_link "$out_link" && is_plain "$goal" ||
+  { echo "That is not complete. Copy it again. This stops when nothing comes anymore."; forget 5; stop "Stopped."; }
+forget 1 # What was copied along would look like keys.
+stty echo # Only now: the rest of a wrong text can hold the secret, also over a slow connection.
 [ "$(date +%s)" -lt "$until" ] || stop "The time of this session is over, or the clock here ($(date '+%F %T')) is wrong."
 mac_key=$(printf 'mac-%s' "$secret" | openssl dgst -sha256 | sed 's/^.* //') inner='' outer=''
 for ((i = 0; i < 64; i += 1)); do # The two keys of an HMAC, as text for printf
