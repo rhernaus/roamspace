@@ -42,9 +42,8 @@ roamspace create demo
 `--save-key <file>`. You can delete the two files afterwards: roamspace has its own copies in `~/.roamspace`.
 
 **4. [Reach your workspace](#reach-a-workspace).** With a subscription, then sign in there, under **Settings →
-Providers**, and again after each move. roamspace does not copy or save that sign-in of Claude Code and Codex:
-[Anthropic does not allow it](https://code.claude.com/docs/en/legal-and-compliance#authentication-and-credential-use).
-This is [different for a second account](#other-agents-and-accounts).
+Providers**, and again after each move. roamspace does not copy or save that sign-in of Claude Code and Codex
+([why](#subscriptions-and-terms)). This is [different for a second account](#other-agents-and-accounts).
 
 ## Reach a workspace
 
@@ -289,6 +288,20 @@ does not do that itself. roamspace's own tests only cover Claude Code.
 
 So do not add a second Claude account to a workspace, and do not sign another agent in with a Claude subscription. For
 other providers, check that their terms allow it, or use an API key.
+
+### Subscriptions and terms
+
+A subscription is for you, in the provider's own program. That is why roamspace works like this:
+
+- **Agents run in your workspace**, on a machine of yours, with a sign-in that you did there.
+- **Only commands go to other machines**, with a copy of the project. An agent or its sign-in never goes there.
+- **The normal sign-in of Claude Code and Codex is not copied or saved.** Anthropic's terms say that developers [may not
+  collect or store one](https://code.claude.com/docs/en/legal-and-compliance#authentication-and-credential-use). So you
+  sign in again after a move.
+
+No provider has checked or approved roamspace. What you may do with your subscription is between you and them.
+
+### Tools
 
 Agents install languages and tools without root, with [mise](https://mise.jdx.dev), `uv` and `npm`. Those move along. A
 [short note](../image/agents.md) tells them how a workspace works.

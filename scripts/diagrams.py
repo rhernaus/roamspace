@@ -120,7 +120,7 @@ class Fig:
 
 def overview():
     f = Fig("overview", 477, "How roamspace fits together",
-            "Your devices reach each workspace through T3 Connect or Tailscale, with one address per workspace. A workspace runs T3 Code, your agents and your code in a container on one of your machines. The roamspace service on each machine starts, saves and restarts the workspaces there. The services check ownership in your S3 bucket and upload encrypted saves to it.")
+            "Your devices reach each workspace through T3 Connect or Tailscale, with one address per workspace. A workspace runs T3 Code, your agents and your code in a container on one of your machines. Its agents run heavy commands on another machine of yours, my-server, on a copy of the project. The roamspace service on each machine starts, saves and restarts the workspaces there. The services check ownership in your S3 bucket and upload encrypted saves to it.")
     f.card("Your devices", "Phone, web, desktop", 16.5, 116.5, 184.5)
     f.line((100.5, 181.5), (100.5, 215.5)); f.word("use", 92, 197, "right")
     f.card("Your addresses", "T3 Connect or Tailscale", 16.5, 216.5, 184.5)
@@ -132,15 +132,17 @@ def overview():
         f.card("roamspace", "Starts, saves, restarts", 262.5, y + 134, 465.5)
         f.line((364, y + 133), (364, y + 101)); f.word("runs", 356, y + 117, "right")
         f.line((185.5, 248.5), (230.5, 248.5), (230.5, y + 68), (261.5, y + 68))
-        f.line((466.5, y + 166), (492.5, y + 166), (492.5, 228.5), (546.5, 228.5))
-    f.word("checks", 520, 236); f.word("uploads", 520, 222, "down")
-    f.host("Your S3 bucket", 547.5, 126.5, 703.5, 330.5)
-    f.card("Ownership", "Who runs what", 559.5, 166.5, 691.5)
-    f.card("Saves", "Encrypted", 559.5, 250.5, 691.5)
+    f.host("my-server", 547.5, 16.5, 703.5, 136.5); f.card("Free compute", "Heavy commands", 559.5, 52.5, 691.5, cls="next")
+    f.line((466.5, 84.5), (558.5, 84.5)); f.word("tests", 513, 92); f.word("builds", 513, 78, "down")
+    f.host("Your S3 bucket", 547.5, 186.5, 703.5, 390.5)
+    f.card("Ownership", "Who runs what", 559.5, 226.5, 691.5)
+    f.card("Saves", "Encrypted", 559.5, 310.5, 691.5)
+    f.line((466.5, 182.5), (492.5, 182.5), (492.5, 288.5), (546.5, 288.5)); f.line((466.5, 412.5), (492.5, 412.5), (492.5, 288.5), (546.5, 288.5))
+    f.word("checks", 520, 296); f.word("uploads", 520, 282, "down")
     for i, t in enumerate(["One per workspace.", "It moves along."]):
         f.text("note", 16.5, 305 + 19 * i, t)
     for i, t in enumerate(["Each machine checks", "ownership and uploads", "encrypted saves."]):
-        f.text("note", 547.5, 355 + 19 * i, t)
+        f.text("note", 547.5, 415 + 19 * i, t)
     f.save()
 
 

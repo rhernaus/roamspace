@@ -1,8 +1,9 @@
 # roamspace
 
-**Run [T3 Code](https://github.com/pingdotgg/t3code) in containers that move between your own machines.**
+**Let your [T3 Code](https://github.com/pingdotgg/t3code) agents use the free compute on all your machines, and move whole
+environments between them.**
 
-![Your devices reach each workspace through T3 Connect or Tailscale. roamspace runs the workspaces on each machine and keeps ownership and encrypted saves in your S3 bucket.](docs/images/overview.svg)
+![Your devices reach each workspace through T3 Connect or Tailscale. Agents in a workspace run heavy commands on another machine of yours, my-server. roamspace runs the workspaces on each machine and keeps ownership and encrypted saves in your S3 bucket.](docs/images/overview.svg)
 
 A **workspace** is a container with T3 Code, your agents, their tools and your projects. It is not tied to one machine.
 
@@ -11,10 +12,49 @@ A **workspace** is a container with T3 Code, your agents, their tools and your p
 
 ## What you can do
 
+[Your other machines](#use-your-other-machines-for-free) · [Rented machines](#rent-a-machine-when-you-need-more) ·
 [Move](#move-a-workspace-to-another-machine) · [Restore](#restore-a-workspace-when-its-machine-dies) ·
 [Several on one machine](#run-several-workspaces-on-one-machine) ·
-[Your other machines](#use-your-other-machines-for-free) · [Rented machines](#rent-a-machine-when-you-need-more) ·
 [Where only you can log in](#run-commands-where-only-you-can-log-in) · **[Set it up](#set-it-up)**
+
+### Use your other machines for free
+
+![The workspace demo runs on your machine, which is busy. Its agents choose to run the tests on my-server and a build on old-pc, two other machines of yours that have room for it.](docs/images/feature-lend.svg)
+
+Every workspace has the command `away`. With it, agents see how busy each machine is, and choose where a heavy command
+runs: `away --on my-server pnpm test`. That machine gets a copy of the project, and your own work there goes first.
+
+**Only commands go to another machine, never an agent or its sign-in.** roamspace is made that way to stay within the
+[terms of the providers](docs/guide.md#subscriptions-and-terms).
+
+```sh
+roamspace machine add my-server   # once, over SSH
+roamspace machine lend            # on my-server. Without Tailscale: --address <IPv4>
+```
+
+A machine that you add can read all your workspaces, so add only machines you trust.
+
+[Lend your machines](docs/guide.md#lend-your-own-machines) ·
+[What goes to the other machine](docs/guide.md#what-goes-along)
+
+### Rent a machine when you need more
+
+![An agent in the workspace demo asks roamspace for a machine. If it fits in the budget that you gave the agents, such as $5 per month, roamspace rents one from a cloud provider, by the hour. The agent runs a build there, and the machine ends by itself.](docs/images/feature-rent.svg)
+
+Agents can rent only after you give them a budget. The provider sees the projects that go there. For now, the only one is
+[Boat](https://boat.dev).
+
+```sh
+roamspace cloud add boat --key boat.key   # once
+
+# Let agents in demo rent: at most $5 per calendar month, and two hours at a time
+roamspace cloud budget boat --month 5 --sizes small,default --hours 2 --for demo
+
+# Or rent one for them yourself. This does not count for the budget
+roamspace burst demo --size large --hours 2
+```
+
+[Rent a machine, and what a budget covers](docs/guide.md#rent-a-machine)
 
 ### Move a workspace to another machine
 
@@ -58,43 +98,6 @@ roamspace connect work --for you@example.com   # or --tailscale
 ```
 
 [Give a workspace an address](docs/guide.md#reach-a-workspace)
-
-### Use your other machines for free
-
-![The workspace demo runs on your machine, which is busy. Its agents choose to run the tests on my-server and a build on old-pc, two other machines of yours that have room for it.](docs/images/feature-lend.svg)
-
-Every workspace has the command `away`. With it, agents see how busy each machine is, and choose where a heavy command
-runs: `away --on my-server pnpm test`. That machine gets a copy of the project. The agents and their sign-ins stay where
-they are, and your own work on the other machine goes first.
-
-```sh
-roamspace machine add my-server   # once, over SSH
-roamspace machine lend            # on my-server. Without Tailscale: --address <IPv4>
-```
-
-A machine that you add can read all your workspaces, so add only machines you trust.
-
-[Lend your machines](docs/guide.md#lend-your-own-machines) ·
-[What goes to the other machine](docs/guide.md#what-goes-along)
-
-### Rent a machine when you need more
-
-![An agent in the workspace demo asks roamspace for a machine. If it fits in the budget that you gave the agents, such as $5 per month, roamspace rents one from a cloud provider, by the hour. The agent runs a build there, and the machine ends by itself.](docs/images/feature-rent.svg)
-
-Agents can rent only after you give them a budget. The provider sees the projects that go there. For now, the only one is
-[Boat](https://boat.dev).
-
-```sh
-roamspace cloud add boat --key boat.key   # once
-
-# Let agents in demo rent: at most $5 per calendar month, and two hours at a time
-roamspace cloud budget boat --month 5 --sizes small,default --hours 2 --for demo
-
-# Or rent one for them yourself. This does not count for the budget
-roamspace burst demo --size large --hours 2
-```
-
-[Rent a machine, and what a budget covers](docs/guide.md#rent-a-machine)
 
 ### Run commands where only you can log in
 
