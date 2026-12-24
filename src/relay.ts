@@ -436,6 +436,8 @@ export const makeRelay = ({ root, objects, workspace, check, review, waitMs = WA
   });
 
   const isWaiting = ({ steps }: Known) => steps.length > 0 && steps.at(-1)!.decision === undefined;
+  /** Such a session is closed at once, unless the service stopped just then. */
+  const hasStopped = ({ steps }: Known) => steps.at(-1)?.decision === "bye";
   /** Whether the owner is there and can get a next command. */
   const ready = Effect.fn("relay.ready")(function* (name: string, id: string) {
     const session = load(name);
@@ -446,7 +448,7 @@ export const makeRelay = ({ root, objects, workspace, check, review, waitMs = WA
     const open = { ...session, secret };
     const n = session.steps.length + 1;
     const found = yield* Effect.mapError(objects.read(objectOf(id, "out")), () => new RelayError({ detail: AWAY }));
-    if ((yield* unseal(open, n, found))?.word === "bye") {
+    if (hasStopped(session) || (yield* unseal(open, n, found))?.word === "bye") {
       yield* close(session.folder);
       return yield* fail("The user stopped the session, so this was not sent. Ask them to start a new one.");
     }
@@ -574,7 +576,7 @@ export const makeRelay = ({ root, objects, workspace, check, review, waitMs = WA
     if (isLatest) {
       // The owner replaces a damaged one.
       if (session === undefined || NodeFS.existsSync(NodePath.join(folder, "swept"))) return;
-      if (secretOf(session) !== undefined && now / 1000 < session.until) {
+      if (secretOf(session) !== undefined && !hasStopped(session) && now / 1000 < session.until) {
         const owner = yield* Effect.orElseSucceed(workspace(name), () => session.workspace);
         if (owner === session.workspace) return;
       }

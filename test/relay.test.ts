@@ -415,6 +415,20 @@ it("the owner's overview sees that they stopped, and nothing is sent after that"
   assert.strictEqual(objects.size, 0);
 });
 
+it("a session that the owner stopped is over, also if the service stopped just before it could close it", async () => {
+  relay = makeService(100);
+  for (const how of ["the next command", "tidy"]) {
+    await start();
+    const { id } = greet();
+    await answer({ command: "id", why: "x" });
+    fs.writeFileSync(path.join(session().folder, "1.decided.json"), JSON.stringify({ decision: "bye" }));
+    if (how === "tidy") await tidy();
+    else assert.match((await answer({ command: "id", why: "x" })).text!, /The user stopped the session, so this was not sent/u);
+    assert.throws(session, /secret/u);
+    assert.isFalse(objects.has(`relay/${id}/in`));
+  }
+});
+
 it("still tells that a command may have run after more sessions, and long after", async () => {
   relay = makeService(100);
   await start();
