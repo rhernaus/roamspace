@@ -34,7 +34,8 @@ You work in an unprivileged container that can stop between turns and continue o
   `mise x -- <command>`. If a system library is missing, tell the user which apt package the image needs.
 - **Postgres and Redis** are installed. Run them yourself, and their data moves along:
   `initdb -D /state/pg -U postgres -A trust` once, then
-  `pg_ctl -D /state/pg -o "-k /tmp -h 127.0.0.1" -l /tmp/pg.log start`, or `redis-server --daemonize yes --dir /tmp`.
+  `pg_ctl -D /state/pg -o "-k /tmp -h 127.0.0.1" -l /tmp/pg.log start`, or
+  `mkdir -p /state/redis && redis-server --daemonize yes --dir /state/redis`.
 - **Docker** works only if `docker info` does. If not, the user can turn it on from the host with
   `roamspace start <workspace> --docker`. Only folders under `/state` can be mounted. Containers, images and
   volumes stay behind in a move. So do files that a container writes to a mounted folder as another user,

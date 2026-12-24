@@ -1,80 +1,96 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="720" height="570" viewBox="0 0 720 570" role="img" aria-labelledby="title desc">
+<svg xmlns="http://www.w3.org/2000/svg" width="720" height="586" viewBox="0 0 720 586" role="img" aria-labelledby="title desc">
   <title id="title">How a workspace continues after a machine is lost</title>
   <desc id="desc">Machine A is lost. You continue from the last save on machine B, where the command downloads the save, claims ownership and starts the workspace. You then remove the old address and give the new copy a new one. If machine A returns, its roamspace service checks ownership and stops the old copy, whose files are kept.</desc>
   <style>
     text { font-family: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", system-ui, sans-serif; fill: #f5f5f5; }
     .label { font-size: 16px; font-weight: 600; }
     .note { font-size: 13px; fill: #a3a3a3; }
+    .word { font-size: 13px; font-weight: 600; fill: #d4d4d4; }
+    .no { font-size: 13px; font-weight: 600; fill: #f87171; }
     .name { fill: #f5f5f5; font-weight: 600; }
     .num { font-size: 12px; font-weight: 600; text-anchor: middle; }
+    .code { font-size: 12.5px; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; fill: #d4d4d4; }
+    .good { font-size: 13px; font-weight: 600; fill: #2dd4bf; }
+    .paid { font-size: 13px; font-weight: 600; fill: #fbbf24; }
     .card { fill: #141414; stroke: #3a3a3a; }
     .space { fill: #10201d; stroke: #2dd4bf; }
     .next { fill: #080808; stroke: #2dd4bf; stroke-dasharray: 4 4; }
     .off { fill: #080808; stroke: #3a3a3a; stroke-dasharray: 4 4; }
     .host { fill: #080808; stroke: #2a2a2a; }
     .lost { fill: #080808; stroke: #4a4a4a; stroke-dasharray: 4 4; }
+    .money { fill: #1c1608; stroke: #fbbf24; stroke-dasharray: 4 4; }
     .step { fill: #000; stroke: #737373; }
+    .dot { fill: #2dd4bf; }
+    .go { fill: none; stroke: #2dd4bf; stroke-width: 2.5; stroke-linecap: round; }
+    .bad { fill: none; stroke: #f87171; stroke-width: 2.5; stroke-linecap: round; }
     .line { fill: none; stroke: #737373; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
     .later { fill: none; stroke: #737373; stroke-width: 1.5; stroke-dasharray: 4 5; stroke-linecap: round; }
   </style>
-  <rect width="720" height="570" rx="16" fill="#000"/>
-  <rect x="16.5" y="16.5" width="200" height="400" rx="14" class="lost"/>
+  <rect width="720" height="586" rx="16" fill="#000"/>
+  <rect x="16.5" y="16.5" width="170" height="400" rx="14" class="lost"/>
   <text x="32.5" y="41" class="note">Machine A, lost</text>
-  <rect x="32.5" y="56.5" width="168" height="236" rx="10" class="card"/>
+  <rect x="32.5" y="56.5" width="138" height="236" rx="10" class="card"/>
   <text x="46" y="82.5" class="label">roamspace</text>
   <text x="46" y="102.5" class="note">Background service</text>
-  <rect x="32.5" y="336.5" width="168" height="64" rx="10" class="off"/>
+  <rect x="32.5" y="336.5" width="138" height="64" rx="10" class="off"/>
   <text x="46" y="362.5" class="label">Old copy</text>
   <text x="46" y="382.5" class="note">Files are kept</text>
-  <rect x="503.5" y="16.5" width="200" height="400" rx="14" class="host"/>
-  <text x="519.5" y="41" class="note">Machine B</text>
-  <rect x="519.5" y="56.5" width="168" height="236" rx="10" class="card"/>
-  <text x="533" y="82.5" class="label">roamspace</text>
-  <text x="533" y="102.5" class="note">Command</text>
-  <rect x="519.5" y="336.5" width="168" height="64" rx="10" class="space"/>
-  <text x="533" y="362.5" class="label">Workspace</text>
-  <text x="533" y="382.5" class="note">Running again</text>
-  <rect x="268.5" y="100.5" width="183" height="200" rx="14" class="host"/>
-  <text x="284.5" y="125" class="note">Your S3 bucket</text>
-  <rect x="284.5" y="140.5" width="151" height="64" rx="10" class="card"/>
-  <text x="298" y="166.5" class="label">Ownership</text>
-  <text x="298" y="186.5" class="note">Who runs what</text>
-  <rect x="284.5" y="220.5" width="151" height="64" rx="10" class="card"/>
-  <text x="298" y="246.5" class="label">Last save</text>
-  <text x="298" y="266.5" class="note">Encrypted</text>
-  <rect x="284.5" y="336.5" width="151" height="64" rx="10" class="card"/>
-  <text x="298" y="374.5" class="label">You</text>
-  <rect x="284.5" y="444.5" width="151" height="64" rx="10" class="card"/>
-  <text x="298" y="470.5" class="label">Your address</text>
-  <text x="298" y="490.5" class="note">Connect or Tailscale</text>
-  <path d="M436.5 368.5 L469.5 368.5 Q477.5 368.5 477.5 360.5 L477.5 286.5 Q477.5 278.5 485.5 278.5 L518.5 278.5" class="line"/>
-  <path d="M513 273 L518.5 278.5 L513 284" class="line"/>
-  <circle cx="477.5" cy="326" r="10" class="step"/>
-  <text x="477.5" y="330.2" class="num">1</text>
-  <path d="M436.5 252.5 L518.5 252.5" class="line"/>
-  <path d="M513 247 L518.5 252.5 L513 258" class="line"/>
-  <circle cx="477.5" cy="252.5" r="10" class="step"/>
-  <text x="477.5" y="256.7" class="num">2</text>
-  <path d="M518.5 172.5 L436.5 172.5" class="line"/>
-  <path d="M442 178 L436.5 172.5 L442 167" class="line"/>
-  <circle cx="477.5" cy="172.5" r="10" class="step"/>
-  <text x="477.5" y="176.7" class="num">3</text>
-  <path d="M603.5 293.5 L603.5 335.5" class="line"/>
-  <path d="M598 330 L603.5 335.5 L609 330" class="line"/>
-  <circle cx="603.5" cy="312" r="10" class="step"/>
-  <text x="603.5" y="316.2" class="num">4</text>
+  <rect x="533.5" y="16.5" width="170" height="400" rx="14" class="host"/>
+  <text x="549.5" y="41" class="note">Machine B</text>
+  <rect x="549.5" y="56.5" width="138" height="236" rx="10" class="card"/>
+  <text x="563" y="82.5" class="label">roamspace</text>
+  <text x="563" y="102.5" class="note">Command</text>
+  <rect x="549.5" y="336.5" width="138" height="64" rx="10" class="space"/>
+  <text x="563" y="362.5" class="label">Workspace</text>
+  <text x="563" y="382.5" class="note">Running again</text>
+  <rect x="277.5" y="100.5" width="165" height="200" rx="14" class="host"/>
+  <text x="293.5" y="125" class="note">Your S3 bucket</text>
+  <rect x="293.5" y="140.5" width="133" height="64" rx="10" class="card"/>
+  <text x="307" y="166.5" class="label">Ownership</text>
+  <text x="307" y="186.5" class="note">Who runs what</text>
+  <rect x="293.5" y="220.5" width="133" height="64" rx="10" class="card"/>
+  <text x="307" y="246.5" class="label">Last save</text>
+  <text x="307" y="266.5" class="note">Encrypted</text>
+  <rect x="293.5" y="336.5" width="133" height="64" rx="10" class="card"/>
+  <text x="307" y="374.5" class="label">You</text>
+  <rect x="275.5" y="444.5" width="169" height="64" rx="10" class="card"/>
+  <text x="289" y="470.5" class="label">Your address</text>
+  <text x="289" y="490.5" class="note">T3 Connect or Tailscale</text>
+  <path d="M427.5 368.5 L480 368.5 Q488 368.5 488 360.5 L488 286.5 Q488 278.5 496 278.5 L548.5 278.5" class="line"/>
+  <path d="M543 273 L548.5 278.5 L543 284" class="line"/>
+  <circle cx="488" cy="326" r="10" class="step"/>
+  <text x="488" y="330.2" class="num">1</text>
+  <text x="471" y="330.5" class="word" text-anchor="end">continue</text>
+  <path d="M427.5 252.5 L548.5 252.5" class="line"/>
+  <path d="M543 247 L548.5 252.5 L543 258" class="line"/>
+  <circle cx="488" cy="252.5" r="10" class="step"/>
+  <text x="488" y="256.7" class="num">2</text>
+  <text x="488" y="236.5" class="word" text-anchor="middle">downloads</text>
+  <path d="M548.5 172.5 L427.5 172.5" class="line"/>
+  <path d="M433 178 L427.5 172.5 L433 167" class="line"/>
+  <circle cx="488" cy="172.5" r="10" class="step"/>
+  <text x="488" y="176.7" class="num">3</text>
+  <text x="488" y="156.5" class="word" text-anchor="middle">claims</text>
+  <path d="M618.5 293.5 L618.5 335.5" class="line"/>
+  <path d="M613 330 L618.5 335.5 L624 330" class="line"/>
+  <circle cx="618.5" cy="312" r="10" class="step"/>
+  <text x="618.5" y="316.2" class="num">4</text>
+  <text x="635.5" y="316.5" class="word" text-anchor="start">starts</text>
   <path d="M360 401.5 L360 443.5" class="line"/>
   <path d="M354.5 438 L360 443.5 L365.5 438" class="line"/>
   <circle cx="360" cy="420" r="10" class="step"/>
   <text x="360" y="424.2" class="num">5</text>
-  <path d="M201.5 172.5 L283.5 172.5" class="later"/>
-  <path d="M278 167 L283.5 172.5 L278 178" class="line"/>
-  <circle cx="242.5" cy="172.5" r="10" class="step"/>
-  <text x="242.5" y="176.7" class="num">6</text>
-  <path d="M116.5 293.5 L116.5 335.5" class="later"/>
-  <path d="M111 330 L116.5 335.5 L122 330" class="line"/>
-  <circle cx="116.5" cy="312" r="10" class="step"/>
-  <text x="116.5" y="316.2" class="num">7</text>
+  <text x="377" y="424.5" class="word" text-anchor="start">connect</text>
+  <path d="M171.5 172.5 L292.5 172.5" class="later"/>
+  <path d="M287 167 L292.5 172.5 L287 178" class="line"/>
+  <circle cx="232" cy="172.5" r="10" class="step"/>
+  <text x="232" y="176.7" class="num">6</text>
+  <text x="232" y="156.5" class="word" text-anchor="middle">checks</text>
+  <path d="M101.5 293.5 L101.5 335.5" class="later"/>
+  <path d="M96 330 L101.5 335.5 L107 330" class="line"/>
+  <circle cx="101.5" cy="312" r="10" class="step"/>
+  <text x="101.5" y="316.2" class="num">7</text>
+  <text x="118.5" y="316.5" class="word" text-anchor="start">stops</text>
   <text x="16.5" y="448.5" class="note">If machine A returns:</text>
   <circle cx="26.5" cy="469" r="10" class="step"/>
   <text x="26.5" y="473.2" class="num">6</text>
@@ -96,5 +112,6 @@
   <text x="497" y="523.5" class="note">Starts the workspace</text>
   <circle cx="477" cy="544" r="10" class="step"/>
   <text x="477" y="548.2" class="num">5</text>
-  <text x="497" y="548.5" class="note">You give it a new address</text>
+  <text x="497" y="548.5" class="note">You remove the old address,</text>
+  <text x="497" y="565.5" class="note">and connect a new one</text>
 </svg>
