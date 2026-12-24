@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="720" height="477" viewBox="0 0 720 477" role="img" aria-labelledby="title desc">
   <title id="title">How roamspace fits together</title>
-  <desc id="desc">Your devices reach each workspace through T3 Connect or Tailscale, with one address per workspace. A workspace runs T3 Code, your agents and your code in a container on one of your machines. The roamspace service on each machine starts, saves and restarts the workspaces there. The services check ownership in your S3 bucket and upload encrypted saves to it.</desc>
+  <desc id="desc">Your devices reach each workspace through T3 Connect or Tailscale, with one address per workspace. A workspace runs T3 Code, your agents and your code in a container on one of your machines. Its agents run builds and tests on another machine of yours, my-server, on a copy of the project. The roamspace service on each machine starts, saves and restarts the workspaces there. The services check ownership in your S3 bucket and upload encrypted saves to it.</desc>
   <style>
     text { font-family: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", system-ui, sans-serif; fill: #f5f5f5; }
     .label { font-size: 16px; font-weight: 600; }
@@ -54,8 +54,6 @@
   <text x="373" y="138" class="word" text-anchor="start">runs</text>
   <path d="M185.5 248.5 L222.5 248.5 Q230.5 248.5 230.5 240.5 L230.5 92.5 Q230.5 84.5 238.5 84.5 L261.5 84.5" class="line"/>
   <path d="M256 79 L261.5 84.5 L256 90" class="line"/>
-  <path d="M466.5 182.5 L484.5 182.5 Q492.5 182.5 492.5 190.5 L492.5 220.5 Q492.5 228.5 500.5 228.5 L546.5 228.5" class="line"/>
-  <path d="M541 223 L546.5 228.5 L541 234" class="line"/>
   <rect x="250.5" y="246.5" width="227" height="214" rx="14" class="host"/>
   <text x="266.5" y="271" class="note">Machine B</text>
   <rect x="262.5" y="282.5" width="203" height="64" rx="10" class="space"/>
@@ -69,21 +67,31 @@
   <text x="373" y="368" class="word" text-anchor="start">runs</text>
   <path d="M185.5 248.5 L222.5 248.5 Q230.5 248.5 230.5 256.5 L230.5 306.5 Q230.5 314.5 238.5 314.5 L261.5 314.5" class="line"/>
   <path d="M256 309 L261.5 314.5 L256 320" class="line"/>
-  <path d="M466.5 412.5 L484.5 412.5 Q492.5 412.5 492.5 404.5 L492.5 236.5 Q492.5 228.5 500.5 228.5 L546.5 228.5" class="line"/>
-  <path d="M541 223 L546.5 228.5 L541 234" class="line"/>
-  <text x="520" y="220" class="word" text-anchor="middle">checks</text>
-  <text x="520" y="247" class="word" text-anchor="middle">uploads</text>
-  <rect x="547.5" y="126.5" width="156" height="204" rx="14" class="host"/>
-  <text x="563.5" y="151" class="note">Your S3 bucket</text>
-  <rect x="559.5" y="166.5" width="132" height="64" rx="10" class="card"/>
-  <text x="573" y="192.5" class="label">Ownership</text>
-  <text x="573" y="212.5" class="note">Who runs what</text>
-  <rect x="559.5" y="250.5" width="132" height="64" rx="10" class="card"/>
-  <text x="573" y="276.5" class="label">Saves</text>
-  <text x="573" y="296.5" class="note">Encrypted</text>
+  <rect x="547.5" y="16.5" width="156" height="120" rx="14" class="host"/>
+  <text x="563.5" y="41" class="note">my-server</text>
+  <rect x="559.5" y="52.5" width="132" height="64" rx="10" class="next"/>
+  <text x="573" y="78.5" class="label">Builds, tests</text>
+  <text x="573" y="98.5" class="note">Free compute</text>
+  <path d="M466.5 84.5 L558.5 84.5" class="line"/>
+  <path d="M553 79 L558.5 84.5 L553 90" class="line"/>
+  <text x="513" y="76" class="word" text-anchor="middle">runs</text>
+  <rect x="547.5" y="186.5" width="156" height="204" rx="14" class="host"/>
+  <text x="563.5" y="211" class="note">Your S3 bucket</text>
+  <rect x="559.5" y="226.5" width="132" height="64" rx="10" class="card"/>
+  <text x="573" y="252.5" class="label">Ownership</text>
+  <text x="573" y="272.5" class="note">Who runs what</text>
+  <rect x="559.5" y="310.5" width="132" height="64" rx="10" class="card"/>
+  <text x="573" y="336.5" class="label">Saves</text>
+  <text x="573" y="356.5" class="note">Encrypted</text>
+  <path d="M466.5 182.5 L484.5 182.5 Q492.5 182.5 492.5 190.5 L492.5 280.5 Q492.5 288.5 500.5 288.5 L546.5 288.5" class="line"/>
+  <path d="M541 283 L546.5 288.5 L541 294" class="line"/>
+  <path d="M466.5 412.5 L484.5 412.5 Q492.5 412.5 492.5 404.5 L492.5 296.5 Q492.5 288.5 500.5 288.5 L546.5 288.5" class="line"/>
+  <path d="M541 283 L546.5 288.5 L541 294" class="line"/>
+  <text x="520" y="280" class="word" text-anchor="middle">checks</text>
+  <text x="520" y="307" class="word" text-anchor="middle">uploads</text>
   <text x="16.5" y="305" class="note">One per workspace.</text>
   <text x="16.5" y="324" class="note">It moves along.</text>
-  <text x="547.5" y="355" class="note">Each machine checks</text>
-  <text x="547.5" y="374" class="note">ownership and uploads</text>
-  <text x="547.5" y="393" class="note">encrypted saves.</text>
+  <text x="547.5" y="415" class="note">Each machine checks</text>
+  <text x="547.5" y="434" class="note">ownership and uploads</text>
+  <text x="547.5" y="453" class="note">encrypted saves.</text>
 </svg>

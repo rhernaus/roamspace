@@ -3,8 +3,8 @@
 | I want to | Go to |
 | --- | --- |
 | Start | [Set up](#set-up-the-first-machine) · [Reach a workspace](#reach-a-workspace) |
-| Change machines | [Move](#add-a-machine-move-a-workspace) · [From a laptop](#threads-on-a-laptop) · [After a breakdown](#when-a-machine-is-lost) |
 | Work faster | [Commands on other machines](#run-commands-on-other-machines) · [Lend](#lend-your-own-machines) · [Rent](#rent-a-machine) |
+| Change machines | [Move](#add-a-machine-move-a-workspace) · [From a laptop](#threads-on-a-laptop) · [After a breakdown](#when-a-machine-is-lost) |
 | Work elsewhere | [Commands where only you can log in](#run-commands-where-only-you-can-log-in) |
 | Change a workspace | [Agents](#other-agents-and-accounts) · [Docker](#docker-in-a-workspace) · [Your own image](#your-own-image) |
 | Look after it | [Update](updates.md) · [Delete](#delete) · [Remove roamspace](#remove-roamspace) |
@@ -42,9 +42,8 @@ roamspace create demo
 `--save-key <file>`. You can delete the two files afterwards: roamspace has its own copies in `~/.roamspace`.
 
 **4. [Reach your workspace](#reach-a-workspace).** With a subscription, then sign in there, under **Settings →
-Providers**, and again after each move. roamspace does not copy or save that sign-in of Claude Code and Codex:
-[Anthropic does not allow it](https://code.claude.com/docs/en/legal-and-compliance#authentication-and-credential-use).
-This is [different for a second account](#other-agents-and-accounts).
+Providers**, and again after each move. roamspace does not copy or save that sign-in of Claude Code and Codex. This is
+[different for a second account](#other-agents-and-accounts).
 
 ## Reach a workspace
 
@@ -61,14 +60,14 @@ need another one to keep projects, sign-ins or budgets apart.
 ## Add a machine, move a workspace
 
 ```sh
-roamspace machine add my-server --share-login   # once, over SSH
+roamspace machine add my-server   # once, over SSH
 roamspace move demo my-server
 ```
 
 - `my-server` is a host from your SSH config, with its own hostname, that asks for no password. `machine add` shows the
   name to use with `move`.
-- **The new machine can read and change all your workspaces**, because it gets the bucket's keys and the save key.
-  `--share-login` also copies your agents' API keys.
+- **The new machine can read and change all your workspaces**, because it gets the bucket's keys and the save key. With
+  `--share-login`, it also gets your agents' API keys.
 - A move is refused while an agent works or waits for your answer. Running programs stop.
 - No SSH between the machines? Set the other one up with `roamspace setup --storage bucket.json --save-key <file>`. Then
   run `roamspace release demo` on the first, and `roamspace start demo` on the other.
@@ -88,8 +87,9 @@ roamspace runs on Linux, so it cannot move threads from a Mac. You can:
 
 ![roamspace saves a workspace when its agents are done, and about every five minutes. When machine A breaks, you continue from the last save on machine B. Work after that save stays on machine A.](images/saves.svg)
 
-A save usually stops the workspace for less than a second, or for a few seconds above 1 GB. `roamspace list` shows the last save and any problem. If the bucket cannot be
-reached, work goes on and saves resume later. Old saves stay in the bucket until you delete the workspace.
+A save usually stops the workspace for less than a second, or for a few seconds above 1 GB. `roamspace list` shows the
+last save and any problem. If the bucket cannot be reached, work goes on and saves resume later. Old saves stay in the
+bucket until you delete the workspace.
 
 ## When a machine is lost
 
@@ -223,8 +223,8 @@ time, and you approve each one there.
 
 ![Seven steps: the agent asks roamspace for one command. roamspace uploads it to your S3 bucket, with the risk score of a second AI. relay.sh, which you started on the other machine, fetches it. You allow it, or not. relay.sh sends the output, if you say so. roamspace reads the answer, and tells the agent.](images/relay.svg)
 
-**Ask whoever manages that network first.** Commands come from outside, and what you send goes to your bucket and to the
-provider of your agent. Show them [`relay.sh`](../relay.sh): one file of about 200 lines, without installation or root.
+Is the network not yours? Then first show [`relay.sh`](../relay.sh) to whoever manages it: one file of about 200 lines,
+without installation or root. What you send goes to your bucket and to the provider of your agent.
 
 1. **Start** on the machine that runs the workspace, in your own words, without accents:
 
@@ -287,8 +287,7 @@ does not do that itself. roamspace's own tests only cover Claude Code.
 | **Any other provider** | **Yes** |
 | `gh`, `glab` and other tools | Yes. Sign in once, in a T3 Code terminal |
 
-So do not add a second Claude account to a workspace, and do not sign another agent in with a Claude subscription. For
-other providers, check that their terms allow it, or use an API key.
+So use one Claude account for each workspace.
 
 Agents install languages and tools without root, with [mise](https://mise.jdx.dev), `uv` and `npm`. Those move along. A
 [short note](../image/agents.md) tells them how a workspace works.

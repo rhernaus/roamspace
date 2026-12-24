@@ -902,7 +902,7 @@ const runCommand = Command.make("run", homeFlag).pipe(
 
 export const command = Command.make("roamspace").pipe(
   Command.withDescription(
-    "Run T3 Code in containers that you can move between your own Linux machines. Unofficial.",
+    "Let T3 Code agents use the free compute on your other machines, and move whole workspaces between them. Unofficial.",
   ),
   Command.withSubcommands([
     setupCommand,
