@@ -136,12 +136,15 @@ T3 Code terminal too.
   in one project run at the same time if they can. If files changed in between, and with `--back` or `--send`,
   they wait for each other. Git worktrees have a copy each, so they do not wait.
 - **Git, dev servers and small commands** run at home as always.
-- **Without a rented machine**, `away` runs the command at home. So agents need no other habits.
+- **Without an extra machine**, `away` runs the command at home. So agents need no other habits.
+- **With several**, `away --on <name>` chooses one, and agents can use more at the same time. Run `burst` again for
+  another machine, or let [agents get them](#use-your-own-other-machines). Each machine has its own copy of a project, with
+  what commands installed there. So without `--on`, a project stays on the machine that it used last.
 
 `--size` takes the provider's own name for a size. The machine is deleted:
 
 - after 30 minutes without a command there, or what you choose with `--idle <minutes>`
-- when you run `roamspace burst demo --stop`, after the commands that still run
+- when you run `roamspace burst demo --stop`, after the commands that still run. With `--on <name>`, only that one ends.
 - at the end of `--hours`, whatever happens. New commands run at home for the last two minutes.
 
 The machine that you ran `burst` on does the deleting. If it is off, the provider still ends the rented machine
@@ -158,24 +161,28 @@ Another machine of yours can do the same for free. On that machine:
 roamspace machine lend
 ```
 
-When the machine that a workspace runs on is overloaded, `away` asks for this one by itself, if it has more to offer. The
-command that notices it still runs at home, and the next ones go there. It never rents by itself. Agents can also ask for
-it with `away --rent <its name>`, and see in `away --status` how busy it is. They need no budget for that, and are told to
-tell you. You can do it for a workspace too: `roamspace burst demo --on <its name>`.
+Agents in all your workspaces can then use it with `away --on <its name> <command>`, and see in `away --status` how much
+of its CPUs and memory is in use, and its load over 1, 5 and 15 minutes. They need no budget for that, and are told to
+tell you. If a workspace has no extra machine and its own one is overloaded, `away` also asks for the best free one by
+itself. The command that notices it still runs at home, and the next ones go there. It never rents by itself. You can do
+it for a workspace too: `roamspace burst demo --on <its name>`.
 
-- **One workspace at a time.** Its commands run in an empty container, on a copy of the project. For an agent it
-  ends after an hour without a command, and after 12 hours at the latest unless the agent names another number with
-  `--hours`. For your own `burst`, `--idle` and `--hours` work as with a rented machine. Then the container and the
-  copy are deleted. The first time takes some minutes, if that machine does not have the workspace image yet.
-- **Your own work there keeps going.** If both want all processors, your programs get about two thirds. If you do
-  nothing there, the container gets them all. It gets at most half of the memory. A machine that is overloaded is
-  not lent, nor one with less than 20 GB of free disk. Below 5 GB, it ends.
+- **Each workspace gets a container of its own**, and its commands run there on a copy of the project. Several
+  workspaces can use a machine at the same time, and a workspace several machines. For an agent the container ends after an
+  hour without a command, and after 12 hours at the latest. For your own `burst`, `--idle` and `--hours` work as with a
+  rented machine. Then the container and the copy are deleted. The first time takes some minutes, if that machine does
+  not have the workspace image yet.
+- **Your own work there keeps going.** If both want all processors, your programs still get about half of them or more,
+  however many workspaces use the machine. If you do nothing there, the containers get them all. Each gets at most half
+  of the memory, and not more than is free when it starts, or than what other containers may still take. If memory runs
+  out, the system normally ends their programs first. A machine is not lent while it is overloaded, has less than 3 GB
+  of memory to give, or less than 20 GB of free disk. Below 5 GB of disk, it ends.
 - **The machines must reach each other.** The container listens on the machine's Tailscale address. Without
   Tailscale, name an address that the others can reach, with `--address`. SSH between them is not needed.
 - **All machines need the same roamspace version.**
 
 `roamspace list` on that machine shows who uses it. `roamspace machine lend --off` ends it, also during a command. With
-`away --stop-renting`, one workspace stops using it, and does not get it by itself again for 12 hours. After
+`away --stop-renting <its name>`, one workspace stops using it, and gets none by itself for 12 hours. After
 `roamspace burst demo --stop`, it can.
 A machine that lends does about 300,000 small reads and 45,000 small writes a month in the bucket. One that does
 not lend asks it nothing for this.
@@ -197,9 +204,10 @@ roamspace cloud budget boat --month 5 --sizes small,default --hours 2 --for demo
   the provider, with their Git history, without asking you.** Keep a project that must stay home in a workspace that you
   do not name here.
 
-Agents then use `away --rent default --hours 1`, and are told to tell you. The machine belongs to the workspace, so
-agents in all its projects use it. It is deleted after 15 minutes without a command. An agent can end it earlier, for
-everyone, with `away --stop-renting`.
+Agents then use `away --rent default --hours 1`, and `away --on rented-default <command>`. They are told to tell you. The machine
+belongs to the workspace, so agents in all its projects can use it. Whoever asks for the same size again gets the one that
+is there, and a second one only with `--another`. All of them count for the budget. A machine is deleted after 15 minutes
+without a command. An agent can end it earlier, for everyone, with `away --stop-renting rented-default`.
 
 Without options, `roamspace cloud budget boat` shows what agents rented and what it cost. With `--off`, they may
 not rent anymore, and what they rented is deleted, also during a command. Add `--for demo` to do that for one
@@ -299,6 +307,10 @@ agents rented, with `roamspace cloud budget boat --off`: a machine that still ha
 budgets. Set the budget again when all machines are updated. `--for demo` then no longer ends it for the others.
 From then on, `away` also gets a machine that lends by itself when the workspace's own one is overloaded, and runs the
 project's Setup action in a new copy. What `--send` sends now stays there.
+
+From 0.8.0 on, a workspace can use several extra machines, and one that lends can help several workspaces. Machines with an
+older version do not see the new ones, and the other way around, so update all of them. End what is in use before that,
+with `roamspace burst demo --stop`. `away` finds no extra machine until its workspace was restarted once.
 
 After each update, restart each workspace once: `roamspace release demo && roamspace start demo`. That gives it the
 new image, with the newest `away`. Until then, a rented machine has to build that image itself.

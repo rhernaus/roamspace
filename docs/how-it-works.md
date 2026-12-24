@@ -48,10 +48,11 @@ and only if the command started with the same one, or without one, such as with 
 they are, and `away` names them. What does not exist at home always comes.
 
 **Agents never get your provider's key.** `away --rent` puts a small file in a folder that the service reads once a
-second. The service checks it against the workspace's budget, and rents. Its answer is in a folder that the workspace can
-only read. The budgets, and what was rented, are one object in your bucket. Each change replaces exactly the
-version that it was based on, so two machines cannot both spend the last dollar. The full price is written there
-before a machine is made, and becomes the real one only after the provider says that the machine is gone.
+second. The service checks it against the workspace's budget, and rents. Its answer is in a folder that the workspace
+can only read. How to reach each machine is there too, so `away --on` can choose one. The budgets, and what was rented,
+are one object in your bucket. Each change replaces exactly the version that it was based on, so two machines cannot
+both spend the last dollar. The full price is written there before a machine is made, and becomes the real one only
+after the provider says that the machine is gone.
 
 A provider needs only five functions, in [`src/clouds.ts`](../src/clouds.ts): tell which sizes it has and what they
 cost, create a machine that runs a script and ends by itself, tell its address, find one by name, and delete one.
@@ -62,11 +63,11 @@ that an agent rented, that is 15 minutes. If the service cannot, the provider's 
 
 ### Your own machines
 
-A machine that lends works like one more provider, only for free. One object in the bucket, `pool.json`, has for
-each such machine how busy it is, and who uses it. Whoever wants to use it writes that there, with a conditional
-write, so two cannot get it at the same time. The machine that lends reads the object every ten seconds, and makes
-its containers match: it starts what is asked for, and deletes what is not there anymore. So it does not matter
-where either side stopped.
+A machine that lends works like one more provider, only for free. One object in the bucket, `lenders.json`, has for
+each such machine how much of its CPUs and memory is in use, and which workspaces use it. Whoever wants to use it writes
+that there, with a conditional write, so nobody overwrites what another one asked for. The machine that lends reads the
+object every ten seconds, and makes its containers match, one for each workspace: it starts what is asked for, and deletes
+what is not there anymore. So it does not matter where either side stopped.
 
 The container is empty and has an SSH server of its own, without root. Only the key that was made for this use
 enters, and it leads to that container, not to the machine. The key stays on the machine that borrows. The bucket
@@ -114,7 +115,7 @@ be empty, while the other side counts on what was there.
   amount. An agent that is misled by something it reads can do so too. An agent that runs on the machine itself,
   outside a workspace, can read the provider's key like any program of yours.
 - A machine that lends lets agents of all your workspaces run any command in an empty container on it. It has no
-  privileges and nothing of yours. It cannot reach your other containers there directly, but it can use the network
+  privileges and nothing of yours. It cannot reach other containers there directly, but it can use the network
   of that machine, as a workspace there can. The port of its SSH server is open on one address, by default the one on
   Tailscale, and accepts one key. Docker opens that port past `ufw`, so be careful with `--address` on a machine that
   is reachable from the internet.

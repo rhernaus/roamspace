@@ -45,16 +45,20 @@ const makeWorld = (crash?: { readonly side: Side; readonly at: number; readonly 
     started: 0,
     broken: undefined as string | undefined,
     slowStart: 0,
+    isPreparing: false,
     unreachable: false,
     /** How long the bucket takes to answer `big`. */
     slowBucket: 0,
     overloaded: false,
+    memoryGb: 15,
+    /** What containers can get together. */
+    free: 60,
     file: undefined as Rental | undefined,
     door: null as null | { usedAt: number; hostKey: string },
     answers: [] as Answer[],
   };
   const pool = (): Pool => (world.text === undefined ? { lenders: {} } : JSON.parse(world.text));
-  const loan = () => pool().lenders.big?.loan ?? null;
+  const loan = () => pool().lenders.big?.loans[0] ?? null;
   const serviceOf = (side: Side) => {
     const service = { dead: false };
     const call = <A, E>(effect: Effect.Effect<A, E>): Effect.Effect<A, E> =>
@@ -106,7 +110,15 @@ const makeWorld = (crash?: { readonly side: Side; readonly at: number; readonly 
       host: "big",
       lending: Effect.sync(() => world.lending),
       pool: shared,
-      prepare: () => call(Effect.sleep(world.slowStart)),
+      prepare: () =>
+        call(
+          Effect.gen(function* () {
+            assert.isFalse(world.isPreparing);
+            world.isPreparing = true;
+            yield* Effect.sleep(world.slowStart);
+            world.isPreparing = false;
+          }),
+        ),
       kept: call(
         Effect.map(Clock.currentTimeMillis, (now) =>
           [...world.containers].map(([machine, one]) => ({ machine, running: one.running && now < one.until })),
@@ -123,7 +135,7 @@ const makeWorld = (crash?: { readonly side: Side; readonly at: number; readonly 
           }),
         ),
       end: (machine) => call(Effect.sync(() => void world.containers.delete(machine))),
-      load: Effect.sync(() => ({ cpus: 16, memoryGb: 15, busy: 2, overloaded: world.overloaded })),
+      load: (promised) => Effect.sync(() => ({ cpus: 16, memoryGb: Math.min(world.memoryGb, world.free - promised), memory: { total: 31, used: 6 }, load: [2, 3.5, 1] as const, overloaded: world.overloaded })),
     });
     let looking = false;
     return Object.assign(service, {
@@ -159,7 +171,7 @@ const makeWorld = (crash?: { readonly side: Side; readonly at: number; readonly 
         call(Effect.sync(() => own === "big" && [...world.containers.values()].some((one) => one.running && one.hostKey === hostKey))),
       files: {
         write: (rental) =>
-          call(Effect.sync(() => (world.file && !mine(rental) ? false : ((world.file = rental), true)))),
+          call(Effect.sync(() => void (world.file = rental))),
         change: (rental, change) =>
           call(Effect.sync(() => (mine(rental) ? (world.file = { ...world.file!, ...change }) : undefined))),
         current: (rental) => call(Effect.sync(() => mine(rental))),
@@ -168,7 +180,7 @@ const makeWorld = (crash?: { readonly side: Side; readonly at: number; readonly 
         forget: (rental) => call(Effect.sync(() => void (mine(rental) && (world.file = undefined)))),
       },
       door: {
-        open: (_name, { hostKey }) =>
+        open: (_place, _label, { hostKey }) =>
           call(Effect.map(Clock.currentTimeMillis, (now) => void (world.door ??= { usedAt: now, hostKey }))),
         close: () => call(Effect.sync(() => void (world.door = null))),
         clear: () => call(Effect.sync(() => void (world.door = null))),
@@ -181,7 +193,8 @@ const makeWorld = (crash?: { readonly side: Side; readonly at: number; readonly 
       machine: "home",
       workspaces,
       rentals: all,
-      renting: new Set(),
+      getting: new Set(),
+      stops: new Map(),
       clouds: Effect.succeed([]),
       offers: () => Effect.die("no cloud"),
       own: own.offers,
@@ -199,7 +212,7 @@ const makeWorld = (crash?: { readonly side: Side; readonly at: number; readonly 
             ...{ startBy: now + ASKED_WITHIN_MS, idleMs: idleMinutes * MINUTE },
             ...{ ending: false, stop: false, seenAt: now, problem: null, agent: { ...agent, from: now } },
           };
-          if (!(yield* ports.files.write(rental))) return yield* failed("taken");
+          yield* ports.files.write(rental);
           const create = Effect.as(
             own.create(size, { machine, name, image: "i", publicKey: "ssh-ed25519 MINE roamspace", until, idleMinutes }),
             { id: machine, seconds: hours * 3600 },
@@ -260,7 +273,7 @@ it.effect("an agent uses another machine of the owner, for free, and nothing sta
     const running = yield* begin(world);
     yield* running.home.ask({ at: 0, ask: "status" });
     const { own, closed } = last(world).status!;
-    assert.deepStrictEqual(own, [{ size: "big", cpus: 16, memoryGb: 15, price: 0, busy: 2, unavailable: null }]);
+    assert.deepStrictEqual(own, [{ size: "big", cpus: 16, memoryGb: 15, memory: { total: 31, used: 6 }, price: 0, busy: 2, load: [2, 3.5, 1], unavailable: null }]);
     assert.include(closed, "not added a cloud provider");
 
     yield* Effect.forkDetach(running.home.ask(RENT));
@@ -275,8 +288,7 @@ it.effect("an agent uses another machine of the owner, for free, and nothing sta
     assert.strictEqual(world.loan()!.machine, machine);
     assert.notInclude(world.text, "KEY");
     yield* running.home.ask({ at: 0, ask: "status" });
-    assert.include(last(world).status!.rented, "big, which is the owner's own, can be used until 00:00 UTC");
-    assert.include(last(world).status!.rented, "It is free.");
+    assert.deepStrictEqual(last(world).status!.used, [{ label: "big", isOwn: true, text: "can be used until 00:00 UTC at the latest." }]);
 
     // Hours of work, and then an hour without.
     yield* pass(world, running, 3 * HOUR, true);
@@ -290,7 +302,7 @@ it.effect("an agent uses another machine of the owner, for free, and nothing sta
     assert.strictEqual(world.started, 2);
     yield* Effect.forkDetach(running.home.ask(STOP));
     yield* pass(world, running, 2 * MINUTE);
-    assert.include(last(world).text, "run here again");
+    assert.include(last(world).text, "No new commands go to big anymore");
     assert.deepStrictEqual([world.containers.size, world.file, world.loan()], [0, undefined, null]);
   }),
 );
@@ -346,15 +358,20 @@ it.effect("says why a machine cannot be used, and asks for nothing then", () =>
     yield* refused(`it has roamspace 0.0.1, and this machine ${packageJson.version}`);
     set({ overloaded: true });
     yield* refused("overloaded itself");
-    const other = { machine: "roamspace-ffffffff", from: "third", name: "site", image: "i", publicKey: "ssh-ed25519 A", idleMinutes: 60 };
-    set({ loan: { ...other, until: START + HOUR, ready: null, problem: null } });
-    yield* refused("site on third uses it");
+    set({ memoryGb: 2 });
+    yield* refused("too little free memory");
     set({ at: START - 5 * MINUTE });
     yield* refused("nothing was heard of it for 5 minutes");
     // After a day, it is not worth telling.
     set({ at: START - 25 * HOUR });
     yield* running.home.ask({ at: 0, ask: "status" });
     assert.deepStrictEqual(last(world).status!.own, []);
+    // A free one with a name like this could be taken for one that costs money.
+    world.text = JSON.stringify({ lenders: { "rented-default": known } });
+    yield* running.home.ask({ at: 0, ask: "status" });
+    assert.deepStrictEqual(last(world).status!.own, []);
+    const named = { machine: "roamspace-000000ab", name: "x", image: "i", publicKey: "ssh-ed25519 A", until: START + HOUR, idleMinutes: 60 };
+    assert.include((yield* Effect.flip(running.home.own.create("rented-default", named))).message, "does not lend");
     // This machine is no other one.
     world.text = JSON.stringify({ lenders: { home: known } });
     yield* refused("has not allowed", "home");
@@ -382,27 +399,92 @@ it.effect("a loan that its own workspace does not know anymore keeps nobody out"
   }),
 );
 
-it.effect("of two that ask at the same time, one gets it", () =>
+it.effect("several workspaces use a machine at the same time, and none disturbs another", () =>
   Effect.gen(function* () {
     yield* TestClock.setTime(START);
     const world = makeWorld();
     const running = yield* begin(world);
-    const ask = (n: number) =>
-      Effect.exit(running.home.own.create("big", { machine: `roamspace-0000000${n}`, name: `w${n}`, image: "i", publicKey: "ssh-ed25519 A", until: START + HOUR, idleMinutes: 60 }));
-    const both = yield* Effect.forkChild(Effect.all([ask(1), ask(2)], { concurrency: 2 }));
-    while (both.pollUnsafe() === undefined) {
+    const loans = () => world.pool().lenders.big!.loans;
+    const machineOf = (n: number) => `roamspace-0000000${n}`;
+    const ask = (n: number, name = `w${n}`) =>
+      Effect.exit(running.home.own.create("big", { machine: machineOf(n), name, image: "i", publicKey: "ssh-ed25519 A", until: START + n * HOUR, idleMinutes: 60 }));
+    const three = yield* Effect.forkChild(Effect.all([ask(1), ask(2), ask(3)], { concurrency: 3 }));
+    while (three.pollUnsafe() === undefined) {
       yield* TestClock.adjust("1 second");
       yield* pause;
     }
-    const results = both.pollUnsafe()!;
-    assert.deepStrictEqual(results._tag === "Success" ? results.value.map(({ _tag }) => _tag).sort() : [], ["Failure", "Success"]);
+    const results = three.pollUnsafe()!;
+    assert.deepStrictEqual(results._tag === "Success" ? results.value.map(({ _tag }) => _tag) : [], ["Success", "Success", "Success"]);
+    // They get the image one after the other.
+    world.slowStart = 15_000;
+    yield* pass(world, running, 80_000);
+    assert.strictEqual(world.containers.size, 3);
+    assert.isTrue(loans().every((one) => one.ready !== null));
+    assert.strictEqual(new Set(loans().map((one) => one.ready!.hostKey)).size, 3);
     // Asking again after an unclear answer is safe.
-    const winner = Number(world.loan()!.machine.at(-1));
+    const before = loans();
+    assert.strictEqual((yield* ask(2))._tag, "Success");
+    assert.deepStrictEqual(loans(), before);
+
+    // Each may take 15 GB. If only 2 GB would be left for a new one, it does not get in, and the others stay.
+    assert.deepStrictEqual(loans().map((one) => one.memoryGb), [15, 15, 15]);
+    world.free = 47;
+    yield* pass(world, running, 70_000);
+    assert.strictEqual((yield* ask(4))._tag, "Failure");
+    assert.strictEqual(world.containers.size, 3);
+    world.free = 60;
+    // One that cannot start is told, and disturbs nobody.
+    yield* pass(world, running, 70_000);
+    world.broken = "Its disk is almost full.";
+    yield* ask(4);
+    yield* pass(world, running, 50_000);
+    assert.deepStrictEqual(loans().map((one) => one.problem), [null, null, null, world.broken]);
+    assert.strictEqual(world.containers.size, 3);
+    // Each ends by itself: taken back, stopped, and after its time.
+    yield* running.home.own.remove(machineOf(2));
+    world.containers.get(machineOf(3))!.running = false;
     yield* pass(world, running, 20_000);
-    const { ready } = world.loan()!;
-    assert.isNotNull(ready);
-    assert.strictEqual((yield* ask(winner))._tag, "Success");
-    assert.deepStrictEqual(world.loan()!.ready, ready);
+    assert.deepStrictEqual([...world.containers.keys()], [machineOf(1)]);
+    assert.deepStrictEqual(loans().filter((one) => one.problem === null).map((one) => one.machine), [machineOf(1)]);
+    yield* pass(world, running, HOUR);
+    assert.deepStrictEqual([loans().filter((one) => one.problem === null), world.containers.size], [[], 0]);
+  }),
+);
+
+it.effect("the memory of a container is not promised again before it is gone", () =>
+  Effect.gen(function* () {
+    yield* TestClock.setTime(START);
+    const world = makeWorld();
+    const running = yield* begin(world);
+    world.free = 20;
+    const ask = (n: number) =>
+      running.home.own.create("big", { machine: `roamspace-0000000${n}`, name: `w${n}`, image: "i", publicKey: "ssh-ed25519 A", until: START + HOUR, idleMinutes: 60 });
+    yield* ask(1);
+    yield* pass(world, running, 20_000);
+    // The second one gets the image for a while. Meanwhile, nobody wants the first one anymore, but it is still there.
+    world.slowStart = 25_000;
+    yield* ask(2);
+    yield* pass(world, running, 20_000);
+    yield* running.home.own.remove("roamspace-00000001");
+    yield* pass(world, running, 40_000);
+    const [second] = world.pool().lenders.big!.loans;
+    // Never more than there is, whichever came first.
+    const both = world.containers.has("roamspace-00000001") ? 15 : 0;
+    assert.isAtMost(both + (second?.memoryGb ?? 0), 20);
+    assert.strictEqual(world.containers.size, 1);
+    // One that takes the place of another gets its memory at once.
+    world.slowStart = 0;
+    world.free = 15;
+    yield* running.home.own.remove("roamspace-00000002");
+    yield* ask(3);
+    yield* pass(world, running, 20_000);
+    assert.deepStrictEqual([...world.containers.keys()], ["roamspace-00000003"]);
+    assert.isNull(world.loan()!.problem);
+    world.free = 20;
+    // A service that starts again still knows what is promised.
+    running.big = world.startBig();
+    yield* pass(world, running, 70_000);
+    assert.strictEqual(world.pool().lenders.big!.memoryGb, 5);
   }),
 );
 
@@ -703,7 +785,7 @@ it.effect("an update of the lender in between is told, because both ends must be
     const asked = { machine: "roamspace-000000aa", name: "x", image: "i", publicKey: "ssh-ed25519 A", from: "home" };
     const { big } = world.pool().lenders;
     const loan = { ...asked, until: START + HOUR, idleMinutes: 60, ready: null, problem: null };
-    world.text = JSON.stringify({ lenders: { big: { ...big, loan } } });
+    world.text = JSON.stringify({ lenders: { big: { ...big, loans: [loan] } } });
     running.big = world.startBig();
     yield* pass(world, running, 20_000);
     assert.include(world.loan()!.problem, "updated");
@@ -716,7 +798,7 @@ it.effect("an update of the lender in between is told, because both ends must be
     other.text = other.text!.replace(packageJson.version, "0.0.1");
     other.onWrite = () => {
       const { big: known } = other.pool().lenders;
-      other.text = JSON.stringify({ lenders: { big: { ...known, loan } } });
+      other.text = JSON.stringify({ lenders: { big: { ...known, loans: [loan] } } });
       other.etag += 1;
     };
     both.big = other.startBig();
@@ -764,7 +846,7 @@ it.effect("a machine that stops lending deletes what is there, also without the 
     assert.strictEqual(world.calls.big, big);
     world.lending = { address: "100.1.1.1" };
     yield* pass(world, running, 20_000);
-    assert.isNull(world.pool().lenders.big!.loan);
+    assert.deepStrictEqual(world.pool().lenders.big!.loans, []);
     assert.isAbove(world.calls.big, big);
   }),
 );
