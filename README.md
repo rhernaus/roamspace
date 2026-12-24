@@ -7,15 +7,15 @@ whole workspaces between them.**
 
 A **workspace** is a container with T3 Code, your agents, their tools and your projects. It is not tied to one machine.
 
-> **Unofficial and early.** Not made by or affiliated with T3 Tools, Inc. It runs the regular T3 Code release,
-> unmodified. This is a preview for one owner on Linux x64: keep pushing work you care about to Git.
+> **Unofficial**, and not affiliated with T3 Tools, Inc. This is an early version for Linux x64, so keep pushing work you
+> care about to Git.
 
 ## What you can do
 
 [Your other machines](#use-your-other-machines-for-free) · [Rented machines](#rent-a-machine-when-you-need-more) ·
-[Move](#move-a-workspace-to-another-machine) · [Restore](#restore-a-workspace-when-its-machine-dies) ·
-[Several on one machine](#run-several-workspaces-on-one-machine) ·
-[Where only you can log in](#run-commands-where-only-you-can-log-in) · **[Set it up](#set-it-up)**
+[Move](#move-a-workspace-to-another-machine) · [Restore](#restore-a-workspace-when-its-machine-dies) · [Several on one
+machine](#run-several-workspaces-on-one-machine) · [Where only you can log in](#run-commands-where-only-you-can-log-in)
+· **[Set it up](#set-it-up)**
 
 ### Use your other machines for free
 
@@ -33,15 +33,15 @@ roamspace machine lend            # on my-server. Without Tailscale: --address <
 
 A machine that you add can read all your workspaces, so add only machines you trust.
 
-[Lend your machines](docs/guide.md#lend-your-own-machines) ·
-[What goes to the other machine](docs/guide.md#what-goes-along)
+[Lend your machines](docs/guide.md#lend-your-own-machines) · [What goes to the other
+machine](docs/guide.md#what-goes-along)
 
 ### Rent a machine when you need more
 
 ![An agent in the workspace demo asks roamspace for a machine. If it fits in the budget that you gave the agents, such as $5 per month, roamspace rents one from a cloud provider, by the hour. The agent runs a build there, and the machine ends by itself.](docs/images/feature-rent.svg)
 
-This works in the same way. Agents can rent only after you give them a budget, and the provider sees the projects that go
-there. For now, the only provider is [Boat](https://boat.dev).
+This works in the same way. Agents can rent only after you give them a budget, and the provider sees the projects that
+go there. For now, the only provider is [Boat](https://boat.dev).
 
 ```sh
 roamspace cloud add boat --key boat.key   # once
@@ -73,8 +73,8 @@ roamspace move demo my-server
 
 ![Machine A saved the workspace demo in your S3 bucket, and then died. Machine B restores it from the last save.](docs/images/feature-restore.svg)
 
-roamspace saves a workspace when its agents are done, and about every five minutes. You decide when to continue elsewhere:
-nothing takes over by itself. Work after the last save is missing, and Docker's volumes are too.
+roamspace saves a workspace when its agents are done, and about every five minutes. You decide when to continue
+elsewhere: nothing takes over by itself. Work after the last save is missing, and Docker's volumes are too.
 
 ```sh
 # On another machine that you added
@@ -88,8 +88,8 @@ roamspace connect demo --for you@example.com   # or --tailscale. First remove th
 
 ![Three workspaces run on one machine: work, home and lab. Each has its own projects, sign-ins and budget for renting. Your devices open each one at its own address.](docs/images/feature-several.svg)
 
-One workspace can hold many projects. Make another one to keep projects, sign-ins or budgets apart. Only the API keys that
-you gave to `setup` are for all workspaces on a machine.
+One workspace can hold many projects. Make another one to keep projects, sign-ins or budgets apart. Only the API keys
+that you gave to `setup` are for all workspaces on a machine.
 
 ```sh
 roamspace create work
@@ -102,9 +102,8 @@ roamspace connect work --for you@example.com   # or --tailscale
 
 ![The workspace demo cannot connect to a machine where only you can log in. Its agent asks for a command, which waits encrypted in your S3 bucket. relay.sh, which you started on that machine, fetches it. It runs only if you allow it.](docs/images/feature-relay.svg)
 
-For a server behind a jump host, for example. Log in as you always do, start [`relay.sh`](relay.sh) there, and paste what
-this command shows. You allow each command, and choose whether the agent gets its output. Ask whoever manages that
-network first.
+For a server behind a jump host, for example. Log in as you always do, start [`relay.sh`](relay.sh) there, and paste
+what this command shows. You allow each command, and choose whether the agent gets its output.
 
 ```sh
 roamspace relay demo "Find out why the disk is full. Change nothing yet."
@@ -149,17 +148,16 @@ step in the guide](docs/guide.md#set-up-the-first-machine)
 - **Every machine you add can read and change all your workspaces**, also if it only lends.
 - **A provider can see the projects that agents send there**, with their Git history. Agents that may rent do that
   without asking. Keep a project that must stay on your machines in a workspace for which nobody rents.
-- **A workspace is no cage for a hostile agent.** It can use your agent sign-in and the network.
-- **It is for one owner.** There are no users or permissions.
+- **An agent in a workspace** can use what is in it, your sign-ins there, and the network.
+- **It is made for one person.** There are no users or permissions.
 
 ## Read more
 
 - **[Guide](docs/guide.md):** how to do everything, step by step
-- **[How it works](docs/how-it-works.md):** the parts, the guarantees, the limits and security
+- **[How it works](docs/how-it-works.md):** what happens inside, the limits and security
 - **[Updating](docs/updates.md):** what to do for each version
 
 roamspace depends on a few details inside T3 Code, all in [`src/t3.ts`](src/t3.ts). [A daily
 check](.github/workflows/t3-nightly.yml) tests them against the newest T3 Code, and opens an issue when one changes.
 
-[MIT](LICENSE). Parts are derived from T3 Code, © T3 Tools Inc., under the same license. "T3 Code" and "T3 Connect" are
-names of T3 Tools, Inc., used here only to say what this works with.
+[MIT license](LICENSE). Some parts come from T3 Code.

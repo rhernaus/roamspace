@@ -3,7 +3,7 @@
 This is what happens inside. To use roamspace, you only need the [guide](guide.md).
 
 [Parts](#the-parts) · [Ownership](#one-owner-at-a-time) · [Moving](#moving) · [Extra machines](#extra-machines) ·
-[Relay](#commands-where-only-you-can-log-in) · [Limits](#what-it-does-not-promise) · [Security](#security)
+[Relay](#commands-where-only-you-can-log-in) · [Limits](#limits) · [Security](#security)
 
 ## The parts
 
@@ -118,11 +118,11 @@ machine: `relay.sh` looks in the bucket every two seconds.
 - **Nothing is approved automatically**, also not a low risk. An AI can be misled, and does not always give the same
   score.
 
-## What it does not promise
+## Limits
 
 - **The last moments before a crash.** A message sent then can be missing or, after a takeover, run twice. What an agent
   did outside the workspace cannot be undone.
-- **More than one owner.** There are no users or permissions between machines.
+- **One person.** There are no users or permissions between machines.
 - **Equal hostnames.** Two machines with the same name can break each other's uploads. roamspace refuses a duplicate
   only among machines added from the same one.
 
@@ -145,15 +145,15 @@ machine: `relay.sh` looks in the bucket every two seconds.
 - **An agent outside a workspace**, on the machine itself, can read all keys there, like any program of yours.
 - **Do not keep secrets in tracked files.** `away` leaves out what Git ignores, and new files with names such as `.env`
   or `*.pem`. It does not look at contents.
-- **What comes back is as trustworthy as the machine it came from**, and so is the output that agents read. Only files
-  named with `--back` are written at home. Files that can start programs or hold secrets, such as `.husky` or `.env`,
-  must be named themselves. Git's own files never come back, and nothing does from a command that was cut off.
+- **Only files named with `--back` are written at home.** Files that can start programs or hold secrets, such as
+  `.husky` or `.env`, must be named themselves. Git's own files never come back, and nothing does from a command that
+  was cut off.
 - **Saves contain sign-ins:** the T3 home's own keys and sessions, the workspace's Tailscale key, `gh`'s, and [those of
   other agents or a second account](guide.md#other-agents-and-accounts). The normal one of Claude Code and Codex is left
   out.
 - **Each container on a machine that lends opens one SSH port**, by default on the Tailscale address, for one key.
   Docker opens that port past `ufw`, so be careful with `--address` on a machine that is reachable from the internet.
-- **Containers run as your user**, without extra privileges. They are not a boundary against a hostile agent.
+- **Containers run as your user**, without extra privileges.
 - **The Docker helper is less locked down:** no system call filter, no AppArmor profile, and the two capabilities that
   map users. It is not privileged, and sees only the workspace's folder and network. But a bug in the kernel is easier
   to reach from there.
