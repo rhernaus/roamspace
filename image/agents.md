@@ -47,7 +47,8 @@ You work in an unprivileged container that can stop between turns and continue o
   such as a database's. Use a volume for those, and the Postgres above for data to keep.
 - **Browser:** show pages to the user with T3 Code's preview tools. For a project's own Playwright tests, run
   `npx playwright install chromium`, again after a move. Browsers you start need `--no-sandbox`.
-- **Size:** what is in `/state` is saved and moves, except `/state/cache`. Delete large build output you no longer need.
+- **Size:** what is in `/state` is saved and moves, except caches: `/state/cache`, and folders such as Rust's `target`.
+  Delete other large build output you no longer need.
 - **About roamspace:** it runs T3 Code in containers that move between the user's own machines. The user runs its
   commands on the machine itself, not in here: `roamspace list`, `move`, `start`, `burst`. For questions about it, read
   https://github.com/rhernaus/roamspace first: the README for features, `docs/guide.md` for steps, and

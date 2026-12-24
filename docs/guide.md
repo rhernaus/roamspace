@@ -106,8 +106,9 @@ A save usually stops the workspace for less than a second, or for a few seconds 
 last save and any problem. If the bucket cannot be reached, work goes on and saves resume later. Old saves stay in the
 bucket until you delete the workspace.
 
-**What is in `/state/cache` is not saved**, and does not move. Cargo 1.91 and newer put the intermediate files of a build
-there. Put other large build output there too: a save cannot finish while gigabytes keep changing.
+**Caches are not saved**, and do not move: what is in `/state/cache`, and folders that a tool marks as its cache, such as
+`target` of a Rust project. Put other large build output in `/state/cache` too, because a save cannot finish while
+gigabytes keep changing.
 
 ## When a machine is lost
 

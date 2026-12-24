@@ -305,6 +305,8 @@ const make = Effect.fn("WorkspaceSaves.make")(function* (options: {
           input.workspace,
           ...(parent === null ? ["--force"] : ["--parent", parent, "--skip-if-unchanged"]),
           ...EXCLUDED.map((entry) => `--exclude=${input.directory}/${entry}`),
+          // Folders that a tool marks as its cache with a CACHEDIR.TAG, such as Cargo's `target`.
+          "--exclude-caches",
           `--exclude-file=${without}`,
           ".",
         ],
