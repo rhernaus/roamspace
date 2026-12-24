@@ -245,28 +245,31 @@ it.effect("each workspace has its own amount, sizes and number of rentals", () =
   }),
 );
 
-it.effect("keeps the budget of 0.6.1, unless several workspaces shared it", () =>
+it.effect("keeps the budget of 0.6.1, unless other workspaces shared it or spent of it", () =>
   Effect.gen(function* () {
     const { hours: _, ...rest } = entry("m");
-    const rentals = [{ ...rest, until: NOW + HOUR, cost: 9, settled: true }];
+    const spent = (more: object = {}) => [{ ...rest, until: NOW + HOUR, cost: 9, settled: true, ...more }];
     const demo = { name: "demo", workspace: "w1" };
-    for (const [whose, policies] of [
-      [[demo], [POLICY]],
+    for (const [whose, rentals, policies] of [
+      [[demo], spent(), [POLICY]],
       // Otherwise, each would get what was meant for all together.
-      [[demo, { name: "site", workspace: "w2" }], []],
+      [[demo, { name: "site", workspace: "w2" }], spent(), []],
+      [[demo], [...spent(), ...spent({ workspace: "w2" })], []],
     ] as const) {
       const bucket = makeBucket();
-      bucket.text = JSON.stringify({ policy: { ...LIMITS, for: whose }, rentals });
-      const before = bucket.text;
+      const old = JSON.stringify({ policy: { ...LIMITS, for: whose }, rentals });
+      bucket.text = old;
       assert.deepStrictEqual(yield* bucket.budgets.read("c"), { policies, rentals });
-      yield* bucket.budgets.settle("c", NOW, "never-heard-of", "free");
-      assert.strictEqual(bucket.text, before);
+      // The old one also ends for a machine that still has 0.6.1.
+      yield* bucket.budgets.forbid("c", NOW, null);
+      assert.notInclude(bucket.text, '"policy"');
+      bucket.text = old;
       yield* bucket.budgets.allow("c", NOW, [{ name: "new", workspace: "w4", ...LIMITS }]);
       assert.deepStrictEqual((yield* bucket.budgets.read("c")).policies.map(({ name }) => name), [...policies.map(({ name }) => name), "new"]);
       assert.notInclude(bucket.text, '"policy"');
     }
     const none = makeBucket();
-    none.text = JSON.stringify({ policy: null, rentals });
-    assert.deepStrictEqual(yield* none.budgets.read("c"), { policies: [], rentals });
+    none.text = JSON.stringify({ policy: null, rentals: spent() });
+    assert.deepStrictEqual(yield* none.budgets.read("c"), { policies: [], rentals: spent() });
   }),
 );

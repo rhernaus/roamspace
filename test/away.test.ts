@@ -892,22 +892,22 @@ it("uses one machine for all projects of the workspace, each with its own copy",
   assert.notInclude(other, "a.txt");
 });
 
+const setup = (command: string) =>
+  write("t3.json", JSON.stringify({ scripts: [{ name: "Dev", command: "echo wrong" }, { name: "Setup", runOnWorktreeCreate: true, command }] }));
+
 it("makes a new copy ready once, with the project's tools and its Setup action", () => {
   const log = path.join(home, "../setup-log");
   script("mise", `case "$1" in ls) [ -e "${log}" ] || echo "node  24.1.0 (missing)";; install) echo tools >> "${log}";; esac`);
-  write("t3.json", JSON.stringify({ scripts: [
-    { name: "Dev", command: "echo wrong" },
-    { name: "Setup", runOnWorktreeCreate: true, command: `echo "setup $PWD $T3CODE_WORKTREE_PATH" >> "${log}"; echo noise; mkdir node_modules; touch node_modules/x; echo changed > a.txt; touch new.txt` },
-  ] }));
-  const { out, said, code } = away(["cat a.txt; ls"]);
+  setup(`echo "setup $PWD $T3CODE_WORKTREE_PATH $(git log -1 --format=%s)" >> "${log}"; echo noise; mkdir node_modules; touch node_modules/x; echo changed > a.txt; touch new.txt`);
+  const { out, said, code } = away(["cat a.txt; ls; git status --short"]);
   // What it changed in the project itself is gone again, so the command sees what is at home.
-  assert.deepStrictEqual([code, out], [0, "one\na.txt\nnode_modules\nsub\nt3.json"]);
-  assert.include(said, "first, once in this copy: mise install.");
+  assert.deepStrictEqual([code, out], [0, "one\na.txt\nnode_modules\nsub\nt3.json\n?? t3.json"]);
+  assert.include(said, "runs there first: mise install, then echo");
   assert.notMatch(said, /^noise$/mu);
   const root = copy("").replace(/\/$/u, "");
-  assert.strictEqual(fs.readFileSync(log, "utf8"), `tools\nsetup ${root} ${root}\n`);
+  assert.strictEqual(fs.readFileSync(log, "utf8"), `tools\nsetup ${root} ${root} Start\n`);
   // Not again, also when it changes.
-  write("t3.json", JSON.stringify({ scripts: [{ name: "Setup", runOnWorktreeCreate: true, command: "exit 1" }] }));
+  setup("echo why; exit 3");
   assert.notInclude(away(["true"]).said, "first");
   // Another worktree is another copy. The command runs even if this fails, and the agent hears why.
   git("add", "-A");
@@ -915,53 +915,53 @@ it("makes a new copy ready once, with the project's tools and its Setup action",
   git("worktree", "add", "-q", "../tree", "-b", "other");
   const failed = away(["cat a.txt"], fs.realpathSync(path.join(home, "../tree")));
   assert.deepStrictEqual([failed.code, failed.out], [0, "one"]);
-  assert.include(failed.said, "exit 1 failed");
-  assert.include(failed.said, "runs without that");
+  assert.include(failed.said, "that failed with exit code 3, so your command runs without it. why");
 });
 
 it("goes on with the setup of a copy when the agent stops waiting for it", async () => {
   const log = path.join(home, "../setup-log");
-  write("t3.json", JSON.stringify({ scripts: [{ name: "Setup", runOnWorktreeCreate: true, command: `echo begin >> "${log}"; sleep 3; echo end >> "${log}"; sleep 60 &` }] }));
-  const child = spawn(process.execPath, [AWAY, "touch dist"], { cwd: home, env, stdio: "ignore" });
+  // What it leaves behind must not change the files under the next command.
+  setup(`echo begin >> "${log}"; sleep 3; echo end >> "${log}"; (sleep 2; echo late > a.txt) &`);
+  const child = spawn(process.execPath, [AWAY, "touch dist"], { cwd: home, env, stdio: ["ignore", "ignore", "pipe"] });
   await until(() => fs.existsSync(log));
+  child.stderr!.destroy();
   child.kill("SIGTERM");
   await new Promise((resolve) => child.on("close", resolve));
-  const next = await later([`cat "${log}"; ls`]);
-  assert.strictEqual(next.out, "begin\nend\na.txt\nsub\nt3.json", next.said);
+  const next = await later([`cat "${log}"; ls; sleep 3; cat a.txt`]);
+  assert.strictEqual(next.out, "begin\nend\na.txt\nsub\nt3.json\none", next.said);
   assert.include(next.said, "still being set up");
 }, 30_000);
 
-it("gets a free machine of the owner when this one is overloaded, and does not wait for it", async () => {
+it("does not wait forever for a setup that does not end", () => {
+  env.AWAY_SETUP_MS = "1000";
+  setup("echo watching; sleep 60");
+  const start = Date.now();
+  const { out, said } = away(["cat a.txt"]);
+  assert.isBelow(Date.now() - start, 20_000);
+  assert.strictEqual(out, "one");
+  assert.include(said, "watching");
+}, 30_000);
+
+it("asks for a free machine of the owner when this one is overloaded, and waits for nothing", async () => {
   fs.rmSync(path.join(dir, "ssh_config"));
   overload();
-  const big = { size: "big", cpus: 4 * os.cpus().length, memoryGb: 15, price: 0, busy: 1, unavailable: null };
-  const status = (own: object[], more = {}) => ({ state: "done", status: { ...MAY, own, ...more } });
-  const again = () => fs.rmSync(path.join(dir, "../away-hint"), { force: true });
-  const service = serve([
-    [status([{ ...big, size: "used", busy: 0, unavailable: "site on third uses it" }, big])],
-    [{ state: "working" }],
-    // Not when that is not faster, or when there is a machine already.
-    status([{ ...big, busy: big.cpus - 1 }]),
-    status([big], { rented: "a machine from c is getting ready" }),
-  ]);
+  const service = serve([]);
   const { code, out, said } = await later(["echo here; exit 3"]);
   assert.deepStrictEqual([code, out], [3, "here"]);
-  assert.include(said, "run on big as soon as that is ready. It is the owner's own, so it is free. Tell the user.");
-  assert.deepInclude(service.asked[1], { ask: "rent", size: "big" });
-  // Not for every command.
+  assert.include(said, "this machine is overloaded");
+  const cpus = os.cpus().length;
+  await until(() => service.asked.length === 1);
+  assert.deepInclude(service.asked[0], { ask: "borrow", above: Math.max(Math.round(cpus / 4), 1) });
+  // Not for every command, and not where no command could use it.
   await later(["true"]);
-  assert.strictEqual(service.asked.length, 2);
-  for (let i = 0; i < 2; i += 1) {
-    again();
-    assert.include((await later(["true"])).said, "`away --status` shows what else you can use");
-  }
-  assert.deepStrictEqual(service.asked.map((one) => one.ask), ["status", "rent", "status", "status"]);
-  // No command could use it here.
-  again();
-  const nowhere = later(["true"], fs.realpathSync(path.join(home, "..")));
-  assert.notInclude((await nowhere).said, "overloaded");
+  fs.rmSync(path.join(dir, "../away-hint"));
+  assert.notInclude((await later(["true"], fs.realpathSync(path.join(home, "..")))).said, "overloaded");
   service.stop();
-  assert.strictEqual(service.asked.length, 4);
+  // A service that does not answer holds nobody up.
+  const start = Date.now();
+  assert.include((await later(["true"])).said, "overloaded");
+  assert.isBelow(Date.now() - start, 5000);
+  assert.strictEqual(service.asked.length, 1);
 });
 
 it("says that this machine is overloaded, but not every time", () => {

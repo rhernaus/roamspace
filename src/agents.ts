@@ -152,7 +152,7 @@ export const answerAsk = Effect.fn("agents.answerAsk")(function* (
 ) {
   if (question === null)
     return yield* reply({ state: "refused", text: "The service does not understand that. Use 1 to 72 hours and a size that `away --status` shows." });
-  const { ask, size } = question;
+  const { ask } = question;
   const now = yield* Clock.currentTimeMillis;
   const refuse = (text: string) => reply({ state: "refused", text });
   // Whoever asks does not wait long for a first answer.
@@ -208,7 +208,16 @@ export const answerAsk = Effect.fn("agents.answerAsk")(function* (
   const own = yield* Effect.catch(ports.own(name), (error) =>
     Effect.as(Effect.logWarning(error.message), []),
   );
-  const mine = own.find((one) => one.size === size);
+  const restOf = ({ cpus, busy = 0 }: Offer) => cpus - busy;
+  const mine =
+    ask === "borrow"
+      ? own
+          .filter((one) => one.unavailable === null && restOf(one) > (question.above ?? 0))
+          .sort((a, b) => restOf(b) - restOf(a))[0]
+      : own.find((one) => one.size === question.size);
+  if (ask === "borrow" && mine === undefined)
+    return yield* refuse("No other machine of the owner has more to offer now.");
+  const size = mine?.size ?? question.size;
 
   /** The provider whose budget is for this workspace, or else any. */
   const clouds = yield* ports.clouds;

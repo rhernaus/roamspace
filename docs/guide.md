@@ -155,8 +155,8 @@ Another machine of yours can do the same for free. On that machine:
 roamspace machine lend
 ```
 
-When a workspace's own machine is overloaded, `away` then gets this one by itself, if it has more to offer. The command
-that notices it still runs at home, and the next ones go there. Agents can also ask for it with `away --rent <its name>`,
+When the machine that a workspace runs on is overloaded, `away` asks for this one by itself, if it has more to offer. The
+command that notices it still runs at home, and the next ones go there. It never rents by itself. Agents can also ask for it with `away --rent <its name>`,
 and see in `away --status` how busy it is. They need no budget for that, and are told to tell you. You can do it for a
 workspace too: `roamspace burst demo --on <its name>`.
 
@@ -288,8 +288,10 @@ From 0.6.1 on, a machine that an agent rented is for all projects of the workspa
 agent. That starts when the service restarts. So before you update, move a project that must not go to a provider to a
 workspace whose agents may not rent.
 
-From 0.7.0 on, each workspace has a budget of its own. If several workspaces shared one, their agents may not rent until
-you set it again, because the amount would otherwise count for each of them. What agents rented for those ends.
+From 0.7.0 on, each workspace has a budget of its own. If several workspaces shared one, or another one spent some of it,
+agents may not rent until you set it again. Otherwise the amount would count for each of them. Before you update, end what
+agents rented, with `roamspace cloud budget boat --off`: a machine that still has an older version cannot read the new
+budgets. Set the budget again when all machines are updated.
 
 After each update, restart each workspace once: `roamspace release demo && roamspace start demo`. That gives it the
 new image, with the newest `away`. Until then, a rented machine has to build that image itself.

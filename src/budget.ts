@@ -54,12 +54,18 @@ const Shared = Schema.Struct({
   policy: Schema.NullOr(Schema.Struct({ ...Limits.fields, for: Schema.Array(Whose) })),
   rentals: Schema.Array(Entry),
 });
-/** If more than one shared it, the owner has to say again how much each may spend. */
+/** If others share it or spent some of it, the owner has to say again how much each may spend. */
 const renewed = (stored: Budget | typeof Shared.Type): Budget => {
   if ("policies" in stored) return stored;
-  const { for: whose = [], ...limits } = stored.policy ?? {};
-  const policies = whose.length === 1 ? [{ ...whose[0]!, ...(limits as Limits) }] : [];
-  return { policies, rentals: stored.rentals };
+  const { policy, rentals } = stored;
+  if (policy === null) return { policies: [], rentals };
+  const { for: whose, ...limits } = policy;
+  const [only] = whose;
+  const alone =
+    only !== undefined &&
+    whose.length === 1 &&
+    rentals.every(({ workspace }) => workspace === only.workspace);
+  return { policies: alone ? [{ ...only, ...limits }] : [], rentals };
 };
 
 /** What agents ask for. */
@@ -143,7 +149,8 @@ export const makeBudgets = (records: SharedRecords) => {
       const budget = renewed(stored);
       const changed = next(budget);
       if (changed instanceof BudgetError) return Effect.fail(changed);
-      if (changed === budget) return Effect.succeed(stored);
+      // The old one would still count for a machine with an older version.
+      if (changed === budget && "policies" in stored) return Effect.succeed(stored);
       const rentals = changed.rentals.filter(({ until }) => until > now - KEEP_MS);
       return Effect.succeed({ ...changed, rentals });
     });

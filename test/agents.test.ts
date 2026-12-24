@@ -47,6 +47,9 @@ const makeWorld = (crashAt = 0, after = false) => {
     door: null as null | { usedAt: number },
     record: { state: "active", workspace: "w1", machine: "home" } as Record<string, string> | undefined,
     owned: true,
+    own: [] as Offers["offers"],
+    /** What the service wanted to get, and where. */
+    wanted: [] as string[],
     answers: [] as Answer[],
     offers: OFFERS,
     seconds: undefined as number | undefined,
@@ -163,13 +166,14 @@ const makeWorld = (crashAt = 0, after = false) => {
       renting: new Set(),
       clouds: Effect.succeed(["c"]),
       offers: () => offers,
-      own: () => Effect.succeed([]),
+      own: () => Effect.sync(() => world.own),
       budgets,
       stop: (rental) => stop(ports, rental),
       isOpen: () => Effect.sync(() => world.door !== null),
       // What `burst` in src/Machine.ts does.
       burst: ({ name, cloud, hours, idleMinutes, agent, tell }) =>
         Effect.gen(function* () {
+          world.wanted.push(`${agent.size} from ${cloud}`);
           if (world.slowStart) yield* Effect.sleep(world.slowStart);
           const now = yield* Clock.currentTimeMillis;
           world.onFile();
@@ -687,6 +691,29 @@ it.effect("an agent that waits for the provider shares what another one got mean
     yield* pass(world, service, MINUTE, true);
     assert.strictEqual(heard.at(-1)!.state, "ready");
     assert.strictEqual(world.machines.length, 1);
+  }),
+);
+
+it.effect("a machine that is only borrowed is never rented, whatever its name is", () =>
+  Effect.gen(function* () {
+    yield* TestClock.setTime(START);
+    const world = makeWorld();
+    const service = world.start();
+    const borrow = (above: number) => service.ask({ at: 0, ask: "borrow", above });
+    // The provider has a size with this name too, and the budget allows it.
+    const lender = { size: "default", cpus: 16, memoryGb: 15, price: 0, busy: 4, unavailable: null };
+    for (const own of [[], [{ ...lender, unavailable: "it is overloaded itself" }], [lender]]) {
+      world.own = own;
+      yield* borrow(12);
+      assert.strictEqual(last(world).state, "refused");
+      assert.include(last(world).text, "No other machine of the owner");
+    }
+    assert.deepStrictEqual(world.wanted, []);
+    // The one with the most to offer.
+    world.own = [lender, { ...lender, size: "big", busy: 1 }];
+    yield* Effect.forkDetach(borrow(11));
+    yield* pass(world, service, 10_000);
+    assert.deepStrictEqual(world.wanted, ["big from own"]);
   }),
 );
 
