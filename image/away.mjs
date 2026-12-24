@@ -32,7 +32,8 @@ In a folder without Git, only what you name with --send goes along, such as: awa
 Use quotes for more than one command: away 'pnpm build && pnpm test'
 Variables go behind it: away CI=1 pnpm test
 
-A new copy first installs the tools that the project asks for through mise, and runs its Setup action from t3.json.
+A copy gets the tools that you installed here with: mise use -g, and those that the project asks for. A new one also
+runs the project's Setup action from t3.json first.
 If there is none, or packages change, install them there with: away <install command>
 
   --status       show the CPUs, the load over 1, 5 and 15 minutes, and the memory of this machine and of the others,
@@ -1066,6 +1067,7 @@ const main = async (args) => {
   let known;
   let direct;
   const id = randomUUID();
+  const tools = toolsHere();
   try {
     direct = project.common ? await ignoredNames(project.root, extra) : extra;
     known = extra.filter((one) => !direct.includes(one));
@@ -1089,6 +1091,7 @@ const main = async (args) => {
   const input = {
     id,
     store,
+    tools: await tools,
     root: project.root,
     cwd: fs.realpathSync(process.cwd()),
     ...(snapshot && { commit: snapshot.commit, head: snapshot.head, branch: snapshot.branch, upstream: snapshot.upstream }),
@@ -1127,7 +1130,7 @@ const main = async (args) => {
     });
   use();
   if (code === 127)
-    say(`${place} has the tools of the workspace image. Install others there with \`away mise install\` or \`away mise use -g <tool>\`.`);
+    say(`${place} has the tools of the workspace image, and those from \`mise use -g\` here. Install others here in that way, or there with \`away mise install\`.`);
   say(`ran on ${place} for ${Math.round((Date.now() - started) / 1000)} s, exit code ${code}.`);
   return code === 0 && !complete ? NOT_RUN : code;
 };
@@ -1174,12 +1177,27 @@ const setupOf = (root) => {
     return undefined;
   }
 };
-/** Nothing if it cannot say so soon. The command then tells what is wrong. */
-const missingTools = (cwd) =>
-  Promise.race([
-    call("mise", ["ls", "--current", "--missing", "--no-header"], { cwd }).catch(() => ""),
-    sleep(MISE_MS).then(() => ""),
-  ]);
+/** Undefined if it cannot say so, or not soon. The command then tells what is wrong. */
+const askMise = (args, cwd, limit = MISE_MS) =>
+  Promise.race([call("mise", args, { cwd }).catch(() => undefined), sleep(limit)]);
+const missingTools = async (cwd) => (await askMise(["ls", "--current", "--missing", "--no-header"], cwd)) ?? "";
+const miseFile = (...name) => path.join(os.homedir(), ".config/mise", ...name);
+/** What `mise use -g` installed here. The same file can also have variables and settings, which stay here. */
+const toolsHere = async () => {
+  if (!fs.existsSync(miseFile("config.toml"))) return "";
+  const tools = await askMise(["config", "get", "-f", miseFile("config.toml"), "tools"], undefined, Math.min(MISE_MS, 10_000));
+  // It leaves out the name of the table that it shows.
+  return tools === undefined ? undefined : `[tools]\n${tools.replace(/^\[\[?(?=[^\s\][][^\n]*\]$)/gmu, "$&tools.")}\n`;
+};
+/** Those of the workspace, in a file of their own: a command can also install tools there. */
+const workspaceTools = () => (fs.existsSync(miseFile("conf.d/workspace.toml")) ? fs.readFileSync(miseFile("conf.d/workspace.toml"), "utf8") : "");
+const takeTools = (tools) => {
+  if (tools === undefined || tools === workspaceTools()) return;
+  const file = miseFile("conf.d/workspace.toml");
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(`${file}.${process.pid}`, tools);
+  fs.renameSync(`${file}.${process.pid}`, file);
+};
 /** Runs it in a group of its own, so that all of it can be stopped. */
 const startGroup = (command, options) => {
   const child = spawn("bash", ["-c", command], { ...options, detached: true });
@@ -1208,12 +1226,12 @@ const startGroup = (command, options) => {
     },
   };
 };
-const stepsOf = async (root) => [(await missingTools(root)) === "" ? undefined : "mise install", setupOf(root)].filter(Boolean);
 /** Makes a new copy ready for commands. An agent may stop waiting for it, so it goes on without anyone. */
-const setUp = async (root, log, steps) => {
-  say(`this copy is new, so this runs there first: ${steps.join(", then ")}. If you stop waiting, it goes on.`);
+const setUp = async (root, log, steps, isNew) => {
+  say(`${isNew ? "this copy is new" : "tools are missing in this copy"}, so this runs there first: ${steps.join(", then ")}. If you stop waiting, it goes on.`);
   const output = fs.openSync(log, "w");
-  const setup = startGroup(steps.map((step) => `bash -c ${quote(step)}`).join(" && "), {
+  // Each of them, also if the one before it failed: that can be a tool that this project does not need.
+  const setup = startGroup(`${steps.map((step) => `bash -c ${quote(step)} || failed=$?`).join("; ")}; exit \${failed:-0}`, {
     cwd: root,
     env: { ...process.env, T3CODE_PROJECT_ROOT: root, T3CODE_WORKTREE_PATH: root },
     stdio: ["ignore", output, output],
@@ -1270,7 +1288,7 @@ const there = {
     return new Promise((resolve) => child.on("error", () => resolve(127)).on("exit", (code) => resolve(code ?? 1)));
   },
   /** Makes the copy equal to the project at home. Ignored files, such as installed packages, stay. */
-  update: async ({ id, store, root: wanted, commit, head, branch, upstream, alone, direct, ignored: ignoredThere, runner }) => {
+  update: async ({ id, store, tools, root: wanted, commit, head, branch, upstream, alone, direct, ignored: ignoredThere, runner }) => {
     const root = placed(wanted);
     const own = path.join(STORE, hash(wanted));
     const running = runningIn(wanted);
@@ -1324,6 +1342,7 @@ const there = {
     const mayJoin = async () =>
       !alone &&
       arrived.length === 0 &&
+      (tools === undefined || tools === workspaceTools()) &&
       !others().some((pid) => fs.readFileSync(path.join(running, pid), "utf8") === "alone") &&
       (commit === undefined || fs.readFileSync(current, "utf8") === commit) &&
       (commit === undefined || (await git(["ls-files", "--modified", "--others", "--exclude-standard"])) === "");
@@ -1369,17 +1388,24 @@ const there = {
       fs.writeFileSync(`${log}.failed`, "the setup of this copy was interrupted, so it may not be complete. Repeat with `away` what is missing.");
     }
     const isNew = !fs.existsSync(ready);
+    takeTools(tools);
+    // Not again for the same ones: some cannot be installed, and then every command would wait for that.
+    const tried = path.join(own, "tools-tried");
+    const missing = await missingTools(root);
+    const install = missing !== "" && !(fs.existsSync(tried) && fs.readFileSync(tried, "utf8") === missing);
+    if (install) fs.writeFileSync(tried, missing);
     // A setup can be in them, need them, and change them.
-    receive(isNew);
-    const steps = isNew ? await stepsOf(root) : [];
+    receive(isNew || install);
+    const setup = isNew ? setupOf(root) : undefined;
+    const steps = [install && "mise install", setup].filter(Boolean);
     if (steps.length > 0) {
-      await setUp(root, log, steps);
+      await setUp(root, log, steps, isNew);
       // It can also change files that Git knows. What Git ignores stays, such as installed packages.
       await place();
       receive(false);
     }
     // Without Git, the setup can still come with a later command.
-    if (steps.length > 0 || commit !== undefined) fs.writeFileSync(ready, "");
+    if (setup !== undefined || commit !== undefined) fs.writeFileSync(ready, "");
     fs.rmSync(box, { recursive: true, force: true });
     if (!isAlive(runner)) return 0;
     if (fs.existsSync(`${log}.failed`)) {
@@ -1438,7 +1464,7 @@ const there = {
     const missing = await missingTools(cwd);
     if (missing !== "") {
       const tools = missing.split("\n").map((line) => line.split(/\s+/u, 2).join(" "));
-      say(`this project asks for tools that are not there: ${tools.join(", ")}. Install them with \`away mise install\`.`);
+      say(`these tools are not there: ${tools.join(", ")}. Install them with \`away mise install\`.`);
     }
     const root = placed(input.root);
     const names = input.commit === undefined ? input.back : [...new Set([...input.ignored, ...(await ignoredNames(root, input.back))])];

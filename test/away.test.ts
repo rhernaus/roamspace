@@ -1334,6 +1334,55 @@ it("makes a new copy ready once, with the project's tools and its Setup action",
   assert.notInclude(away(["true"], fs.realpathSync(path.join(home, "../tree"))).said, "failed");
 });
 
+it("brings the tools that were installed here, also later ones, and installs what is missing", async () => {
+  const [log, list, missing] = ["setup-log", "tools", "missing"].map((name) => path.join(home, "..", name)) as [string, string, string];
+  const mise = path.join(env.HOME!, ".config/mise");
+  const there = () => fs.readFileSync(path.join(mise, "conf.d/workspace.toml"), "utf8");
+  fs.mkdirSync(mise, { recursive: true });
+  fs.writeFileSync(path.join(mise, "config.toml"), "");
+  script("mise", `case "$1" in config) cat "${list}";; ls) cat "${missing}" 2> /dev/null;; install) echo install >> "${log}"; [ -e "${list}-broken" ] || rm "${missing}";; esac`);
+  fs.writeFileSync(list, 'node = "26"\n\n[rust]\nversion = "1.94.1"\npostinstall = """\n[ -d x ]\n"""\n\n[["npm:a[b]"]]\nversion = "3.13"\n');
+  fs.writeFileSync(missing, "node  26.0.0 (missing)");
+  assert.include(away(["true"]).said, "this copy is new, so this runs there first: mise install.");
+  assert.strictEqual(there(), '[tools]\nnode = "26"\n\n[tools.rust]\nversion = "1.94.1"\npostinstall = """\n[ -d x ]\n"""\n\n[[tools."npm:a[b]"]]\nversion = "3.13"\n');
+  assert.notInclude(away(["true"]).said, "first");
+  // A command that still runs keeps its tools.
+  const running = later(["touch node_modules; sleep 4"]);
+  await until(() => fs.existsSync(copy("node_modules")));
+  fs.writeFileSync(list, 'jq = "1.7"\n');
+  fs.writeFileSync(missing, "jq  1.7 (missing)");
+  fs.writeFileSync(`${list}-broken`, "");
+  const next = away(["true"]);
+  assert.include(next.said, "waiting for another command");
+  assert.include(next.said, "tools are missing in this copy, so this runs there first: mise install.");
+  assert.include(next.said, "Install them with `away mise install`");
+  assert.strictEqual(there(), '[tools]\njq = "1.7"\n');
+  await running;
+  // Not again for the same ones. If mise cannot say what is here, the list there stays.
+  fs.rmSync(list);
+  assert.notInclude(away(["true"]).said, "first");
+  assert.strictEqual(there(), '[tools]\njq = "1.7"\n');
+  assert.strictEqual(fs.readFileSync(log, "utf8"), "install\ninstall\n");
+}, 30_000);
+
+it("runs the Setup action also if a tool cannot be installed, and says why", () => {
+  script("mise", 'case "$1" in ls) echo "x  1 (missing)";; install) echo "no such tool"; exit 5;; esac');
+  setup("touch node_modules");
+  const { code, out, said } = away(["ls"]);
+  assert.deepStrictEqual([code, out], [0, "a.txt\nnode_modules\nsub\nt3.json"]);
+  assert.include(said, "failed with exit code 5, so commands run without it. no such tool");
+});
+
+it("without Git, still runs a Setup action that comes after a command that needed tools", () => {
+  const plain = path.join(env.AWAY_PROJECTS!, "plain");
+  fs.mkdirSync(plain, { recursive: true });
+  fs.writeFileSync(path.join(plain, "a.txt"), "a");
+  script("mise", '[ "$1" = ls ] && echo "x  1 (missing)"; true');
+  assert.include(away(["--send", "a.txt", "ls"], plain).said, "mise install");
+  fs.writeFileSync(path.join(plain, "t3.json"), JSON.stringify({ scripts: [{ name: "Setup", runOnWorktreeCreate: true, command: "touch made" }] }));
+  assert.strictEqual(away(["--send", "t3.json", "ls"], plain).out, "a.txt\nmade\nt3.json");
+});
+
 it("goes on with the setup of a copy when the agent stops waiting for it", async () => {
   const log = path.join(home, "../setup-log");
   script("mise", `case "$1" in ls) echo "node  24.1.0 (missing)";; install) echo tools >> "${log}"; sleep 2;; esac`);
