@@ -536,10 +536,12 @@ const cloudBudgetCommand = Command.make("budget", {
             `✓ Agents${names === null ? "" : ` in ${names.join(", ")}`} may not rent from ${cloud} anymore. The machine that rented one for them deletes it, normally within a minute. See \`roamspace list\` there.`,
           );
           if (names === null) return;
-          // A name with a mistake in it ends nothing.
-          const { policies } = yield* machine.budget(cloud);
-          return yield* Console.log(
-            policies.length === 0 ? "Nobody else may." : `These still may: ${policies.map(({ name }) => name).join(", ")}.`,
+          // A name with a mistake in it ends nothing. This needs the provider, and ending it does not.
+          return yield* machine.budget(cloud).pipe(
+            Effect.flatMap(({ policies }) =>
+              Console.log(policies.length === 0 ? "Nobody else may." : `These still may: ${policies.map(({ name }) => name).join(", ")}.`),
+            ),
+            Effect.ignore,
           );
         }
         const hours = Option.getOrElse(flags.hours, () => 2);

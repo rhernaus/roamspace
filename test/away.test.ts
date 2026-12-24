@@ -939,7 +939,23 @@ it("goes on with the setup of a copy when the agent stops waiting for it", async
   assert.notMatch(away(["true"]).said, /being set up|failed/u);
 }, 30_000);
 
+it("says once that a setup was interrupted, and does not repeat it", () => {
+  away(["true"]);
+  // Without one, it is still looked for. Then the container stops halfway.
+  setup("echo again >> ../again");
+  const own = fs.readdirSync(path.join(there, "store")).find((one) => /^[0-9a-f]{16}$/u.test(one))!;
+  fs.writeFileSync(path.join(there, "store", own, "setup.log"), "half");
+  const { out, said } = away(["cat a.txt"]);
+  assert.strictEqual(out, "one");
+  assert.include(said, "was interrupted");
+  assert.notMatch(away(["true"]).said, /interrupted|being set up/u);
+  assert.isFalse(fs.existsSync(copy("../again")));
+});
+
 it("does not wait forever for a setup that does not end", () => {
+  // Nor for mise.
+  env.AWAY_MISE_MS = "500";
+  script("mise", "sleep 60");
   env.AWAY_SETUP_MS = "1000";
   setup("echo watching; sleep 60");
   const start = Date.now();

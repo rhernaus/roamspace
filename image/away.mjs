@@ -64,6 +64,7 @@ const NOT_AGAIN_MS = 12 * 3_600_000;
 const RECONNECT_MS = 60_000;
 const SHOW_USE_MS = 5000;
 const NOT_RUN = 75;
+const MISE_MS = Number(process.env.AWAY_MISE_MS ?? 60_000);
 /** A setup that takes longer waits for something that does not come. */
 const SETUP_MS = Number(process.env.AWAY_SETUP_MS ?? 30 * 60_000);
 /** These can start programs here, so they come back only when they are named themselves. */
@@ -841,7 +842,12 @@ const setupOf = (root) => {
     return undefined;
   }
 };
-const missingTools = (cwd) => call("mise", ["ls", "--current", "--missing", "--no-header"], { cwd }).catch(() => "");
+/** Nothing if it cannot say so soon. The command then tells what is wrong. */
+const missingTools = (cwd) =>
+  Promise.race([
+    call("mise", ["ls", "--current", "--missing", "--no-header"], { cwd }).catch(() => ""),
+    sleep(MISE_MS).then(() => ""),
+  ]);
 /** Runs it in a group of its own, so that all of it can be stopped. */
 const startGroup = (command, options) => {
   const child = spawn("bash", ["-c", command], { ...options, detached: true });
@@ -964,11 +970,17 @@ const there = {
       }
     };
     await place();
-    const ready = path.join(own, "ready");
-    if (!fs.existsSync(ready)) {
+    const [ready, log] = ["ready", "setup.log"].map((name) => path.join(own, name));
+    // Nobody else has the lock, so that one did not come to its end. What it does twice can do harm.
+    if (fs.existsSync(log)) {
+      fs.rmSync(log);
+      fs.writeFileSync(ready, "");
+      fs.writeFileSync(`${log}.failed`, "the setup of this copy was interrupted, so it may not be complete. Repeat with `away` what is missing.");
+    }
+    if (!fs.existsSync(ready) && (await setUp(root, log))) {
       fs.writeFileSync(ready, "");
       // It can change files that Git knows. What Git ignores stays, such as installed packages.
-      if (await setUp(root, path.join(own, "setup.log"))) await place();
+      await place();
       if (!isAlive(runner)) return 0;
     }
     join();
