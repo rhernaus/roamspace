@@ -642,6 +642,8 @@ const burstCommand = Command.make("burst", {
         const { name } = flags;
         yield* checkName(name);
         if (flags.stop) {
+          if (Option.isSome(flags.size) || Option.isSome(flags.cloud))
+            return yield* usage("To end one of them, name it with --on. `roamspace list` shows the names.");
           const meant = Option.getOrUndefined(flags.on);
           const rentals = (yield* machine.rentals).filter(
             (one) => one.name === name && (meant === undefined || labelOf(one) === meant),

@@ -1068,14 +1068,24 @@ it("shows how busy this machine is, and what can be rented", async () => {
   quiet.stop();
   assert.notInclude(none.out, "faster");
   assert.notInclude(none.out, "away --rent");
-  const again = serve([{ state: "done", status: { ...MAY, closed: "Not allowed." } }, { state: "done", status: { ...MAY, used: [{ label: "one", isOwn: false, text: "is getting ready." }] } }]);
+  const again = serve([{ state: "done", status: { ...MAY, closed: "Not allowed." } }, { state: "done", status: { ...MAY, used: [{ label: "one", isOwn: false, text: "is getting ready." }] } }, { state: "refused", text: "The owner's bucket does not answer now." }, { state: "done", status: MAY }]);
   overload();
   const busy = await later(["--status"]);
   // A rented one says itself how busy it is, if it can.
   const rented = await later(["--status"]);
+  // What the service does not know, the machine still tells. And if that makes no sense, the rest is still there.
+  const silent = await later(["--status"]);
+  const ssh = fs.readFileSync(path.join(bin, "ssh"));
+  script("ssh", "echo Welcome to this machine");
+  const odd = await later(["--status"]);
+  fs.writeFileSync(path.join(bin, "ssh"), ssh);
   again.stop();
   const cpus = os.cpus().length;
-  assert.match(rented.out, new RegExp(`^one +CPU ${cpus} of ${cpus} busy {2}memory .* rented by this workspace. It is getting ready.$`, "mu"));
+  assert.match(rented.out, new RegExp(`^one +CPU ${cpus} of ${cpus} busy {2}memory .* in use by this workspace. It is getting ready.$`, "mu"));
+  assert.match(silent.out, new RegExp(`^one +CPU ${cpus} of ${cpus} busy .* in use by this workspace.$`, "mu"));
+  assert.include(silent.out, "Other machines: The owner's bucket does not answer now.");
+  assert.match(odd.out, /^one +CPU unknown +memory unknown +in use by this workspace\.$/mu);
+  assert.include(odd.out, "$4.928 of $5.00 is left");
   assert.include(rented.out, "$4.928 of $5.00 is left");
   assert.include(busy.out, `CPU ${cpus} of ${cpus} busy`);
   assert.include(busy.out, `this machine, overloaded. Work here gets about ${Math.max(Math.round(cpus / 4), 1)} CPUs`);
@@ -1170,7 +1180,7 @@ it("shows the owner's other machines, and which work is faster there", async () 
   service.stop();
   // Also while it is in use.
   assert.match(none.out, /^big +CPU 2 of \d+ busy +memory 6 of 31 GB used +in use by this workspace. It can be used until 14:00/mu);
-  assert.match(none.out, /^gone +in use by this workspace. It is being deleted.$/mu);
+  assert.match(none.out, /^gone +CPU unknown +memory unknown +in use by this workspace. It is being deleted.$/mu);
   assert.notInclude(none.out, "faster on");
 });
 
@@ -1189,8 +1199,12 @@ it("sends a project again to the next machine", () => {
   const work = path.join(home, "../work");
   assert.strictEqual(fs.readdirSync(work).length, 3);
   for (const one of fs.readdirSync(work)) fs.utimesSync(path.join(work, one), 0, 0);
-  assert.strictEqual(away(["cat a.txt"]).out, "one");
-  assert.strictEqual(fs.readdirSync(work).length, 2);
+  // What is about a machine that is still there stays, however long ago it was used.
+  const second = path.join(home, "../second");
+  git("init", "-q", "-b", "main", second);
+  assert.strictEqual(away(["echo other"], fs.realpathSync(second)).out, "other");
+  assert.strictEqual(fs.readdirSync(work).filter((one) => one.startsWith("last-")).length, 2);
+  assert.strictEqual(fs.readdirSync(work).length, 3);
 });
 
 /** A second machine. The stand-in for ssh finds its disk in the configuration. */

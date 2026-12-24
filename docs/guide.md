@@ -172,10 +172,10 @@ runs at home, and the next ones go there. It never rents by itself. You can do i
   hour without a command, and after 12 hours at the latest. For your own `burst`, `--idle` and `--hours` work as with a
   rented machine. Then the container and the copy are deleted. The first time takes some minutes, if that machine does
   not have the workspace image yet.
-- **Your own work there keeps going.** If both want all processors, your programs get the larger part. If you do
-  nothing there, the containers get them all. Each gets at most half of the memory, and not more than is free when it
-  starts. If the memory still runs out, their programs end before yours. A machine is not lent while it is overloaded, has
-  less than 4 GB of memory to give, or less than 20 GB of free disk. Below 5 GB of disk, it ends.
+- **Your own work there keeps going.** If both want all processors, your programs still get about half of
+  them or more, however many workspaces use the machine. If you do nothing there, the containers get them all. Each gets at most half of the memory, and not more than is free when it
+  starts, or than what other containers may still take. If memory runs out, the system normally ends their programs first. A machine is not lent while it is overloaded, has
+  less than 3 GB of memory to give, or less than 20 GB of free disk. Below 5 GB of disk, it ends.
 - **The machines must reach each other.** The container listens on the machine's Tailscale address. Without
   Tailscale, name an address that the others can reach, with `--address`. SSH between them is not needed.
 - **All machines need the same roamspace version.**
@@ -203,10 +203,10 @@ roamspace cloud budget boat --month 5 --sizes small,default --hours 2 --for demo
   the provider, with their Git history, without asking you.** Keep a project that must stay home in a workspace that you
   do not name here.
 
-Agents then use `away --rent default --hours 1`, and `away --on default <command>`. They are told to tell you. The machine
+Agents then use `away --rent default --hours 1`, and `away --on rented-default <command>`. They are told to tell you. The machine
 belongs to the workspace, so agents in all its projects can use it. Whoever asks for the same size again gets the one that
 is there, and a second one only with `--another`. All of them count for the budget. A machine is deleted after 15 minutes
-without a command. An agent can end it earlier, for everyone, with `away --stop-renting default`.
+without a command. An agent can end it earlier, for everyone, with `away --stop-renting rented-default`.
 
 Without options, `roamspace cloud budget boat` shows what agents rented and what it cost. With `--off`, they may
 not rent anymore, and what they rented is deleted, also during a command. Add `--for demo` to do that for one

@@ -19,8 +19,8 @@ When this machine is overloaded and there is none, it also asks for a free one o
 Files outside the project and files that Git ignores do not go along, and nothing comes back but the output.
 In a folder without Git, only what you name with --send goes along, such as: away --send . python train.py
 
-  --on <machine> run it on this one. A machine of the owner is free, and comes by itself. To use several at the same
-                 time, start a command for each: away --on one pnpm test:a & away --on two pnpm test:b & wait
+  --on <machine> run it on this one. A machine of the owner is free, and comes by itself. To use several, start a
+                 command for each at the same time, and check the exit code of each
   --send <path>  also send a file or folder that Git ignores, such as data or .env.test. It stays there, so do that
                  again only when it changed. Secrets in a folder stay here unless you name them too. From outside
                  the project, first copy what the command needs to a folder here that Git ignores.
@@ -37,7 +37,7 @@ If there is none, or packages change, install them there with: away <install com
                  workspace can use it. With --another, also if there is one of that size already.
   --hours <n>    for so many hours at most, instead of 1. It ends earlier after 15 minutes without a command, and a
                  machine of the owner after an hour.
-  --stop-renting end that earlier, for everyone in this workspace: this machine, or all of them`;
+  --stop-renting end that earlier, for everyone in this workspace: the one that you name, or all of them`;
 
 /** Where the service on the owner's machine answers questions. */
 const ASKS = process.env.AWAY_ASKS ?? "/run/away";
@@ -253,61 +253,64 @@ const ask = async (question) => {
 
 const amount = (millionths, currency) => `${currency}${(Math.ceil(millionths / 1000) / 1000).toFixed(3).replace(/0$/u, "")}`;
 
-/** How busy a rented machine is. Undefined if it does not say so soon. */
-const loadThere = async (machine) => {
+/** How busy a machine is, from itself. Undefined if it does not say so soon. */
+const loadThere = (machine) => {
   goTo(machine);
-  return Promise.race([
-    askThere("load", {}).then(JSON.parse, () => undefined),
-    sleep(LOAD_MS).then(() => undefined),
-  ]);
+  // What it runs on is read now, so several can be asked at the same time.
+  const answer = askThere("load", {}).then((text) => {
+    const load = JSON.parse(text);
+    return load.memory ? load : undefined;
+  });
+  return Promise.race([answer.catch(() => undefined), sleep(LOAD_MS).then(() => undefined)]);
 };
 
 const showStatus = async () => {
   const { overloaded, share, ...load } = loadHere();
   const print = (text) => console.log(text);
-  const rows = [];
-  const row = (label, known, state) =>
-    rows.push([
-      label,
-      known?.memory
-        ? `CPU ${Math.min(Math.round(known.busy), known.cpus)} of ${known.cpus} busy`
-        : "",
-      known?.memory ? `memory ${Math.round(known.memory.used)} of ${Math.round(known.memory.total)} GB used` : "",
-      state,
-    ]);
-  const show = () => {
-    const widths = [0, 1, 2].map((i) => Math.max(...rows.map((one) => one[i].length)));
-    for (const one of rows) print(one.map((text, i) => text.padEnd(widths[i] ?? 0)).join("  ").trimEnd());
-  };
-  const here = overloaded ? `this machine, overloaded. Work here gets about ${share} CPUs` : "this machine";
-  let status;
+  let status = {};
+  let trouble;
   try {
     const { state, text, status: known } = (await ask({ ask: "status" }))();
-    if (state !== "done") throw new Failure(text ?? "the service could not answer.");
-    status = known;
+    if (state === "done") status = known;
+    else trouble = text ?? "the service could not answer.";
   } catch (error) {
     if (!(error instanceof Failure)) throw error;
-    row("here", load, here);
-    show();
-    print(`Other machines: ${error.message}`);
-    return 0;
+    trouble = error.message;
   }
-  const { machine, used = [], closed, currency, left, month, hours, offers = [], provider, own = [] } = status;
-  row(machine, load, here);
-  for (const one of own) {
-    const mine = used.find(({ label, isOwn }) => isOwn && label === one.size);
-    const state = one.unavailable === null ? `free to use, with up to ${one.memoryGb} GB` : `not now: ${one.unavailable}`;
-    row(one.size, one, mine ? `in use by this workspace. It ${mine.text}` : state);
+  const { machine = "here", used = [], closed, currency, left, month, hours, offers = [], provider, own = [] } = status;
+  let open = [];
+  try {
+    open = openMachines();
+  } catch (error) {
+    if (!(error instanceof Failure)) throw error;
   }
-  for (const { label, isOwn, text } of used) {
-    if (isOwn && own.some(({ size }) => size === label)) continue;
-    const open = isOwn ? undefined : openMachines().find((one) => one.label === label);
-    row(label, open && (await loadThere(open)), `${isOwn ? "in use" : "rented"} by this workspace. It ${text}`);
-  }
-  show();
+  // What the service does not know now, the machines tell themselves.
+  const names = [...new Set([...own.map((one) => one.size), ...used.map((one) => one.label), ...open.map((one) => one.label)])];
+  const rows = await Promise.all(
+    names.map(async (name) => {
+      const lender = own.find((one) => one.size === name);
+      const mine = used.find((one) => one.label === name);
+      const door = open.find((one) => one.label === name);
+      const state = lender?.unavailable == null ? `free to use, with up to ${lender?.memoryGb} GB` : `not now: ${lender.unavailable}`;
+      return [
+        name,
+        lender?.memory ? lender : door && (await loadThere(door)),
+        mine || door ? `in use by this workspace. ${mine ? `It ${mine.text}` : ""}` : state,
+      ];
+    }),
+  );
+  rows.unshift([machine, load, overloaded ? `this machine, overloaded. Work here gets about ${share} CPUs` : "this machine"]);
+  const cells = rows.map(([name, known, state]) => [
+    name,
+    known ? `CPU ${Math.min(Math.round(known.busy), known.cpus)} of ${known.cpus} busy` : "CPU unknown",
+    known ? `memory ${Math.round(known.memory.used)} of ${Math.round(known.memory.total)} GB used` : "memory unknown",
+    state,
+  ]);
+  const widths = [0, 1, 2].map((i) => Math.max(...cells.map((one) => one[i].length)));
+  for (const one of cells) print(one.map((text, i) => text.padEnd(widths[i] ?? 0)).join("  ").trimEnd());
   /** Commands of others get what the owner's own work leaves there. */
   const restOf = ({ cpus, busy = 0 }) => Math.max(Math.round(cpus - busy), 0);
-  if (own.length + used.length > 0)
+  if (names.length > 0)
     print("Run a command on one with `away --on <name> <command>`, or on several at the same time. The owner's own are free. Tell the user which you use.");
   const { cpus } = load;
   const [free] = own.filter((one) => one.unavailable === null).sort((a, b) => restOf(b) - restOf(a));
@@ -318,6 +321,10 @@ const showStatus = async () => {
         ? `Heavy work goes faster on ${free.size}: ${restOf(free)} CPUs, against ${overloaded ? "about " : ""}${here} here.`
         : `Work here gets ${overloaded ? "about " : ""}${here} CPUs, so one command is not faster there. More can run at the same time.`,
     );
+  }
+  if (trouble !== undefined) {
+    print(`Other machines: ${trouble}`);
+    return 0;
   }
   if (closed !== null) print(closed);
   else print(`You may rent for this workspace. ${amount(left, currency)} of ${amount(month, currency)} is left this month, ${hours} h at a time at most.`);
@@ -363,7 +370,8 @@ const rent = async ({ size, hours, another }) => {
   }
   // The service forgets who asked when it restarts, and then also ends what was not ready.
   const { status } = (await ask({ ask: "status" }))();
-  if (status?.used.length === 0) throw new Failure("the machine did not get ready, and is gone. Try again.");
+  if (status && !status.used.some(({ label }) => label === size || label.startsWith(`rented-${size}`)))
+    throw new Failure("the machine did not get ready, and is gone. Try again.");
   say("this takes longer than usual. You can go on, and use it when `away --status` says that it is ready.");
   return NOT_RUN;
 };
@@ -435,7 +443,8 @@ const lastFile = ({ root }) => path.join(WORK, `last-${hash(root)}`);
 const choose = async (on, project) => {
   if (on !== undefined) {
     const named = () => openMachines().find(({ label }) => label === on);
-    if (named()) return named();
+    const open = named();
+    if (open !== undefined) return open;
     const ready = await get({ ask: "borrow", size: on });
     if (ready === undefined) throw new Failure(`${on} is not ready yet. Nothing ran. Run the same again in a minute.`);
     const found = named();
@@ -455,10 +464,17 @@ const choose = async (on, project) => {
 
 /** What was kept about machines that are gone. Commands can still run on one that takes no new ones. */
 const tidy = () => {
-  for (const one of fs.readdirSync(WORK)) {
-    const file = path.join(WORK, one);
-    if (Date.now() - (fs.statSync(file, { throwIfNoEntry: false })?.mtimeMs ?? Date.now()) > KEEP_MS)
-      fs.rmSync(file, { recursive: true, force: true });
+  const open = new Set(openMachines().flatMap(({ machine, host }) => [machine, hash(host)]));
+  const used = fs.existsSync(USED) ? fs.readdirSync(USED).map((one) => path.join(USED, one)) : [];
+  for (const file of [...fs.readdirSync(WORK).map((one) => path.join(WORK, one)), ...used]) {
+    const one = path.basename(file);
+    try {
+      const isOpen = open.has(one.startsWith("last-") ? fs.readFileSync(file, "utf8") : one);
+      if (!isOpen && Date.now() - fs.statSync(file).mtimeMs > KEEP_MS) fs.rmSync(file, { recursive: true, force: true });
+    } catch (error) {
+      // Another one does the same.
+      if (error.code !== "ENOENT") throw error;
+    }
   }
 };
 

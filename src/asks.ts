@@ -40,6 +40,8 @@ export interface Answer {
   readonly text?: string;
   readonly status?: {
     readonly machine: string;
+    /** For the `away` of 0.7, which shows nothing else if this is not null. */
+    readonly rented: null;
     /** The extra machines of this workspace. */
     readonly used: ReadonlyArray<{
       readonly label: string;

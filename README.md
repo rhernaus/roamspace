@@ -66,7 +66,7 @@ decides which machine runs that folder, and copies it to your S3 bucket. There i
 | **roamspace service** | One per machine | Starts, saves and restarts the workspaces there, and stops a copy that it no longer owns |
 | **S3 bucket** | One | Keeps the saves, and the records that your machines work from |
 | **Docker helper** | One per workspace, if you turn it on | A second container with its own Docker, for the agents in that workspace |
-| **Extra machine** | One per workspace, when needed | Runs heavy commands, on a copy of the project |
+| **Extra machine** | As many as needed | Runs heavy commands, on a copy of the project. One of yours can help several workspaces |
 
 **In the bucket** are the saves and the workspace image, both encrypted on your machine. The rest is small and not
 encrypted: who runs which workspace, what agents may spend, and which machines lend themselves out.
@@ -190,7 +190,7 @@ an agent sees with `away --status` how busy this machine is and what it can use,
 ```sh
 away --on my-server pnpm test   # on one of yours, for free
 away --rent default --hours 1   # or rent one, by its size
-away --on default pnpm build    # and use it
+away --on rented-default pnpm build
 ```
 
 An agent can use several machines at the same time, such as for a part of the tests on each. They belong to the

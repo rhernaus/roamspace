@@ -84,7 +84,17 @@ export class RentalFileError extends Schema.TaggedError<RentalFileError>()("Rent
 const trouble = (cause: unknown) =>
   new RentalFileError({ detail: (cause as { message?: string }).message ?? "", cause });
 
-export const labelOf = ({ label, agent, access }: Rental) => label ?? agent?.size ?? access?.own ?? "machine";
+/** So that nobody takes a machine that costs money for one of the owner. */
+export const RENTED = "rented-";
+export const labelOf = ({ label, cloud, agent, access }: Rental) =>
+  label ?? (cloud === OWN ? (access?.own ?? "machine") : `${RENTED}${agent?.size ?? "machine"}`);
+/** The first name that is not taken: `rented-small`, `rented-small-2` and so on. */
+const freeLabel = (label: string, taken: ReadonlyArray<string>) => {
+  for (let i = 1; ; i += 1) {
+    const one = i === 1 ? label : `${label}-${i}`;
+    if (!taken.includes(one)) return one;
+  }
+};
 
 /** One file per rented machine. The command and the service both use it. */
 export const makeFiles = (fs: FileSystem.FileSystem, directory: string) => {
@@ -112,19 +122,35 @@ export const makeFiles = (fs: FileSystem.FileSystem, directory: string) => {
       yield* fs.writeFileString(next, text, { mode: 0o600 });
       yield* fs.rename(next, fileOf(rental.machine));
     }).pipe(Effect.mapError(trouble));
+  const withLock = <A>(name: string, use: () => Effect.Effect<A, RentalFileError>) =>
+    Effect.acquireUseRelease(
+      Effect.tryPromise({
+        try: () => acquireLock(NodePath.join(directory, name)),
+        catch: trouble,
+      }),
+      use,
+      (release) => Effect.sync(release),
+    );
   /** `mine` is undefined without a file. */
   const locked = <A>(
     { machine }: Pick<Rental, "machine">,
     use: (mine: Rental | undefined) => Effect.Effect<A, RentalFileError>,
-  ) =>
-    Effect.acquireUseRelease(
-      Effect.tryPromise({
-        try: () => acquireLock(NodePath.join(directory, machine)),
-        catch: trouble,
-      }),
-      () => Effect.flatMap(read(fileOf(machine)), use),
-      (release) => Effect.sync(release),
-    );
+  ) => withLock(machine, () => Effect.flatMap(read(fileOf(machine)), use));
+  const all = Effect.gen(function* () {
+    const entries = yield* fs.readDirectory(directory).pipe(Effect.orElseSucceed(() => []));
+    const found: Rental[] = [];
+    for (const entry of entries.filter((file) => file.endsWith(".json"))) {
+      const rental = yield* read(NodePath.join(directory, entry)).pipe(
+        Effect.catch((error) => Effect.as(Effect.logWarning(error.message), undefined)),
+      );
+      if (rental === undefined) continue;
+      // Until 0.7.1, the file had the name of the workspace.
+      if (entry !== `${rental.machine}.json`)
+        yield* Effect.ignore(fs.rename(NodePath.join(directory, entry), fileOf(rental.machine)));
+      found.push(rental);
+    }
+    return found;
+  });
   return {
     /** Changes its file, and returns it. Undefined if there is none. */
     change: (rental: Rental, change: Partial<Rental>) =>
@@ -139,23 +165,23 @@ export const makeFiles = (fs: FileSystem.FileSystem, directory: string) => {
     /** Its file as it is now. */
     current: (rental: Rental) => locked(rental, Effect.succeed),
     write: (rental: Rental) => locked(rental, () => store(rental)),
+    /**
+     * Writes a new one, and gives it a name that no other machine of its workspace has. Undefined if the
+     * workspace has this machine of the owner already. A command and the service can do this at the same time.
+     */
+    add: (rental: Rental, size: string) =>
+      withLock(`${rental.name}.new`, () =>
+        Effect.gen(function* () {
+          const taken = (yield* all).filter((one) => one.name === rental.name).map(labelOf);
+          if (rental.cloud === OWN && taken.includes(size)) return undefined;
+          const named = { ...rental, label: rental.cloud === OWN ? size : freeLabel(`${RENTED}${size}`, taken) };
+          yield* store(named);
+          return named;
+        }),
+      ),
     forget: (rental: Rental) =>
       locked(rental, () => Effect.mapError(fs.remove(fileOf(rental.machine), { force: true }), trouble)),
-    all: Effect.gen(function* () {
-      const entries = yield* fs.readDirectory(directory).pipe(Effect.orElseSucceed(() => []));
-      const found: Rental[] = [];
-      for (const entry of entries.filter((file) => file.endsWith(".json"))) {
-        const rental = yield* read(NodePath.join(directory, entry)).pipe(
-          Effect.catch((error) => Effect.as(Effect.logWarning(error.message), undefined)),
-        );
-        if (rental === undefined) continue;
-        // Until 0.7.1, the file had the name of the workspace.
-        if (entry !== `${rental.machine}.json`)
-          yield* Effect.ignore(fs.rename(NodePath.join(directory, entry), fileOf(rental.machine)));
-        found.push(rental);
-      }
-      return found;
-    }),
+    all,
   };
 };
 
@@ -168,6 +194,9 @@ type Place = Pick<Rental, "name" | "machine">;
 export const makeDoor = (fs: FileSystem.FileSystem, folders: Asks["folders"]) => {
   const at = ({ name, machine }: Place, file = "") => NodePath.join(folders(name).out, "doors", machine, file);
   const run = <A>(effect: Effect.Effect<A, unknown>) => Effect.mapError(effect, trouble);
+  /** Until 0.7.1, there was one. A workspace that was not restarted yet would still try to use it. */
+  const removeOld = (name: string) =>
+    fs.remove(NodePath.join(folders(name).out, "door"), { recursive: true, force: true });
   const timeOf = (file: string) =>
     Effect.sync(() => {
       try {
@@ -183,6 +212,7 @@ export const makeDoor = (fs: FileSystem.FileSystem, folders: Asks["folders"]) =>
         Effect.gen(function* () {
           const { ssh_config, ...files } = sshFiles(access, `${ASKS}/out/doors/${place.machine}`);
           const now = yield* Effect.orElseSucceed(fs.readFileString(at(place, "ssh_config")), () => "");
+          yield* removeOld(place.name);
           if (now === ssh_config) return;
           yield* fs.remove(at(place), { recursive: true, force: true });
           yield* fs.makeDirectory(at(place), { recursive: true, mode: 0o700 });
@@ -198,10 +228,11 @@ export const makeDoor = (fs: FileSystem.FileSystem, folders: Asks["folders"]) =>
     isOpen: (place: Place) => run(fs.exists(at(place, "ssh_config"))),
     clear: (place: Place) =>
       run(
-        Effect.andThen(
+        Effect.all([
           fs.remove(at(place, "ssh_config"), { force: true }),
           fs.remove(at(place), { recursive: true, force: true }),
-        ),
+          removeOld(place.name),
+        ], { discard: true }),
       ),
     /**
      * When a command last ran there, or it was opened, in milliseconds since 1970. Undefined if none

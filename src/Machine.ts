@@ -25,7 +25,7 @@ import * as WorkspaceHost from "./Host.ts";
 import * as WorkspaceRecords from "./Records.ts";
 import * as Rentals from "./Rentals.ts";
 import { PREPARED_WITHIN_MS, type Rental } from "./Rentals.ts";
-import { type AgentPorts, answerAsk, endUnready, forbid, FREE, freeLabel, makeBudgetPort } from "./agents.ts";
+import { type AgentPorts, answerAsk, endUnready, forbid, FREE, makeBudgetPort } from "./agents.ts";
 import { type Answer, ASKS, makeAsks } from "./asks.ts";
 import { type Budget, type BudgetError, type Limits, makeBudgets, type Policy } from "./budget.ts";
 import { localImage } from "./image.ts";
@@ -72,8 +72,6 @@ export class WorkspaceSetupError extends Schema.TaggedError<WorkspaceSetupError>
 
 export interface BurstInput {
   readonly name: string;
-  /** What agents will call it. Without one, it gets the name of its size or of the owner's machine. */
-  readonly label?: string;
   /** Null for the only one that was added. */
   readonly cloud: string | null;
   readonly size: string | undefined;
@@ -82,6 +80,8 @@ export interface BurstInput {
   readonly tell: (text: string) => Effect.Effect<void>;
   /** An agent asked for it. The size then has this price per hour. */
   readonly agent?: { readonly size: string; readonly price: number };
+  /** Called when it has a file. False if nobody wants it anymore. */
+  readonly onFile?: () => boolean;
 }
 
 /** There if this machine lends. */
@@ -714,9 +714,6 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
             ? `${name} is on ${record.machine}. Run this there.`
             : `${name} does not run here. Start it first with \`roamspace start ${name}\`.`,
         );
-      const taken = (yield* rentalFiles.all).filter((one) => one.name === name).map(Rentals.labelOf);
-      if (cloudName === OWN && taken.includes(input.size!))
-        return yield* refuse(`${name} uses ${input.size} already.`);
       // An older `away` looks elsewhere, and would run everything at home.
       const ready = `test -d ${ASKS}/out && away --help | grep -q -e '--on <machine>'`;
       yield* workspaces.exec(name, ["sh", "-c", ready]).pipe(
@@ -731,11 +728,10 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
       const seconds = input.hours * 3600;
       const machine = `roamspace-${NodeCrypto.randomBytes(4).toString("hex")}`;
       const { key, publicKey } = yield* makeKey;
-      const rental: Rental = {
+      const asked: Rental = {
         name,
         workspace: record.workspace,
         machine,
-        label: input.label ?? freeLabel(input.size ?? "machine", taken),
         cloud: cloudName,
         id: null,
         until: now + seconds * 1000,
@@ -753,7 +749,7 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
           ? Effect.as(
               ownOf(ports).create(input.size!, {
                 ...{ machine, name, image: record.image, publicKey },
-                ...{ until: rental.until, idleMinutes: input.idleMinutes },
+                ...{ until: asked.until, idleMinutes: input.idleMinutes },
               }),
               { id: machine, seconds },
             )
@@ -762,7 +758,13 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
               ...{ size: input.size, seconds, publicKey },
             });
       // Before it exists, so that the service finds it if this command dies.
-      yield* rentalFiles.write(rental);
+      const rental = yield* rentalFiles.add(asked, input.size ?? "machine");
+      if (rental === undefined) return yield* refuse(`${name} uses ${input.size} already.`);
+      // Whoever ends it from now on finds the file.
+      if (input.onFile?.() === false) {
+        yield* rentalFiles.forget(rental);
+        return yield* refuse("It was ended before it was there.");
+      }
       return yield* Rentals.rent(
         yield* rentalPorts(ports, cloudName),
         rental,
@@ -790,7 +792,7 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
           memoryBytes: memoryGb * 1024 ** 3,
         }),
       end: containers.endLent,
-      load: Effect.sync(() => {
+      load: (promised) => Effect.sync(() => {
         const [cpus, [busy = 0]] = [NodeOS.availableParallelism(), NodeOS.loadavg()];
         let waiting = 100;
         try {
@@ -802,8 +804,7 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
           cpus,
           busy,
           memory: { total: Math.round(total), used: Math.round(total - free) },
-          // What is in use by others already does not count twice, because that is not free.
-          memoryGb: Math.floor(Math.min(total / 2, free)),
+          memoryGb: Math.max(Math.floor(Math.min(total / 2, free - promised)), 0),
           // As in `away`: that much work, and it has to wait for a CPU often.
           overloaded: busy >= cpus && waiting >= 25,
         };
@@ -814,9 +815,9 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
     function* (asked) {
       yield* configured;
       const name = NodeOS.hostname();
-      if (!/^\w[\w.-]{0,39}$/u.test(name))
+      if (!/^(?!rented-)\w[\w.-]{0,39}$/u.test(name))
         return yield* new WorkspaceSetupError({
-          detail: `Agents cannot name this machine, because it is called ${name}. Use up to 40 letters, digits, dots and dashes.`,
+          detail: `Agents cannot name this machine, because it is called ${name}. Use up to 40 letters, digits, dots and dashes, and not \`rented-\` at the start.`,
         });
       const address =
         asked ??
@@ -1030,7 +1031,7 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
       ),
       offers: (name) => Cache.get(offersOf, name),
       own: ownOf(ports).offers,
-      renting: new Set(),
+      getting: new Set(),
       budgets: budgetsOf(ports),
       burst,
       isOpen: Rentals.makeDoor(fs, asks.folders).isOpen,

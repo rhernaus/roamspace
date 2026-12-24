@@ -45,11 +45,14 @@ const makeWorld = (crash?: { readonly side: Side; readonly at: number; readonly 
     started: 0,
     broken: undefined as string | undefined,
     slowStart: 0,
+    isPreparing: false,
     unreachable: false,
     /** How long the bucket takes to answer `big`. */
     slowBucket: 0,
     overloaded: false,
     memoryGb: 15,
+    /** What containers can get together. */
+    free: 60,
     file: undefined as Rental | undefined,
     door: null as null | { usedAt: number; hostKey: string },
     answers: [] as Answer[],
@@ -107,7 +110,15 @@ const makeWorld = (crash?: { readonly side: Side; readonly at: number; readonly 
       host: "big",
       lending: Effect.sync(() => world.lending),
       pool: shared,
-      prepare: () => call(Effect.sleep(world.slowStart)),
+      prepare: () =>
+        call(
+          Effect.gen(function* () {
+            assert.isFalse(world.isPreparing);
+            world.isPreparing = true;
+            yield* Effect.sleep(world.slowStart);
+            world.isPreparing = false;
+          }),
+        ),
       kept: call(
         Effect.map(Clock.currentTimeMillis, (now) =>
           [...world.containers].map(([machine, one]) => ({ machine, running: one.running && now < one.until })),
@@ -124,7 +135,7 @@ const makeWorld = (crash?: { readonly side: Side; readonly at: number; readonly 
           }),
         ),
       end: (machine) => call(Effect.sync(() => void world.containers.delete(machine))),
-      load: Effect.sync(() => ({ cpus: 16, memoryGb: world.memoryGb, memory: { total: 31, used: 6 }, busy: 2, overloaded: world.overloaded })),
+      load: (promised) => Effect.sync(() => ({ cpus: 16, memoryGb: Math.min(world.memoryGb, world.free - promised), memory: { total: 31, used: 6 }, busy: 2, overloaded: world.overloaded })),
     });
     let looking = false;
     return Object.assign(service, {
@@ -182,7 +193,7 @@ const makeWorld = (crash?: { readonly side: Side; readonly at: number; readonly 
       machine: "home",
       workspaces,
       rentals: all,
-      renting: new Set(),
+      getting: new Set(),
       clouds: Effect.succeed([]),
       offers: () => Effect.die("no cloud"),
       own: own.offers,
@@ -346,7 +357,7 @@ it.effect("says why a machine cannot be used, and asks for nothing then", () =>
     yield* refused(`it has roamspace 0.0.1, and this machine ${packageJson.version}`);
     set({ overloaded: true });
     yield* refused("overloaded itself");
-    set({ memoryGb: 3 });
+    set({ memoryGb: 2 });
     yield* refused("too little free memory");
     set({ at: START - 5 * MINUTE });
     yield* refused("nothing was heard of it for 5 minutes");
@@ -397,9 +408,9 @@ it.effect("several workspaces use a machine at the same time, and none disturbs 
     }
     const results = three.pollUnsafe()!;
     assert.deepStrictEqual(results._tag === "Success" ? results.value.map(({ _tag }) => _tag) : [], ["Success", "Success", "Success"]);
-    // They start at the same time, also if that is slow.
-    world.slowStart = 30_000;
-    yield* pass(world, running, 50_000);
+    // They get the image one after the other.
+    world.slowStart = 15_000;
+    yield* pass(world, running, 80_000);
     assert.strictEqual(world.containers.size, 3);
     assert.isTrue(loans().every((one) => one.ready !== null));
     assert.strictEqual(new Set(loans().map((one) => one.ready!.hostKey)).size, 3);
@@ -408,12 +419,13 @@ it.effect("several workspaces use a machine at the same time, and none disturbs 
     assert.strictEqual((yield* ask(2))._tag, "Success");
     assert.deepStrictEqual(loans(), before);
 
-    // A new one while the machine is short on memory does not get in, and the others stay.
-    world.memoryGb = 3;
+    // Each may take 15 GB. If only 2 GB would be left for a new one, it does not get in, and the others stay.
+    assert.deepStrictEqual(loans().map((one) => one.memoryGb), [15, 15, 15]);
+    world.free = 47;
     yield* pass(world, running, 70_000);
     assert.strictEqual((yield* ask(4))._tag, "Failure");
     assert.strictEqual(world.containers.size, 3);
-    world.memoryGb = 15;
+    world.free = 60;
     // One that cannot start is told, and disturbs nobody.
     yield* pass(world, running, 70_000);
     world.broken = "Its disk is almost full.";

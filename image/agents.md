@@ -20,11 +20,11 @@ You work in an unprivileged container that can stop between turns and continue o
   Everything else, such as Git, dev servers and small commands, runs here as usual. More: `away --help`.
 - **Which machine?** `away --status` shows the CPUs and memory of all machines, and which are free to use.
   `away --on <machine> <command>` runs a command on that one, and gets it first if needed. To do heavy work faster, split
-  it and use several at the same time, such as `away --on one pnpm test --shard 1/2 & away --on two pnpm test --shard 2/2 & wait`.
-  Each machine has its own copy of the project. So without `--on`, a project stays on the machine that it used last. If
+  it: start `away --on one pnpm test --shard 1/2` and `away --on two pnpm test --shard 2/2` at the same time, and check the
+  exit code of each. Each machine has its own copy of the project. So without `--on`, a project stays on the machine that it used last. If
   this machine is overloaded and there is no other one yet, `away` gets a free one of the owner by itself.
 - **Renting:** within the owner's budget, `away --rent <size>` gets a machine that costs money. Do that only if it helps:
-  for long, heavy work while the owner's machines are busy, not for a quick test. Then use it with `--on <size>`.
+  for long, heavy work while the owner's machines are busy, not for a quick test. Then use it with `--on rented-<size>`.
   **Tell the user in your reply** which machines you use, and what a rented one costs at most. They are for all projects
   and agents of this workspace, and end by themselves when nobody uses them. `away --stop-renting <machine>` ends one for
   everyone, so do that only if the user asks.

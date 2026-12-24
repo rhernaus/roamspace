@@ -5,6 +5,7 @@
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
+import * as Semaphore from "effect/Semaphore";
 
 import packageJson from "../package.json" with { type: "json" };
 import { type Lender, type Loan, type PoolPorts, whyBusy } from "./pool.ts";
@@ -37,7 +38,10 @@ export interface LendingPorts {
   ) => Effect.Effect<{ readonly port: number; readonly hostKey: string }, Trouble>;
   /** Deletes it with its disk. Safe to repeat. */
   readonly end: (machine: string) => Effect.Effect<void, Trouble>;
-  readonly load: Effect.Effect<Pick<Lender, "cpus" | "memoryGb" | "memory" | "busy" | "overloaded">>;
+  /** `promised` is the memory that containers here may take already, in gigabytes. */
+  readonly load: (
+    promised: number,
+  ) => Effect.Effect<Pick<Lender, "cpus" | "memoryGb" | "memory" | "busy" | "overloaded">>;
 }
 
 const REFRESH_MS = 60_000;
@@ -46,9 +50,17 @@ const PROBLEM_MS = 5 * 60_000;
 
 export const makeLender = (ports: LendingPorts) => {
   const { host, pool } = ports;
+  const preparing = Semaphore.makeUnsafe(1);
   /** The loans that are being started. */
   const starting = new Set<string>();
   const problems = new Map<string, number>();
+  /** What each may take, from before the others can read that. */
+  const given = new Map<string, number>();
+  const promised = (loans: ReadonlyArray<Loan>, except?: string) =>
+    loans.reduce(
+      (sum, { machine, memoryGb = 0 }) => sum + (machine === except ? 0 : (given.get(machine) ?? memoryGb)),
+      0,
+    );
   /** It does not lend, and nothing is left. Then a look costs nothing. */
   let done = false;
   /** This service told the others that it lends. */
@@ -73,19 +85,22 @@ export const makeLender = (ports: LendingPorts) => {
 
   const start = Effect.fn("lending.start")(function* (loan: Loan) {
     yield* Effect.logInfo("Lending a container", { to: `${loan.name} on ${loan.from}` });
-    yield* ports.prepare(loan);
+    // Not twice at the same time: two of them would do all the work twice, in the same folder.
+    yield* Semaphore.withPermit(preparing, ports.prepare(loan));
     // Much can have changed meanwhile. What the owner decides here comes last, because the bucket can be slow.
-    const wanted = (yield* pool.read).lenders[host]?.loans.some((one) => one.machine === loan.machine);
+    const loans = (yield* pool.read).lenders[host]?.loans ?? [];
+    const wanted = loans.some((one) => one.machine === loan.machine);
     const lending = yield* ports.lending;
     const seconds = Math.floor((loan.until - (yield* Clock.currentTimeMillis)) / 1000);
     if (lending === undefined || !wanted || seconds <= 0) return;
-    const load = yield* ports.load;
-    const busy = whyBusy(load);
+    const { memoryGb, ...load } = yield* Effect.suspend(() => ports.load(promised(loans, loan.machine)));
+    const busy = whyBusy({ ...load, memoryGb });
     if (busy !== undefined) return yield* fail(loan, busy);
-    const { port, hostKey } = yield* ports.start(loan, { ...lending, seconds, memoryGb: load.memoryGb });
+    given.set(loan.machine, memoryGb);
+    const { port, hostKey } = yield* ports.start(loan, { ...lending, seconds, memoryGb });
     // If it is not wanted anymore, the next look deletes it.
     const ready = { address: { host: lending.address, port, user: "t3" }, hostKey };
-    yield* Effect.retry(change(loan, () => ({ ready })), { times: 5, schedule: Schedule.spaced("3 seconds") });
+    yield* Effect.retry(change(loan, () => ({ ready, memoryGb })), { times: 5, schedule: Schedule.spaced("3 seconds") });
   });
 
   /** The service repeats this. */
@@ -115,7 +130,10 @@ export const makeLender = (ports: LendingPorts) => {
     const isMine = mine?.version === packageJson.version;
     if (isMine) yield* match(mine, kept.filter(({ machine }) => !early.has(machine)), early, now);
     if (isMine && Math.abs(now - mine.at) < REFRESH_MS) return;
-    const load = yield* ports.load;
+    const loans = mine?.loans ?? [];
+    for (const machine of given.keys())
+      if (!loans.some((one) => one.machine === machine)) given.delete(machine);
+    const load = yield* ports.load(promised(loans));
     if ((yield* ports.lending) === undefined) return;
     isListed = true;
     yield* pool.change(host, (known) => ({
