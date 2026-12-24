@@ -697,6 +697,8 @@ it.skipIf(!hasOtherDisk)("sends to a project that is on another disk than what w
     write("dist/in", "echo sent\n");
     fs.chmodSync(path.join(home, "dist/in"), 0o755);
     fs.symlinkSync("in", path.join(home, "dist/link"));
+    // The first command in a copy never moves them, because a setup can change them.
+    away(["true"]);
     const { code, out, said } = away(["--send", "dist", "dist/link; readlink dist/link; ls -A dist"]);
     assert.deepStrictEqual([code, out], [0, "sent\nin\nin\nlink"], said);
     assert.isFalse(fs.readdirSync(store, { recursive: true }).some((one) => /arriving\/./u.test(String(one))));

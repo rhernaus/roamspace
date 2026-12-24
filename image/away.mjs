@@ -1123,8 +1123,8 @@ const there = {
         const stat = fs.lstatSync(source);
         if (stat.isSymbolicLink()) fs.symlinkSync(fs.readlinkSync(source), target);
         else {
-          // If this stops halfway, half a file must not look like the file.
-          const beside = path.join(path.dirname(target), `.away-${randomUUID()}`);
+          // If this stops halfway, half a file must not look like the file. The next try replaces it.
+          const beside = `${target}.away-new`;
           fs.copyFileSync(source, beside);
           fs.utimesSync(beside, stat.atime, stat.mtime);
           fs.renameSync(beside, target);
