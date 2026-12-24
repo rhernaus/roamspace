@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="720" height="317" viewBox="0 0 720 317" role="img" aria-labelledby="title desc">
   <title id="title">Use your other machines for free</title>
-  <desc id="desc">The workspace demo runs on your machine, which is busy. Its agents choose to run the tests on my-server and a build on old-pc, two other machines of yours that have little to do. That is free.</desc>
+  <desc id="desc">The workspace demo runs on your machine, which is busy. Its agents choose to run the tests on my-server and a build on old-pc, two other machines of yours that have room for it. That costs nothing.</desc>
   <style>
     text { font-family: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", system-ui, sans-serif; fill: #f5f5f5; }
     .label { font-size: 16px; font-weight: 600; }
@@ -49,7 +49,7 @@
   <text x="487" y="98.5" class="note">Runs the tests</text>
   <text x="473.5" y="138" class="note">CPU</text>
   <rect x="513.5" y="129.5" width="174" height="8" rx="4" class="empty"/>
-  <rect x="513.5" y="129.5" width="20.88" height="8" rx="4" class="full"/>
+  <rect x="513.5" y="129.5" width="78.3" height="8" rx="4" class="full"/>
   <path d="M247.5 84.5 L472.5 84.5" class="line"/>
   <path d="M467 79 L472.5 84.5 L467 90" class="line"/>
   <text x="360" y="76.5" class="word" text-anchor="middle">tests</text>
@@ -61,7 +61,7 @@
   <text x="487" y="246.5" class="note">Runs a build</text>
   <text x="473.5" y="286" class="note">CPU</text>
   <rect x="513.5" y="277.5" width="174" height="8" rx="4" class="empty"/>
-  <rect x="513.5" y="277.5" width="8.7" height="8" rx="4" class="full"/>
+  <rect x="513.5" y="277.5" width="52.2" height="8" rx="4" class="full"/>
   <path d="M247.5 232.5 L472.5 232.5" class="line"/>
   <path d="M467 227 L472.5 232.5 L467 238" class="line"/>
   <text x="360" y="224.5" class="word" text-anchor="middle">builds</text>

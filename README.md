@@ -24,7 +24,7 @@ You move it between two turns, and carry on in the same thread. In our tests, a 
 seconds. With a subscription, you sign in to Claude Code and Codex again.
 
 ```sh
-roamspace machine add my-server   # once, over SSH. With --share-login, it also gets your agents' API keys
+roamspace machine add my-server   # once. Add --share-login to copy your API keys
 roamspace move demo my-server
 ```
 
@@ -40,7 +40,7 @@ nothing takes over by itself. Work after the last save is missing, and Docker's 
 ```sh
 # On another machine that you added
 roamspace start demo --continue-from-last-save
-roamspace connect demo --for you@example.com   # after you removed the old address
+roamspace connect demo --for you@example.com   # or --tailscale. First remove the old address
 ```
 
 [What to do when a machine is lost](docs/guide.md#when-a-machine-is-lost)
@@ -54,21 +54,22 @@ you gave to `setup` are for all workspaces on a machine.
 
 ```sh
 roamspace create work
-roamspace connect work --for you@example.com
+roamspace connect work --for you@example.com   # or --tailscale
 ```
 
 [Give a workspace an address](docs/guide.md#reach-a-workspace)
 
 ### Use your other machines for free
 
-![The workspace demo runs on your machine, which is busy. Its agents choose to run the tests on my-server and a build on old-pc, two other machines of yours that have little to do.](docs/images/feature-lend.svg)
+![The workspace demo runs on your machine, which is busy. Its agents choose to run the tests on my-server and a build on old-pc, two other machines of yours that have room for it.](docs/images/feature-lend.svg)
 
-Agents see how busy each machine is, and choose where a heavy command runs: `away --on my-server pnpm test`. It gets a copy
-of the project. The agents and their sign-ins stay where they are, and your own work on the other machine goes first.
+Every workspace has the command `away`. With it, agents see how busy each machine is, and choose where a heavy command
+runs: `away --on my-server pnpm test`. That machine gets a copy of the project. The agents and their sign-ins stay where
+they are, and your own work on the other machine goes first.
 
 ```sh
 roamspace machine add my-server   # once, over SSH
-roamspace machine lend            # on my-server. Without Tailscale, add --address <its IPv4 address>
+roamspace machine lend            # on my-server. Without Tailscale: --address <IPv4>
 ```
 
 A machine that you add can read all your workspaces, so add only machines you trust.
@@ -80,7 +81,8 @@ A machine that you add can read all your workspaces, so add only machines you tr
 
 ![An agent in the workspace demo asks roamspace for a machine. If it fits in the budget that you gave the agents, such as $5 per month, roamspace rents one from a cloud provider, by the hour. The agent runs a build there, and the machine ends by itself.](docs/images/feature-rent.svg)
 
-Agents can rent only after you give them a budget. For now, the only provider is [Boat](https://boat.dev).
+Agents can rent only after you give them a budget. The provider sees the projects that go there. For now, the only one is
+[Boat](https://boat.dev).
 
 ```sh
 roamspace cloud add boat --key boat.key   # once

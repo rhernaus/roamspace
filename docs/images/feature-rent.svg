@@ -47,7 +47,8 @@
   <rect x="529.5" y="56.5" width="158" height="120" rx="10" class="money"/>
   <text x="543" y="82.5" class="label">Rented machine</text>
   <text x="543" y="102.5" class="note">Paid by the hour</text>
-  <text x="543" y="157" class="note">Ends by itself</text>
+  <text x="543" y="124" class="note">Copy of the project</text>
+  <text x="543" y="146" class="note">Ends by itself</text>
   <path d="M191.5 88.5 L261.5 88.5" class="line"/>
   <path d="M256 83 L261.5 88.5 L256 94" class="line"/>
   <text x="234" y="80" class="word" text-anchor="middle">asks</text>

@@ -54,8 +54,8 @@ This is [different for a second account](#other-agents-and-accounts).
 | Then | In T3 Code: **Settings → your account picture → Manage account → T3 Connect**. Check the code and add it | Sign in with the first link, or pass `--auth-key <file>`. Then open the second link, to pair T3 Code |
 | Know | Uses one of your T3 Connect tunnels | Needs [MagicDNS and HTTPS](https://tailscale.com/docs/how-to/set-up-https-certificates). Not with an *ephemeral* key. If its key expires, run the command again |
 
-The address belongs to the workspace, and stays the same after a move. One workspace can hold many projects, so add
-projects rather than workspaces.
+The address belongs to the workspace, and stays the same after a move. One workspace can hold many projects. You only
+need another one to keep projects, sign-ins or budgets apart.
 
 ## Add a machine, move a workspace
 

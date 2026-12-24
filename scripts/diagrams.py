@@ -124,7 +124,7 @@ def overview():
     f.card("Your devices", "Phone, web, desktop", 16.5, 116.5, 184.5)
     f.line((100.5, 181.5), (100.5, 215.5)); f.word("use", 92, 197, "right")
     f.card("Your addresses", "T3 Connect or Tailscale", 16.5, 216.5, 184.5)
-    f.word("opens", 207, 255)
+    f.word("open", 207, 255)
     for i, (name, space) in enumerate([("Machine A", "demo"), ("Machine B", "site")]):
         y = 16.5 + 230 * i
         f.host(name, 250.5, y, 477.5, y + 214)
@@ -164,7 +164,7 @@ def feature_restore():
     f.host("Your S3 bucket", 277.5, 16.5, 442.5, 146.5); f.card("Last save", "Encrypted", 293.5, 56.5, 426.5, 126.5)
     f.host("Machine B", 513.5, 16.5, 703.5, 146.5); f.card("Workspace demo", "Goes on from there", 529.5, 56.5, 687.5, 126.5, "space")
     f.line((191.5, 91.5), (292.5, 91.5), cls="later"); f.word("saved", 242, 99)
-    f.line((427.5, 91.5), (528.5, 91.5)); f.word("restores", 478, 99)
+    f.line((427.5, 91.5), (528.5, 91.5)); f.word("restored", 478, 99)
     f.save()
 
 
@@ -184,12 +184,12 @@ def feature_several():
 
 def feature_lend():
     f = Fig("feature-lend", 317, "Use your other machines for free",
-            "The workspace demo runs on your machine, which is busy. Its agents choose to run the tests on my-server and a build on old-pc, two other machines of yours that have little to do. That is free.")
+            "The workspace demo runs on your machine, which is busy. Its agents choose to run the tests on my-server and a build on old-pc, two other machines of yours that have room for it. That costs nothing.")
     f.host("Your machine", 16.5, 16.5, 262.5, 300.5)
     f.card("Workspace demo", "Its agents stay here", 32.5, 56.5, 246.5, 254.5, "space")
     f.meter("CPU", 32.5, 277, 246.5, 0.94, "busy")
     f.text("note", 46, 152, "They choose where their"); f.text("note", 46, 171, "heavy commands run")
-    for i, (name, does, note, used) in enumerate([("my-server", "tests", "Runs the tests", 0.12), ("old-pc", "builds", "Runs a build", 0.05)]):
+    for i, (name, does, note, used) in enumerate([("my-server", "tests", "Runs the tests", 0.45), ("old-pc", "builds", "Runs a build", 0.3)]):
         y = 16.5 + 148 * i
         f.host(name, 457.5, y, 703.5, y + 136); f.text("good", 688, y + 24.5, "No cost", ' text-anchor="end"')
         f.card("Copy of the project", note, 473.5, y + 36, 687.5, cls="next")
@@ -204,7 +204,7 @@ def feature_rent():
     f.host("Your machine", 16.5, 16.5, 206.5, 192.5); f.card("Workspace demo", "Its agents stay here", 32.5, 56.5, 190.5, 176.5, "space")
     f.card("roamspace", "Agents' budget: $5 a month", 262.5, 42.5, 457.5, 134.5); f.meter("Used", 276, 113, 444, 0.35, "spent")
     f.host("Cloud provider", 513.5, 16.5, 703.5, 192.5, "lost"); f.card("Rented machine", "Paid by the hour", 529.5, 56.5, 687.5, 176.5, "money")
-    f.text("note", 543, 157, "Ends by itself")
+    f.text("note", 543, 124, "Copy of the project"); f.text("note", 543, 146, "Ends by itself")
     f.line((191.5, 88.5), (261.5, 88.5)); f.word("asks", 234, 96)
     f.line((458.5, 88.5), (528.5, 88.5)); f.word("rents", 486, 96)
     f.line((191.5, 160.5), (528.5, 160.5)); f.word("builds", 360, 168)

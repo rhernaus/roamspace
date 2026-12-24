@@ -52,5 +52,5 @@
   <text x="242" y="83" class="word" text-anchor="middle">saved</text>
   <path d="M427.5 91.5 L528.5 91.5" class="line"/>
   <path d="M523 86 L528.5 91.5 L523 97" class="line"/>
-  <text x="478" y="83" class="word" text-anchor="middle">restores</text>
+  <text x="478" y="83" class="word" text-anchor="middle">restored</text>
 </svg>

@@ -40,7 +40,7 @@
   <rect x="16.5" y="216.5" width="168" height="64" rx="10" class="card"/>
   <text x="30" y="242.5" class="label">Your addresses</text>
   <text x="30" y="262.5" class="note">T3 Connect or Tailscale</text>
-  <text x="207" y="239" class="word" text-anchor="middle">opens</text>
+  <text x="207" y="239" class="word" text-anchor="middle">open</text>
   <rect x="250.5" y="16.5" width="227" height="214" rx="14" class="host"/>
   <text x="266.5" y="41" class="note">Machine A</text>
   <rect x="262.5" y="52.5" width="203" height="64" rx="10" class="space"/>
