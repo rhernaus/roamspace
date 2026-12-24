@@ -43,6 +43,7 @@ beforeEach(() => {
     TMPDIR: world,
     AWAY_DIR: path.join(world, "work"),
     AWAY_DOOR: dir,
+    AWAY_PROJECTS: path.join(world, "projects"),
     AWAY_STORE: path.join(there, "store"),
     GIT_CONFIG_NOSYSTEM: "1",
     AWAY_ASKS: path.join(world, "asks"),
@@ -106,10 +107,17 @@ it("takes one line for the shell, or a command with its arguments, in the folder
   assert.strictEqual(away(["--back"]).code, 75);
 });
 
-it("sends an ignored file only when it is named, and only for that command", () => {
+it("sends an ignored file only when it is named, and then it stays there", () => {
   write(".env.test", "TEST=1\n");
-  assert.strictEqual(away(["--send", ".env.test", "cat .env.test"]).out, "TEST=1");
   assert.notStrictEqual(away(["cat .env.test"]).code, 0);
+  assert.strictEqual(away(["--send", ".env.test", "cat .env.test"]).out, "TEST=1");
+  write(".env.test", "TEST=2\n");
+  assert.strictEqual(away(["cat .env.test"]).out, "TEST=1");
+  assert.strictEqual(away(["--send", ".env.test", "cat .env.test"]).out, "TEST=2");
+  // One that Git does not ignore is only there for that command.
+  write("extra.pem", "key\n");
+  assert.strictEqual(away(["--send", "extra.pem", "cat extra.pem"]).out, "key");
+  assert.notStrictEqual(away(["cat extra.pem"]).code, 0);
   const outside = away(["--send", "../dir", "true"]);
   assert.strictEqual(outside.code, 75);
   assert.include(outside.said, "Copy what the command needs from it");
@@ -119,15 +127,13 @@ it("sends an ignored file only when it is named, and only for that command", () 
     assert.strictEqual(all.code, 75);
     assert.include(all.said, `Name files or folders in the project with ${flag}, not all of it`);
   }
-  // Git would send an empty folder.
+  // Without what makes it a Git project.
   write("dist/other/f", "f\n");
   git("init", "-q", "dist/other");
   git("-C", "dist/other", "add", "f");
   git("-C", "dist/other", "-c", "user.name=T", "-c", "user.email=t@example.invalid", "commit", "-qm", "Start");
   for (const one of ["dist/other", "dist/other/f", "dist"]) {
-    const nested = away(["--send", one, "ls dist/other"]);
-    assert.strictEqual(nested.code, 75, one);
-    assert.include(nested.said, `${one} is empty, or has a Git project of its own`);
+    assert.strictEqual(away(["--send", one, "ls -A dist/other"]).out, "f", one);
   }
 });
 
@@ -477,8 +483,8 @@ it("goes on when the connection comes back, and can be stopped while it waits", 
 });
 
 it("runs a command alone if it brings back files or was sent extra ones", async () => {
-  write(".env.test", "TEST=1\n");
-  for (const alone of [["--back", "sub"], ["--send", ".env.test"]]) {
+  write("extra.pem", "key\n");
+  for (const alone of [["--back", "sub"], ["--send", "extra.pem"]]) {
     assert.isFalse((await overlap(alone, () => {}, [])).together, `${alone} first`);
     assert.isFalse((await overlap([], () => {}, alone)).together, `${alone} second`);
   }
@@ -507,6 +513,272 @@ it("sends secrets in a folder only when they are named themselves", () => {
   assert.include(said, "Name one with --send");
   assert.strictEqual(away(["--send", "dist/ext", "--send", "dist/ext/.env", "ls -A dist/ext"]).out, ".env\na");
 });
+
+it("runs in a folder without Git on what is named, and on nothing else", () => {
+  const folder = path.join(env.AWAY_PROJECTS!, "plain");
+  const put = (file: string, text: string) => {
+    fs.mkdirSync(path.dirname(path.join(folder, file)), { recursive: true });
+    fs.writeFileSync(path.join(folder, file), text);
+  };
+  for (const file of ["code/a b.py", "code/.env", "data/[1].bin", "notes.txt", "data/old/x"]) put(file, `${file}\n`);
+  // Nothing goes along by itself, so without a name it runs here.
+  const here = away(["pwd"], folder);
+  assert.strictEqual(here.out, folder);
+  assert.include(here.said, "name what it needs with --send");
+  const some = away(["--send", "code", "--send", "data/[1].bin", "pwd; find . -type f | sort"], folder);
+  assert.strictEqual(some.out, `${there}${folder}\n./code/a b.py\n./data/[1].bin`, some.said);
+  assert.include(some.said, "code/.env. Name one with --send");
+  // From a folder in it, all of it. What is there stays, also when it is gone here.
+  fs.rmSync(path.join(folder, "notes.txt"));
+  const all = away(["--send", "..", "--send", "../code/.env", "ls -A . ..; echo made > new; echo there > ../data/old/x; echo no > ../other"], path.join(folder, "code"));
+  assert.strictEqual(all.out, ".:\n.env\na b.py\n\n..:\ncode\ndata", all.said);
+  // It brings back only what is named, and replaces only what the command started with.
+  put("code/mine", "mine\n");
+  const back = away(["--send", "data", "--back", "data", "--back", "code", "echo 2 > data/old/x; echo 3 > 'code/a b.py'; echo 4 > code/mine; echo no > notes.txt"], folder);
+  assert.strictEqual(fs.readFileSync(path.join(folder, "data/old/x"), "utf8"), "2\n", back.said);
+  assert.strictEqual(fs.readFileSync(path.join(folder, "code/new"), "utf8"), "made\n");
+  assert.strictEqual(fs.readFileSync(path.join(folder, "code/a b.py"), "utf8"), "3\n");
+  assert.strictEqual(fs.readFileSync(path.join(folder, "code/mine"), "utf8"), "mine\n");
+  assert.include(back.said, "code/mine was not sent, so it stays");
+  assert.isFalse(fs.existsSync(path.join(folder, "notes.txt")));
+  // Not from other folders, which can have sign-ins, nor all projects at once.
+  for (const cwd of [env.AWAY_PROJECTS!, env.HOME!]) {
+    const refused = away(["--send", ".", "pwd"], cwd);
+    assert.strictEqual(refused.out, fs.realpathSync(cwd));
+    assert.include(refused.said, "not a Git project, so this runs here.");
+    assert.notInclude(refused.said, "--send");
+  }
+});
+
+it("sends large ignored files without Git, and only what changed", () => {
+  fs.mkdirSync(path.join(home, "dist"));
+  fs.writeFileSync(path.join(home, "dist/big"), Buffer.alloc(3_000_000, "roamspace "));
+  assert.strictEqual(away(["--send", "dist", "wc -c < dist/big; cat a.txt"]).out.replace(/^ +/u, ""), "3000000\none");
+  const size = Number(spawnSync("du", ["-sk", path.join(there, "store")], { encoding: "utf8" }).stdout.split("\t")[0]);
+  assert.isBelow(size, 1000);
+  // Not in the project here either.
+  assert.strictEqual(git("status", "--short"), "");
+  // The commands of others go on meanwhile, as they would here.
+  assert.include(fs.readFileSync(path.join(dir, "../calls"), "utf8"), "--there files");
+});
+
+it("never replaces a file here with an older one that was sent before", () => {
+  write("dist/in", "one\n");
+  away(["--send", "dist", "true"]);
+  write("dist/in", "newer\n");
+  // The command did not touch it, so there is nothing to bring back.
+  const idle = away(["--back", "dist", "echo made > dist/out"]);
+  assert.deepStrictEqual([idle.code, read("dist/in"), read("dist/out")], [0, "newer\n", "made\n"], idle.said);
+  const both = away(["--back", "dist", "echo there >> dist/in"]);
+  assert.strictEqual(both.code, 75);
+  assert.include(both.said, "dist/in is another version here than the one that the command started with.");
+  assert.strictEqual(read("dist/in"), "newer\n");
+  // Sent again, it comes back, also twice in a row.
+  assert.strictEqual(away(["--send", "dist", "--back", "dist", "echo 1 >> dist/in"]).code, 0);
+  assert.strictEqual(away(["--back", "dist", "echo 2 >> dist/in"]).code, 0);
+  assert.strictEqual(read("dist/in"), "newer\n1\n2\n");
+});
+
+it("sends what changed, also with the same size and time, and also a folder that was a file", () => {
+  write("dist/in", "aaa\n");
+  write("dist/kind", "file\n");
+  assert.strictEqual(away(["--send", "dist", "cat dist/in dist/kind"]).out, "aaa\nfile");
+  const { atime, mtime } = fs.statSync(path.join(home, "dist/in"));
+  write("dist/in", "bbb\n");
+  fs.utimesSync(path.join(home, "dist/in"), atime, mtime);
+  fs.rmSync(path.join(home, "dist/kind"));
+  write("dist/kind/deep", "folder\n");
+  assert.strictEqual(away(["--send", "dist", "cat dist/in dist/kind/deep"]).out, "bbb\nfolder");
+  fs.rmSync(path.join(home, "dist/kind"), { recursive: true });
+  write("dist/kind", "file\n");
+  const back = away(["--send", "dist", "cat dist/kind"]);
+  assert.strictEqual(back.out, "file", back.said);
+});
+
+it("keeps what was sent there, also if only Git at home ignores it", () => {
+  fs.appendFileSync(path.join(home, ".git/info/exclude"), "/mine \\[1]/\n");
+  write("mine [1]/a", "a\n");
+  assert.strictEqual(away(["--send", "mine [1]", "cat 'mine [1]/a'"]).out, "a");
+  write("a.txt", "two\n");
+  assert.strictEqual(away(["cat 'mine [1]/a' a.txt; git status --short"]).out, "a\ntwo\n M a.txt");
+});
+
+it("sends nothing through a link that leads out of the project", () => {
+  fs.mkdirSync(path.join(home, "../secrets"));
+  fs.writeFileSync(path.join(home, "../secrets/token"), "secret\n");
+  fs.mkdirSync(path.join(home, "dist"));
+  fs.symlinkSync("../../secrets", path.join(home, "dist/out"));
+  const through = away(["--send", "dist/out/token", "true"]);
+  assert.strictEqual(through.code, 75);
+  assert.include(through.said, "is behind a link here. Nothing ran.");
+  // The link itself goes, and not what it leads to.
+  write("dist/.credentials.json", "sign-in\n");
+  const linked = away(["--send", "dist", "ls -A dist; cat dist/out/token"]);
+  assert.strictEqual(linked.out, "out");
+  assert.include(linked.said, "dist/.credentials.json");
+});
+
+it("sends exactly the files that may go, whatever their names are", () => {
+  const names = ["a\\b.pem", "c\nd/.env", "e*[f]?.key", "-g", " h ", "#i", "\u00e9"];
+  for (const name of names) write(`dist/${name}`, "x\n");
+  write("dist/closed", "x\n");
+  fs.chmodSync(path.join(home, "dist/closed"), 0o000);
+  const { code, said } = away(["--send", "dist", "true"]);
+  assert.strictEqual(code, 0, said);
+  const there = fs.readdirSync(copy("dist"), { recursive: true }).map(String).sort();
+  assert.deepStrictEqual(there, [" h ", "#i", "-g", "\u00e9"].sort());
+  for (const name of ["a\\b.pem", "e*[f]?.key", "dist/closed"]) assert.include(said, name);
+  fs.chmodSync(path.join(home, "dist/closed"), 0o600);
+  assert.include(away(["--send", "dist/missing", "true"]).said, "dist/missing does not exist.");
+  // Git knows this one, so it did go.
+  write("dist/.env", "x\n");
+  git("add", "-f", "dist/.env");
+  assert.notInclude(away(["--send", "dist", "true"]).said, "dist/.env");
+});
+
+it("goes on with sending when the agent stops waiting for it", async () => {
+  const real = spawnSync("which", ["rsync"], { encoding: "utf8" }).stdout.trim();
+  script("rsync", `case "$*" in *--server*) ;; *) touch "${home}/../sending"; sleep 3;; esac; exec ${real} "$@"`);
+  write("dist/big", "big\n");
+  const child = spawn(process.execPath, [AWAY, "--send", "dist", "cat dist/big"], { cwd: home, env, stdio: "ignore" });
+  await until(() => fs.existsSync(path.join(home, "../sending")));
+  child.kill("SIGKILL");
+  const store = path.join(there, "store");
+  await until(() => fs.existsSync(store) && fs.readdirSync(store, { recursive: true }).some((one) => /arriving.*files\/dist\/big$/u.test(String(one))));
+  // It waits there for the next command.
+  assert.isFalse(fs.existsSync(copy("dist/big")));
+  assert.strictEqual(away(["--send", "dist", "cat dist/big"]).out, "big");
+}, 30_000);
+
+it("keeps later work here when a sent file changes there, whoever sent it", async () => {
+  write("dist/in", "old\n");
+  away(["--send", "dist", "true"]);
+  write("dist/in", "edit\n");
+  // Another command sends that edit, while this one still has the old one.
+  const one = later(["--back", "dist", `touch up; ${waits("go")}; echo there >> dist/in`]);
+  await until(() => fs.existsSync(copy("up")));
+  const two = later(["--send", "dist", "cat dist/in"]);
+  await new Promise((resolve) => setTimeout(resolve, 2500));
+  fs.writeFileSync(copy("go"), "");
+  assert.include((await one).said, "dist/in is another version here");
+  assert.strictEqual(read("dist/in"), "edit\n");
+  // What that command changed in its copy does not count for who sent the file.
+  assert.strictEqual((await two).out, "edit");
+
+  // What came back can be older than work here too.
+  assert.strictEqual(away(["--back", "dist", "echo made > dist/out"]).code, 0);
+  write("dist/out", "better\n");
+  const idle = away(["--back", "dist", "true"]);
+  assert.strictEqual(idle.code, 0);
+  assert.include(idle.said, "other versions there, which the command did not change: dist/out.");
+  assert.strictEqual(read("dist/out"), "better\n");
+  assert.strictEqual(away(["--back", "dist", "echo more >> dist/out"]).code, 75);
+  assert.strictEqual(read("dist/out"), "better\n");
+  fs.rmSync(path.join(home, "dist/out"));
+  assert.strictEqual(away(["--back", "dist", "true"]).code, 0);
+  assert.strictEqual(read("dist/out"), "made\nmore\n");
+}, 40_000);
+
+it("brings back a build over an old one of here, and only what the command changed", () => {
+  write("dist/app", "built here long ago\n");
+  const first = away(["--back", "dist", "mkdir -p dist; echo built > dist/app; echo '#!/bin/sh' > dist/run"]);
+  assert.deepStrictEqual([first.code, read("dist/app")], [0, "built\n"], first.said);
+  const second = away(["--back", "dist", "echo built again > dist/app; chmod +x dist/run"]);
+  assert.include(second.said, "brought back 2 changed files.");
+  assert.strictEqual(read("dist/app"), "built again\n");
+  assert.notStrictEqual(fs.statSync(path.join(home, "dist/run")).mode & 0o100, 0);
+  assert.include(away(["--back", "dist", "true"]).said, "brought back 0 changed files.");
+});
+
+it("counts a link here as another version, and leaves other things than files alone", () => {
+  write("dist/in", "sent\n");
+  away(["--send", "dist", "mkfifo dist/pipe; ln -s in dist/link"]);
+  fs.rmSync(path.join(home, "dist/in"));
+  fs.symlinkSync("../a.txt", path.join(home, "dist/in"));
+  const { code, said } = away(["--back", "dist/in", "echo remote > dist/in"]);
+  assert.strictEqual(code, 75);
+  assert.include(said, "dist/in is another version here");
+  assert.strictEqual(fs.readlinkSync(path.join(home, "dist/in")), "../a.txt");
+  // A pipe that nobody writes to would keep it waiting.
+  assert.include(away(["--back", "dist", "echo x > dist/new"]).said, "dist/link is a link.");
+  assert.strictEqual(read("dist/new"), "x\n");
+});
+
+it("does not take what another command made meanwhile for what was there", () => {
+  away(["mkdir -p dist; for f in old gone kind; do echo first > dist/$f; done; echo kept > dist/kept"]);
+  // Between the end of the command and the question for what is not here.
+  script("tar", `case "$*" in *"-czf - "*) cd '${copy("dist")}'; echo second > old; rm -r gone kind; mkdir kind; echo x > kind/child; cd /;; esac; exec /usr/bin/tar "$@"`);
+  const { code, said } = away(["--back", "dist", "true"]);
+  assert.strictEqual(code, 75);
+  for (const one of ["old", "gone", "kind"]) {
+    assert.include(said, `dist/${one} changed there meanwhile. Try again.`);
+    assert.isFalse(fs.existsSync(path.join(home, "dist", one)), one);
+  }
+  assert.strictEqual(read("dist/kept"), "kept\n");
+});
+
+it("gives the command what was sent, also if the setup changes it", () => {
+  // The setup itself can be sent too.
+  fs.appendFileSync(path.join(home, ".gitignore"), "t3.json\n");
+  setup("cat dist/in > dist/seen; echo setup > dist/in");
+  write("dist/in", "sent\n");
+  assert.strictEqual(away(["--send", "dist", "--send", "t3.json", "cat dist/seen dist/in"]).out, "sent\nsent");
+});
+
+it("brings back what only Git here ignores", () => {
+  fs.appendFileSync(path.join(home, ".git/info/exclude"), "/build/\n");
+  write("build/data", "old\n");
+  assert.strictEqual(away(["--send", "build/data", "--back", "build", "echo new > build/data; echo made > build/out"]).code, 0);
+  assert.strictEqual(read("build/data") + read("build/out"), "new\nmade\n");
+  // It stays there, so a later command does not take an edit here for an old build.
+  write("build/out", "edit\n");
+  assert.strictEqual(away(["--back", "build", "echo again > build/out"]).code, 75);
+  assert.strictEqual(read("build/out"), "edit\n");
+});
+
+it("does not remove what a link there leads to", () => {
+  write("dist/previous/config", "keep\n");
+  away(["--send", "dist", "ln -s previous dist/current"]);
+  write("dist/current/config/option", "x\n");
+  assert.strictEqual(away(["--send", "dist/current", "cat dist/previous/config dist/current/config/option"]).out, "keep\nx");
+});
+
+it("gives each waiting command the files that it sent itself", async () => {
+  write("dist/in", "0\n");
+  const first = later(["--send", "dist", `touch up; ${waits("go")}`]);
+  await until(() => fs.existsSync(copy("up")));
+  const waiting = [];
+  for (const text of ["1\n", "2\n"]) {
+    write("dist/in", text);
+    waiting.push(later(["--send", "dist", "cat dist/in"]));
+    await new Promise((resolve) => setTimeout(resolve, 2500));
+  }
+  fs.writeFileSync(copy("go"), "");
+  await first;
+  assert.deepStrictEqual((await Promise.all(waiting)).map(({ out }) => out), ["1", "2"]);
+}, 40_000);
+
+it("sends a file that Git knew until now", () => {
+  away(["true"]);
+  git("rm", "-q", "--cached", "a.txt");
+  write(".gitignore", "node_modules\ndist\n.env.test\na.txt\n");
+  git("add", "-A");
+  git("commit", "-qm", "Ignore it");
+  assert.strictEqual(away(["--send", "a.txt", "cat a.txt"]).out, "one");
+});
+
+it("does not change the files under a command that still runs", async () => {
+  write("dist/in", "old\n");
+  away(["--send", "dist/in", "true"]);
+  const one = later([`touch dist/up; ${waits("dist/go")}; cat dist/in; rm dist/up`]);
+  await until(() => fs.existsSync(copy("dist/up")));
+  write("dist/in", "new\n");
+  const two = later(["--send", "dist/in", "cat dist/in"]);
+  await new Promise((resolve) => setTimeout(resolve, 2500));
+  fs.writeFileSync(copy("dist/go"), "");
+  assert.deepStrictEqual([(await one).out, (await two).out], ["old", "new"]);
+  assert.include((await two).said, "waiting for another command");
+}, 30_000);
 
 it("takes a file name as it is, not as a pattern", () => {
   write("dist/file[1].txt", "1\n");
@@ -549,7 +821,13 @@ it("leaves ignored files in a named folder where they are, unless they are named
   assert.strictEqual(code, 0, said);
   assert.strictEqual(read("sub/dist/local.db") + read("sub/b.txt"), "work\nnew\n");
   assert.isFalse(fs.existsSync(path.join(home, "sub/node_modules")));
-  assert.strictEqual(away(["--back", "sub/dist", command]).code, 0);
+  // The copy has one of its own by now, so this can be work that is only here.
+  const other = away(["--back", "sub/dist", command]);
+  assert.strictEqual(other.code, 75);
+  assert.include(other.said, "sub/dist/local.db is another version here than the one that the command started with.");
+  assert.strictEqual(read("sub/dist/local.db"), "work\n");
+  fs.rmSync(path.join(home, "sub/dist/local.db"));
+  assert.strictEqual(away(["--back", "sub/dist", "true"]).code, 0);
   assert.strictEqual(read("sub/dist/local.db"), "x\n");
 
   // A hostile machine sends them anyway.
@@ -580,7 +858,7 @@ it("sends and brings back in one ignored folder", () => {
   assert.strictEqual(read("dist/y") + read("dist/foo"), "foo\nfoo\n");
   // A named folder is not enough for one that Git ignores, also if it was sent.
   write("sub/dist/cfg", "mine\n");
-  assert.include(away(["--send", "sub/dist/cfg", "--back", "sub", "echo x > sub/dist/cfg"]).said, "sub/dist/cfg is ignored");
+  assert.include(away(["--send", "sub/dist/cfg", "--back", "sub", "echo x > sub/dist/cfg"]).said, "brought back 0 changed files");
   assert.strictEqual(read("sub/dist/cfg"), "mine\n");
 });
 
@@ -826,7 +1104,7 @@ it("rents, and tells why not", async () => {
     assert.notStrictEqual(away(wrong).code, 0, wrong.join(" "));
   // Nobody pays for a machine that no command can use.
   const nowhere = away(["--rent", "small"], fs.realpathSync(path.join(home, "..")));
-  assert.deepStrictEqual([nowhere.code, nowhere.said.includes("not a Git project")], [75, true]);
+  assert.deepStrictEqual([nowhere.code, nowhere.said.includes("not a project")], [75, true]);
   assert.strictEqual(service.asked.length, 4);
   // `away` is also a word that a command can start with.
   assert.strictEqual(away(["echo", "--status"]).out, "--status");
@@ -941,7 +1219,7 @@ it("goes on with the setup of a copy when the agent stops waiting for it", async
 
 it("says once that a setup was interrupted, and does not repeat it", () => {
   away(["true"]);
-  // Without one, it is still looked for. Then the container stops halfway.
+  // Then the container stops halfway.
   setup("echo again >> ../again");
   const own = fs.readdirSync(path.join(there, "store")).find((one) => /^[0-9a-f]{16}$/u.test(one))!;
   fs.writeFileSync(path.join(there, "store", own, "setup.log"), "half");

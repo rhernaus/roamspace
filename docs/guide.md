@@ -115,11 +115,14 @@ From then on, agents in `demo` can use it. The workspace tells them about `away`
 T3 Code terminal too.
 
 - **The rented machine gets a copy** of the Git project: tracked files as they are now, and new files that Git
-  does not ignore. New files such as `.env` stay at home in any case. `--send .env.test` sends one for that
-  command.
-- **Files outside the project** do not go along either. If a command needs some, copy them, without a `.git`, to a
-  folder in the project that Git ignores. Then `--send` that copy, let the command use it, and delete it
-  afterwards. If there is no such folder yet, make one with a `.gitignore` that has only `*`.
+  does not ignore. New files such as `.env` stay at home in any case.
+- **`--send` adds what Git ignores**, such as `--send data` or `--send .env.test`. That goes with `rsync`, which is much
+  faster for large files. It stays there until the machine ends, so send it again only when it changed. Nothing there is
+  removed, and files in such a folder that tend to hold secrets go along only if they are named themselves.
+- **A folder without Git** in `/state/workspaces` works too, with what you name: `away --send . python train.py` sends all
+  of it. Without `--send`, the command runs at home.
+- **Files outside the project** do not go along. If a command needs some, copy them to a folder in the project that Git
+  ignores, and `--send` that. If there is no such folder yet, make one with a `.gitignore` that has only `*`.
 - **Only output comes back**, and what the command changed in the files and folders that you name with `--back`.
   Nothing at home is ever removed, and a file that also changed at home stays as it is. What Git ignores comes
   back only if you name it itself, such as `--back dist`.
@@ -156,9 +159,9 @@ roamspace machine lend
 ```
 
 When the machine that a workspace runs on is overloaded, `away` asks for this one by itself, if it has more to offer. The
-command that notices it still runs at home, and the next ones go there. It never rents by itself. Agents can also ask for it with `away --rent <its name>`,
-and see in `away --status` how busy it is. They need no budget for that, and are told to tell you. You can do it for a
-workspace too: `roamspace burst demo --on <its name>`.
+command that notices it still runs at home, and the next ones go there. It never rents by itself. Agents can also ask for
+it with `away --rent <its name>`, and see in `away --status` how busy it is. They need no budget for that, and are told to
+tell you. You can do it for a workspace too: `roamspace burst demo --on <its name>`.
 
 - **One workspace at a time.** Its commands run in an empty container, on a copy of the project. For an agent it
   ends after an hour without a command, and after 12 hours at the latest unless the agent names another number with
@@ -208,7 +211,7 @@ The budget is about the price per hour of the machines that agents rent. Taxes, 
 charge for starting many machines. Agents only rent there while Boat says that it cannot. If it can,
 `boat billing extra-starts fail` turns that off.
 
-**What it does not do:** projects without Git, Git submodules, files that a Git filter changes, as with Git LFS or
+**What it does not do:** Git submodules, files that a Git filter changes, as with Git LFS or
 git-crypt, programs that ask for input, Docker over there, and threads in T3 Code without full access, whose
 commands cannot use the network.
 
@@ -295,7 +298,7 @@ agents may not rent until you set it again. Otherwise the amount would count for
 agents rented, with `roamspace cloud budget boat --off`: a machine that still has an older version cannot read the new
 budgets. Set the budget again when all machines are updated. `--for demo` then no longer ends it for the others.
 From then on, `away` also gets a machine that lends by itself when the workspace's own one is overloaded, and runs the
-project's Setup action in a new copy.
+project's Setup action in a new copy. What `--send` sends now stays there.
 
 After each update, restart each workspace once: `roamspace release demo && roamspace start demo`. That gives it the
 new image, with the newest `away`. Until then, a rented machine has to build that image itself.

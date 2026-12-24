@@ -38,6 +38,15 @@ the output. A second command sends only what changed. It joins one that still ru
 files and those are unchanged there. Otherwise it waits, so that none starts with what another one changed, or
 brings that back.
 
+What Git ignores goes with `rsync`, if someone names it with `--send`. Git would compress large files for minutes, and
+keep them twice on both sides. Only what changed is sent, and it waits next to the copy, for the command that sent it,
+until no other command uses the copy. Then it stays there, like the packages that a command installed. A folder without
+Git has nothing else, so there is no commit.
+
+Such a file can become older than the one at home. So `--back` replaces a file at home only with what the command wrote,
+and only if the command started with the same one, or without one, such as with a first build. Other versions stay where
+they are, and `away` names them. What does not exist at home always comes.
+
 **Agents never get your provider's key.** `away --rent` puts a small file in a folder that the service reads once a
 second. The service checks it against the workspace's budget, and rents. Its answer is in a folder that the workspace can
 only read. The budgets, and what was rented, are one object in your bucket. Each change replaces exactly the
@@ -111,8 +120,8 @@ be empty, while the other side counts on what was there.
   is reachable from the internet.
 - The provider can see the code that you send, and what commands print. Do not keep secrets in tracked files.
   `away` leaves out what Git ignores, and new files with names such as `.env` or `*.pem`.
-- Nothing from a rented machine is written at home, except files that someone names with `--back`. Files at home
-  that it did not get, or that changed meanwhile, are never replaced, and none are ever removed. Files that
+- Nothing from a rented machine is written at home, except files that someone names with `--back`. A file at
+  home that changed since the command got it is never replaced, and none are ever removed. Files that
   can start programs or hold secrets, such as `.husky` or `.env`, must be named themselves, and Git's own never
   come back. Neither does anything from a command that was cut off.
   Still, a file that comes back is as trustworthy as the machine it came from. So is the output, which agents read.

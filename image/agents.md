@@ -11,8 +11,9 @@ You work in an unprivileged container that can stop between turns and continue o
   history, without the files that Git ignores or that are outside it, and only the output comes back. It can be a rented
   one, and then the provider can see all that. So do not use `away` in a project that must stay on the user's machines.
   To also get back what the command changed in a file or folder, name it: `away --back pnpm-lock.yaml pnpm install`.
-  Nothing here is ever removed. If the command needs a file from elsewhere, copy that to an ignored folder here, send it
-  with `--send <path>`, and let the command use the copy.
+  Nothing here is ever removed. If the command needs files that Git ignores, such as data, name them with
+  `--send <path>`. They stay there, so send them again only when they changed. Files from elsewhere: copy them to an
+  ignored folder here first. In a folder without Git, only what you name goes along: `away --send . <command>`.
   The project there has its own `node_modules` and such. The first command installs the tools that the project asks for
   through `mise`, and runs its Setup action from `t3.json`. If there is none, or packages changed, install there with
   `away` too. Variables go behind: `away CI=1 pnpm test`.
