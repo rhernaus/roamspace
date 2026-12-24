@@ -499,10 +499,10 @@ const listCommand = Command.make("list", homeFlag).pipe(
                   : record.state === "deleted"
                     ? `deleted, but this machine still has files of it. Remove them with \`roamspace delete ${name}\``
                     : record.state === "saved"
-                      ? "saved, not running"
+                      ? `saved, not running, with ${describeImage(record.image)}`
                       : owned
                         ? `here (${container}), with ${describeImage(record.image)}`
-                        : `on ${record.machine}`;
+                        : `on ${record.machine}, with ${describeImage(record.image)}`;
           yield* Console.log(
             [
               `${name}: ${where}`,
@@ -758,12 +758,12 @@ const burstCommand = Command.make("burst", {
     Flag.optional,
   ),
   hours: Flag.Int("hours").pipe(
-    Flag.withDescription("The machine is gone after this long, whatever happens. 1 to 72, or 4 if you do not say."),
+    Flag.withDescription("It ends after this long, whatever happens. 1 to 72, or 4 if you do not say."),
     Flag.optional,
   ),
   idle: Flag.Int("idle").pipe(
     Flag.withMetavar("minutes"),
-    Flag.withDescription("Delete the machine after this long without a command there. 30 if you do not say."),
+    Flag.withDescription("It ends after this long without a command there. 30 if you do not say."),
     Flag.optional,
   ),
   stop: Flag.Boolean("stop").pipe(
