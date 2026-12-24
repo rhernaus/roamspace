@@ -30,7 +30,7 @@ const Ask = Schema.Struct({
   /** Only one that has more CPUs left than this. */
   above: Schema.optionalKey(Schema.Int),
   /** For `relay`. Without them, it waits on for the answer to the last command. */
-  why: Schema.optionalKey(Line),
+  why: Schema.optionalKey(Schema.String.check(Schema.isPattern(/^(?=.*\S).{1,500}$/su))),
   command: Schema.optionalKey(Line),
 });
 export type Ask = typeof Ask.Type;
@@ -42,7 +42,7 @@ export interface Answer {
   readonly state: "done" | "working" | "ready" | "refused" | "failed";
   readonly text?: string;
   /** What a command printed on the machine that only the owner can reach. */
-  readonly relay?: { readonly code: number; readonly output: string };
+  readonly relay?: { readonly command: string; readonly code: number; readonly output: string };
   readonly status?: {
     readonly machine: string;
     /** In words, or null. */

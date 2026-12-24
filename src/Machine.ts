@@ -550,12 +550,24 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
       Effect.scoped,
       Effect.orElseSucceed(() => false),
     );
+  /** Whether `away` in a workspace knows something, which its help then mentions. */
+  const checkAway = (workspaces: WorkspaceHost.WorkspaceHost["Service"], name: string, word: string) =>
+    workspaces.exec(name, ["sh", "-c", `test -d ${ASKS}/out && away --help | grep -q -e '${word}'`]).pipe(
+      Effect.mapError(
+        () =>
+          new WorkspaceSetupError({
+            detail: `${name} still runs an older version. Restart it with \`roamspace release ${name} && roamspace start ${name}\`. If it has an image of your own, first build that again from the newest workspace image.`,
+          }),
+      ),
+      Effect.asVoid,
+    );
   const relayOf = (ports: Effect.Success<typeof built>) => {
     const workspaces = Context.get(ports, WorkspaceHost.WorkspaceHost);
     return makeRelay({
       root: files.relay,
       objects: Context.get(ports, WorkspaceRecords.WorkspaceRecords).objects,
       workspace: (name) => Effect.flatMap(workspaces.status(name), startOf),
+      check: (name) => checkAway(workspaces, name, "--relay"),
       review: (name, stdin) => workspaces.exec(name, REVIEWER, { stdin }),
     });
   };
@@ -726,15 +738,7 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
             : `${name} does not run here. Start it first with \`roamspace start ${name}\`.`,
         );
       // An older `away` looks elsewhere, and would run everything at home.
-      const knows = cloudName === OWN ? "machine of the owner" : "--stop-renting";
-      const ready = `test -d ${ASKS}/out && away --help | grep -q -e '${knows}'`;
-      yield* workspaces.exec(name, ["sh", "-c", ready]).pipe(
-        Effect.mapError(() =>
-          refuse(
-            `${name} still runs an older version. Restart it with \`roamspace release ${name} && roamspace start ${name}\`. If it has an image of your own, first build that again from the newest workspace image.`,
-          ),
-        ),
-      );
+      yield* checkAway(workspaces, name, cloudName === OWN ? "machine of the owner" : "--stop-renting");
 
       const now = yield* Clock.currentTimeMillis;
       const seconds = input.hours * 3600;
@@ -1045,7 +1049,7 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
     };
     const relay = relayOf(ports);
     // Apart from the rest: a bucket that does not answer can hold this up for minutes.
-    yield* Effect.flatMap(workspaces.local, relay.tidy).pipe(
+    yield* relay.tidy.pipe(
       Effect.catchCause((cause) => Effect.logWarning(cause)),
       Effect.andThen(Effect.sleep("1 minute")),
       Effect.forever,

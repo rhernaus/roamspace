@@ -291,6 +291,7 @@ const deleteCommand = Command.make("delete", {
           if (!confirmed) return yield* Console.log("Left as is.");
         }
         yield* host.remove({ name, force, planned });
+        yield* (yield* machine.relay).forget(name);
         if (scope === "files") return yield* Console.log("✓ The old files are gone.");
         yield* Console.log(
           `✓ ${name} is deleted.\n\nIf you connected it, also remove it from T3 Connect in the app or from your Tailscale machines.\nAnother machine that ran it keeps its old files until you run this there too.`,
@@ -696,9 +697,7 @@ const relayCommand = Command.make("relay", {
           yield* Console.log(`You asked: ${session.goal}`);
           for (const { command, risk, reason, decision, code } of session.steps)
             yield* Console.log(
-              decision === undefined
-                ? `\n${command}\n  No answer yet.`
-                : `\n${command}\n  Risk: ${risk}. ${reason}\n  ${DECISIONS[decision]}${code === undefined ? "" : `, exit code ${code}`}`,
+              `\n${command}\n  Risk: ${risk}. ${reason}\n  ${decision === undefined ? "No answer yet" : DECISIONS[decision]}${code === undefined ? "" : `, exit code ${code}`}`,
             );
           return;
         }

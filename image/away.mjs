@@ -139,13 +139,14 @@ const lines = (raw) => raw.toString().split("\0").filter(Boolean);
 /** `--relay` with what comes after it. Undefined for anything else. */
 const parseRelay = ([flag, ...rest]) => {
   if (flag !== "--relay") return undefined;
-  const [why, command] = rest[0]?.startsWith("--why=") ? [rest[0].slice(6), rest.slice(1)] : [rest[1], rest.slice(2)];
   if (rest.length === 1 && rest[0] === "--wait") return {};
-  if (!rest[0]?.startsWith("--why") || !why?.trim() || command.length !== 1) throw new Failure(USAGE);
+  const [first, ...command] = rest[0] === "--why" ? rest.slice(1) : rest;
+  const why = (rest[0] === "--why" ? first : /^--why=(.*)$/su.exec(first ?? "")?.[1])?.trim();
+  if (!why || command.length !== 1) throw new Failure(USAGE);
   // Only what the user sees exactly as it is.
   if (!/^(?=.*\S)[\x20-\x7e]+$/u.test(command[0]) || command[0].length > LONGEST)
     throw new Failure(`use one line of at most ${LONGEST} plain characters. The user has to be able to read it at a glance. Split it into steps.`);
-  return { why: why.replace(/[^\x20-\x7e]/gu, "?").slice(0, LONGEST), command: command[0] };
+  return { why: why.slice(0, 500), command: command[0] };
 };
 
 /** The options that run no command. */
@@ -344,6 +345,7 @@ const relay = async (question) => {
   for (const end = Date.now() + RELAY_MS; ; await sleep(300)) {
     const { state, text, relay: result } = read();
     if (state === "done" && result) {
+      if (question.command === undefined) say(`this is the answer to: ${result.command}`);
       await new Promise((resolve) => process.stdout.write(result.output, resolve));
       return result.code;
     }
