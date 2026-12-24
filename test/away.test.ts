@@ -1334,21 +1334,36 @@ it("makes a new copy ready once, with the project's tools and its Setup action",
   assert.notInclude(away(["true"], fs.realpathSync(path.join(home, "../tree"))).said, "failed");
 });
 
-it("brings the tools that were installed here, and later ones, but nothing else from that file", () => {
-  const log = path.join(home, "../setup-log");
-  const list = path.join(home, "../tools");
-  script("mise", `case "$1 $2" in "config get") cat "${list}";; "ls "*) [ -e "${log}" ] || echo "node  26.0.0 (missing)";; "install "*) echo install >> "${log}";; esac`);
-  fs.writeFileSync(list, 'node = "26"\npython = ["3.12", "3.13"]\n\n[rust]\nversion = "1.94.1"\n');
+it("brings the tools that were installed here, also later ones, and installs what is missing", async () => {
+  const [log, list, missing] = ["setup-log", "tools", "missing"].map((name) => path.join(home, "..", name)) as [string, string, string];
+  const mise = path.join(env.HOME!, ".config/mise");
+  const there = () => fs.readFileSync(path.join(mise, "conf.d/workspace.toml"), "utf8");
+  fs.mkdirSync(mise, { recursive: true });
+  fs.writeFileSync(path.join(mise, "config.toml"), "");
+  script("mise", `case "$1" in config) cat "${list}";; ls) cat "${missing}" 2> /dev/null;; install) echo install >> "${log}"; [ -e "${list}-broken" ] || rm "${missing}";; esac`);
+  fs.writeFileSync(list, 'node = "26"\n\n[rust]\nversion = "1.94.1"\n\n[[python]]\nversion = "3.13"\n');
+  fs.writeFileSync(missing, "node  26.0.0 (missing)");
   assert.include(away(["true"]).said, "this copy is new, so this runs there first: mise install.");
-  const there = path.join(env.HOME!, ".config/mise/conf.d/workspace.toml");
-  assert.strictEqual(fs.readFileSync(there, "utf8"), '[tools]\nnode = "26"\npython = ["3.12", "3.13"]\n\n[tools.rust]\nversion = "1.94.1"\n');
+  assert.strictEqual(there(), '[tools]\nnode = "26"\n\n[tools.rust]\nversion = "1.94.1"\n\n[[tools.python]]\nversion = "3.13"\n');
   assert.notInclude(away(["true"]).said, "first");
-  fs.writeFileSync(list, 'node = "26"\njq = "1.7"\n');
-  fs.rmSync(log);
-  assert.include(away(["true"]).said, "your tools changed, so this runs there first: mise install.");
-  assert.strictEqual(fs.readFileSync(there, "utf8"), '[tools]\nnode = "26"\njq = "1.7"\n');
+  // A command that still runs keeps its tools.
+  const running = later(["touch node_modules; sleep 4"]);
+  await until(() => fs.existsSync(copy("node_modules")));
+  fs.writeFileSync(list, 'jq = "1.7"\n');
+  fs.writeFileSync(missing, "jq  1.7 (missing)");
+  fs.writeFileSync(`${list}-broken`, "");
+  const next = away(["true"]);
+  assert.include(next.said, "waiting for another command");
+  assert.include(next.said, "tools are missing in this copy, so this runs there first: mise install.");
+  assert.include(next.said, "Install them with `away mise install`");
+  assert.strictEqual(there(), '[tools]\njq = "1.7"\n');
+  await running;
+  // Not again for the same ones. If mise cannot say what is here, the list there stays.
+  fs.rmSync(list);
   assert.notInclude(away(["true"]).said, "first");
-});
+  assert.strictEqual(there(), '[tools]\njq = "1.7"\n');
+  assert.strictEqual(fs.readFileSync(log, "utf8"), "install\ninstall\n");
+}, 30_000);
 
 it("goes on with the setup of a copy when the agent stops waiting for it", async () => {
   const log = path.join(home, "../setup-log");

@@ -34,7 +34,7 @@ roamspace start demo --t3 0.1.17
 
 | From | What changes |
 | --- | --- |
-| **0.10.0** | A copy on another machine gets the tools that you installed in the workspace with `mise use -g`. That works after a restart of the workspace, for machines that it gets from then on |
+| **0.10.0** | A copy on another machine gets the tools that you installed in the workspace with `mise use -g`. For that, first end what is in use on other machines, and restart the workspace |
 | **0.9.1** | Projects with a `rust-toolchain.toml` build on your other machines without extra steps. With `--docker`, tests that start their own containers find them. Both work after a restart of the workspace. Rust's `target` folders are not saved anymore, and do not move. Did you add rules to `/state/codex/AGENTS.md` before? Then replace the part above them once with `/etc/claude-code/CLAUDE.md`. From then on, it stays current |
 | **0.9.0** | Agents can ask for [commands where only you can log in](guide.md#run-commands-where-only-you-can-log-in), with `away --relay`. That works after a restart of the workspace |
 | **0.8.0** | A workspace can use several extra machines, and one that lends can help several workspaces. Machines with an older version do not see the new ones. `away` finds no extra machine until its workspace was restarted |

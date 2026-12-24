@@ -32,8 +32,8 @@ In a folder without Git, only what you name with --send goes along, such as: awa
 Use quotes for more than one command: away 'pnpm build && pnpm test'
 Variables go behind it: away CI=1 pnpm test
 
-A new copy first installs the tools that you installed here with: mise use -g, and those that the project asks for.
-Then it runs the project's Setup action from t3.json.
+A copy gets the tools that you installed here with: mise use -g, and those that the project asks for. A new one also
+runs the project's Setup action from t3.json first.
 If there is none, or packages change, install them there with: away <install command>
 
   --status       show the CPUs, the load over 1, 5 and 15 minutes, and the memory of this machine and of the others,
@@ -1067,6 +1067,7 @@ const main = async (args) => {
   let known;
   let direct;
   const id = randomUUID();
+  const tools = toolsHere();
   try {
     direct = project.common ? await ignoredNames(project.root, extra) : extra;
     known = extra.filter((one) => !direct.includes(one));
@@ -1090,7 +1091,7 @@ const main = async (args) => {
   const input = {
     id,
     store,
-    tools: await toolsHere(),
+    tools: await tools,
     root: project.root,
     cwd: fs.realpathSync(process.cwd()),
     ...(snapshot && { commit: snapshot.commit, head: snapshot.head, branch: snapshot.branch, upstream: snapshot.upstream }),
@@ -1176,23 +1177,25 @@ const setupOf = (root) => {
     return undefined;
   }
 };
-/** Nothing if it cannot say so soon. The command then tells what is wrong. */
+/** Undefined if it cannot say so, or not soon. The command then tells what is wrong. */
 const askMise = (args, cwd) =>
-  Promise.race([call("mise", args, { cwd }).catch(() => ""), sleep(MISE_MS).then(() => "")]);
-const missingTools = (cwd) => askMise(["ls", "--current", "--missing", "--no-header"], cwd);
+  Promise.race([call("mise", args, { cwd }).catch(() => undefined), sleep(MISE_MS)]);
+const missingTools = async (cwd) => (await askMise(["ls", "--current", "--missing", "--no-header"], cwd)) ?? "";
+const miseFile = (...name) => path.join(os.homedir(), ".config/mise", ...name);
 /** What `mise use -g` installed here. The same file can also have variables and settings, which stay here. */
 const toolsHere = async () => {
-  const tools = await askMise(["config", "get", "-f", path.join(os.homedir(), ".config/mise/config.toml"), "tools"]);
-  return tools === "" ? "" : `[tools]\n${tools.replace(/^\[/gmu, "[tools.")}\n`;
+  if (!fs.existsSync(miseFile("config.toml"))) return "";
+  const tools = await askMise(["config", "get", "-f", miseFile("config.toml"), "tools"]);
+  return tools === undefined ? undefined : `[tools]\n${tools.replace(/^\[+/gmu, "$&tools.")}\n`;
 };
-/** In a file of their own: a command can also install tools there. True if they changed. */
+/** Those of the workspace, in a file of their own: a command can also install tools there. */
+const workspaceTools = () => (fs.existsSync(miseFile("conf.d/workspace.toml")) ? fs.readFileSync(miseFile("conf.d/workspace.toml"), "utf8") : "");
 const takeTools = (tools) => {
-  const file = path.join(os.homedir(), ".config/mise/conf.d/workspace.toml");
-  if (tools === (fs.existsSync(file) ? fs.readFileSync(file, "utf8") : "")) return false;
+  if (tools === undefined || tools === workspaceTools()) return;
+  const file = miseFile("conf.d/workspace.toml");
   fs.mkdirSync(path.dirname(file), { recursive: true });
   fs.writeFileSync(`${file}.${process.pid}`, tools);
   fs.renameSync(`${file}.${process.pid}`, file);
-  return true;
 };
 /** Runs it in a group of its own, so that all of it can be stopped. */
 const startGroup = (command, options) => {
@@ -1222,10 +1225,9 @@ const startGroup = (command, options) => {
     },
   };
 };
-const stepsOf = async (root) => [(await missingTools(root)) === "" ? undefined : "mise install", setupOf(root)].filter(Boolean);
 /** Makes a new copy ready for commands. An agent may stop waiting for it, so it goes on without anyone. */
 const setUp = async (root, log, steps, isNew) => {
-  say(`${isNew ? "this copy is new" : "your tools changed"}, so this runs there first: ${steps.join(", then ")}. If you stop waiting, it goes on.`);
+  say(`${isNew ? "this copy is new" : "tools are missing in this copy"}, so this runs there first: ${steps.join(", then ")}. If you stop waiting, it goes on.`);
   const output = fs.openSync(log, "w");
   const setup = startGroup(steps.map((step) => `bash -c ${quote(step)}`).join(" && "), {
     cwd: root,
@@ -1338,6 +1340,7 @@ const there = {
     const mayJoin = async () =>
       !alone &&
       arrived.length === 0 &&
+      (tools === undefined || tools === workspaceTools()) &&
       !others().some((pid) => fs.readFileSync(path.join(running, pid), "utf8") === "alone") &&
       (commit === undefined || fs.readFileSync(current, "utf8") === commit) &&
       (commit === undefined || (await git(["ls-files", "--modified", "--others", "--exclude-standard"])) === "");
@@ -1383,10 +1386,15 @@ const there = {
       fs.writeFileSync(`${log}.failed`, "the setup of this copy was interrupted, so it may not be complete. Repeat with `away` what is missing.");
     }
     const isNew = !fs.existsSync(ready);
-    const hasOthers = takeTools(tools);
+    takeTools(tools);
+    // Not again for the same ones: some cannot be installed, and then every command would wait for that.
+    const tried = path.join(own, "tools-tried");
+    const missing = await missingTools(root);
+    const install = missing !== "" && !(fs.existsSync(tried) && fs.readFileSync(tried, "utf8") === missing);
+    if (install) fs.writeFileSync(tried, missing);
     // A setup can be in them, need them, and change them.
-    receive(isNew || hasOthers);
-    const steps = isNew ? await stepsOf(root) : hasOthers && (await missingTools(root)) !== "" ? ["mise install"] : [];
+    receive(isNew || install);
+    const steps = [install && "mise install", isNew && setupOf(root)].filter(Boolean);
     if (steps.length > 0) {
       await setUp(root, log, steps, isNew);
       // It can also change files that Git knows. What Git ignores stays, such as installed packages.
