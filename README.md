@@ -114,7 +114,7 @@ roamspace connect demo --tailscale             # Tailscale: from your own tailne
 ### Move a workspace
 
 ```sh
-roamspace machine add my-server   # once: copies roamspace there over SSH, and shows the machine's name
+roamspace machine add my-server   # once, over SSH. It shows the name to use below
 roamspace move demo my-server
 ```
 
@@ -169,9 +169,9 @@ in the workspace. There are two kinds of machines:
 | Set up, once | `roamspace machine add my-server`, then `roamspace machine lend` over there. They must reach each other, for example through Tailscale | `roamspace cloud add boat --key boat.key` |
 | Use it for a workspace | `roamspace burst demo --on my-server` | `roamspace burst demo` |
 
-Both get the project **with its Git history**, so also what was committed once and deleted later. They get none of your
-sign-ins. Files that Git ignores stay at home, unless someone sends one with `--send`. A provider can see that code, and
-what the commands print.
+On both, the commands run in an empty container with none of your sign-ins. It gets the project **with its Git history**, so
+also what was committed once and deleted later. Files that Git ignores stay at home, unless someone sends one with `--send`.
+A provider can see that code, and what the commands print.
 
 `burst` ends after 30 minutes without a command, after 4 hours at the latest, or when you say so. `--idle` and `--hours`
 change that.
@@ -197,7 +197,7 @@ Agents in `demo` can then rent for at most $5 per calendar month, in these two s
 the price per hour of what agents rent. Taxes, the provider's plan and your own `burst` are not in it, so it is no limit on
 the provider's bill.
 
-![An agent in the workspace asks the roamspace service for a machine. For one of your own, roamspace writes the request in your S3 bucket, where that machine sees it and starts an empty container. For a rented one, roamspace first sets the price of all its hours aside in the budget, and then rents it. The agent gets a key for this use only.](docs/images/agents.svg)
+![An agent in the workspace asks the roamspace service for a machine. For one of your own, roamspace writes the request in your S3 bucket, where that machine sees it and starts an empty container. For a rented one, roamspace first sets the price of all its hours aside in the budget, and then rents it. The agent gets an SSH key for this use only.](docs/images/agents.svg)
 
 Agents in a workspace never get the provider's key. The service at home has it, and refuses what does not fit in the
 budget, which counts for all your machines together. Agents are told to tell you what they use and what it costs at most.

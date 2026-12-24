@@ -70,13 +70,13 @@
   <text x="510" y="474.5" class="note">Encrypted</text>
   <rect x="496.5" y="500.5" width="191" height="64" rx="10" class="card"/>
   <text x="510" y="526.5" class="label">Workspace image</text>
-  <text x="510" y="546.5" class="note">For your other machines</text>
+  <text x="510" y="546.5" class="note">Encrypted</text>
   <rect x="496.5" y="572.5" width="191" height="64" rx="10" class="card"/>
   <text x="510" y="598.5" class="label">Budgets</text>
   <text x="510" y="618.5" class="note">What agents may spend</text>
   <rect x="496.5" y="644.5" width="191" height="64" rx="10" class="card"/>
   <text x="510" y="670.5" class="label">Lent machines</text>
-  <text x="510" y="690.5" class="note">How busy, and who uses it</text>
+  <text x="510" y="690.5" class="note">How busy, who uses which</text>
   <path d="M417.5 684.5 L479.5 684.5" class="line"/>
   <path d="M474 679 L479.5 684.5 L474 690" class="line"/>
   <path d="M324.5 651.5 L324.5 637.5" class="line"/>

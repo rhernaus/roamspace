@@ -22,7 +22,7 @@
   <text x="32.5" y="41" class="note">Your machine</text>
   <rect x="32.5" y="56.5" width="248" height="72" rx="10" class="card"/>
   <text x="46" y="82.5" class="label">roamspace</text>
-  <text x="46" y="102.5" class="note">Service</text>
+  <text x="46" y="102.5" class="note">Command or service</text>
   <rect x="32.5" y="144.5" width="248" height="120" rx="10" class="space"/>
   <text x="46" y="170.5" class="label">Workspace</text>
   <text x="46" y="190.5" class="note">T3 Code, agents and their sign-in</text>

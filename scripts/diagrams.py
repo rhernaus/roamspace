@@ -133,8 +133,8 @@ def parts():
     f.card("Copy of a project", "Builds, tests, installs", 496.5, 220.5, 687.5, cls="next")
     f.line((403.5, 252.5), (495.5, 252.5)); f.text("note", 440, 243, "away")
     f.host("Your S3 bucket", 480.5, 316.5, 703.5, 732.5)
-    for i, (label, note) in enumerate([("Ownership", "Which machine runs what"), ("Saves", "Encrypted"), ("Workspace image", "For your other machines"),
-                                       ("Budgets", "What agents may spend"), ("Lent machines", "How busy, and who uses it")]):
+    for i, (label, note) in enumerate([("Ownership", "Which machine runs what"), ("Saves", "Encrypted"), ("Workspace image", "Encrypted"),
+                                       ("Budgets", "What agents may spend"), ("Lent machines", "How busy, who uses which")]):
         f.card(label, note, 496.5, 356.5 + 72 * i, 687.5)
     f.line((417.5, 684.5), (479.5, 684.5))
     f.line((324.5, 651.5), (324.5, 637.5))
@@ -198,7 +198,7 @@ def burst():
     f = Fig("burst", 409, "How heavy commands run on another machine",
             "The workspace with its agents and their sign-in stays on your machine. roamspace gets an empty container on another machine of yours, or on a rented one. A command with away in front runs there on a copy of the project, with its Git history. Its output comes back, and what changed in the files that are named. roamspace ends it when nobody uses it or its time is over.")
     f.host("Your machine", 16.5, 16.5, 296.5, 280.5)
-    f.card("roamspace", "Service", 32.5, 56.5, 280.5, 128.5)
+    f.card("roamspace", "Command or service", 32.5, 56.5, 280.5, 128.5)
     f.card("Workspace", "T3 Code, agents and their sign-in", 32.5, 144.5, 280.5, 264.5, "space")
     f.text("note", 46, 210.5, "Your project, with ignored files")
     f.text("note", 46, 230.5, "Every command without away")
@@ -217,7 +217,7 @@ def burst():
 
 def agents():
     f = Fig("agents", 465, "How an agent gets another machine",
-            "An agent in the workspace asks the roamspace service on your machine for another machine. For one of your own, roamspace writes the request in your S3 bucket. That machine sees it there and starts an empty container, for free. For a rented one, roamspace first sets the price of all its hours aside in the budget in your bucket, and then rents it from the cloud provider. The agent gets a key for this use only.")
+            "An agent in the workspace asks the roamspace service on your machine for another machine. For one of your own, roamspace writes the request in your S3 bucket. That machine sees it there and starts an empty container, for free. For a rented one, roamspace first sets the price of all its hours aside in the budget in your bucket, and then rents it from the cloud provider. The agent gets an SSH key for this use only.")
     f.host("Your machine", 16.5, 16.5, 232.5, 432.5)
     f.card("roamspace", "Has the provider's key", 32.5, 56.5, 216.5, 272.5)
     f.card("Workspace", "The agent works here", 32.5, 352.5, 216.5, cls="space")
@@ -236,7 +236,7 @@ def agents():
     f.line((217.5, 248.5), (518.5, 248.5)); f.step("3b", 368, 248.5)
     f.steps(284.5, 318, [(1, "The agent asks roamspace for a machine"), ("2a", "One of yours: writes down who wants to use it"),
                          ("3a", "That machine sees it there, and starts a container"), ("2b", "Or a rented one: sets the price of all its hours aside"),
-                         ("3b", "Rents it from the provider, if that fits in the budget"), (4, "The agent gets a key that was made for this use only")])
+                         ("3b", "Rents it from the provider, if that fits in the budget"), (4, "The agent gets an SSH key for this use only")])
     f.save()
 
 
