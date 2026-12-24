@@ -179,8 +179,11 @@ export class WorkspaceHost extends Context.Service<
     ) => Effect.Effect<string, WorkspaceHostError>;
     /** Workspaces with anything on this machine. */
     readonly local: Effect.Effect<ReadonlyArray<string>>;
-    /** Those, and all others in the bucket. Without an answer from it, only those. */
-    readonly all: Effect.Effect<ReadonlyArray<WorkspaceStatus>, WorkspaceHostError>;
+    /** Those, and all others in the bucket. `missing` says why the others are not there. */
+    readonly all: Effect.Effect<
+      { readonly workspaces: ReadonlyArray<WorkspaceStatus>; readonly missing: string | null },
+      WorkspaceHostError
+    >;
   }
 >()("roamspace/WorkspaceHost") {}
 
@@ -920,11 +923,17 @@ const make = Effect.fn("WorkspaceHost.make")(function* (options: {
 
   const all = Effect.gen(function* () {
     const here: ReadonlyArray<string> = yield* localNames;
-    const stored = yield* Effect.orElseSucceed(records.names, () => []);
+    const { stored, missing } = yield* Effect.match(records.names, {
+      onSuccess: (stored) => ({ stored, missing: null }),
+      onFailure: ({ message }) => ({ stored: [], missing: message }),
+    });
     const others = stored.filter((name) => !here.includes(name));
     const found = yield* Effect.forEach([...here, ...others], status, { concurrency: 10 });
     // Of a deleted one, only files on this machine matter.
-    return found.filter(({ name, record }) => here.includes(name) || (record && record.state !== "deleted"));
+    const workspaces = found.filter(
+      ({ name, record }) => here.includes(name) || (record !== null && record?.state !== "deleted"),
+    );
+    return { workspaces, missing };
   });
 
   return WorkspaceHost.of({

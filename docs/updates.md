@@ -33,7 +33,7 @@ roamspace start demo --t3 0.1.17
 
 | From | What changes |
 | --- | --- |
-| **0.11.0** | `roamspace burst demo` shows the extra machines of the workspace, and which ones it can get, with prices. Before, it rented one. That now needs `--size`. New: `roamspace restart demo`, and `roamspace save demo`, which shows the last save. `roamspace list` shows the workspaces of all your machines. In a workspace, `away --stop` ends the use of a machine, also of your own. That works after a restart of the workspace |
+| **0.11.0** | `roamspace burst demo` shows the extra machines of the workspace, and which ones it can get, with prices. Before, it rented one. That now needs `--size`. New: `roamspace restart demo`, and `roamspace save demo`, which shows the last save. `roamspace list` shows the workspaces of all your machines. In a workspace, `away --stop` is the new name of `away --stop-renting`, after a restart |
 | **0.10.0** | A copy on another machine gets the tools that you installed in the workspace with `mise use -g`. For that, first end what is in use on other machines, and restart the workspace |
 | **0.9.1** | Projects with a `rust-toolchain.toml` build on your other machines without extra steps. With `--docker`, tests that start their own containers find them. Both work after a restart of the workspace. Rust's `target` folders are not saved anymore, and do not move. Did you add rules to `/state/codex/AGENTS.md` before? Then replace the part above them once with `/etc/claude-code/CLAUDE.md`. From then on, it stays current |
 | **0.9.0** | Agents can ask for [commands where only you can log in](guide.md#run-commands-where-only-you-can-log-in), with `away --relay`. That works after a restart of the workspace |

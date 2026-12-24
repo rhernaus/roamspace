@@ -468,11 +468,11 @@ it.effect("every machine sees all workspaces, also after the one that ran them i
     Effect.gen(function* () {
       const world = yield* makeWorld;
       const [a, b] = [world.machine("a"), world.machine("b")];
-      const seen = Effect.map(b.all, (all) => all.map(({ name, record, owned }) => [name, record?.machine, owned]));
+      const seen = Effect.map(b.all, ({ workspaces }) => workspaces.map(({ name, record, owned }) => [name, record?.machine, owned]));
       yield* a.start({ create: { image } });
       assert.deepStrictEqual(yield* seen, [[NAME, "a", false]]);
       world.offline.add("b");
-      assert.deepStrictEqual(yield* seen, []);
+      assert.include((yield* b.all).missing, "offline");
       world.offline.delete("b");
       yield* a.remove();
       assert.deepStrictEqual(yield* seen, []);

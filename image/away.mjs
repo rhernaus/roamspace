@@ -38,8 +38,8 @@ If there is none, or packages change, install them there with: away <install com
 
   --status       show the CPUs, the load over 1, 5 and 15 minutes, and the memory of this machine and of the others,
                  and what is in use or can be rented
-  --stop         stop using the machine that you name, or all of them, for everyone in this workspace. Without this,
-                 they end by themselves
+  --stop         end what --on or --rent got, for everyone in this workspace: the one that you name, or all of them.
+                 Without this, they end by themselves
   --rent <size>  rent a machine within the owner's budget, and call it rented-<size>. Tell the user when you do. All
                  projects of this workspace can use it. With --another, also if there is one of that size already.
   --hours <n>    for so many hours at most, instead of 1. It ends earlier after 15 minutes without a command, and a

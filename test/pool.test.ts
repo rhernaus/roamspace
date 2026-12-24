@@ -374,7 +374,7 @@ it.effect("says why a machine cannot be used, and asks for nothing then", () =>
     assert.include((yield* Effect.flip(running.home.own.create("rented-default", named))).message, "does not lend");
     // This machine is no other one.
     world.text = JSON.stringify({ lenders: { home: known } });
-    yield* refused("has not allowed", "home");
+    yield* refused("has not added a cloud provider", "home");
     const itself = { machine: "roamspace-000000aa", name: "x", image: "i", publicKey: "ssh-ed25519 A", until: START + HOUR, idleMinutes: 60 };
     assert.include((yield* Effect.flip(running.home.own.create("home", itself))).message, "does not lend");
     assert.strictEqual(world.started, 0);

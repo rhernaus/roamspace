@@ -147,6 +147,8 @@ export class WorkspaceMachine extends Context.Service<
       cloud: string,
       key: string,
     ) => Effect.Effect<void, WorkspaceSetupError | CloudError>;
+    /** The only provider that was added here, unless one is named. */
+    readonly cloudNamed: (cloud: string | null) => Effect.Effect<string, WorkspaceSetupError>;
     /** What agents may rent from a provider that was added, and what they rented. */
     readonly budget: (
       cloud: string,
@@ -533,6 +535,18 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
       });
     return yield* connect(key).pipe(Effect.provideContext(context));
   });
+  const cloudNamed = Effect.fn("WorkspaceMachine.cloudNamed")(function* (name: string | null) {
+    if (name !== null) return name;
+    const added = Object.keys((yield* load(files.clouds, Clouds)) ?? {});
+    const [only] = added;
+    if (only !== undefined && added.length === 1) return only;
+    return yield* new WorkspaceSetupError({
+      detail:
+        only === undefined
+          ? "Add a cloud provider first, with `roamspace cloud add`."
+          : `Name one of your cloud providers: ${added.join(", ")}.`,
+    });
+  });
   const addCloud = Effect.fn("WorkspaceMachine.addCloud")(function* (name: string, key: string) {
     const connect = CLOUDS[name];
     if (connect === undefined)
@@ -746,14 +760,7 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
       const refuse = (detail: string) => new WorkspaceSetupError({ detail });
       const ports = yield* built;
       const workspaces = Context.get(ports, WorkspaceHost.WorkspaceHost);
-      const added = Object.keys((yield* load(files.clouds, Clouds)) ?? {});
-      const cloudName = input.cloud ?? (added.length === 1 ? added[0]! : null);
-      if (cloudName === null)
-        return yield* refuse(
-          added.length === 0
-            ? "Add a cloud first, with `roamspace cloud add`."
-            : `Choose one with --cloud: ${added.join(", ")}.`,
-        );
+      const cloudName = yield* cloudNamed(input.cloud);
       const { record, owned } = yield* workspaces.status(name);
       if (record === undefined) return yield* refuse("The bucket cannot be reached.");
       if (record?.state !== "active" || !owned)
@@ -1180,6 +1187,7 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
     run,
     problem,
     addCloud,
+    cloudNamed,
     budget,
     setBudget,
     offers,

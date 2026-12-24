@@ -201,7 +201,7 @@ const startCommand = Command.make("start", {
     Flag.optional,
   ),
 }).pipe(
-  Command.withDescription("Run a saved workspace on this machine."),
+  Command.withDescription("Run a saved workspace on this machine. Or change the T3 Code version, image or Docker of one that runs here."),
   Command.withHandler((flags) =>
     withMachine(
       flags,
@@ -274,7 +274,7 @@ const restartCommand = Command.make("restart", {
   name: nameArgument,
 }).pipe(
   Command.withDescription(
-    "Save a workspace, stop it and start it again here, on the newest image of this roamspace version. Its extra machines end.",
+    "Save a workspace, stop it and start it again here, on the image of this roamspace version. Its extra machines end. To change T3 Code, use `start --t3`.",
   ),
   Command.withHandler((flags) =>
     withMachine(
@@ -289,14 +289,15 @@ const restartCommand = Command.make("restart", {
         if (record && owned) yield* machine.prepareImage(record.image, record.docker === true);
         const extra = yield* extraOf(machine, name);
         const without = yield* host.release(name);
-        yield* host.start({ name }).pipe(
-          Effect.tapError(() => Console.error(`${name} is saved, but it did not start. Try \`roamspace start ${name}\`.`)),
-        );
-        yield* tellRunning(host, name);
+        yield* Console.log(`✓ ${name} is saved. Starting it again…`);
         yield* tellEnded(extra);
-        // The service can have missed that it was away.
-        yield* Effect.forEach(extra, machine.stopBurst, { concurrency: "unbounded" });
         yield* tellLeftBehind(without);
+        yield* host.start({ name }).pipe(
+          Effect.tapError(() => Console.error(`${name} did not start. Its work is saved. Try \`roamspace start ${name}\`.`)),
+          Effect.andThen(tellRunning(host, name)),
+          // The service can have missed that it was away. They cost money, so this also happens after a failure.
+          Effect.ensuring(Effect.ignore(Effect.forEach(extra, machine.stopBurst, { concurrency: "unbounded" }))),
+        );
       }),
     ),
   ),
@@ -483,9 +484,10 @@ const listCommand = Command.make("list", homeFlag).pipe(
       flags,
       Effect.fnUntraced(function* (machine) {
         const host = yield* machine.host;
-        const workspaces = yield* host.all;
+        const { workspaces, missing } = yield* host.all;
         const rentals = yield* machine.rentals;
-        if (workspaces.length === 0 && rentals.length === 0) yield* Console.log("No workspaces yet.");
+        if (missing !== null) yield* Console.log(`Workspaces of your other machines are not in this list. ${missing}`);
+        else if (workspaces.length === 0 && rentals.length === 0) yield* Console.log("No workspaces yet.");
         for (const workspace of workspaces) {
           const { name, record, owned, container, kept } = workspace;
           const problem = yield* problemOf(machine, workspace);
@@ -597,7 +599,8 @@ const listOf = (text: string) => [...new Set(text.split(",").map((one) => one.tr
 const cloudBudgetCommand = Command.make("budget", {
   ...homeFlag,
   cloud: Argument.String("cloud").pipe(
-    Argument.withDescription("A provider that you added with `roamspace cloud add`."),
+    Argument.withDescription("A provider that you added with `roamspace cloud add`. Only needed if there are more."),
+    Argument.optional,
   ),
   month: Flag.Finite("month").pipe(
     Flag.withDescription("What agents in each workspace may spend per calendar month, in the provider's currency."),
@@ -621,13 +624,14 @@ const cloudBudgetCommand = Command.make("budget", {
   ),
 }).pipe(
   Command.withDescription(
-    "Let agents in a workspace rent machines by themselves, within a budget. With only the provider, show the budgets and what agents rented.",
+    "Let agents in a workspace rent machines by themselves, within a budget. Without options, show the budgets and what agents rented.",
   ),
   Command.withHandler((flags) =>
     withMachine(
       flags,
       Effect.fnUntraced(function* (machine) {
-        const { cloud, off } = flags;
+        const { off } = flags;
+        const cloud = yield* machine.cloudNamed(Option.getOrNull(flags.cloud));
         const given = [Option.isSome(flags.month), Option.isSome(flags.sizes), Option.isSome(flags.for)].filter(Boolean).length;
         const names = Option.isSome(flags.for) ? listOf(flags.for.value) : null;
         for (const name of names ?? []) yield* checkName(name);
@@ -784,9 +788,9 @@ const burstCommand = Command.make("burst", {
           if (Option.isSome(flags.size) || Option.isSome(flags.cloud))
             return yield* usage("To end one of them, name it with --on. `roamspace list` shows the names.");
           const meant = Option.getOrUndefined(flags.on);
-          const rentals = (yield* machine.rentals).filter(
-            (one) => one.name === name && (meant === undefined || labelOf(one) === meant || one.machine === meant),
-          );
+          const extra = yield* extraOf(machine, name);
+          const named = extra.filter((one) => labelOf(one) === meant);
+          const rentals = meant === undefined ? extra : named.length > 0 ? named : extra.filter((one) => one.machine === meant);
           if (rentals.length === 0) return yield* usage(`${name} has no ${meant ?? "extra machine"} from here.`);
           yield* machine.ensureService;
           const stopped = yield* Effect.forEach(rentals, machine.stopBurst, { concurrency: "unbounded" });
