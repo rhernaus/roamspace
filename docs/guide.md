@@ -152,7 +152,8 @@ This is what happens with one command:
 ![Tracked files, new files and the Git history go along by themselves. What Git ignores, and new files with names such as .env, go only if you name them with --send. Nothing outside the project goes. The output comes back, and files that you name with --back.](images/files.svg)
 
 - **The first command** in a project sends its whole Git history. After that, only changes go.
-- **A new copy sets itself up, once.** It gets the project's tools through `mise`, also from files such as
+- **A new copy sets itself up, once.** It gets the tools that you installed in the workspace with
+  `mise use -g`, and those that the project asks for in files such as
   `rust-toolchain.toml` and `.nvmrc`, and runs the Setup action from
   [`t3.json`](https://github.com/pingdotgg/t3code/blob/main/docs/user/t3-json.md) (`runOnWorktreeCreate`). If there is
   none, run the install with `away`. Do that again when packages change.

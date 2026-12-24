@@ -1334,6 +1334,22 @@ it("makes a new copy ready once, with the project's tools and its Setup action",
   assert.notInclude(away(["true"], fs.realpathSync(path.join(home, "../tree"))).said, "failed");
 });
 
+it("brings the tools that were installed here, and later ones, but nothing else from that file", () => {
+  const log = path.join(home, "../setup-log");
+  const list = path.join(home, "../tools");
+  script("mise", `case "$1 $2" in "config get") cat "${list}";; "ls "*) [ -e "${log}" ] || echo "node  26.0.0 (missing)";; "install "*) echo install >> "${log}";; esac`);
+  fs.writeFileSync(list, 'node = "26"\npython = ["3.12", "3.13"]\n\n[rust]\nversion = "1.94.1"\n');
+  assert.include(away(["true"]).said, "this copy is new, so this runs there first: mise install.");
+  const there = path.join(env.HOME!, ".config/mise/conf.d/workspace.toml");
+  assert.strictEqual(fs.readFileSync(there, "utf8"), '[tools]\nnode = "26"\npython = ["3.12", "3.13"]\n\n[tools.rust]\nversion = "1.94.1"\n');
+  assert.notInclude(away(["true"]).said, "first");
+  fs.writeFileSync(list, 'node = "26"\njq = "1.7"\n');
+  fs.rmSync(log);
+  assert.include(away(["true"]).said, "your tools changed, so this runs there first: mise install.");
+  assert.strictEqual(fs.readFileSync(there, "utf8"), '[tools]\nnode = "26"\njq = "1.7"\n');
+  assert.notInclude(away(["true"]).said, "first");
+});
+
 it("goes on with the setup of a copy when the agent stops waiting for it", async () => {
   const log = path.join(home, "../setup-log");
   script("mise", `case "$1" in ls) echo "node  24.1.0 (missing)";; install) echo tools >> "${log}"; sleep 2;; esac`);
