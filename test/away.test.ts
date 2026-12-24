@@ -43,6 +43,7 @@ beforeEach(() => {
     TMPDIR: world,
     AWAY_DIR: path.join(world, "work"),
     AWAY_DOOR: dir,
+    AWAY_PROJECTS: path.join(world, "projects"),
     AWAY_STORE: path.join(there, "store"),
     GIT_CONFIG_NOSYSTEM: "1",
     AWAY_ASKS: path.join(world, "asks"),
@@ -106,10 +107,17 @@ it("takes one line for the shell, or a command with its arguments, in the folder
   assert.strictEqual(away(["--back"]).code, 75);
 });
 
-it("sends an ignored file only when it is named, and only for that command", () => {
+it("sends an ignored file only when it is named, and then it stays there", () => {
   write(".env.test", "TEST=1\n");
-  assert.strictEqual(away(["--send", ".env.test", "cat .env.test"]).out, "TEST=1");
   assert.notStrictEqual(away(["cat .env.test"]).code, 0);
+  assert.strictEqual(away(["--send", ".env.test", "cat .env.test"]).out, "TEST=1");
+  write(".env.test", "TEST=2\n");
+  assert.strictEqual(away(["cat .env.test"]).out, "TEST=1");
+  assert.strictEqual(away(["--send", ".env.test", "cat .env.test"]).out, "TEST=2");
+  // One that Git does not ignore is only there for that command.
+  write("extra.pem", "key\n");
+  assert.strictEqual(away(["--send", "extra.pem", "cat extra.pem"]).out, "key");
+  assert.notStrictEqual(away(["cat extra.pem"]).code, 0);
   const outside = away(["--send", "../dir", "true"]);
   assert.strictEqual(outside.code, 75);
   assert.include(outside.said, "Copy what the command needs from it");
@@ -119,15 +127,13 @@ it("sends an ignored file only when it is named, and only for that command", () 
     assert.strictEqual(all.code, 75);
     assert.include(all.said, `Name files or folders in the project with ${flag}, not all of it`);
   }
-  // Git would send an empty folder.
+  // Without what makes it a Git project.
   write("dist/other/f", "f\n");
   git("init", "-q", "dist/other");
   git("-C", "dist/other", "add", "f");
   git("-C", "dist/other", "-c", "user.name=T", "-c", "user.email=t@example.invalid", "commit", "-qm", "Start");
   for (const one of ["dist/other", "dist/other/f", "dist"]) {
-    const nested = away(["--send", one, "ls dist/other"]);
-    assert.strictEqual(nested.code, 75, one);
-    assert.include(nested.said, `${one} is empty, or has a Git project of its own`);
+    assert.strictEqual(away(["--send", one, "ls -A dist/other"]).out, "f", one);
   }
 });
 
@@ -477,8 +483,8 @@ it("goes on when the connection comes back, and can be stopped while it waits", 
 });
 
 it("runs a command alone if it brings back files or was sent extra ones", async () => {
-  write(".env.test", "TEST=1\n");
-  for (const alone of [["--back", "sub"], ["--send", ".env.test"]]) {
+  write("extra.pem", "key\n");
+  for (const alone of [["--back", "sub"], ["--send", "extra.pem"]]) {
     assert.isFalse((await overlap(alone, () => {}, [])).together, `${alone} first`);
     assert.isFalse((await overlap([], () => {}, alone)).together, `${alone} second`);
   }
@@ -506,6 +512,52 @@ it("sends secrets in a folder only when they are named themselves", () => {
   for (const file of ["dist/ext/.env", "dist/ext/id_rsa", "conf/server.key"]) assert.include(said, file);
   assert.include(said, "Name one with --send");
   assert.strictEqual(away(["--send", "dist/ext", "--send", "dist/ext/.env", "ls -A dist/ext"]).out, ".env\na");
+});
+
+it("runs in a folder without Git on what is named, and on nothing else", () => {
+  const folder = path.join(env.AWAY_PROJECTS!, "plain");
+  const put = (file: string, text: string) => {
+    fs.mkdirSync(path.dirname(path.join(folder, file)), { recursive: true });
+    fs.writeFileSync(path.join(folder, file), text);
+  };
+  for (const file of ["code/a b.py", "code/.env", "data/[1].bin", "notes.txt", "data/old/x"]) put(file, `${file}\n`);
+  // Nothing goes along by itself, so without a name it runs here.
+  const here = away(["pwd"], folder);
+  assert.strictEqual(here.out, folder);
+  assert.include(here.said, "name what it needs with --send");
+  const some = away(["--send", "code", "--send", "data/[1].bin", "pwd; find . -type f | sort"], folder);
+  assert.strictEqual(some.out, `${there}${folder}\n./code/a b.py\n./data/[1].bin`, some.said);
+  assert.include(some.said, "code/.env. Name one with --send");
+  // From a folder in it, all of it. What is there stays, also when it is gone here.
+  fs.rmSync(path.join(folder, "notes.txt"));
+  const all = away(["--send", "..", "--send", "../code/.env", "ls -A . ..; echo made > new; echo there > ../data/old/x; echo no > ../other"], path.join(folder, "code"));
+  assert.strictEqual(all.out, ".:\n.env\na b.py\n\n..:\ncode\ndata", all.said);
+  // It brings back only what is named, and replaces only what was sent.
+  put("other", "mine\n");
+  const back = away(["--send", "data", "--back", "data", "--back", "code", "echo 2 > data/old/x; echo 3 > 'code/a b.py'; true"], folder);
+  assert.strictEqual(fs.readFileSync(path.join(folder, "data/old/x"), "utf8"), "2\n", back.said);
+  assert.strictEqual(fs.readFileSync(path.join(folder, "code/new"), "utf8"), "made\n");
+  assert.strictEqual(fs.readFileSync(path.join(folder, "code/a b.py"), "utf8"), "code/a b.py\n");
+  assert.include(back.said, "code/a b.py was not sent, so it stays");
+  // Not from other folders, which can have sign-ins, nor all projects at once.
+  for (const cwd of [env.AWAY_PROJECTS!, env.HOME!]) {
+    const refused = away(["--send", ".", "pwd"], cwd);
+    assert.strictEqual(refused.out, fs.realpathSync(cwd));
+    assert.include(refused.said, "not a Git project, so this runs here.");
+    assert.notInclude(refused.said, "--send");
+  }
+});
+
+it("sends large ignored files without Git, and only what changed", () => {
+  fs.mkdirSync(path.join(home, "dist"));
+  fs.writeFileSync(path.join(home, "dist/big"), Buffer.alloc(3_000_000, "roamspace "));
+  assert.strictEqual(away(["--send", "dist", "wc -c < dist/big; cat a.txt"]).out.replace(/^ +/u, ""), "3000000\none");
+  const size = Number(spawnSync("du", ["-sk", path.join(there, "store")], { encoding: "utf8" }).stdout.split("\t")[0]);
+  assert.isBelow(size, 1000);
+  // Not in the project here either.
+  assert.strictEqual(git("status", "--short"), "");
+  // The commands of others go on meanwhile, as they would here.
+  assert.include(fs.readFileSync(path.join(dir, "../calls"), "utf8"), "--there files");
 });
 
 it("takes a file name as it is, not as a pattern", () => {
@@ -580,7 +632,7 @@ it("sends and brings back in one ignored folder", () => {
   assert.strictEqual(read("dist/y") + read("dist/foo"), "foo\nfoo\n");
   // A named folder is not enough for one that Git ignores, also if it was sent.
   write("sub/dist/cfg", "mine\n");
-  assert.include(away(["--send", "sub/dist/cfg", "--back", "sub", "echo x > sub/dist/cfg"]).said, "sub/dist/cfg is ignored");
+  assert.include(away(["--send", "sub/dist/cfg", "--back", "sub", "echo x > sub/dist/cfg"]).said, "brought back 0 changed files");
   assert.strictEqual(read("sub/dist/cfg"), "mine\n");
 });
 
@@ -826,7 +878,7 @@ it("rents, and tells why not", async () => {
     assert.notStrictEqual(away(wrong).code, 0, wrong.join(" "));
   // Nobody pays for a machine that no command can use.
   const nowhere = away(["--rent", "small"], fs.realpathSync(path.join(home, "..")));
-  assert.deepStrictEqual([nowhere.code, nowhere.said.includes("not a Git project")], [75, true]);
+  assert.deepStrictEqual([nowhere.code, nowhere.said.includes("not a project")], [75, true]);
   assert.strictEqual(service.asked.length, 4);
   // `away` is also a word that a command can start with.
   assert.strictEqual(away(["echo", "--status"]).out, "--status");

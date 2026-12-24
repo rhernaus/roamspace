@@ -61,6 +61,7 @@ const READY_MS = Number(process.env.AWAY_READY_MS ?? 90_000);
 const HINT_EVERY_MS = 10 * 60_000;
 const NOT_AGAIN_MS = 12 * 3_600_000;
 
+const PROJECTS = process.env.AWAY_PROJECTS ?? "/state/workspaces";
 const RECONNECT_MS = 60_000;
 const SHOW_USE_MS = 5000;
 const NOT_RUN = 75;
@@ -286,9 +287,7 @@ const showStatus = async () => {
 const rent = async (size, hours) => {
   if (!/^\w[\w.-]{0,39}$/u.test(size ?? "")) throw new Failure("name a size. `away --status` shows them.");
   if (hours !== undefined && !(/^\d+$/u.test(hours) && Number(hours) >= 1 && Number(hours) <= 72)) throw new Failure("--hours needs a whole number from 1 to 72.");
-  await findProject().catch(() => {
-    throw new Failure("this is not a Git project, so `away` could not use the machine here.");
-  });
+  if (!(await findProject())) throw new Failure("this is not a project, so `away` could not use the machine here.");
   const read = await ask({ ask: "rent", size, ...(hours ? { hours: Number(hours) } : {}) });
   let told = false;
   for (const end = Date.now() + READY_MS; ; await sleep(500)) {
@@ -335,7 +334,7 @@ const stopRenting = async () => {
 const relieve = async () => {
   const { overloaded, share } = loadHere();
   // No command could use another machine outside a project.
-  if (!overloaded || !(await findProject().then(() => true, () => false))) return;
+  if (!overloaded || !(await findProject())) return;
   try {
     if (Date.now() - (fs.statSync(HINTED, { throwIfNoEntry: false })?.mtimeMs ?? 0) < HINT_EVERY_MS) return;
     fs.writeFileSync(HINTED, "");
@@ -375,13 +374,20 @@ const withConnection = async (attempt) => {
   }
 };
 
+/** The Git project, or else the folder below the one for projects. Then `common` is not there. Undefined if neither. */
 const findProject = async () => {
   const ask = async (...what) => fs.realpathSync(await call("git", ["rev-parse", ...what]));
-  return {
-    root: await ask("--show-toplevel"),
-    common: await ask("--git-common-dir"),
-    objects: await ask("--git-path", "objects"),
-  };
+  try {
+    return {
+      root: await ask("--show-toplevel"),
+      common: await ask("--git-common-dir"),
+      objects: await ask("--git-path", "objects"),
+    };
+  } catch {
+    // Not from elsewhere: other folders have sign-ins.
+    const [first] = path.relative(PROJECTS, fs.realpathSync(process.cwd())).split(path.sep);
+    return first === "" || first === ".." ? undefined : { root: path.join(PROJECTS, first) };
+  }
 };
 
 // Nothing of the project runs or changes because of this.
@@ -406,6 +412,13 @@ const ignoredNames = async (root, names) => {
   const folders = names.filter((one) => !statOf(path.join(root, one))?.isSymbolicLink());
   const ignored = new Set(await ignoredOf(root, [...names, ...folders.map(child)]));
   return names.filter((one) => ignored.has(one) || ignored.has(child(one)));
+};
+
+const tellStaying = (files) => {
+  if (files.length > 0)
+    say(
+      `not sent, because they are private or unreadable: ${files.slice(0, 5).join(", ")}${files.length > 5 ? ", …" : ""}. Name one with --send if the command needs it.`,
+    );
 };
 
 /** Makes a commit of the files as they are now, without a trace in the project's own repository. */
@@ -479,11 +492,7 @@ const takeSnapshot = async (project, send) => {
       await git(["update-index", "--force-remove", "-z", "--stdin"], { input: secrets.join("\0") });
       staying.push(...secrets);
     }
-    const unnamed = [...new Set(staying)].filter((file) => !send.includes(file));
-    if (unnamed.length > 0)
-      say(
-        `not sent, because they are private or unreadable: ${unnamed.slice(0, 5).join(", ")}${unnamed.length > 5 ? ", …" : ""}. Name one with --send if the command needs it.`,
-      );
+    tellStaying([...new Set(staying)].filter((file) => !send.includes(file)));
     const tree = await git(["write-tree"]);
     const head = await ask("rev-parse", "--verify", "--quiet", "HEAD^{commit}");
     const commit = await git(["commit-tree", tree, ...(head === null ? [] : ["-p", head]), "-m", "away"]);
@@ -494,6 +503,31 @@ const takeSnapshot = async (project, send) => {
     return { git, env, commit, head, branch, upstream: base ? { ref, commit: base } : null };
   } finally {
     fs.rmSync(index, { force: true });
+  }
+};
+
+/**
+ * Puts files there that Git does not send, in the same place. They stay there, and nothing is removed. This also
+ * takes a tenth of the time for large ones.
+ */
+const copyThere = async (project, paths) => {
+  const secret = [];
+  walk(project.root, paths, (file) => {
+    if (isPrivate(path.basename(file)) && !paths.includes(file)) secret.push(file);
+  });
+  tellStaying(secret);
+  for (const one of paths) {
+    const folder = path.dirname(path.join(project.root, one));
+    // All of a folder without Git. The slash means what is in it.
+    const [source, target, base] = one === "" ? [`${project.root}/`, project.root, ""] : [path.join(project.root, one), folder, path.dirname(one)];
+    const skipped = secret
+      .filter((file) => one === "" || within(file, [one]))
+      .map((file) => `/${path.relative(base, file).replace(/[\\*?[]/gu, "\\$&")}`);
+    const args = [
+      "-rlptz", "--exclude-from=-", `--rsh=ssh -F ${SSH_CONFIG}`, `--rsync-path=${thereCommand("files", { folder: target })}`,
+      source, "there:.",
+    ];
+    await withConnection(() => call("rsync", args, { input: [".git", ...skipped, ""].join("\n"), name: `sending ${one || "this folder"}` }));
   }
 };
 
@@ -626,9 +660,11 @@ const bringBack = async (project, snapshot, wanted, extra, states, id) => {
     const others = new Set();
     walk(files, fs.readdirSync(files), (file, stat) => (stat.isFile() ? came : others).add(file));
     const sent = new Set(
-      lines(await snapshot.git(["ls-tree", "-r", "-z", "--name-only", snapshot.commit, "--", ...wanted], { raw: true })),
+      snapshot
+        ? lines(await snapshot.git(["ls-tree", "-r", "-z", "--name-only", snapshot.commit, "--", ...wanted], { raw: true }))
+        : [],
     );
-    const ignored = await ignoredNames(project.root, wanted);
+    const ignored = snapshot ? await ignoredNames(project.root, wanted) : [];
     /** Git here cannot restore it, or would not show it. So naming its folder is not enough. */
     const unknown = (file) =>
       (!sent.has(file) || within(file, extra)) && !wanted.includes(file) && !within(file, ignored);
@@ -645,7 +681,8 @@ const bringBack = async (project, snapshot, wanted, extra, states, id) => {
       const now = statOf(path.join(project.root, file), { bigint: true });
       if (now?.isDirectory()) return "is a folder here.";
       if (stateOf(now) !== states.get(file)) return "changed here meanwhile.";
-      if (now && unknown(file) && !within(file, extra)) return "was not sent, so it stays. Name it itself to get it.";
+      const unsent = snapshot ? unknown(file) : !wanted.includes(file);
+      if (now && unsent && !within(file, extra) && !extra.includes("")) return "was not sent, so it stays. Name it itself to get it.";
       // A link can lead out of the project, or to its Git hooks.
       const parent = parentOf(path.join(project.root, file));
       if (isLinked(parent)) return "is behind a link here.";
@@ -657,8 +694,8 @@ const bringBack = async (project, snapshot, wanted, extra, states, id) => {
       return reason === undefined;
     };
     // Not for those behind links: Git refuses to say anything then.
-    const unseen = [...came].filter((file) => unknown(file) && whyNot(file) === undefined);
-    for (const file of await ignoredOf(project.root, unseen)) {
+    const unseen = snapshot ? [...came].filter((file) => unknown(file) && whyNot(file) === undefined) : [];
+    for (const file of unseen.length === 0 ? [] : await ignoredOf(project.root, unseen)) {
       came.delete(file);
       refused.push(`${file} is ignored by Git here. Name it itself to get it.`);
     }
@@ -726,20 +763,18 @@ const main = async (args) => {
     return runHere(command);
   }
   process.on("exit", () => fs.rmSync(SSH_CONFIG, { force: true }));
-  let project;
-  try {
-    project = await findProject();
-  } catch {
-    say("this is not a Git project, so this runs here.");
+  const project = await findProject();
+  if (!project?.common && (!project || wanted.send.length === 0)) {
+    say(`this is not a Git project, so this runs here.${project ? " To run it there, name what it needs with --send." : ""}`);
     return runHere(command);
   }
   const [extra, back] = ["send", "back"].map((flag) =>
     wanted[flag].map((one) => {
       const file = path.join(fs.realpathSync(process.cwd()), one);
       const full = path.isAbsolute(one) ? path.resolve(one) : file;
-      if (full === project.root)
+      if (full === project.root && (project.common || flag === "back"))
         throw new Failure(`Name files or folders in the project with --${flag}, not all of it. Nothing ran.`);
-      if (!inside(project.root, full))
+      if (full !== project.root && !inside(project.root, full))
         throw new Failure(
           `${one} is not in this project. Nothing ran.${flag === "send" ? " Copy what the command needs from it, without a .git, to a folder here that Git ignores. Then send the copy, and let the command use it." : ""}`,
         );
@@ -763,10 +798,17 @@ const main = async (args) => {
   const states = statesOf(project, back);
   let snapshot;
   let store;
+  let known;
   const id = randomUUID();
   try {
-    snapshot = await takeSnapshot(project, extra);
-    store = await send(project, snapshot);
+    // What Git ignores goes there by itself. Git is slow with large files, and keeps them twice on both sides.
+    const direct = project.common ? await ignoredNames(project.root, extra) : extra;
+    known = extra.filter((one) => !direct.includes(one));
+    if (project.common) {
+      snapshot = await takeSnapshot(project, known);
+      store = await send(project, snapshot);
+    }
+    await copyThere(project, direct);
   } catch (error) {
     if (!(error instanceof Failure)) throw error;
     // The rental can have ended meanwhile.
@@ -783,14 +825,11 @@ const main = async (args) => {
     store,
     root: project.root,
     cwd: fs.realpathSync(process.cwd()),
-    commit: snapshot.commit,
-    head: snapshot.head,
-    branch: snapshot.branch,
-    upstream: snapshot.upstream,
+    ...(snapshot && { commit: snapshot.commit, head: snapshot.head, branch: snapshot.branch, upstream: snapshot.upstream }),
     command,
     back,
     // Another command would change what comes back, or see what is not for it.
-    alone: back.length > 0 || extra.length > 0,
+    alone: back.length > 0 || known.length > 0,
   };
   let { code, stopped } = await runThere(input);
   if (stopped) return code;
@@ -930,6 +969,13 @@ const there = {
     return 0;
   },
 
+  /** The other end of rsync. */
+  files: async ({ folder }, args) => {
+    fs.mkdirSync(placed(folder), { recursive: true });
+    const child = spawn("rsync", [...args.slice(0, -1), `${placed(folder)}/`], { stdio: "inherit" });
+    return new Promise((resolve) => child.on("error", () => resolve(127)).on("exit", (code) => resolve(code ?? 1)));
+  },
+
   /** Makes the copy equal to the project at home. Ignored files, such as installed packages, stay. */
   update: async ({ store, root: wanted, commit, head, branch, upstream, alone, runner }) => {
     const root = placed(wanted);
@@ -949,9 +995,9 @@ const there = {
     /** Every command starts with exactly the files that are at home. */
     const mayJoin = async () =>
       !alone &&
-      fs.readFileSync(current, "utf8") === commit &&
       !others().some((pid) => fs.readFileSync(path.join(running, pid), "utf8") === "alone") &&
-      (await git(["ls-files", "--modified", "--others", "--exclude-standard"])) === "";
+      (commit === undefined || fs.readFileSync(current, "utf8") === commit) &&
+      (commit === undefined || (await git(["ls-files", "--modified", "--others", "--exclude-standard"])) === "");
     const join = () => fs.writeFileSync(path.join(running, String(runner)), alone ? "alone" : "");
     if (others().length > 0 && !(await mayJoin())) {
       say("waiting for another command in this project to finish there…");
@@ -963,6 +1009,7 @@ const there = {
 
     /** The project as it is at home. */
     const place = async () => {
+      if (commit === undefined) return;
       // A new one each time, so that nothing which an earlier command did to it can matter.
       fs.rmSync(dot, { recursive: true, force: true });
       fs.rmSync(`${sent}.lock`, { force: true });
@@ -1069,8 +1116,9 @@ const there = {
         lines(await call("git", ["-C", root, "ls-files", "-z", ...what], { env, raw: true }));
       try {
         // What Git ignores, such as installed packages, only if it is named itself.
-        const files = (await ignoredNames(root, input.back)).filter((one) => statOf(path.join(root, one)));
-        const rest = input.back.filter((one) => !files.includes(one));
+        const names = input.commit === undefined ? input.back : await ignoredNames(root, input.back);
+        const files = names.filter((one) => statOf(path.join(root, one)));
+        const rest = input.commit === undefined ? [] : input.back.filter((one) => !files.includes(one));
         if (rest.length > 0) {
           const changed = await list("--modified", "--others", "--exclude-standard", "--", ...rest);
           files.push(...changed.filter((one) => statOf(path.join(root, one))?.isDirectory() === false));
@@ -1116,12 +1164,12 @@ const there = {
 };
 
 try {
-  const [first, mode, payload] = process.argv.slice(2);
+  const [first, mode, payload, ...rest] = process.argv.slice(2);
   // Whoever reads this can be gone, and what runs then still has to come to its end.
   process.stderr.on("error", () => {});
   process.exitCode =
     first === "--there"
-      ? await there[mode](JSON.parse(Buffer.from(payload, "base64").toString()))
+      ? await there[mode](JSON.parse(Buffer.from(payload, "base64").toString()), rest)
       : await main(process.argv.slice(2));
   // Timers and an open input must not keep it alive.
   process.exit();
