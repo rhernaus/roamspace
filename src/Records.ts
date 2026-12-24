@@ -78,6 +78,8 @@ export class WorkspaceRecords extends Context.Service<
     readonly read: (
       name: string,
     ) => Effect.Effect<StoredRecord | undefined, StorageUnavailableError>;
+    /** Of all workspaces in the bucket, also deleted ones. The first 1,000. */
+    readonly names: Effect.Effect<ReadonlyArray<string>, StorageUnavailableError>;
     /** Replaces the version `etag` names, or creates it when null. False when another write won. */
     readonly write: (
       name: string,
@@ -125,13 +127,13 @@ const make = Effect.fn("WorkspaceRecords.make")(function* (storage: WorkspaceSto
   const request = Effect.fn("WorkspaceRecords.request")(function* (
     method: "GET" | "PUT" | "DELETE",
     key: string,
-    options?: { readonly body?: string; readonly headers?: Record<string, string> },
+    options?: { readonly body?: string; readonly headers?: Record<string, string>; readonly url?: string },
   ) {
     const signed = yield* Effect.tryPromise({
       try: () =>
         new AwsV4Signer({
           method,
-          url: `${storage.endpoint}/${storage.bucket}/${storage.prefix}/${key}`,
+          url: options?.url ?? `${storage.endpoint}/${storage.bucket}/${storage.prefix}/${key}`,
           // A compressed reply carries a weak ETag, which no conditional write matches.
           headers: { "accept-encoding": "identity", ...options?.headers },
           ...(options?.body === undefined ? {} : { body: options.body }),
@@ -209,6 +211,14 @@ const make = Effect.fn("WorkspaceRecords.make")(function* (storage: WorkspaceSto
     return { record, etag: reply.etag };
   });
 
+  const names = Effect.gen(function* () {
+    const url = new URL(`${storage.endpoint}/${storage.bucket}`);
+    url.search = new URLSearchParams({ "list-type": "2", delimiter: "/", prefix: `${storage.prefix}/workspaces/` }).toString();
+    const { status, text } = yield* request("GET", "", { url: url.toString() });
+    if (status !== 200) return yield* new StorageUnavailableError({ detail: `HTTP ${status}`, rejected: false });
+    return [...text.matchAll(/\/workspaces\/([a-z0-9-]+)\.json<\/Key>/gu)].map(([, name]) => name!);
+  });
+
   const write = Effect.fn("WorkspaceRecords.write")(function* (
     name: string,
     record: WorkspaceRecord,
@@ -262,6 +272,7 @@ const make = Effect.fn("WorkspaceRecords.make")(function* (storage: WorkspaceSto
 
   return WorkspaceRecords.of({
     read,
+    names,
     write,
     verify,
     reportLink: (machine, seconds) => link("PUT", reportKey(machine), seconds),

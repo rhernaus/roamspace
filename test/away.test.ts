@@ -258,7 +258,7 @@ it("runs here without another machine or without Git, and says so", () => {
   fs.rmSync(path.join(dir, "ssh_config"));
   const { out, said } = away(["pwd"]);
   assert.strictEqual(out, home);
-  assert.include(said, "there is no extra machine");
+  assert.include(said, "no extra machine is in use");
 });
 
 it("stops the command there when it is stopped here, also the hard way", async () => {
@@ -1148,7 +1148,7 @@ it("rents, and tells why not", async () => {
   assert.strictEqual(service.asked.length, 4);
   const more = serve([{ state: "ready", text: "small-2 is ready." }, { state: "done", text: "It is over." }]);
   await later(["--rent", "small", "--another", "--hours", "1"]);
-  await later(["--stop-renting", "small-2"]);
+  await later(["--stop", "small-2"]);
   more.stop();
   assert.deepInclude(more.asked[0], { ask: "rent", size: "small", another: true, hours: 1 });
   assert.deepInclude(more.asked[1], { ask: "stop", size: "small-2" });

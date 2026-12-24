@@ -13,7 +13,7 @@ import * as path from "node:path";
 /** The user has to be able to read a command at a glance. */
 const LONGEST = 300;
 const USAGE = `Usage: away [--on <machine>] [--send <path>]... [--back <path>]... <command>
-       away --status | --rent <size> [--hours <n>] [--another] | --stop-renting [<machine>]
+       away --status | --stop [<machine>] | --rent <size> [--hours <n>] [--another]
        away --relay --why <reason> <command> | --relay --wait
 
 Runs a command on an extra machine of this workspace, or here if there is none. It gets a copy of this Git project.
@@ -38,11 +38,12 @@ If there is none, or packages change, install them there with: away <install com
 
   --status       show the CPUs, the load over 1, 5 and 15 minutes, and the memory of this machine and of the others,
                  and what is in use or can be rented
+  --stop         stop using the machine that you name, or all of them, for everyone in this workspace. Without this,
+                 they end by themselves
   --rent <size>  rent a machine within the owner's budget, and call it rented-<size>. Tell the user when you do. All
                  projects of this workspace can use it. With --another, also if there is one of that size already.
   --hours <n>    for so many hours at most, instead of 1. It ends earlier after 15 minutes without a command, and a
                  machine of the owner after an hour.
-  --stop-renting end that earlier, for everyone in this workspace: the one that you name, or all of them
 
   --relay        ask the user to run one command on a machine that only they can reach. They started that with
                  \`roamspace relay\`. They see each command there, decide, and choose whether you get the output.
@@ -166,11 +167,13 @@ const parseRelay = ([flag, ...rest]) => {
 
 /** The options that run no command. */
 const parseQuestion = (args) => {
-  const [flag, ...rest] = args.flatMap((arg) => (/^--(rent|hours|stop-renting)=/u.test(arg) ? arg.split(/=(.*)/su, 2) : [arg]));
+  const [flag, ...rest] = args.flatMap((arg) => (/^--(rent|hours|stop|stop-renting)=/u.test(arg) ? arg.split(/=(.*)/su, 2) : [arg]));
   if (flag === "--status" && rest.length === 0) return { flag };
-  if (flag === "--stop-renting" && rest.length <= 1 && (rest.length === 0 || NAME.test(rest[0]))) return { flag, size: rest[0] };
+  // Until 0.10.0 it was only `--stop-renting`.
+  const isStop = flag === "--stop" || flag === "--stop-renting";
+  if (isStop && rest.length <= 1 && (rest.length === 0 || NAME.test(rest[0]))) return { flag, size: rest[0] };
   if (flag !== "--rent") {
-    if (["--status", "--stop-renting"].includes(flag)) throw new Failure(USAGE);
+    if (flag === "--status" || isStop) throw new Failure(USAGE);
     return {};
   }
   const asked = { flag, size: rest.shift() };
@@ -1022,7 +1025,7 @@ const main = async (args) => {
   if (!canGo && on !== undefined) throw new Failure(`this is not a Git project, so it cannot go to ${on}.${hint} Nothing ran.`);
   const machine = await choose(on, project);
   if (machine === undefined) {
-    say("there is no extra machine, so this runs here.");
+    say("no extra machine is in use, so this runs here. See which are free with `away --status`, and use one with --on.");
     await relieve();
     return runHere(command);
   }

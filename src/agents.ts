@@ -144,6 +144,12 @@ const stateOf = (rental: Rental, now: number, currency?: string) => {
 export const money = (millionths: number, currency: string) =>
   `${currency}${(Math.ceil(millionths / 1000) / 1000).toFixed(3).replace(/0$/u, "")}`;
 
+/** The user can do something about it, so this says what. */
+const mayNot = ([cloud]: ReadonlyArray<string>) =>
+  cloud === undefined
+    ? "Agents cannot rent, because the owner has not added a cloud provider. They can, with `roamspace cloud add`."
+    : `The owner has not allowed agents in this workspace to rent. They can, with \`roamspace cloud budget ${cloud}\`.`;
+
 export const answerAsk = Effect.fn("agents.answerAsk")(function* (
   ports: AgentPorts,
   name: string,
@@ -254,7 +260,7 @@ export const answerAsk = Effect.fn("agents.answerAsk")(function* (
     break;
   }
   if (ask === "rent" && budget === undefined && mine === undefined)
-    return yield* refuse(`The owner has not allowed agents in this workspace to rent.${freeInWords}`);
+    return yield* refuse(`${mayNot(clouds)}${freeInWords}`);
   // Without one, what is rented can still be told.
   const market =
     cloud === undefined || mine !== undefined
@@ -285,13 +291,11 @@ export const answerAsk = Effect.fn("agents.answerAsk")(function* (
             .map((one) => ({ label: nameOf(one), isOwn: one.isOwn, text: "is getting ready." })),
         ],
         closed:
-          clouds.length === 0
-            ? "The owner has not added a cloud provider."
-            : market === undefined
-              ? `${cloud} does not answer now.`
-              : policy
-                ? null
-                : "The owner has not allowed agents in this workspace to rent.",
+          clouds.length > 0 && market === undefined
+            ? `${cloud} does not answer now.`
+            : policy
+              ? null
+              : mayNot(clouds),
         ...(market === undefined
           ? {}
           : { currency: market.currency, offers: market.offers, provider: market.left }),

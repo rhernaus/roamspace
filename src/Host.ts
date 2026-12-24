@@ -179,6 +179,8 @@ export class WorkspaceHost extends Context.Service<
     ) => Effect.Effect<string, WorkspaceHostError>;
     /** Workspaces with anything on this machine. */
     readonly local: Effect.Effect<ReadonlyArray<string>>;
+    /** Those, and all others in the bucket. Without an answer from it, only those. */
+    readonly all: Effect.Effect<ReadonlyArray<WorkspaceStatus>, WorkspaceHostError>;
   }
 >()("roamspace/WorkspaceHost") {}
 
@@ -916,6 +918,15 @@ const make = Effect.fn("WorkspaceHost.make")(function* (options: {
     return names;
   }).pipe(Effect.orElseSucceed(() => []));
 
+  const all = Effect.gen(function* () {
+    const here: ReadonlyArray<string> = yield* localNames;
+    const stored = yield* Effect.orElseSucceed(records.names, () => []);
+    const others = stored.filter((name) => !here.includes(name));
+    const found = yield* Effect.forEach([...here, ...others], status, { concurrency: 10 });
+    // Of a deleted one, only files on this machine matter.
+    return found.filter(({ name, record }) => here.includes(name) || (record && record.state !== "deleted"));
+  });
+
   return WorkspaceHost.of({
     prepare,
     shareImage,
@@ -929,6 +940,7 @@ const make = Effect.fn("WorkspaceHost.make")(function* (options: {
     status,
     exec,
     local: localNames,
+    all,
   });
 });
 

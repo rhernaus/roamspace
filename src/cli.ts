@@ -427,17 +427,16 @@ const moveCommand = Command.make("move", {
 );
 
 const listCommand = Command.make("list", homeFlag).pipe(
-  Command.withDescription("Show the workspaces this machine has run and where they are now."),
+  Command.withDescription("Show all your workspaces and where they are, and the extra machines in use from here."),
   Command.withHandler((flags) =>
     withMachine(
       flags,
       Effect.fnUntraced(function* (machine) {
         const host = yield* machine.host;
-        const names = yield* host.local;
+        const workspaces = yield* host.all;
         const rentals = yield* machine.rentals;
-        if (names.length === 0 && rentals.length === 0) yield* Console.log("No workspaces on this machine yet.");
-        for (const name of names) {
-          const { record, owned, container, kept } = yield* host.status(name);
+        if (workspaces.length === 0 && rentals.length === 0) yield* Console.log("No workspaces yet.");
+        for (const { name, record, owned, container, kept } of workspaces) {
           const now = yield* Clock.currentTimeMillis;
           const problem =
             (yield* machine.problem(name)) ??
@@ -664,8 +663,15 @@ const lineOf = (rental: Rental) => {
 
 const priceOf = ({ price }: Offer, currency: string) =>
   price === null ? "an unknown price" : `${money(price, currency)} per hour`;
-const offerLine = (offer: Offer, currency: string | null) =>
-  `  ${offer.size.padEnd(12)}${String(offer.cpus).padStart(4)} CPUs${String(offer.memoryGb).padStart(5)} GB${currency === null ? "" : `  ${priceOf(offer, currency)}`}${offer.unavailable === null ? "" : `  (not now: ${offer.unavailable})`}`;
+const listOffers = (offers: ReadonlyArray<Offer>, currency: string | null) => {
+  const width = Math.max(...offers.map(({ size }) => size.length));
+  return offers
+    .map(
+      (one) =>
+        `  ${one.size.padEnd(width)}${String(one.cpus).padStart(5)} CPUs${String(one.memoryGb).padStart(5)} GB${currency === null ? "" : `  ${priceOf(one, currency)}`}${one.unavailable === null ? "" : `  (not now: ${one.unavailable})`}`,
+    )
+    .join("\n");
+};
 
 const showExtra = Effect.fnUntraced(function* (
   machine: WorkspaceMachine.WorkspaceMachine["Service"],
@@ -687,7 +693,7 @@ const showExtra = Effect.fnUntraced(function* (
         ? `\n${isOwn ? "Your own machines" : cloud}: ${problem}`
         : offers.length === 0
           ? "\nNone of your other machines lends. To change that, run `roamspace machine lend` on one."
-          : `\n${isOwn ? "Your own machines, for free" : `To rent from ${cloud}`}: ${how}\n${offers.map((one) => offerLine(one, isOwn ? null : currency)).join("\n")}`,
+          : `\n${isOwn ? "Your own machines, for free" : `To rent from ${cloud}`}: ${how}\n${listOffers(offers, isOwn ? null : currency)}`,
     );
   }
 });
@@ -772,7 +778,7 @@ const burstCommand = Command.make("burst", {
         const offer = provider?.offers.find((one) => one.size === size);
         if (providers.length === 1 && provider?.problem === null && offer === undefined)
           return yield* usage(
-            `${provider.cloud} has no size ${size}. Choose from:\n${provider.offers.map((one) => offerLine(one, provider.currency)).join("\n")}`,
+            `${provider.cloud} has no size ${size}. Choose from:\n${listOffers(provider.offers, provider.currency)}`,
           );
         const price = providers.length === 1 && offer ? `, for ${priceOf(offer, provider!.currency)}` : "";
         // It watches the rented machine and deletes it.
