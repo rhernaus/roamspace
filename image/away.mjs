@@ -33,8 +33,8 @@ A new copy first installs the tools that the project asks for through mise, and 
 If there is none, or packages change, install them there with: away <install command>
 
   --status       show the CPUs and memory of this machine and of the others, and what is in use or can be rented
-  --rent <size>  rent a machine within the owner's budget. Tell the user when you do. All projects of this
-                 workspace can use it. With --another, also if there is one of that size already.
+  --rent <size>  rent a machine within the owner's budget, and call it rented-<size>. Tell the user when you do. All
+                 projects of this workspace can use it. With --another, also if there is one of that size already.
   --hours <n>    for so many hours at most, instead of 1. It ends earlier after 15 minutes without a command, and a
                  machine of the owner after an hour.
   --stop-renting end that earlier, for everyone in this workspace: the one that you name, or all of them`;

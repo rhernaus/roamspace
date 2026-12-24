@@ -48,10 +48,11 @@ and only if the command started with the same one, or without one, such as with 
 they are, and `away` names them. What does not exist at home always comes.
 
 **Agents never get your provider's key.** `away --rent` puts a small file in a folder that the service reads once a
-second. The service checks it against the workspace's budget, and rents. Its answer is in a folder that the workspace can
-only read. How to reach each machine is there too, so `away --on` can choose one. The budgets, and what was rented, are one object in your bucket. Each change replaces exactly the
-version that it was based on, so two machines cannot both spend the last dollar. The full price is written there
-before a machine is made, and becomes the real one only after the provider says that the machine is gone.
+second. The service checks it against the workspace's budget, and rents. Its answer is in a folder that the workspace
+can only read. How to reach each machine is there too, so `away --on` can choose one. The budgets, and what was rented,
+are one object in your bucket. Each change replaces exactly the version that it was based on, so two machines cannot
+both spend the last dollar. The full price is written there before a machine is made, and becomes the real one only
+after the provider says that the machine is gone.
 
 A provider needs only five functions, in [`src/clouds.ts`](../src/clouds.ts): tell which sizes it has and what they
 cost, create a machine that runs a script and ends by itself, tell its address, find one by name, and delete one.

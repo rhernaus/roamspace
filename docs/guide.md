@@ -172,10 +172,11 @@ runs at home, and the next ones go there. It never rents by itself. You can do i
   hour without a command, and after 12 hours at the latest. For your own `burst`, `--idle` and `--hours` work as with a
   rented machine. Then the container and the copy are deleted. The first time takes some minutes, if that machine does
   not have the workspace image yet.
-- **Your own work there keeps going.** If both want all processors, your programs still get about half of
-  them or more, however many workspaces use the machine. If you do nothing there, the containers get them all. Each gets at most half of the memory, and not more than is free when it
-  starts, or than what other containers may still take. If memory runs out, the system normally ends their programs first. A machine is not lent while it is overloaded, has
-  less than 3 GB of memory to give, or less than 20 GB of free disk. Below 5 GB of disk, it ends.
+- **Your own work there keeps going.** If both want all processors, your programs still get about half of them or more,
+  however many workspaces use the machine. If you do nothing there, the containers get them all. Each gets at most half
+  of the memory, and not more than is free when it starts, or than what other containers may still take. If memory runs
+  out, the system normally ends their programs first. A machine is not lent while it is overloaded, has less than 3 GB
+  of memory to give, or less than 20 GB of free disk. Below 5 GB of disk, it ends.
 - **The machines must reach each other.** The container listens on the machine's Tailscale address. Without
   Tailscale, name an address that the others can reach, with `--address`. SSH between them is not needed.
 - **All machines need the same roamspace version.**
