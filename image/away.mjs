@@ -528,15 +528,14 @@ const mayRead = (file) => {
  */
 const copyThere = async (project, paths, id) => {
   if (paths.length === 0) return false;
-  const [states, staying] = [new Map(), []];
+  const [files, staying] = [new Set(), []];
   for (const one of paths)
     if (!statOf(path.join(project.root, one))) throw new Failure(`${one} does not exist.`);
   walk(project.root, paths, (file, stat) => {
     if (file.split(path.sep).includes(".git")) return;
     const stays = isPrivate(path.basename(file)) && !paths.includes(file);
     if (stays || !(stat.isSymbolicLink() || mayRead(path.join(project.root, file)))) staying.push(file);
-    // Before it is read, so that no later change is missed.
-    else states.set(file, stateOf(stat));
+    else files.add(file);
   });
   // Git sent the ones that it knows.
   const known =
@@ -544,7 +543,7 @@ const copyThere = async (project, paths, id) => {
       ? lines(await call("git", ["-C", project.root, "ls-files", "-z", "--", ...staying], { env: { GIT_LITERAL_PATHSPECS: "1" }, raw: true }))
       : [];
   tellStaying([...new Set(staying)].filter((file) => !known.includes(file)));
-  if (states.size === 0) return false;
+  if (files.size === 0) return false;
   const rsync = (whole) =>
     withConnection(() =>
       call(
@@ -556,7 +555,7 @@ const copyThere = async (project, paths, id) => {
           `--rsync-path=${thereCommand("files", { root: project.root, id, whole })}`, `${project.root}/`, "there:.",
         ],
         // An agent may stop waiting for a large one. Then it goes on, and the next try finds it there.
-        { ok: [0, VANISHED], input: [...states.keys()].join("\0"), log: path.join(DIR, `files-${process.pid}`), name: "sending files" },
+        { ok: [0, VANISHED], input: [...files].join("\0"), log: path.join(DIR, `files-${process.pid}`), name: "sending files" },
       ),
     );
   const slow = setTimeout(() => say("sending files. If you stop this, sending goes on, so try again."), 5000);
@@ -567,8 +566,6 @@ const copyThere = async (project, paths, id) => {
       return rsync(true);
     })
     .finally(() => clearTimeout(slow));
-  // Only with this, the command takes them. The copy remembers which version of each file it has.
-  await withConnection(() => askThere("sent", { root: project.root, id }, { input: JSON.stringify([...states]) }));
   return true;
 };
 
@@ -672,6 +669,12 @@ const walk = (root, paths, see) => {
     } else if (stat) see(one, stat);
   }
 };
+/** What is in it. */
+const digest = async (file) => {
+  const sum = createHash("sha256");
+  for await (const part of fs.createReadStream(file)) sum.update(part);
+  return sum.digest("hex");
+};
 const stateOf = (stat) => stat && [stat.ino, stat.size, stat.mtimeNs, stat.ctimeNs].join();
 /** To see later whether they changed, also if Git ignores them. */
 const statesOf = (project, paths) => {
@@ -711,6 +714,20 @@ const bringBack = async (project, snapshot, wanted, extra, states, id) => {
     const unknown = (file) =>
       (!sent.has(file) || within(file, extra)) && !wanted.includes(file) && !within(file, ignored);
 
+    // What is here can be newer: it changed after it was sent, or came from another build. So it only makes place
+    // for what the command wrote, and only if the command started with the same or without one.
+    const [newer, idle] = [new Set(), []];
+    for (const [file, { start, touched }] of Object.entries(packed.files)) {
+      const [target, source] = [project.root, files].map((root) => path.join(root, file));
+      if (!came.has(file) || !statOf(target)?.isFile() || (touched && start === undefined)) continue;
+      const here = await digest(target).catch(() => undefined);
+      if (here === (await digest(source))) continue;
+      if (touched && here !== start) newer.add(file);
+      if (touched) continue;
+      came.delete(file);
+      idle.push(file);
+    }
+
     const refused = [];
     const whyNot = (file) => {
       if (!within(file, wanted)) return "was not asked for.";
@@ -723,9 +740,8 @@ const bringBack = async (project, snapshot, wanted, extra, states, id) => {
       const now = statOf(path.join(project.root, file), { bigint: true });
       if (now?.isDirectory()) return "is a folder here.";
       if (stateOf(now) !== states.get(file)) return "changed here meanwhile.";
-      const [, version] = packed.files[file] ?? [];
-      if (now && version && version !== stateOf(now)) return "changed here after it was sent or came back.";
-      const unsent = snapshot ? unknown(file) : !wanted.includes(file);
+      if (newer.has(file)) return "is another version here than the one that the command started with. To get it, first remove it here.";
+      const unsent = snapshot ? unknown(file) : !wanted.includes(file) && packed.files[file]?.start === undefined;
       if (now && unsent && !within(file, extra) && !extra.includes("")) return "was not sent, so it stays. Name it itself to get it.";
       // A link can lead out of the project, or to its Git hooks.
       const parent = parentOf(path.join(project.root, file));
@@ -743,7 +759,7 @@ const bringBack = async (project, snapshot, wanted, extra, states, id) => {
       came.delete(file);
       refused.push(`${file} is ignored by Git here. Name it itself to get it.`);
     }
-    const written = [];
+    let written = 0;
     for (const file of came) {
       const [source, target] = [path.join(files, file), path.join(project.root, file)];
       const [old, next] = [target, source].map((one) => statOf(one));
@@ -759,16 +775,16 @@ const bringBack = async (project, snapshot, wanted, extra, states, id) => {
       // Someone can have changed it during the copying.
       if (allowed(file)) {
         fs.renameSync(beside, target);
-        written.push([file, stateOf(statOf(target, { bigint: true }))]);
+        written += 1;
       } else fs.rmSync(beside);
     }
     for (const file of others) refused.push(`${file} is a link.`);
     for (const one of wanted)
       if (!packed.names.includes(one) && ![...came, ...others, ...sent].some((file) => within(file, [one])))
         refused.push(`${one} does not exist there.`);
-    if (written.length > 0)
-      await withConnection(() => askThere("returned", { root: project.root, id }, { input: JSON.stringify(written) }));
-    say(`brought back ${written.length} changed ${written.length === 1 ? "file" : "files"}.`);
+    say(`brought back ${written} changed ${written === 1 ? "file" : "files"}.`);
+    if (idle.length > 0)
+      say(`other versions there, which the command did not change: ${idle.slice(0, 5).join(", ")}${idle.length > 5 ? ", …" : ""}. To get them, first remove them here.`);
     for (const reason of refused.slice(0, 20)) say(`not brought back: ${reason}`);
     if (refused.length > 20) say(`not brought back: ${refused.length - 20} more.`);
     return refused.length === 0;
@@ -918,18 +934,12 @@ const resultOf = (id) => path.join(STORE, "results", id);
 const runningIn = (root) => path.join(os.tmpdir(), "away-running", hash(root));
 /** Where files from rsync wait for one command. */
 const boxOf = (root, id) => path.join(STORE, hash(root), "arriving", id);
-/** For files that rsync sent or that came back: what they were like here then, and what at home. */
-const readVersions = (root) => {
+const runnerOf = (id) => {
   try {
-    return JSON.parse(fs.readFileSync(path.join(STORE, hash(root), "versions.json"), "utf8"));
+    return /^runs (\d+)$/u.exec(fs.readFileSync(resultOf(id), "utf8"))?.[1] ?? NaN;
   } catch {
-    return {};
+    return NaN;
   }
-};
-const addVersions = (root, versions) => {
-  const file = path.join(STORE, hash(root), "versions.json");
-  fs.writeFileSync(`${file}.${process.pid}`, JSON.stringify({ ...readVersions(root), ...Object.fromEntries(versions) }));
-  fs.renameSync(`${file}.${process.pid}`, file);
 };
 const isAlive = (pid) => {
   try {
@@ -1037,7 +1047,8 @@ const there = {
     const [box, all] = [boxOf(root, id), path.dirname(boxOf(root, id))];
     if (whole) fs.rmSync(box, { recursive: true, force: true });
     for (const folder of ["files", "partial"]) fs.mkdirSync(path.join(box, folder), { recursive: true });
-    const isOld = (one) => Date.now() - (statOf(path.join(all, one))?.mtimeMs ?? 0) > TRY_MS;
+    /** Not one of a command that still waits. */
+    const isOld = (one) => Date.now() - (statOf(path.join(all, one))?.mtimeMs ?? 0) > TRY_MS && !isAlive(runnerOf(one));
     for (const one of fs.readdirSync(all).filter(isOld)) fs.rmSync(path.join(all, one), { recursive: true, force: true });
     const tries = fs.readdirSync(all).filter((one) => one !== id).slice(0, 10);
     const known = whole ? [] : [placed(root), ...tries.map((one) => path.join(all, one, "files"))].filter((one) => fs.existsSync(one));
@@ -1045,11 +1056,6 @@ const there = {
     const child = spawn("rsync", [mode, ...options, ...args.slice(0, -1), `${box}/files/`], { stdio: "inherit" });
     return new Promise((resolve) => child.on("error", () => resolve(127)).on("exit", (code) => resolve(code ?? 1)));
   },
-  sent: ({ root, id }) => {
-    fs.writeFileSync(path.join(boxOf(root, id), "versions.json"), fs.readFileSync(0));
-    return 0;
-  },
-
   /** Makes the copy equal to the project at home. Ignored files, such as installed packages, stay. */
   update: async ({ id, store, root: wanted, commit, head, branch, upstream, alone, direct, runner }) => {
     const root = placed(wanted);
@@ -1068,7 +1074,8 @@ const there = {
       call("git", ["-C", root, "-c", "gc.auto=0", ...args], { env: { GIT_INDEX_FILE: index } });
     /** Every command starts with exactly the files that are at home. */
     const box = boxOf(wanted, id);
-    const arrived = direct.length === 0 ? [] : JSON.parse(fs.readFileSync(path.join(box, "versions.json"), "utf8"));
+    const arrived = [];
+    if (direct.length > 0) walk(path.join(box, "files"), fs.readdirSync(path.join(box, "files")), (file) => arrived.push(file));
     // What Git ignores at home, it can see here as new, and then remove.
     const names = path.join(own, "names");
     const ignored = () => (fs.existsSync(names) ? fs.readFileSync(names, "utf8") : "");
@@ -1078,20 +1085,18 @@ const there = {
     }
     /** Puts them in the copy. */
     const receive = () => {
-      const versions = [];
-      for (const [file, version] of arrived.splice(0)) {
-        // Removed at home while it was sent.
-        if (!statOf(path.join(box, "files", file))) continue;
+      for (const file of arrived.splice(0)) {
         const target = path.join(root, file);
         // A folder can take the place of a file or a link, and the other way around.
-        for (let above = path.dirname(target); above !== root; above = path.dirname(above))
+        let above = root;
+        for (const part of file.split(path.sep).slice(0, -1)) {
+          above = path.join(above, part);
           if (statOf(above)?.isDirectory() === false) fs.rmSync(above);
+        }
         if (statOf(target)?.isDirectory()) fs.rmSync(target, { recursive: true });
         fs.mkdirSync(path.dirname(target), { recursive: true });
         fs.renameSync(path.join(box, "files", file), target);
-        versions.push([file, [stateOf(statOf(target, { bigint: true })), version]]);
       }
-      if (versions.length > 0) addVersions(wanted, versions);
       fs.rmSync(box, { recursive: true, force: true });
     };
     const mayJoin = async () =>
@@ -1206,6 +1211,12 @@ const there = {
       const tools = missing.split("\n").map((line) => line.split(/\s+/u, 2).join(" "));
       say(`this project asks for tools that are not there: ${tools.join(", ")}. Install them with \`away mise install\`.`);
     }
+    const root = placed(input.root);
+    const names = input.commit === undefined ? input.back : input.back.length > 0 ? await ignoredNames(root, input.back) : [];
+    // For what Git does not know: with what the command starts.
+    const before = new Map();
+    walk(root, names, (file, stat) => before.set(file, { state: stateOf(stat), sum: "" }));
+    for (const [file, entry] of before) entry.sum = await digest(path.join(root, file)).catch(() => "");
     if (cancelled) return end("", NOT_RUN);
     const group = startGroup(input.command, { cwd, stdio: ["ignore", "inherit", "inherit"] });
     cancel = group.stop;
@@ -1215,20 +1226,15 @@ const there = {
     if (cut) return end("cut off", NOT_RUN);
     if (input.back.length > 0 && signal === null) {
       const archive = `${result}.tar.gz`;
-      const root = placed(input.root);
       const env = { GIT_INDEX_FILE: path.join(own, "index"), GIT_LITERAL_PATHSPECS: "1" };
       const list = async (...what) =>
         lines(await call("git", ["-C", root, "ls-files", "-z", ...what], { env, raw: true }));
       try {
         // What Git ignores, such as installed packages, only if it is named itself.
-        const names = input.commit === undefined ? input.back : await ignoredNames(root, input.back);
-        // Not what is still as it was sent or came back: that can be older than what is at home.
-        const versions = readVersions(input.root);
-        const isGits = (file) => file.split(path.sep).includes(".git");
-        const packed = { names: input.back.filter((one) => statOf(path.join(root, one)) && !isGits(one)), files: {} };
+        const packed = { names: input.back.filter((one) => statOf(path.join(root, one)) && !one.split(path.sep).includes(".git")), files: {} };
         walk(root, names, (file, stat) => {
-          const [here, home] = versions[file] ?? [];
-          if (here !== stateOf(stat) && !isGits(file)) packed.files[file] = [stateOf(stat), home];
+          const start = before.get(file);
+          if (!file.split(path.sep).includes(".git")) packed.files[file] = { start: start?.sum, touched: stateOf(stat) !== start?.state };
         });
         fs.writeFileSync(`${result}.json`, JSON.stringify(packed));
         const files = Object.keys(packed.files);
@@ -1275,13 +1281,6 @@ const there = {
     await call("cat", [file], { stdio: ["ignore", "inherit", "pipe"] });
     return 0;
   },
-  /** Home has these now, as they were when they were packed. */
-  returned: ({ root, id }) => {
-    const { files } = JSON.parse(fs.readFileSync(`${resultOf(id)}.json`, "utf8"));
-    addVersions(root, JSON.parse(fs.readFileSync(0, "utf8")).filter(([file]) => files[file]).map(([file, home]) => [file, [files[file][0], home]]));
-    return 0;
-  },
-
   fetch: async ({ id }) => {
     const archive = `${resultOf(id)}.tar.gz`;
     if (!fs.existsSync(archive)) throw new Failure("the command was killed, or its files could not be packed.");

@@ -532,13 +532,15 @@ it("runs in a folder without Git on what is named, and on nothing else", () => {
   fs.rmSync(path.join(folder, "notes.txt"));
   const all = away(["--send", "..", "--send", "../code/.env", "ls -A . ..; echo made > new; echo there > ../data/old/x; echo no > ../other"], path.join(folder, "code"));
   assert.strictEqual(all.out, ".:\n.env\na b.py\n\n..:\ncode\ndata", all.said);
-  // It brings back only what is named, and replaces only what was sent.
-  put("other", "mine\n");
-  const back = away(["--send", "data", "--back", "data", "--back", "code", "echo 2 > data/old/x; echo 3 > 'code/a b.py'; true"], folder);
+  // It brings back only what is named, and replaces only what the command started with.
+  put("code/mine", "mine\n");
+  const back = away(["--send", "data", "--back", "data", "--back", "code", "echo 2 > data/old/x; echo 3 > 'code/a b.py'; echo 4 > code/mine; echo no > notes.txt"], folder);
   assert.strictEqual(fs.readFileSync(path.join(folder, "data/old/x"), "utf8"), "2\n", back.said);
   assert.strictEqual(fs.readFileSync(path.join(folder, "code/new"), "utf8"), "made\n");
-  assert.strictEqual(fs.readFileSync(path.join(folder, "code/a b.py"), "utf8"), "code/a b.py\n");
-  assert.include(back.said, "code/a b.py was not sent, so it stays");
+  assert.strictEqual(fs.readFileSync(path.join(folder, "code/a b.py"), "utf8"), "3\n");
+  assert.strictEqual(fs.readFileSync(path.join(folder, "code/mine"), "utf8"), "mine\n");
+  assert.include(back.said, "code/mine was not sent, so it stays");
+  assert.isFalse(fs.existsSync(path.join(folder, "notes.txt")));
   // Not from other folders, which can have sign-ins, nor all projects at once.
   for (const cwd of [env.AWAY_PROJECTS!, env.HOME!]) {
     const refused = away(["--send", ".", "pwd"], cwd);
@@ -569,7 +571,7 @@ it("never replaces a file here with an older one that was sent before", () => {
   assert.deepStrictEqual([idle.code, read("dist/in"), read("dist/out")], [0, "newer\n", "made\n"], idle.said);
   const both = away(["--back", "dist", "echo there >> dist/in"]);
   assert.strictEqual(both.code, 75);
-  assert.include(both.said, "dist/in changed here after it was sent or came back.");
+  assert.include(both.said, "dist/in is another version here than the one that the command started with.");
   assert.strictEqual(read("dist/in"), "newer\n");
   // Sent again, it comes back, also twice in a row.
   assert.strictEqual(away(["--send", "dist", "--back", "dist", "echo 1 >> dist/in"]).code, 0);
@@ -658,7 +660,7 @@ it("keeps later work here when a sent file changes there, whoever sent it", asyn
   const two = later(["--send", "dist", "cat dist/in"]);
   await new Promise((resolve) => setTimeout(resolve, 2500));
   fs.writeFileSync(copy("go"), "");
-  assert.include((await one).said, "dist/in changed here after it was sent");
+  assert.include((await one).said, "dist/in is another version here");
   assert.strictEqual(read("dist/in"), "edit\n");
   // What that command changed in its copy does not count for who sent the file.
   assert.strictEqual((await two).out, "edit");
@@ -666,11 +668,34 @@ it("keeps later work here when a sent file changes there, whoever sent it", asyn
   // What came back can be older than work here too.
   assert.strictEqual(away(["--back", "dist", "echo made > dist/out"]).code, 0);
   write("dist/out", "better\n");
-  assert.strictEqual(away(["--back", "dist", "true"]).code, 0);
+  const idle = away(["--back", "dist", "true"]);
+  assert.strictEqual(idle.code, 0);
+  assert.include(idle.said, "other versions there, which the command did not change: dist/out.");
   assert.strictEqual(read("dist/out"), "better\n");
   assert.strictEqual(away(["--back", "dist", "echo more >> dist/out"]).code, 75);
   assert.strictEqual(read("dist/out"), "better\n");
+  fs.rmSync(path.join(home, "dist/out"));
+  assert.strictEqual(away(["--back", "dist", "true"]).code, 0);
+  assert.strictEqual(read("dist/out"), "made\nmore\n");
 }, 40_000);
+
+it("brings back a build over an old one of here, and only what the command changed", () => {
+  write("dist/app", "built here long ago\n");
+  const first = away(["--back", "dist", "mkdir -p dist; echo built > dist/app; echo '#!/bin/sh' > dist/run"]);
+  assert.deepStrictEqual([first.code, read("dist/app")], [0, "built\n"], first.said);
+  const second = away(["--back", "dist", "echo built again > dist/app; chmod +x dist/run"]);
+  assert.include(second.said, "brought back 2 changed files.");
+  assert.strictEqual(read("dist/app"), "built again\n");
+  assert.notStrictEqual(fs.statSync(path.join(home, "dist/run")).mode & 0o100, 0);
+  assert.include(away(["--back", "dist", "true"]).said, "brought back 0 changed files.");
+});
+
+it("does not remove what a link there leads to", () => {
+  write("dist/previous/config", "keep\n");
+  away(["--send", "dist", "ln -s previous dist/current"]);
+  write("dist/current/config/option", "x\n");
+  assert.strictEqual(away(["--send", "dist/current", "cat dist/previous/config dist/current/config/option"]).out, "keep\nx");
+});
 
 it("gives each waiting command the files that it sent itself", async () => {
   write("dist/in", "0\n");
@@ -750,7 +775,13 @@ it("leaves ignored files in a named folder where they are, unless they are named
   assert.strictEqual(code, 0, said);
   assert.strictEqual(read("sub/dist/local.db") + read("sub/b.txt"), "work\nnew\n");
   assert.isFalse(fs.existsSync(path.join(home, "sub/node_modules")));
-  assert.strictEqual(away(["--back", "sub/dist", command]).code, 0);
+  // The copy has one of its own by now, so this can be work that is only here.
+  const other = away(["--back", "sub/dist", command]);
+  assert.strictEqual(other.code, 75);
+  assert.include(other.said, "sub/dist/local.db is another version here than the one that the command started with.");
+  assert.strictEqual(read("sub/dist/local.db"), "work\n");
+  fs.rmSync(path.join(home, "sub/dist/local.db"));
+  assert.strictEqual(away(["--back", "sub/dist", "true"]).code, 0);
   assert.strictEqual(read("sub/dist/local.db"), "x\n");
 
   // A hostile machine sends them anyway.
