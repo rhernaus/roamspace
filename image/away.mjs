@@ -236,19 +236,17 @@ const showStatus = async () => {
     return 0;
   }
   print("Rented: nothing.");
-  /** Commands of others get what the owner's own work leaves there. */
-  const restOf = ({ cpus: there, busy = 0 }) => Math.max(Math.round(there - busy), 0);
   if (own.length > 0) print("The owner's other machines, which are free to use:");
   for (const one of own)
     print(
       `  ${one.size}  ${one.cpus} CPUs, ${restOf(one)} without work now. ${one.memoryGb} GB for you.${one.unavailable === null ? "" : `  (not now: ${one.unavailable})`}`,
     );
-  const [free] = own.filter((one) => one.unavailable === null).sort((a, b) => restOf(b) - restOf(a));
+  const free = bestOf(own);
   if (free) {
     const here = overloaded ? share : cpus;
     print(
       restOf(free) > here
-        ? `Heavy work goes faster there: ${restOf(free)} CPUs, against ${overloaded ? "about " : ""}${here} here. Use it with \`away --rent ${free.size}\`, install the project's packages there with \`away\`, and tell the user.`
+        ? `Heavy work goes faster there: ${restOf(free)} CPUs, against ${overloaded ? "about " : ""}${here} here. ${overloaded ? "The next command with `away` asks for it, or do it now" : "Use it"} with \`away --rent ${free.size}\`. Tell the user.`
         : `Work here gets ${overloaded ? "about " : ""}${here} CPUs, so that is not slower. \`away --rent ${free.size}\` only takes work off this machine.`,
     );
   }
@@ -309,15 +307,35 @@ const stopRenting = async () => {
   return 0;
 };
 
-/** Agents should know when this machine is the reason that everything is slow. Not all the time. */
-const hint = () => {
-  if (!loadHere().overloaded) return;
+/** How much of a machine is left next to the owner's own work there. */
+const restOf = ({ cpus, busy = 0 }) => Math.max(Math.round(cpus - busy), 0);
+const bestOf = (own = []) =>
+  own.filter((one) => one.unavailable === null).sort((a, b) => restOf(b) - restOf(a))[0];
+
+/**
+ * When this machine is the reason that everything is slow, the next commands go to a free one of the owner.
+ * An agent hears when there is none. Not all the time.
+ */
+const relieve = async () => {
+  const { overloaded, share } = loadHere();
+  if (!overloaded) return;
   const stamp = path.join(path.dirname(WORK), "away-hint");
   try {
     if (Date.now() - (fs.statSync(stamp, { throwIfNoEntry: false })?.mtimeMs ?? 0) < HINT_EVERY_MS) return;
     fs.writeFileSync(stamp, "");
   } catch {
     return;
+  }
+  try {
+    const { status } = (await ask({ ask: "status" }))();
+    const free = status?.rented === null ? bestOf(status.own) : undefined;
+    if (free && restOf(free) > share) {
+      await ask({ ask: "rent", size: free.size });
+      say(`this machine is overloaded, so commands with \`away\` run on ${free.size} as soon as that is ready. It is the owner's own, so it is free. Tell the user.`);
+      return;
+    }
+  } catch (error) {
+    if (!(error instanceof Failure)) throw error;
   }
   say("this machine is overloaded, so everything here is slow now. `away --status` shows what else you can use.");
 };
@@ -694,8 +712,9 @@ const main = async (args) => {
         `cannot use the rented machine from here (${error.code}). A thread without full access cannot. Nothing ran. Run the command without away.`,
       );
     say("no machine is rented, so this runs here.");
-    hint();
-    return runHere(command);
+    const isUseful = await findProject().then(() => true, () => false);
+    const [code] = await Promise.all([runHere(command), isUseful && relieve()]);
+    return code;
   }
   process.on("exit", () => fs.rmSync(SSH_CONFIG, { force: true }));
   let project;
@@ -809,6 +828,30 @@ const isAlive = (pid) => {
   }
 };
 
+/** What T3 Code runs in a new worktree, if the project says so in its `t3.json`. */
+const setupOf = (root) => {
+  try {
+    const { scripts } = JSON.parse(fs.readFileSync(path.join(root, "t3.json"), "utf8"));
+    return scripts.find((script) => script.runOnWorktreeCreate === true)?.command;
+  } catch {
+    return undefined;
+  }
+};
+const missingTools = (cwd) => call("mise", ["ls", "--current", "--missing", "--no-header"], { cwd }).catch(() => "");
+/** Makes a new copy ready for commands. An agent may stop waiting for it, so it goes on without anyone. */
+const setUp = async (root, log) => {
+  const setup = setupOf(root);
+  const steps = [...((await missingTools(root)) === "" ? [] : ["mise install"]), ...(setup ? [setup] : [])];
+  for (const step of steps) {
+    say(`first, once in this copy: ${step}. If you stop this, it goes on.`);
+    const env = { T3CODE_PROJECT_ROOT: root, T3CODE_WORKTREE_PATH: root };
+    await call("bash", ["-c", `exec >&2\n${step}`], { cwd: root, env, log, name: step }).catch((error) =>
+      say(`${error.message}\naway: the command runs without that. Fix it there with \`away\` if needed.`),
+    );
+  }
+  return steps.length > 0;
+};
+
 const there = {
   /** One for all worktrees of a project, so that history goes there once. */
   store: async ({ store }) => {
@@ -866,8 +909,18 @@ const there = {
     fs.mkdirSync(path.join(dot, "objects/info"), { recursive: true });
     fs.writeFileSync(path.join(dot, "objects/info/alternates"), `${store}/objects\n`);
     if (fs.existsSync(`${store}/shallow`)) fs.copyFileSync(`${store}/shallow`, path.join(dot, "shallow"));
-    await git(["read-tree", "--reset", "-u", commit]);
-    await git(["clean", "-fdq"]);
+    const reset = async () => {
+      await git(["read-tree", "--reset", "-u", commit]);
+      await git(["clean", "-fdq"]);
+    };
+    await reset();
+    const ready = path.join(own, "ready");
+    if (!fs.existsSync(ready)) {
+      fs.writeFileSync(ready, "");
+      // It can change files that Git knows. What Git ignores stays, such as installed packages.
+      if (await setUp(root, path.join(own, "setup.log"))) await reset();
+      if (!isAlive(runner)) return 0;
+    }
     fs.writeFileSync(current, commit);
     await git(["symbolic-ref", "HEAD", `refs/heads/${branch ?? "away"}`]);
     if (head !== null) await git(["update-ref", "HEAD", head]);
@@ -904,13 +957,15 @@ const there = {
 
     // One after the other. Then, commands that need the same files run at the same time.
     const payload = Buffer.from(JSON.stringify({ ...input, runner: process.pid })).toString("base64");
-    const updating = [path.join(own, "lock"), process.execPath, process.argv[1], "--there", "update", payload];
+    // Closed for the programs in it: what a setup leaves in the background must not keep the lock.
+    const updating = ["--close", path.join(own, "lock"), process.execPath, process.argv[1], "--there", "update", payload];
     const marker = path.join(runningIn(input.root), String(process.pid));
     const end = (text, code) => {
       fs.writeFileSync(result, text);
       fs.rmSync(marker, { force: true });
       return code;
     };
+    if (fs.existsSync(path.join(own, "setup.log"))) say("this copy is still being set up, so this waits for that…");
     try {
       const prepared = call("flock", updating, { stdio: ["ignore", "ignore", "inherit"], name: "preparing the copy" });
       // It can have to wait for others.
@@ -923,7 +978,7 @@ const there = {
 
     fs.mkdirSync(cwd, { recursive: true });
     // Otherwise it would run with another version than at home, and nobody would know.
-    const missing = await call("mise", ["ls", "--current", "--missing", "--no-header"], { cwd }).catch(() => "");
+    const missing = await missingTools(cwd);
     if (missing !== "") {
       const tools = missing.split("\n").map((line) => line.split(/\s+/u, 2).join(" "));
       say(`this project asks for tools that are not there: ${tools.join(", ")}. Install them with \`away mise install\`.`);
