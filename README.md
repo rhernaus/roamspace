@@ -24,8 +24,7 @@ A **workspace** is a container with T3 Code, your agents, their tools and your p
 Every workspace has the command `away`. With it, agents see how busy each machine is, and choose where a heavy command
 runs: `away --on my-server pnpm test`. That machine gets a copy of the project, and your own work there goes first.
 
-**Your agents stay in the workspace.** `away` sends a command and a copy of the project, and not the agents' sign-in.
-[Subscriptions and terms](docs/guide.md#subscriptions-and-terms)
+**Only commands go to the other machine. Your agents and their sign-ins stay in the workspace.**
 
 ```sh
 roamspace machine add my-server   # once, over SSH

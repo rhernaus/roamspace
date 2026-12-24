@@ -42,8 +42,9 @@ roamspace create demo
 `--save-key <file>`. You can delete the two files afterwards: roamspace has its own copies in `~/.roamspace`.
 
 **4. [Reach your workspace](#reach-a-workspace).** With a subscription, then sign in there, under **Settings →
-Providers**, and again after each move. roamspace does not copy or save that sign-in of Claude Code and Codex
-([why](#subscriptions-and-terms)). This is [different for a second account](#other-agents-and-accounts).
+Providers**, and again after each move. roamspace does not copy or save that sign-in of Claude Code and Codex:
+[Anthropic does not allow it](https://code.claude.com/docs/en/legal-and-compliance#authentication-and-credential-use).
+This is [different for a second account](#other-agents-and-accounts).
 
 ## Reach a workspace
 
@@ -67,8 +68,7 @@ roamspace move demo my-server
 - `my-server` is a host from your SSH config, with its own hostname, that asks for no password. `machine add` shows the
   name to use with `move`.
 - **The new machine can read and change all your workspaces**, because it gets the bucket's keys and the save key.
-  With `--share-login`, it also gets your agents' API keys. Only a workspace that runs there needs those, and lending does
-  not.
+  With `--share-login`, it also gets your agents' API keys.
 - A move is refused while an agent works or waits for your answer. Running programs stop.
 - No SSH between the machines? Set the other one up with `roamspace setup --storage bucket.json --save-key <file>`. Then
   run `roamspace release demo` on the first, and `roamspace start demo` on the other.
@@ -289,23 +289,6 @@ does not do that itself. roamspace's own tests only cover Claude Code.
 
 So do not add a second Claude account to a workspace, and do not sign another agent in with a Claude subscription. For
 other providers, check that their terms allow it, or use an API key.
-
-### Subscriptions and terms
-
-roamspace is made so that other machines can help without your subscription:
-
-- **Your agents stay in the workspace**, on a machine of yours, with a sign-in that you did there.
-- **`away` sends a command and a copy of the project**, and not that sign-in.
-- **The normal sign-in of Claude Code and Codex is not saved, and does not move along.** You sign in again after a move.
-  [Anthropic writes](https://code.claude.com/docs/en/legal-and-compliance#authentication-and-credential-use) that
-  "developers may not collect, store, or intermediate Claude.ai credentials or session tokens". `setup` also refuses the
-  token of a Claude subscription.
-- **Other sign-ins are saved and do move along**, as the table shows. Every machine that you add can open the saves.
-
-**This is no promise that your use is allowed.** No provider has checked roamspace. Terms differ and change, and can also
-limit automated use. So read those of your provider, or use an API key.
-
-### Tools
 
 Agents install languages and tools without root, with [mise](https://mise.jdx.dev), `uv` and `npm`. Those move along. A
 [short note](../image/agents.md) tells them how a workspace works.
