@@ -21,6 +21,7 @@ import { spentIn } from "./budget.ts";
 import { CLOUDS } from "./clouds.ts";
 import { imageForT3 } from "./image.ts";
 import { OWN } from "./pool.ts";
+import { labelOf } from "./Rentals.ts";
 import * as ProcessRunner from "./ProcessRunner.ts";
 import * as WorkspaceMachine from "./Machine.ts";
 import { WorkspaceStorage } from "./Records.ts";
@@ -418,15 +419,21 @@ const listCommand = Command.make("list", homeFlag).pipe(
         }
         const lending = yield* machine.lending;
         if (lending !== undefined) {
-          const loan = lending === "unknown" ? null : lending.loan;
+          const loans = lending === "unknown" ? [] : lending.loans;
           yield* Console.log(
-            `This machine lends${lending === "unknown" ? ". The bucket does not say to whom." : loan === null ? ", and nobody uses it." : ` to ${loan.name} on ${loan.from}, until ${clockTime(loan.until)} at the latest.${loan.problem === null ? "" : `\n  problem: ${loan.problem}`}`}`,
+            `This machine lends${lending === "unknown" ? ". The bucket does not say to whom yet." : loans.length === 0 ? ", and nobody uses it." : " to:"}`,
+          );
+          for (const { name, from, until, problem } of loans)
+            yield* Console.log(
+              `  ${name} on ${from}, until ${clockTime(until)} at the latest${problem === null ? "" : `\n  problem: ${problem}`}`,
+            );
+        }
+        for (const rental of rentals) {
+          const { machine: rented, cloud, name, until, access, stop, ending, problem, agent } = rental;
+          yield* Console.log(
+            `${rented}: ${labelOf(rental)}, ${cloud === OWN ? "your own machine, used" : `rented from ${cloud}`} ${agent === undefined ? "" : "by an agent "}for ${name}, ${ending || stop ? "is being deleted" : access === null ? "is getting ready" : `until ${clockTime(until)} at the latest`}${problem === null ? "" : `\n  problem: ${problem}`}`,
           );
         }
-        for (const { machine: rented, cloud, name, until, access, stop, ending, problem, agent } of rentals)
-          yield* Console.log(
-            `${rented}: ${(agent?.size ?? access?.own) === undefined ? "" : `${agent?.size ?? access?.own}, `}${cloud === OWN ? "your own machine, used" : `rented from ${cloud}`} ${agent === undefined ? "" : "by an agent "}for ${name}, ${ending || stop ? "is being deleted" : access === null ? "is getting ready" : `until ${clockTime(until)} at the latest`}${problem === null ? "" : `\n  problem: ${problem}`}`,
-          );
       }),
     ),
   ),
@@ -622,7 +629,7 @@ const burstCommand = Command.make("burst", {
     Flag.withDefault(30),
   ),
   stop: Flag.Boolean("stop").pipe(
-    Flag.withDescription("End it now, after the commands that run there."),
+    Flag.withDescription("End all of them, or the one that you name with --on, after the commands that run there."),
     Flag.withDefault(false),
   ),
 }).pipe(
@@ -636,17 +643,22 @@ const burstCommand = Command.make("burst", {
         const { name } = flags;
         yield* checkName(name);
         if (flags.stop) {
-          const rental = (yield* machine.rentals).find((one) => one.name === name);
-          if (rental === undefined)
-            return yield* usage(`This machine rented none for ${name}.`);
-          yield* machine.ensureService;
-          if (!(yield* machine.stopBurst(rental)))
-            return yield* Console.log(
-              `The service on this machine will end ${rental.machine}, but it does not react yet. Follow it with \`roamspace list\`.`,
-            );
-          return yield* Console.log(
-            `✓ New commands of ${name} run here again. ${rental.machine} is deleted when the ones under way are done. Follow it with \`roamspace list\`.`,
+          if (Option.isSome(flags.size) || Option.isSome(flags.cloud))
+            return yield* usage("To end one of them, name it with --on. `roamspace list` shows the names.");
+          const meant = Option.getOrUndefined(flags.on);
+          const rentals = (yield* machine.rentals).filter(
+            (one) => one.name === name && (meant === undefined || labelOf(one) === meant),
           );
+          if (rentals.length === 0) return yield* usage(`${name} has no ${meant ?? "extra machine"} from here.`);
+          yield* machine.ensureService;
+          const stopped = yield* Effect.forEach(rentals, machine.stopBurst, { concurrency: "unbounded" });
+          for (const [i, rental] of rentals.entries())
+            yield* Console.log(
+              stopped[i] === true
+                ? `✓ No new commands of ${name} go to ${labelOf(rental)}. It ends when the ones under way are done. Follow it with \`roamspace list\`.`
+                : `The service on this machine will end ${labelOf(rental)}, but it does not react yet. Follow it with \`roamspace list\`.`,
+            );
+          return;
         }
         if (flags.hours < 1 || flags.hours > 72) return yield* usage("Use 1 to 72 for --hours.");
         if (flags.idle < 1) return yield* usage("Use 1 or more for --idle.");
@@ -666,7 +678,7 @@ const burstCommand = Command.make("burst", {
           tell: Console.log,
         });
         yield* Console.log(
-          `✓ ${name} can use ${own !== undefined ? `your own machine ${own}` : `${rental.machine}, rented from ${rental.cloud}`}.\n\nAgents run heavy commands there with \`away <command>\`. The rest stays here.\n${own === undefined ? "The machine" : "The container there"} is deleted after ${flags.idle} min without such a command, and at ${clockTime(rental.until)} at the latest. End it earlier with:\n  roamspace burst ${name} --stop`,
+          `✓ ${name} can use ${labelOf(rental)}, ${own !== undefined ? "your own machine" : `rented from ${rental.cloud}`}.\n\nAgents run heavy commands there with \`away <command>\`, or \`away --on ${labelOf(rental)} <command>\` if there are more machines. The rest stays here.\n${own === undefined ? "The machine" : "The container there"} is deleted after ${flags.idle} min without such a command, and at ${clockTime(rental.until)} at the latest. End it earlier with:\n  roamspace burst ${name} --stop --on ${labelOf(rental)}`,
         );
       }),
     ),
@@ -830,7 +842,7 @@ const machineLendCommand = Command.make("lend", {
         yield* machine.ensureService;
         const address = yield* machine.lend(Option.getOrUndefined(flags.address));
         yield* Console.log(
-          `✓ Your other machines can run commands here, for one workspace at a time, at ${address}.\n\nIn such a workspace:\n  away --status\n  away --rent ${NodeOS.hostname()}\n\nEnd it with:\n  roamspace machine lend --off`,
+          `✓ Workspaces on your other machines can run commands here, at ${address}.\n\nIn such a workspace:\n  away --status\n  away --on ${NodeOS.hostname()} <command>\n\nEnd it with:\n  roamspace machine lend --off`,
         );
       }),
     ),

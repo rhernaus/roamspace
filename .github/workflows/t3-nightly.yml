@@ -14,8 +14,10 @@ jobs:
     env: { GH_TOKEN: "${{ github.token }}" }
     steps:
       - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
       - uses: actions/setup-node@v7
-        with: { node-version: 26 }
+        with: { node-version: 26, cache: pnpm }
+      - run: pnpm install --frozen-lockfile
       - name: Find the newest T3 Code versions
         id: t3
         run: |

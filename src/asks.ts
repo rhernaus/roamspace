@@ -13,7 +13,7 @@ import type { Offer } from "./clouds.ts";
 
 /** Where the container finds the folders. */
 export const ASKS = "/run/away";
-/** `away` touches this in the first folder while a command runs on a rented machine. */
+/** `away` touches a file in here, named after the machine, while a command runs there. */
 export const USED = "used";
 
 /** The owner has to see exactly what it is, at a glance. */
@@ -23,7 +23,10 @@ const Ask = Schema.Struct({
   at: Schema.Finite,
   /** `borrow` is for a free machine of the owner. It never rents. */
   ask: Schema.Literals(["status", "rent", "borrow", "stop", "relay"]),
+  /** A size of a provider, or the name of a machine. */
   size: Schema.optionalKey(Schema.String.check(Schema.isPattern(/^[\w.-]{1,40}$/u))),
+  /** Also if this workspace has one of that size already. */
+  another: Schema.optionalKey(Schema.Boolean),
   hours: Schema.optionalKey(
     Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 72 })),
   ),
@@ -45,8 +48,15 @@ export interface Answer {
   readonly relay?: { readonly command: string; readonly code: number; readonly output: string };
   readonly status?: {
     readonly machine: string;
-    /** In words, or null. */
-    readonly rented: string | null;
+    /** For the `away` of 0.7, which shows nothing else if this is not null. */
+    readonly rented: null;
+    /** The extra machines of this workspace. */
+    readonly used: ReadonlyArray<{
+      readonly label: string;
+      /** The owner's own, so it is also in `own`. */
+      readonly isOwn: boolean;
+      readonly text: string;
+    }>;
     /** Why agents may not rent, or null if they may. */
     readonly closed: string | null;
     readonly currency?: string;

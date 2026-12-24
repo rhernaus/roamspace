@@ -18,12 +18,17 @@ You work in an unprivileged container that can stop between turns and continue o
   through `mise`, and runs its Setup action from `t3.json`. If there is none, or packages changed, install there with
   `away` too. Variables go behind: `away CI=1 pnpm test`.
   Everything else, such as Git, dev servers and small commands, runs here as usual. More: `away --help`.
-- **Is this machine slow?** When it is overloaded, `away` says so, and gets a free machine of the owner by itself if
-  that helps. `away --status` shows how busy all are, and what you may rent within the owner's budget. Rent with
-  `away --rent <size>`, and only if that helps: for long, heavy work while this machine is overloaded and no free one
-  is there, not for a quick test. **Tell the user in your reply** which one you use, and what it costs at most. It is
-  for all projects and agents of this workspace, and ends by itself when nobody uses it. `away --stop-renting` ends it
-  for everyone, so do that only if the user asks.
+- **Which machine?** `away --status` shows the CPUs, load and memory of all machines, and which are free to use.
+  `away --on <machine> <command>` runs a command on that one, and gets it first if needed. To do heavy work faster, split
+  it: start `away --on one pnpm test --shard 1/2` and `away --on two pnpm test --shard 2/2` at the same time, and check
+  the exit code of each. Each machine has its own copy of the project. So without `--on`, a project stays on the machine
+  that it used last. If this machine is overloaded and there is no other one yet, `away` gets a free one of the owner by
+  itself.
+- **Renting:** within the owner's budget, `away --rent <size>` gets a machine that costs money. Do that only if it helps:
+  for long, heavy work while the owner's machines are busy, not for a quick test. Then use it with `--on rented-<size>`.
+  **Tell the user in your reply** which machines you use, and what a rented one costs at most. They are for all projects
+  and agents of this workspace, and end by themselves when nobody uses them. `away --stop-renting <machine>` ends one for
+  everyone, so do that only if the user asks.
 - **A machine that only the user can reach:** if the user started a session with `roamspace relay`, ask for one command
   there with `away --relay --why "<reason>" '<command>'`. They see it on that machine, and decide. So use one short
   command at a time, and give the real reason. Each runs in a new shell, for 120 seconds at most, without any input, so

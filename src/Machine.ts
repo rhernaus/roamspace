@@ -81,6 +81,10 @@ export interface BurstInput {
   readonly tell: (text: string) => Effect.Effect<void>;
   /** An agent asked for it. The size then has this price per hour. */
   readonly agent?: { readonly size: string; readonly price: number };
+  /** False if one of that size is enough, whoever rented it. */
+  readonly another?: boolean;
+  /** Called when it has a file. False if nobody wants it anymore. */
+  readonly onFile?: () => boolean;
 }
 
 /** There if this machine lends. */
@@ -94,7 +98,7 @@ const SHARE_IMAGES_EVERY_MS = 60_000;
 const SHARE_IMAGES_RETRY_MS = 2 * 60 * 60_000;
 const SUPERVISE_EVERY = "10 seconds";
 /** Of one workspace at the same time. Each one asks the bucket and the provider. */
-const MOST_QUESTIONS = 5;
+const MOST_QUESTIONS = 10;
 const SAVE_AT_LEAST_EVERY_MS = 5 * 60_000;
 const SAVE_RETRY_MAX_MS = 5 * 60_000;
 const SLOW_SAVE_MS = 15 * 60_000;
@@ -738,13 +742,13 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
             : `${name} does not run here. Start it first with \`roamspace start ${name}\`.`,
         );
       // An older `away` looks elsewhere, and would run everything at home.
-      yield* checkAway(workspaces, name, cloudName === OWN ? "machine of the owner" : "--stop-renting");
+      yield* checkAway(workspaces, name, "--on <machine>");
 
       const now = yield* Clock.currentTimeMillis;
       const seconds = input.hours * 3600;
       const machine = `roamspace-${NodeCrypto.randomBytes(4).toString("hex")}`;
       const { key, publicKey } = yield* makeKey;
-      const rental: Rental = {
+      const asked: Rental = {
         name,
         workspace: record.workspace,
         machine,
@@ -758,6 +762,7 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
         stop: false,
         seenAt: now,
         problem: null,
+        ...(input.size === undefined ? {} : { size: input.size }),
         ...(input.agent === undefined ? {} : { agent: { ...input.agent, from: now } }),
       };
       const create =
@@ -765,7 +770,7 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
           ? Effect.as(
               ownOf(ports).create(input.size!, {
                 ...{ machine, name, image: record.image, publicKey },
-                ...{ until: rental.until, idleMinutes: input.idleMinutes },
+                ...{ until: asked.until, idleMinutes: input.idleMinutes },
               }),
               { id: machine, seconds },
             )
@@ -774,10 +779,13 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
               ...{ size: input.size, seconds, publicKey },
             });
       // Before it exists, so that the service finds it if this command dies.
-      if (!(yield* rentalFiles.write(rental)))
-        return yield* refuse(
-          `This machine already rented one for ${name}. See \`roamspace list\`.`,
-        );
+      const rental = yield* rentalFiles.add(asked, input.another !== false);
+      if (rental === undefined) return yield* refuse(`${name} has ${input.size} already.`);
+      // Whoever ends it from now on finds the file.
+      if (input.onFile?.() === false) {
+        yield* rentalFiles.forget(rental);
+        return yield* refuse("It was ended before it was there.");
+      }
       return yield* Rentals.rent(
         yield* rentalPorts(ports, cloudName),
         rental,
@@ -792,7 +800,6 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
   const lenderOf = (ports: Effect.Success<typeof built>) => {
     const containers = Context.get(ports, WorkspaceContainers.WorkspaceContainers);
     const workspaces = Context.get(ports, WorkspaceHost.WorkspaceHost);
-    const memoryBytes = Math.floor(NodeOS.totalmem() / 2);
     const host = NodeOS.hostname();
     return makeLender({
       host,
@@ -800,20 +807,26 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
       pool: poolOf(ports),
       kept: containers.lent,
       prepare: ({ image }) => workspaces.prepare(image, false),
-      start: ({ machine, image, publicKey, idleMinutes }, { address, seconds }) =>
-        containers.lend({ machine, image, publicKey, idleMinutes, host, address, seconds, memoryBytes }),
+      start: ({ machine, image, publicKey, idleMinutes }, { address, seconds, memoryGb }) =>
+        containers.lend({
+          ...{ machine, image, publicKey, idleMinutes, host, address, seconds },
+          memoryBytes: memoryGb * 1024 ** 3,
+        }),
       end: containers.endLent,
-      load: Effect.sync(() => {
-        const [cpus, [busy = 0]] = [NodeOS.availableParallelism(), NodeOS.loadavg()];
+      load: (promised) => Effect.sync(() => {
+        const cpus = NodeOS.availableParallelism();
+        const [busy = 0, five = 0, fifteen = 0] = NodeOS.loadavg();
         let waiting = 100;
         try {
           const pressure = NodeFS.readFileSync("/proc/pressure/cpu", "utf8");
           waiting = Number(/^some .*avg60=([\d.]+)/mu.exec(pressure)?.[1] ?? 0);
         } catch {}
+        const [total, free] = [NodeOS.totalmem(), NodeOS.freemem()].map((bytes) => bytes / 1024 ** 3) as [number, number];
         return {
           cpus,
-          busy,
-          memoryGb: Math.round(memoryBytes / 1024 ** 3),
+          load: [busy, five, fifteen] as const,
+          memory: { total: Math.round(total), used: Math.round(total - free) },
+          memoryGb: Math.max(Math.floor(Math.min(total / 2, free - promised)), 0),
           // As in `away`: that much work, and it has to wait for a CPU often.
           overloaded: busy >= cpus && waiting >= 25,
         };
@@ -824,9 +837,9 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
     function* (asked) {
       yield* configured;
       const name = NodeOS.hostname();
-      if (!/^\w[\w.-]{0,39}$/u.test(name))
+      if (!/^(?!rented-)\w[\w.-]{0,39}$/u.test(name))
         return yield* new WorkspaceSetupError({
-          detail: `Agents cannot name this machine, because it is called ${name}. Use up to 40 letters, digits, dots and dashes.`,
+          detail: `Agents cannot name this machine, because it is called ${name}. Use up to 40 letters, digits, dots and dashes, and not \`rented-\` at the start.`,
         });
       const address =
         asked ??
@@ -1040,7 +1053,8 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
       ),
       offers: (name) => Cache.get(offersOf, name),
       own: ownOf(ports).offers,
-      renting: new Set(),
+      getting: new Set(),
+      stops: new Map(),
       budgets: budgetsOf(ports),
       burst,
       isOpen: Rentals.makeDoor(fs, asks.folders).isOpen,
@@ -1083,8 +1097,8 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
     );
     return yield* Effect.gen(function* () {
       for (const rental of yield* rentalFiles.all) {
-        if (tending.has(rental.name)) continue;
-        tending.add(rental.name);
+        if (tending.has(rental.machine)) continue;
+        tending.add(rental.machine);
         yield* Effect.forkDetach(
           rentalPorts(ports, rental.cloud).pipe(
             Effect.flatMap((known) => Rentals.tend(known, rental)),
@@ -1096,7 +1110,7 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
                     Effect.ignore(rentalFiles.change(rental, { problem: error.message })),
                   ),
             ),
-            Effect.ensuring(Effect.sync(() => tending.delete(rental.name))),
+            Effect.ensuring(Effect.sync(() => tending.delete(rental.machine))),
           ),
         );
       }
