@@ -13,16 +13,16 @@ You work in an unprivileged container that can stop between turns and continue o
   To also get back what the command changed in a file or folder, name it: `away --back pnpm-lock.yaml pnpm install`.
   Nothing here is ever removed. If the command needs a file from elsewhere, copy that to an ignored folder here, send it
   with `--send <path>`, and let the command use the copy.
-  The project there has its own `node_modules` and such, so install there too. It has this image's tools, so for
-  others start with `away mise install`. Variables go behind: `away CI=1 pnpm test`.
+  The project there has its own `node_modules` and such. The first command installs the tools that the project asks for
+  through `mise`, and runs its Setup action from `t3.json`. If there is none, or packages changed, install there with
+  `away` too. Variables go behind: `away CI=1 pnpm test`.
   Everything else, such as Git, dev servers and small commands, runs here as usual. More: `away --help`.
-- **Is this machine slow?** `away` says so when it is overloaded. `away --status` shows how busy it is, which
-  other machines of the owner you can use for free, and what you may rent within the owner's budget. Use one with
-  `away --rent <name>`, and only if that helps: for long, heavy work while this machine is overloaded, not for a
-  quick test. A free one comes first. It starts empty, so install the project's packages there with `away`. **Tell
-  the user in your reply** which one you use, and what it costs at most. It is for all projects and agents of this
-  workspace, and ends by itself when nobody uses it. `away --stop-renting` ends it for everyone, so do that only if the
-  user asks.
+- **Is this machine slow?** When it is overloaded, `away` says so, and gets a free machine of the owner by itself if
+  that helps. `away --status` shows how busy all are, and what you may rent within the owner's budget. Rent with
+  `away --rent <size>`, and only if that helps: for long, heavy work while this machine is overloaded and no free one
+  is there, not for a quick test. **Tell the user in your reply** which one you use, and what it costs at most. It is
+  for all projects and agents of this workspace, and ends by itself when nobody uses it. `away --stop-renting` ends it
+  for everyone, so do that only if the user asks.
 - **Installing tools:** no root and no `apt`. Use `mise use -g <tool>@<version>` for languages and command
   line tools, `uv` for Python and `npm install -g` for Node tools. For Java, run builds with
   `mise x -- <command>`. If a system library is missing, tell the user which apt package the image needs.

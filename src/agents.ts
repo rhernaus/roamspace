@@ -29,7 +29,7 @@ export const makeBudgetPort = (budgets: Budgets, host: string): RentalPorts["bud
   allows: ({ cloud, workspace }) =>
     Effect.map(
       budgets.read(cloud),
-      ({ policy }) => policy?.for.some((one) => one.workspace === workspace) === true,
+      ({ policies }) => policies.some((one) => one.workspace === workspace),
     ),
 });
 
@@ -54,17 +54,18 @@ const endThose = Effect.fn("agents.endThose")(function* (
 /** What the service does first. The SSH key of an unready machine was only in its memory. */
 export const endUnready = (files: Files) => endThose(files, ({ access }) => access === null);
 /**
- * Agents may not rent anymore. What they rented on this machine ends, whatever runs there and also if the
- * bucket does not answer. Other machines read it there.
+ * Agents may not rent anymore, in the workspaces with these names or in all. What they rented on this
+ * machine ends, whatever runs there and also if the bucket does not answer. Other machines read it there.
  */
 export const forbid = Effect.fn("agents.forbid")(function* (
-  budgets: Pick<Budgets, "setPolicy">,
+  budgets: Pick<Budgets, "forbid">,
   files: Files,
   cloud: string,
+  names: ReadonlyArray<string> | null,
 ) {
   const written = yield* Effect.exit(
     Effect.mapError(
-      budgets.setPolicy(cloud, yield* Clock.currentTimeMillis, null),
+      budgets.forbid(cloud, yield* Clock.currentTimeMillis, names),
       (error) =>
         new BudgetError({
           ...error,
@@ -72,7 +73,10 @@ export const forbid = Effect.fn("agents.forbid")(function* (
         }),
     ),
   );
-  yield* endThose(files, (rental) => rental.cloud === cloud);
+  yield* endThose(
+    files,
+    (rental) => rental.cloud === cloud && (names === null || names.includes(rental.name)),
+  );
   yield* written;
 });
 
@@ -148,7 +152,7 @@ export const answerAsk = Effect.fn("agents.answerAsk")(function* (
 ) {
   if (question === null)
     return yield* reply({ state: "refused", text: "The service does not understand that. Use 1 to 72 hours and a size that `away --status` shows." });
-  const { ask, size } = question;
+  const { ask } = question;
   const now = yield* Clock.currentTimeMillis;
   const refuse = (text: string) => reply({ state: "refused", text });
   // Whoever asks does not wait long for a first answer.
@@ -204,7 +208,16 @@ export const answerAsk = Effect.fn("agents.answerAsk")(function* (
   const own = yield* Effect.catch(ports.own(name), (error) =>
     Effect.as(Effect.logWarning(error.message), []),
   );
-  const mine = own.find((one) => one.size === size);
+  const restOf = ({ cpus, busy = 0 }: Offer) => cpus - busy;
+  const mine =
+    ask === "borrow"
+      ? own
+          .filter((one) => one.unavailable === null && restOf(one) > (question.above ?? 0))
+          .sort((a, b) => restOf(b) - restOf(a))[0]
+      : own.find((one) => one.size === question.size);
+  if (ask === "borrow" && mine === undefined)
+    return yield* refuse("No other machine of the owner has more to offer now.");
+  const size = mine?.size ?? question.size;
 
   /** The provider whose budget is for this workspace, or else any. */
   const clouds = yield* ports.clouds;
@@ -212,7 +225,7 @@ export const answerAsk = Effect.fn("agents.answerAsk")(function* (
   let budget = undefined;
   for (const one of mine === undefined ? clouds : []) {
     const known = yield* ports.budgets.read(one);
-    if (known.policy?.for.some((entry) => entry.workspace === workspace) !== true) continue;
+    if (!known.policies.some((entry) => entry.workspace === workspace)) continue;
     [cloud, budget] = [one, known];
     break;
   }
@@ -231,7 +244,7 @@ export const answerAsk = Effect.fn("agents.answerAsk")(function* (
         );
 
   if (ask === "status") {
-    const policy = budget?.policy;
+    const policy = budget?.policies.find((entry) => entry.workspace === workspace);
     return yield* reply({
       state: "done",
       status: {
@@ -256,7 +269,7 @@ export const answerAsk = Effect.fn("agents.answerAsk")(function* (
           : { currency: market.currency, offers: market.offers, provider: market.left }),
         ...(policy && budget
           ? {
-              left: Math.max(policy.month - spentIn(budget, now), 0),
+              left: Math.max(policy.month - spentIn(budget, workspace, now), 0),
               month: policy.month,
               hours: policy.hours,
               // Only what the owner allows, and why it does not fit now.

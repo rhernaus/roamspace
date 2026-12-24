@@ -490,7 +490,7 @@ const cloudAddCommand = Command.make("add", {
   ),
 );
 
-const listOf = (text: string) => text.split(",").map((one) => one.trim()).filter((one) => one !== "");
+const listOf = (text: string) => [...new Set(text.split(",").map((one) => one.trim()).filter((one) => one !== ""))];
 
 const cloudBudgetCommand = Command.make("budget", {
   ...homeFlag,
@@ -498,7 +498,7 @@ const cloudBudgetCommand = Command.make("budget", {
     Argument.withDescription("A provider that you added with `roamspace cloud add`."),
   ),
   month: Flag.Finite("month").pipe(
-    Flag.withDescription("What agents may spend per calendar month, in the provider's currency."),
+    Flag.withDescription("What agents in each workspace may spend per calendar month, in the provider's currency."),
     Flag.optional,
   ),
   sizes: Flag.String("sizes").pipe(
@@ -510,16 +510,16 @@ const cloudBudgetCommand = Command.make("budget", {
     Flag.optional,
   ),
   for: Flag.String("for").pipe(
-    Flag.withDescription("The workspaces whose agents may rent, such as demo,site."),
+    Flag.withDescription("The workspaces that this is for, such as demo,site. Each gets this budget for itself."),
     Flag.optional,
   ),
   off: Flag.Boolean("off").pipe(
-    Flag.withDescription("Agents may not rent anymore. Deletes what they rented, also during a command."),
+    Flag.withDescription("Agents may not rent anymore, in all workspaces or those of --for. Deletes what they rented, also during a command."),
     Flag.withDefault(false),
   ),
 }).pipe(
   Command.withDescription(
-    "Let agents rent machines by themselves, within a budget for all your machines together. Without options, show it.",
+    "Let agents in a workspace rent machines by themselves, within a budget. Without options, show all.",
   ),
   Command.withHandler((flags) =>
     withMachine(
@@ -527,10 +527,21 @@ const cloudBudgetCommand = Command.make("budget", {
       Effect.fnUntraced(function* (machine) {
         const { cloud, off } = flags;
         const given = [Option.isSome(flags.month), Option.isSome(flags.sizes), Option.isSome(flags.for)].filter(Boolean).length;
+        const names = Option.isSome(flags.for) ? listOf(flags.for.value) : null;
+        for (const name of names ?? []) yield* checkName(name);
+        if (names?.length === 0) return yield* usage("Name at least one workspace.");
         if (off) {
-          yield* machine.setBudget(cloud, null);
-          return yield* Console.log(
-            `✓ Agents may not rent from ${cloud} anymore. The machine that rented one for them deletes it, normally within a minute. See \`roamspace list\` there.`,
+          yield* machine.setBudget(cloud, names, null);
+          yield* Console.log(
+            `✓ Agents${names === null ? "" : ` in ${names.join(", ")}`} may not rent from ${cloud} anymore. The machine that rented one for them deletes it, normally within a minute. See \`roamspace list\` there.`,
+          );
+          if (names === null) return;
+          // A name with a mistake in it ends nothing. This needs the provider, and ending it does not.
+          return yield* machine.budget(cloud).pipe(
+            Effect.flatMap(({ policies }) =>
+              Console.log(policies.length === 0 ? "Nobody else may." : `These still may: ${policies.map(({ name }) => name).join(", ")}.`),
+            ),
+            Effect.ignore,
           );
         }
         const hours = Option.getOrElse(flags.hours, () => 2);
@@ -539,35 +550,34 @@ const cloudBudgetCommand = Command.make("budget", {
           const month = Option.getOrThrow(flags.month);
           if (!(month > 0 && month <= 10_000)) return yield* usage("Use more than 0 and at most 10000 for --month.");
           if (hours < 1 || hours > 72) return yield* usage("Use 1 to 72 for --hours.");
-          const names = listOf(Option.getOrThrow(flags.for));
           const sizes = listOf(Option.getOrThrow(flags.sizes));
-          if (names.length === 0 || sizes.length === 0)
-            return yield* usage("Name at least one size and one workspace.");
-          for (const name of names) yield* checkName(name);
+          if (sizes.length === 0) return yield* usage("Name at least one size.");
           // It rents, watches and deletes the machines.
           yield* machine.ensureService;
-          yield* machine.setBudget(cloud, {
+          yield* machine.setBudget(cloud, names, {
             month: Math.round(month * 1_000_000),
             sizes,
             hours,
-            for: names,
           });
         }
-        const { policy, rentals, currency, left, offers } = yield* machine.budget(cloud);
+        const { policies, rentals, currency, left, offers } = yield* machine.budget(cloud);
         const now = Date.now();
-        const spent = spentIn({ policy, rentals }, now);
         yield* Console.log(
-          policy === null
+          policies.length === 0
             ? `Agents may not rent from ${cloud}. Let them with:\n  roamspace cloud budget ${cloud} --month 5 --sizes small,default --hours 2 --for <workspace>`
             : [
-                `Agents in ${policy.for.map(({ name }) => name).join(", ")} may rent from ${cloud}: ${money(policy.month, currency)} per month, ${policy.sizes.join(" or ")}, ${policy.hours} h at a time.`,
+                `Agents may rent from ${cloud} in:`,
+                ...policies.map(
+                  ({ name, workspace, month, sizes, hours }) =>
+                    `  ${name}: ${money(month, currency)} per month, of which ${money(spentIn({ rentals }, workspace, now), currency)} is used. ${sizes.join(" or ")}, ${hours} h at a time.`,
+                ),
                 "Every project of those workspaces in which an agent uses `away` then goes to that provider, with its Git history. Keep a project that must stay home in a workspace that you do not name.",
               ].join("\n"),
         );
         for (const { size, unavailable } of offers)
-          if (unavailable !== null && policy?.sizes.includes(size) === true)
+          if (unavailable !== null && policies.some(({ sizes }) => sizes.includes(size)))
             yield* Console.log(`They cannot rent ${size} now: ${unavailable}`);
-        yield* Console.log(`This month: ${money(spent, currency)}.${left === null ? "" : ` At ${cloud}: ${left}.`}`);
+        if (left !== null) yield* Console.log(`At ${cloud}: ${left}.`);
         for (const one of rentals.filter(({ from }) => now - from < 31 * 24 * 3_600_000))
           yield* Console.log(
             `  ${clockTime(one.from)}  ${one.size} for ${one.name} on ${one.host}: ${one.settled ? money(one.cost, currency) : `${money(one.cost, currency)} at most, not over yet`}`,

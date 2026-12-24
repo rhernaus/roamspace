@@ -162,7 +162,8 @@ away --back pnpm-lock.yaml pnpm install   # and bring back what changed in this 
 ![The workspace with its agents and their sign-in stays on your machine. roamspace gets an empty container on another machine of yours, or on a rented one. A command with away in front runs there on a copy of the project. Its output comes back, and what changed in the files that you name. roamspace ends it when nobody uses it.](docs/images/burst.svg)
 
 Agents are told to use `away` for builds, tests and installs. If there is no other machine, the same command runs
-in the workspace. There are two kinds of machines:
+in the workspace. On a new machine, `away` first runs the project's own Setup action from T3 Code's `t3.json`. There are
+two kinds of machines:
 
 | | Another machine of yours | A rented machine |
 | --- | --- | --- |
@@ -181,7 +182,8 @@ change that.
 
 ### Let agents get a machine themselves
 
-An agent sees with `away --status` how busy this machine is, and what else it can use. Then it asks for one by name:
+When this machine is overloaded, `away` gets one of your own machines by itself, because that is free. For everything else,
+an agent sees with `away --status` how busy this machine is and what it can use, and asks for one by name:
 
 ```sh
 away --rent my-server           # one of yours, for free
@@ -195,14 +197,14 @@ Agents can only rent after you set a budget:
 roamspace cloud budget boat --month 5 --sizes small,default --hours 2 --for demo
 ```
 
-Agents in `demo` can then rent for at most $5 per calendar month, in these two sizes, and two hours at a time. This counts
-the price per hour of what agents rent. Taxes, the provider's plan and your own `burst` are not in it, so it is no limit on
-the provider's bill.
+Agents in `demo` can then rent for at most $5 per calendar month, in these two sizes, and two hours at a time. Each
+workspace has a budget of its own. This counts the price per hour of what agents rent. Taxes, the provider's plan and your
+own `burst` are not in it, so it is no limit on the provider's bill.
 
 ![An agent in the workspace asks the roamspace service for a machine. For one of your own, roamspace writes the request in your S3 bucket, where that machine sees it and starts an empty container. For a rented one, roamspace first sets the price of all its hours aside in the budget, and then rents it. The agent gets an SSH key for this use only.](docs/images/agents.svg)
 
 Agents in a workspace never get the provider's key. The service at home has it, and refuses what does not fit in the
-budget, which counts for all your machines together. Agents are told to tell you what they use and what it costs at most.
+budget, wherever the workspace runs. Agents are told to tell you what they use and what it costs at most.
 
 [Let agents rent by themselves](docs/guide.md#let-agents-rent-by-themselves)
 

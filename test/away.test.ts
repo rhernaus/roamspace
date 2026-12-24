@@ -56,7 +56,7 @@ while [ "$1" != there ]; do shift; done; shift; echo "$*" >> "${world}/calls"; e
   script("away", `exec "${process.execPath}" "${AWAY}" "$@"`);
   // Not with mkdir: the one of Ubuntu 26.04 lets two of them win.
   if (!HAS_FLOCK)
-    script("flock", `until (set -C; : > "$1.held") 2> /dev/null; do sleep 0.05; done; trap 'rm -f "$1.held"' EXIT; "\${@:2}"`);
+    script("flock", `[ "$1" = --close ] && shift; until (set -C; : > "$1.held") 2> /dev/null; do sleep 0.05; done; trap 'rm -f "$1.held"' EXIT; "\${@:2}"`);
   fs.writeFileSync(path.join(dir, "ssh_config"), "");
   fs.writeFileSync(path.join(dir, "known_hosts"), "there KEY1\n");
   git("init", "-q", "-b", "main");
@@ -276,8 +276,8 @@ it("stops the command there when it is stopped here, also the hard way", async (
 });
 
 /** Runs one in the background, for tests with several. */
-const later = (args: string[]) => {
-  const child = spawn(process.execPath, [AWAY, ...args], { cwd: home, env });
+const later = (args: string[], cwd = home) => {
+  const child = spawn(process.execPath, [AWAY, ...args], { cwd, env });
   let [out, said] = ["", ""];
   child.stdout.on("data", (data) => (out += data));
   child.stderr.on("data", (data) => (said += data));
@@ -890,6 +890,109 @@ it("uses one machine for all projects of the workspace, each with its own copy",
   assert.include(other, "b.txt");
   assert.notInclude(first, "b.txt");
   assert.notInclude(other, "a.txt");
+});
+
+const setup = (command: string) =>
+  write("t3.json", JSON.stringify({ scripts: [{ name: "Dev", command: "echo wrong" }, { name: "Setup", runOnWorktreeCreate: true, command }] }));
+
+it("makes a new copy ready once, with the project's tools and its Setup action", () => {
+  const log = path.join(home, "../setup-log");
+  script("mise", `case "$1" in ls) [ -e "${log}" ] || echo "node  24.1.0 (missing)";; install) echo tools >> "${log}";; esac`);
+  setup(`echo "setup $PWD $T3CODE_WORKTREE_PATH $(git log -1 --format=%s)" >> "${log}"; echo noise; mkdir node_modules; touch node_modules/x; echo changed > a.txt; touch new.txt`);
+  const { out, said, code } = away(["cat a.txt; ls; git status --short"]);
+  // What it changed in the project itself is gone again, so the command sees what is at home.
+  assert.deepStrictEqual([code, out], [0, "one\na.txt\nnode_modules\nsub\nt3.json\n?? t3.json"]);
+  assert.include(said, "runs there first: mise install, then echo");
+  assert.notMatch(said, /^noise$/mu);
+  const root = copy("").replace(/\/$/u, "");
+  assert.strictEqual(fs.readFileSync(log, "utf8"), `tools\nsetup ${root} ${root} Start\n`);
+  // Not again, also when it changes.
+  setup("echo why; exit 3");
+  assert.notInclude(away(["true"]).said, "first");
+  // Another worktree is another copy. The command runs even if this fails, and the agent hears why.
+  git("add", "-A");
+  git("commit", "-qm", "Broken");
+  git("worktree", "add", "-q", "../tree", "-b", "other");
+  const failed = away(["cat a.txt"], fs.realpathSync(path.join(home, "../tree")));
+  assert.deepStrictEqual([failed.code, failed.out], [0, "one"]);
+  assert.include(failed.said, "the setup of this copy failed with exit code 3, so commands run without it. why");
+  assert.notInclude(away(["true"], fs.realpathSync(path.join(home, "../tree"))).said, "failed");
+});
+
+it("goes on with the setup of a copy when the agent stops waiting for it", async () => {
+  const log = path.join(home, "../setup-log");
+  script("mise", `case "$1" in ls) echo "node  24.1.0 (missing)";; install) echo tools >> "${log}"; sleep 2;; esac`);
+  // What it leaves behind must not change the files under the next command.
+  setup(`echo begin >> "${log}"; sleep 3; echo end >> "${log}"; (sleep 2; echo late > a.txt) & exit 4`);
+  const child = spawn(process.execPath, [AWAY, "touch dist"], { cwd: home, env, stdio: ["ignore", "ignore", "pipe"] });
+  await until(() => fs.existsSync(log));
+  child.stderr!.destroy();
+  const stopped = Date.now();
+  child.kill("SIGTERM");
+  await new Promise((resolve) => child.on("close", resolve));
+  assert.isBelow(Date.now() - stopped, 2000);
+  const next = await later([`cat "${log}"; ls; sleep 3; cat a.txt`]);
+  assert.strictEqual(next.out, "tools\nbegin\nend\na.txt\nsub\nt3.json\none", next.said);
+  assert.include(next.said, "still being set up");
+  // Who comes next hears what nobody heard, once.
+  assert.include(next.said, "failed with exit code 4");
+  assert.notMatch(away(["true"]).said, /being set up|failed/u);
+}, 30_000);
+
+it("says once that a setup was interrupted, and does not repeat it", () => {
+  away(["true"]);
+  // Without one, it is still looked for. Then the container stops halfway.
+  setup("echo again >> ../again");
+  const own = fs.readdirSync(path.join(there, "store")).find((one) => /^[0-9a-f]{16}$/u.test(one))!;
+  fs.writeFileSync(path.join(there, "store", own, "setup.log"), "half");
+  const { out, said } = away(["cat a.txt"]);
+  assert.strictEqual(out, "one");
+  assert.include(said, "was interrupted");
+  assert.notMatch(away(["true"]).said, /interrupted|being set up/u);
+  assert.isFalse(fs.existsSync(copy("../again")));
+});
+
+it("does not wait forever for a setup that does not end", () => {
+  // Nor for mise.
+  env.AWAY_MISE_MS = "500";
+  script("mise", "sleep 60");
+  env.AWAY_SETUP_MS = "1000";
+  setup("echo watching; sleep 60");
+  const start = Date.now();
+  const { out, said } = away(["cat a.txt"]);
+  assert.isBelow(Date.now() - start, 20_000);
+  assert.strictEqual(out, "one");
+  assert.include(said, "did not end in time");
+  assert.include(said, "watching");
+}, 30_000);
+
+it("asks for a free machine of the owner when this one is overloaded, and waits for nothing", async () => {
+  fs.rmSync(path.join(dir, "ssh_config"));
+  overload();
+  const service = serve([]);
+  const { code, out, said } = await later(["echo here; exit 3"]);
+  assert.deepStrictEqual([code, out], [3, "here"]);
+  assert.include(said, "this machine is overloaded");
+  const cpus = os.cpus().length;
+  await until(() => service.asked.length === 1);
+  assert.deepInclude(service.asked[0], { ask: "borrow", above: Math.max(Math.round(cpus / 4), 1) });
+  // Not for every command, and not where no command could use it.
+  await later(["true"]);
+  fs.rmSync(path.join(dir, "../away-hint"));
+  assert.notInclude((await later(["true"], fs.realpathSync(path.join(home, "..")))).said, "overloaded");
+  service.stop();
+  // What the user did not want does not come back by itself.
+  const ending = serve([[{ state: "working" }, { state: "done", text: "It is over." }]]);
+  await later(["--stop-renting"]);
+  assert.notInclude((await later(["true"])).said, "overloaded");
+  ending.stop();
+  assert.deepStrictEqual(ending.asked.map((one) => one.ask), ["stop"]);
+  fs.rmSync(path.join(dir, "../away-hint"));
+  // A service that does not answer holds nobody up.
+  const start = Date.now();
+  assert.include((await later(["true"])).said, "overloaded");
+  assert.isBelow(Date.now() - start, 5000);
+  assert.strictEqual(service.asked.length, 1);
 });
 
 it("says that this machine is overloaded, but not every time", () => {

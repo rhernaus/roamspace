@@ -6,6 +6,7 @@ import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as TestClock from "effect/testing/TestClock";
 
+import { BudgetError } from "../src/budget.ts";
 import { type Cloud, CloudError } from "../src/clouds.ts";
 import type { WorkspaceStatus } from "../src/Host.ts";
 import { makeAsks } from "../src/asks.ts";
@@ -25,6 +26,7 @@ const makeWorld = Effect.gen(function* () {
     record: { state: "active", workspace: "w1", machine: "home" } as Record<string, string> | undefined,
     report: Effect.succeed(READY) as Effect.Effect<string | undefined>,
     answers: true,
+    allows: Effect.succeed(true) as Effect.Effect<boolean, BudgetError>,
     create: Effect.sync(() => {
       machines.set("id1", "rented");
       return { id: "id1", seconds: 3600 };
@@ -40,7 +42,7 @@ const makeWorld = Effect.gen(function* () {
   const door = Rentals.makeDoor(fs, asks.folders);
   const ports: Rentals.RentalPorts = {
     // See test/agents.test.ts for what agents rent.
-    budget: { reserve: () => Effect.void, raise: () => Effect.void, settle: () => Effect.void, allows: () => Effect.succeed(true) },
+    budget: { reserve: () => Effect.void, raise: () => Effect.void, settle: () => Effect.void, allows: () => Effect.suspend(() => world.allows) },
     ready: Rentals.reported(
       { report: () => Effect.suspend(() => world.report) },
       { address: () => answer(Effect.succeed({ host: "h", port: 22, user: "u" })) },
@@ -284,6 +286,21 @@ it.effect("the service writes only where the workspace cannot, whatever that put
       yield* tend;
       assert.isTrue(yield* goesThere());
       assert.isFalse(yield* fs.exists(`${out}/door/project`));
+    }),
+  ),
+);
+
+it.effect("what an agent rented ends if nobody can read the budget, but not while the bucket is silent", () =>
+  withWorld((world) =>
+    Effect.gen(function* () {
+      yield* world.rent;
+      yield* world.files.change((yield* world.file)!, { agent: { size: "small", price: 1, from: yield* Clock.currentTimeMillis } });
+      for (const [refused, left] of [[false, 1], [true, 0]] as const) {
+        world.allows = Effect.fail(new BudgetError({ detail: "x", refused }));
+        yield* world.use;
+        yield* world.tend;
+        assert.strictEqual(world.machines.size, left, String(refused));
+      }
     }),
   ),
 );

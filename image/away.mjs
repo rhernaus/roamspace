@@ -13,7 +13,8 @@ import * as path from "node:path";
 const USAGE = `Usage: away [--send <path>]... [--back <path>]... <command>
        away --status | --rent <size or machine> [--hours <n>] | --stop-renting
 
-Runs a command on the rented machine, or here if there is none. It gets a copy of this Git project.
+Runs a command on the extra machine of this workspace, or here if there is none. It gets a copy of this Git project.
+When this machine is overloaded, it also asks for a free machine of the owner, for the next commands.
 Files outside the project and files that Git ignores do not go along, and nothing comes back but the output.
 
   --send <path>  also send a file or folder that Git ignores, such as .env.test. Secrets in a folder stay here
@@ -24,11 +25,12 @@ Files outside the project and files that Git ignores do not go along, and nothin
 Use quotes for more than one command: away 'pnpm build && pnpm test'
 Variables go behind it: away CI=1 pnpm test
 
-The rented machine has the tools of the workspace image. Install a project's own ones with: away mise install
+A new copy first installs the tools that the project asks for through mise, and runs its Setup action from t3.json.
+If there is none, or packages change, install them there with: away <install command>
 
   --status       show how busy this machine and the owner's other ones are, and what is rented or can be
   --rent <name>  use another machine of the owner, which is free, or rent a size within the owner's budget. Tell
-                 the user when you do. It is for all projects of this workspace, and starts without installed packages.
+                 the user when you do. It is for all projects of this workspace.
   --hours <n>    for so many hours at most, instead of 1, or 12 on a machine of the owner. Without a command it
                  ends after 15 minutes, or an hour on a machine of the owner.
   --stop-renting end that earlier, for everyone in this workspace`;
@@ -39,6 +41,8 @@ const ASKS = process.env.AWAY_ASKS ?? "/run/away";
 const DOOR = process.env.AWAY_DOOR ?? path.join(ASKS, "out/door");
 /** What this program keeps about the rented machine, in a folder of its own for each machine. */
 const WORK = process.env.AWAY_DIR ?? "/state/cache/away";
+/** When agents last heard that this machine is overloaded. */
+const HINTED = path.join(path.dirname(WORK), "away-hint");
 let DIR;
 /** A copy, because the service closes the door before the last commands are done. */
 let SSH_CONFIG;
@@ -55,10 +59,14 @@ const ANSWER_MS = 20_000;
 /** Agents stop a command that takes longer than two minutes. */
 const READY_MS = Number(process.env.AWAY_READY_MS ?? 90_000);
 const HINT_EVERY_MS = 10 * 60_000;
+const NOT_AGAIN_MS = 12 * 3_600_000;
 
 const RECONNECT_MS = 60_000;
 const SHOW_USE_MS = 5000;
 const NOT_RUN = 75;
+const MISE_MS = Number(process.env.AWAY_MISE_MS ?? 60_000);
+/** A setup that takes longer waits for something that does not come. */
+const SETUP_MS = Number(process.env.AWAY_SETUP_MS ?? 30 * 60_000);
 /** These can start programs here, so they come back only when they are named themselves. */
 const STARTERS = new Set([
   ".claude", ".codex", ".mcp.json", ".envrc", ".husky", ".vscode", "t3.json",
@@ -80,7 +88,7 @@ class Failure extends Error {}
 const { GIT_DIR, GIT_WORK_TREE, GIT_INDEX_FILE, GIT_COMMON_DIR, GIT_PREFIX, ...plainEnv } = process.env;
 
 /** Runs a program to its end. Its output is text, unless `raw`. With `log`, it goes on if this one is killed. */
-const call = (command, args, { env = {}, raw = false, ok = [0], name, input, stdio, cwd, log } = {}) =>
+const call = (command, args, { env = {}, raw = false, ok = [0], name, input, stdio, cwd, log, tell = false } = {}) =>
   new Promise((resolve, reject) => {
     // A pipe that nobody reads would end it.
     const errorsTo = log === undefined ? "pipe" : fs.openSync(log, "w");
@@ -92,7 +100,7 @@ const call = (command, args, { env = {}, raw = false, ok = [0], name, input, std
     });
     const [out, errors] = [[], []];
     child.stdout?.on("data", (data) => out.push(data));
-    child.stderr?.on("data", (data) => errors.push(data));
+    child.stderr?.on("data", (data) => (tell ? process.stderr.write(data) : errors.push(data)));
     child.stdin?.on("error", () => {}).end(input);
     child.on("error", (error) => reject(new Failure(`${command} does not run: ${error.message}`)));
     child.on("close", (status) => {
@@ -175,7 +183,8 @@ const loadHere = () => {
   };
 };
 
-const ask = async (question) => {
+/** Asks the service on the owner's machine something. Returns where the question and the answer are. */
+const put = (question) => {
   const id = randomUUID();
   const file = path.join(ASKS, "in", `${id}.json`);
   try {
@@ -188,7 +197,11 @@ const ask = async (question) => {
         : `cannot ask for machines from here (${error.code}). A thread without full access cannot.`,
     );
   }
-  const answer = path.join(ASKS, "out", `${id}.json`);
+  return { file, answer: path.join(ASKS, "out", `${id}.json`) };
+};
+
+const ask = async (question) => {
+  const { file, answer } = put(question);
   const read = () => {
     try {
       return JSON.parse(fs.readFileSync(answer, "utf8"));
@@ -248,7 +261,7 @@ const showStatus = async () => {
     const here = overloaded ? share : cpus;
     print(
       restOf(free) > here
-        ? `Heavy work goes faster there: ${restOf(free)} CPUs, against ${overloaded ? "about " : ""}${here} here. Use it with \`away --rent ${free.size}\`, install the project's packages there with \`away\`, and tell the user.`
+        ? `Heavy work goes faster there: ${restOf(free)} CPUs, against ${overloaded ? "about " : ""}${here} here. Use it with \`away --rent ${free.size}\`, and tell the user.`
         : `Work here gets ${overloaded ? "about " : ""}${here} CPUs, so that is not slower. \`away --rent ${free.size}\` only takes work off this machine.`,
     );
   }
@@ -305,21 +318,36 @@ const stopRenting = async () => {
   const { state, text } = read();
   if (state === "working") throw new Failure("the machine is being ended, but that takes long. See `away --status`.");
   if (state !== "done") throw new Failure(text ?? "that did not work.");
+  // The user did not want it, so `away` does not get it again by itself for as long as it could have lasted.
+  try {
+    const later = new Date(Date.now() + NOT_AGAIN_MS);
+    fs.writeFileSync(HINTED, "");
+    fs.utimesSync(HINTED, later, later);
+  } catch {}
   say(text);
   return 0;
 };
 
-/** Agents should know when this machine is the reason that everything is slow. Not all the time. */
-const hint = () => {
-  if (!loadHere().overloaded) return;
-  const stamp = path.join(path.dirname(WORK), "away-hint");
+/**
+ * When this machine is the reason that everything is slow, agents should know, and the next commands go to a free
+ * one of the owner. The service looks for that. Nobody waits for it, and it is not asked all the time.
+ */
+const relieve = async () => {
+  const { overloaded, share } = loadHere();
+  // No command could use another machine outside a project.
+  if (!overloaded || !(await findProject().then(() => true, () => false))) return;
   try {
-    if (Date.now() - (fs.statSync(stamp, { throwIfNoEntry: false })?.mtimeMs ?? 0) < HINT_EVERY_MS) return;
-    fs.writeFileSync(stamp, "");
+    if (Date.now() - (fs.statSync(HINTED, { throwIfNoEntry: false })?.mtimeMs ?? 0) < HINT_EVERY_MS) return;
+    fs.writeFileSync(HINTED, "");
   } catch {
     return;
   }
-  say("this machine is overloaded, so everything here is slow now. `away --status` shows what else you can use.");
+  let then = "";
+  try {
+    put({ ask: "borrow", above: share });
+    then = " If another machine of the owner is free and faster, commands with `away` go there soon. `away --status` shows it.";
+  } catch {}
+  say(`this machine is overloaded, so everything here is slow now.${then}`);
 };
 
 // ---------------------------------------------------------------- here
@@ -694,7 +722,7 @@ const main = async (args) => {
         `cannot use the rented machine from here (${error.code}). A thread without full access cannot. Nothing ran. Run the command without away.`,
       );
     say("no machine is rented, so this runs here.");
-    hint();
+    await relieve();
     return runHere(command);
   }
   process.on("exit", () => fs.rmSync(SSH_CONFIG, { force: true }));
@@ -809,6 +837,80 @@ const isAlive = (pid) => {
   }
 };
 
+/** What T3 Code runs in a new worktree, if the project says so in its `t3.json`. */
+const setupOf = (root) => {
+  try {
+    const { scripts } = JSON.parse(fs.readFileSync(path.join(root, "t3.json"), "utf8"));
+    const { command } = scripts.find((script) => script.runOnWorktreeCreate === true);
+    return typeof command === "string" ? command : undefined;
+  } catch {
+    return undefined;
+  }
+};
+/** Nothing if it cannot say so soon. The command then tells what is wrong. */
+const missingTools = (cwd) =>
+  Promise.race([
+    call("mise", ["ls", "--current", "--missing", "--no-header"], { cwd }).catch(() => ""),
+    sleep(MISE_MS).then(() => ""),
+  ]);
+/** Runs it in a group of its own, so that all of it can be stopped. */
+const startGroup = (command, options) => {
+  const child = spawn("bash", ["-c", command], { ...options, detached: true });
+  /** False if there is nothing left to get the signal. */
+  const signalAll = (signal) => {
+    try {
+      return process.kill(-child.pid, signal);
+    } catch {
+      return false;
+    }
+  };
+  return {
+    ended: new Promise((resolve) => {
+      child.on("error", () => resolve([127, null]));
+      child.on("exit", (code, signal) => resolve([code ?? 128 + os.constants.signals[signal], signal]));
+    }),
+    stop: () => {
+      signalAll("SIGTERM");
+      setTimeout(() => signalAll("SIGKILL"), 5000);
+    },
+    /** What it left in the background would run on unseen, and change files under the next command. */
+    clear: async () => {
+      signalAll("SIGTERM");
+      for (let i = 0; i < 20 && signalAll(0); i += 1) await sleep(100);
+      signalAll("SIGKILL");
+    },
+  };
+};
+/** Makes a new copy ready for commands. An agent may stop waiting for it, so it goes on without anyone. */
+const setUp = async (root, log) => {
+  const steps = [(await missingTools(root)) === "" ? undefined : "mise install", setupOf(root)].filter(Boolean);
+  if (steps.length === 0) return false;
+  say(`this copy is new, so this runs there first: ${steps.join(", then ")}. If you stop waiting, it goes on.`);
+  const output = fs.openSync(log, "w");
+  const setup = startGroup(steps.map((step) => `bash -c ${quote(step)}`).join(" && "), {
+    cwd: root,
+    env: { ...process.env, T3CODE_PROJECT_ROOT: root, T3CODE_WORKTREE_PATH: root },
+    stdio: ["ignore", output, output],
+  });
+  fs.closeSync(output);
+  let late = false;
+  const limit = setTimeout(() => {
+    late = true;
+    setup.stop();
+  }, SETUP_MS);
+  const [code] = await setup.ended;
+  clearTimeout(limit);
+  await setup.clear();
+  const text = fs.readFileSync(log, "utf8").trim().slice(-600);
+  fs.rmSync(log);
+  // For the next command, because nobody may be waiting now.
+  if (code !== 0) {
+    const why = late ? "did not end in time" : `failed with exit code ${code}`;
+    fs.writeFileSync(`${log}.failed`, `the setup of this copy ${why}, so commands run without it. ${text}`);
+  }
+  return true;
+};
+
 const there = {
   /** One for all worktrees of a project, so that history goes there once. */
   store: async ({ store }) => {
@@ -859,23 +961,44 @@ const there = {
     if (!isAlive(runner)) return 0;
     if (others().length > 0) return join(), 0;
 
-    // A new one each time, so that nothing which an earlier command did to it can matter.
-    fs.rmSync(dot, { recursive: true, force: true });
-    fs.rmSync(`${sent}.lock`, { force: true });
-    await call("git", ["init", "--quiet", "--template=", root]);
-    fs.mkdirSync(path.join(dot, "objects/info"), { recursive: true });
-    fs.writeFileSync(path.join(dot, "objects/info/alternates"), `${store}/objects\n`);
-    if (fs.existsSync(`${store}/shallow`)) fs.copyFileSync(`${store}/shallow`, path.join(dot, "shallow"));
-    await git(["read-tree", "--reset", "-u", commit]);
-    await git(["clean", "-fdq"]);
-    fs.writeFileSync(current, commit);
-    await git(["symbolic-ref", "HEAD", `refs/heads/${branch ?? "away"}`]);
-    if (head !== null) await git(["update-ref", "HEAD", head]);
-    if (upstream) await git(["update-ref", upstream.ref, upstream.commit]);
-    // Uncommitted work at home is uncommitted here too. The file times stay known, which saves Git much reading.
-    if (head !== null) {
-      fs.copyFileSync(sent, path.join(dot, "index"));
-      await git(["read-tree", "-m", "HEAD"], path.join(dot, "index"));
+    /** The project as it is at home. */
+    const place = async () => {
+      // A new one each time, so that nothing which an earlier command did to it can matter.
+      fs.rmSync(dot, { recursive: true, force: true });
+      fs.rmSync(`${sent}.lock`, { force: true });
+      await call("git", ["init", "--quiet", "--template=", root]);
+      fs.mkdirSync(path.join(dot, "objects/info"), { recursive: true });
+      fs.writeFileSync(path.join(dot, "objects/info/alternates"), `${store}/objects\n`);
+      if (fs.existsSync(`${store}/shallow`)) fs.copyFileSync(`${store}/shallow`, path.join(dot, "shallow"));
+      await git(["read-tree", "--reset", "-u", commit]);
+      await git(["clean", "-fdq"]);
+      fs.writeFileSync(current, commit);
+      await git(["symbolic-ref", "HEAD", `refs/heads/${branch ?? "away"}`]);
+      if (head !== null) await git(["update-ref", "HEAD", head]);
+      if (upstream) await git(["update-ref", upstream.ref, upstream.commit]);
+      // Uncommitted work at home is uncommitted here too. The file times stay known, which saves Git much reading.
+      if (head !== null) {
+        fs.copyFileSync(sent, path.join(dot, "index"));
+        await git(["read-tree", "-m", "HEAD"], path.join(dot, "index"));
+      }
+    };
+    await place();
+    const [ready, log] = ["ready", "setup.log"].map((name) => path.join(own, name));
+    // Nobody else has the lock, so that one did not come to its end. What it does twice can do harm.
+    if (fs.existsSync(log)) {
+      fs.rmSync(log);
+      fs.writeFileSync(ready, "");
+      fs.writeFileSync(`${log}.failed`, "the setup of this copy was interrupted, so it may not be complete. Repeat with `away` what is missing.");
+    }
+    if (!fs.existsSync(ready) && (await setUp(root, log))) {
+      fs.writeFileSync(ready, "");
+      // It can change files that Git knows. What Git ignores stays, such as installed packages.
+      await place();
+    }
+    if (!isAlive(runner)) return 0;
+    if (fs.existsSync(`${log}.failed`)) {
+      say(fs.readFileSync(`${log}.failed`, "utf8"));
+      fs.rmSync(`${log}.failed`);
     }
     join();
     return 0;
@@ -904,15 +1027,18 @@ const there = {
 
     // One after the other. Then, commands that need the same files run at the same time.
     const payload = Buffer.from(JSON.stringify({ ...input, runner: process.pid })).toString("base64");
-    const updating = [path.join(own, "lock"), process.execPath, process.argv[1], "--there", "update", payload];
+    // Closed for the programs in it: what a setup leaves in the background must not keep the lock.
+    const updating = ["--close", path.join(own, "lock"), process.execPath, process.argv[1], "--there", "update", payload];
     const marker = path.join(runningIn(input.root), String(process.pid));
     const end = (text, code) => {
       fs.writeFileSync(result, text);
       fs.rmSync(marker, { force: true });
       return code;
     };
+    if (fs.existsSync(path.join(own, "setup.log"))) say("this copy is still being set up, so this waits for that…");
     try {
-      const prepared = call("flock", updating, { stdio: ["ignore", "ignore", "inherit"], name: "preparing the copy" });
+      // It can go on without this one, so it must not hold the connection.
+      const prepared = call("flock", updating, { tell: true, name: "preparing the copy" });
       // It can have to wait for others.
       await Promise.race([prepared, new Promise((resolve) => (cancel = resolve))]);
       if (cancelled) return end("", NOT_RUN);
@@ -923,35 +1049,17 @@ const there = {
 
     fs.mkdirSync(cwd, { recursive: true });
     // Otherwise it would run with another version than at home, and nobody would know.
-    const missing = await call("mise", ["ls", "--current", "--missing", "--no-header"], { cwd }).catch(() => "");
+    const missing = await missingTools(cwd);
     if (missing !== "") {
       const tools = missing.split("\n").map((line) => line.split(/\s+/u, 2).join(" "));
       say(`this project asks for tools that are not there: ${tools.join(", ")}. Install them with \`away mise install\`.`);
     }
     if (cancelled) return end("", NOT_RUN);
-    // Its own group, so that all of it can be stopped.
-    const child = spawn("bash", ["-c", input.command], { cwd, detached: true, stdio: ["ignore", "inherit", "inherit"] });
-    /** False if there is nothing left to get the signal. */
-    const signalAll = (signal) => {
-      try {
-        return process.kill(-child.pid, signal);
-      } catch {
-        return false;
-      }
-    };
-    cancel = () => {
-      signalAll("SIGTERM");
-      setTimeout(() => signalAll("SIGKILL"), 5000);
-    };
-    const [ended, signal] = await new Promise((resolve) => {
-      child.on("error", () => resolve([127, null]));
-      child.on("exit", (code, signal) => resolve([code ?? 128 + os.constants.signals[signal], signal]));
-    });
+    const group = startGroup(input.command, { cwd, stdio: ["ignore", "inherit", "inherit"] });
+    cancel = group.stop;
+    const [ended, signal] = await group.ended;
     const cut = cancelled;
-    // What it left in the background would run on unseen.
-    signalAll("SIGTERM");
-    for (let i = 0; i < 20 && signalAll(0); i += 1) await sleep(100);
-    signalAll("SIGKILL");
+    await group.clear();
     if (cut) return end("cut off", NOT_RUN);
     if (input.back.length > 0 && signal === null) {
       const archive = `${result}.tar.gz`;
@@ -1009,6 +1117,8 @@ const there = {
 
 try {
   const [first, mode, payload] = process.argv.slice(2);
+  // Whoever reads this can be gone, and what runs then still has to come to its end.
+  process.stderr.on("error", () => {});
   process.exitCode =
     first === "--there"
       ? await there[mode](JSON.parse(Buffer.from(payload, "base64").toString()))

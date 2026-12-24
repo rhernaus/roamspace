@@ -18,11 +18,14 @@ export const USED = "used";
 
 const Ask = Schema.Struct({
   at: Schema.Finite,
-  ask: Schema.Literals(["status", "rent", "stop"]),
+  /** `borrow` is for a free machine of the owner. It never rents. */
+  ask: Schema.Literals(["status", "rent", "borrow", "stop"]),
   size: Schema.optionalKey(Schema.String.check(Schema.isPattern(/^[\w.-]{1,40}$/u))),
   hours: Schema.optionalKey(
     Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 72 })),
   ),
+  /** Only one that has more CPUs left than this. */
+  above: Schema.optionalKey(Schema.Int),
 });
 export type Ask = typeof Ask.Type;
 const decode = Schema.decodeUnknownSync(Schema.fromJsonString(Ask));
