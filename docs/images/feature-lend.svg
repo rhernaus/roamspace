@@ -1,0 +1,68 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="720" height="317" viewBox="0 0 720 317" role="img" aria-labelledby="title desc">
+  <title id="title">Use your other machines for free</title>
+  <desc id="desc">The workspace demo runs on your machine, which is busy. Its agents run the tests on my-server and a build on old-pc, two other machines of yours that have little to do. That is free.</desc>
+  <style>
+    text { font-family: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", system-ui, sans-serif; fill: #f5f5f5; }
+    .label { font-size: 16px; font-weight: 600; }
+    .note { font-size: 13px; fill: #a3a3a3; }
+    .word { font-size: 13px; font-weight: 600; fill: #d4d4d4; }
+    .no { font-size: 13px; font-weight: 600; fill: #f87171; }
+    .name { fill: #f5f5f5; font-weight: 600; }
+    .num { font-size: 12px; font-weight: 600; text-anchor: middle; }
+    .code { font-size: 12.5px; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; fill: #d4d4d4; }
+    .good { font-size: 13px; font-weight: 600; fill: #2dd4bf; }
+    .paid { font-size: 13px; font-weight: 600; fill: #fbbf24; }
+    .card { fill: #141414; stroke: #3a3a3a; }
+    .space { fill: #10201d; stroke: #2dd4bf; }
+    .next { fill: #080808; stroke: #2dd4bf; stroke-dasharray: 4 4; }
+    .off { fill: #080808; stroke: #3a3a3a; stroke-dasharray: 4 4; }
+    .host { fill: #080808; stroke: #2a2a2a; }
+    .lost { fill: #080808; stroke: #4a4a4a; stroke-dasharray: 4 4; }
+    .money { fill: #1c1608; stroke: #fbbf24; stroke-dasharray: 4 4; }
+    .step { fill: #000; stroke: #737373; }
+    .empty { fill: #262626; }
+    .full { fill: #2dd4bf; }
+    .busy { fill: #f87171; }
+    .spent { fill: #fbbf24; }
+    .dot { fill: #2dd4bf; }
+    .go { fill: none; stroke: #2dd4bf; stroke-width: 2.5; stroke-linecap: round; }
+    .bad { fill: none; stroke: #f87171; stroke-width: 2.5; stroke-linecap: round; }
+    .line { fill: none; stroke: #737373; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
+    .later { fill: none; stroke: #737373; stroke-width: 1.5; stroke-dasharray: 4 5; stroke-linecap: round; }
+  </style>
+  <rect width="720" height="317" rx="16" fill="#000"/>
+  <rect x="16.5" y="16.5" width="246" height="284" rx="14" class="host"/>
+  <text x="32.5" y="41" class="note">Your machine</text>
+  <rect x="32.5" y="56.5" width="214" height="198" rx="10" class="space"/>
+  <text x="46" y="82.5" class="label">Workspace demo</text>
+  <text x="46" y="102.5" class="note">Its agents stay here</text>
+  <text x="32.5" y="281.5" class="note">CPU</text>
+  <rect x="72.5" y="273" width="174" height="8" rx="4" class="empty"/>
+  <rect x="72.5" y="273" width="163.56" height="8" rx="4" class="busy"/>
+  <text x="46" y="152" class="note">This machine is busy, so heavy</text>
+  <text x="46" y="171" class="note">commands run elsewhere</text>
+  <rect x="457.5" y="16.5" width="246" height="136" rx="14" class="host"/>
+  <text x="473.5" y="41" class="note">my-server</text>
+  <text x="688" y="41" class="good" text-anchor="end">Free</text>
+  <rect x="473.5" y="52.5" width="214" height="64" rx="10" class="next"/>
+  <text x="487" y="78.5" class="label">Copy of the project</text>
+  <text x="487" y="98.5" class="note">Runs the tests</text>
+  <text x="473.5" y="138" class="note">CPU</text>
+  <rect x="513.5" y="129.5" width="174" height="8" rx="4" class="empty"/>
+  <rect x="513.5" y="129.5" width="20.88" height="8" rx="4" class="full"/>
+  <path d="M247.5 84.5 L472.5 84.5" class="line"/>
+  <path d="M467 79 L472.5 84.5 L467 90" class="line"/>
+  <text x="360" y="76.5" class="word" text-anchor="middle">tests</text>
+  <rect x="457.5" y="164.5" width="246" height="136" rx="14" class="host"/>
+  <text x="473.5" y="189" class="note">old-pc</text>
+  <text x="688" y="189" class="good" text-anchor="end">Free</text>
+  <rect x="473.5" y="200.5" width="214" height="64" rx="10" class="next"/>
+  <text x="487" y="226.5" class="label">Copy of the project</text>
+  <text x="487" y="246.5" class="note">Runs a build</text>
+  <text x="473.5" y="286" class="note">CPU</text>
+  <rect x="513.5" y="277.5" width="174" height="8" rx="4" class="empty"/>
+  <rect x="513.5" y="277.5" width="8.7" height="8" rx="4" class="full"/>
+  <path d="M247.5 232.5 L472.5 232.5" class="line"/>
+  <path d="M467 227 L472.5 232.5 L467 238" class="line"/>
+  <text x="360" y="224.5" class="word" text-anchor="middle">builds</text>
+</svg>
