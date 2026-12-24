@@ -68,7 +68,8 @@ ENV HOME=/state/home SHELL=/bin/bash LANG=C.UTF-8 GIT_TERMINAL_PROMPT=0 \
     XDG_CACHE_HOME=/state/cache NPM_CONFIG_CACHE=/state/cache/npm PLAYWRIGHT_BROWSERS_PATH=/state/cache/playwright \
     COREPACK_HOME=/state/cache/corepack COREPACK_ENABLE_DOWNLOAD_PROMPT=0 NPM_CONFIG_PREFIX=/state/home/.local \
     MISE_DATA_DIR=/state/mise MISE_YES=1 MISE_TRUSTED_CONFIG_PATHS=/state/workspaces:/state/t3/worktrees \
-    MISE_IDIOMATIC_VERSION_FILE_ENABLE_TOOLS=node,python,ruby,java,go \
+    MISE_IDIOMATIC_VERSION_FILE_ENABLE_TOOLS=node,python,ruby,java,go,rust \
+    CARGO_BUILD_BUILD_DIR=/state/cache/cargo-build/{workspace-path-hash} \
     PATH=/state/home/.local/bin:/state/mise/shims:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
     T3CODE_HOME=/state/t3 T3CODE_CLOUDFLARED_PATH=/usr/local/bin/cloudflared T3CODE_SERVER_BROWSER_SANDBOX=0 \
     CLAUDE_CONFIG_DIR=/state/claude CODEX_HOME=/state/codex CODEX_SQLITE_HOME=/state/codex/sqlite \

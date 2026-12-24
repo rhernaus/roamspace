@@ -12,9 +12,14 @@ printf 't3:x:%s:\n' "$(id -g)" >> /tmp/group
 cat /tmp/passwd > /etc/passwd && cat /tmp/group > /etc/group
 ulimit -n "$(ulimit -Hn)" || true
 mkdir -p "$HOME/.local/bin" "$XDG_CACHE_HOME" "$T3CODE_HOME" "$CLAUDE_CONFIG_DIR" "$CODEX_SQLITE_HOME" /state/workspaces
-# Keeps Codex's note current, unless someone edited it.
+# Keeps Codex's note current, with the user's own rules below it, unless someone edited the note itself.
 note=$CODEX_HOME/AGENTS.md ours=$CODEX_HOME/.roamspace-agents.md
-if [ ! -e "$note" ] || cmp -s "$note" "$ours"; then cp /etc/claude-code/CLAUDE.md "$note"; fi
+if [ ! -e "$note" ]; then
+  cp /etc/claude-code/CLAUDE.md "$note"
+elif [ -e "$ours" ] && head -c "$(stat -c %s "$ours")" "$note" | cmp -s - "$ours"; then
+  { cat /etc/claude-code/CLAUDE.md && tail -c "+$(($(stat -c %s "$ours") + 1))" "$note"; } > "$note.next"
+  mv "$note.next" "$note"
+fi
 cp /etc/claude-code/CLAUDE.md "$ours"
 # Left by the last run. The helper makes it again.
 rm -f "$XDG_CACHE_HOME/docker.sock"
