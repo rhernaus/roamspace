@@ -705,27 +705,35 @@ it("counts a link here as another version, and leaves other things than files al
 });
 
 it("does not take what another command made meanwhile for what was there", () => {
-  away(["mkdir -p dist; echo first > dist/old; echo kept > dist/kept"]);
+  away(["mkdir -p dist; for f in old gone kind; do echo first > dist/$f; done; echo kept > dist/kept"]);
   // Between the end of the command and the question for what is not here.
-  script("tar", `case "$*" in *"-czf - "*) echo second > '${copy("dist/old")}';; esac; exec /usr/bin/tar "$@"`);
+  script("tar", `case "$*" in *"-czf - "*) cd '${copy("dist")}'; echo second > old; rm -r gone kind; mkdir kind; echo x > kind/child; cd /;; esac; exec /usr/bin/tar "$@"`);
   const { code, said } = away(["--back", "dist", "true"]);
   assert.strictEqual(code, 75);
-  assert.include(said, "dist/old changed there meanwhile. Try again.");
-  assert.isFalse(fs.existsSync(path.join(home, "dist/old")));
+  for (const one of ["old", "gone", "kind"]) {
+    assert.include(said, `dist/${one} changed there meanwhile. Try again.`);
+    assert.isFalse(fs.existsSync(path.join(home, "dist", one)), one);
+  }
   assert.strictEqual(read("dist/kept"), "kept\n");
 });
 
 it("gives the command what was sent, also if the setup changes it", () => {
+  // The setup itself can be sent too.
+  fs.appendFileSync(path.join(home, ".gitignore"), "t3.json\n");
   setup("cat dist/in > dist/seen; echo setup > dist/in");
   write("dist/in", "sent\n");
-  assert.strictEqual(away(["--send", "dist", "cat dist/seen dist/in"]).out, "sent\nsent");
+  assert.strictEqual(away(["--send", "dist", "--send", "t3.json", "cat dist/seen dist/in"]).out, "sent\nsent");
 });
 
 it("brings back what only Git here ignores", () => {
   fs.appendFileSync(path.join(home, ".git/info/exclude"), "/build/\n");
   write("build/data", "old\n");
-  assert.strictEqual(away(["--send", "build/data", "--back", "build", "echo new > build/data"]).code, 0);
-  assert.strictEqual(read("build/data"), "new\n");
+  assert.strictEqual(away(["--send", "build/data", "--back", "build", "echo new > build/data; echo made > build/out"]).code, 0);
+  assert.strictEqual(read("build/data") + read("build/out"), "new\nmade\n");
+  // It stays there, so a later command does not take an edit here for an old build.
+  write("build/out", "edit\n");
+  assert.strictEqual(away(["--back", "build", "echo again > build/out"]).code, 75);
+  assert.strictEqual(read("build/out"), "edit\n");
 });
 
 it("does not remove what a link there leads to", () => {
@@ -1211,7 +1219,7 @@ it("goes on with the setup of a copy when the agent stops waiting for it", async
 
 it("says once that a setup was interrupted, and does not repeat it", () => {
   away(["true"]);
-  // Without one, it is still looked for. Then the container stops halfway.
+  // Then the container stops halfway.
   setup("echo again >> ../again");
   const own = fs.readdirSync(path.join(there, "store")).find((one) => /^[0-9a-f]{16}$/u.test(one))!;
   fs.writeFileSync(path.join(there, "store", own, "setup.log"), "half");

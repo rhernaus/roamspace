@@ -710,8 +710,8 @@ const bringBack = async (project, snapshot, wanted, extra, states, id) => {
     for (const file of missing) {
       const source = path.join(files, file);
       const stat = statOf(source);
-      if (stat && (!stat.isFile() || (await digest(source)) === packed.files[file].start)) continue;
-      fs.rmSync(source, { force: true });
+      if (stat?.isSymbolicLink() || (stat?.isFile() && (await digest(source)) === packed.files[file].start)) continue;
+      fs.rmSync(source, { recursive: true, force: true });
       late.push(`${file} changed there meanwhile. Try again.`);
     }
     await call("chmod", ["-R", "u+rwX", files]);
@@ -1070,7 +1070,7 @@ const there = {
     return new Promise((resolve) => child.on("error", () => resolve(127)).on("exit", (code) => resolve(code ?? 1)));
   },
   /** Makes the copy equal to the project at home. Ignored files, such as installed packages, stay. */
-  update: async ({ id, store, root: wanted, commit, head, branch, upstream, alone, direct, runner }) => {
+  update: async ({ id, store, root: wanted, commit, head, branch, upstream, alone, direct, ignored: ignoredThere, runner }) => {
     const root = placed(wanted);
     const own = path.join(STORE, hash(wanted));
     const running = runningIn(wanted);
@@ -1092,7 +1092,7 @@ const there = {
     // What Git ignores at home, it can see here as new, and then remove.
     const names = path.join(own, "names");
     const ignored = () => (fs.existsSync(names) ? fs.readFileSync(names, "utf8") : "");
-    for (const name of direct) {
+    for (const name of [...direct, ...ignoredThere]) {
       const line = `/${name.replace(/[\\*?[]| $/gu, "\\$&")}\n`;
       if (!ignored().split(/(?<=\n)/u).includes(line)) fs.appendFileSync(names, line);
     }
@@ -1109,8 +1109,13 @@ const there = {
         fs.rmSync(target, { recursive: true, force: true });
         fs.mkdirSync(path.dirname(target), { recursive: true });
         const source = path.join(box, "files", file);
-        if (keep) fs.cpSync(source, target, { verbatimSymlinks: true, preserveTimestamps: true });
-        else fs.renameSync(source, target);
+        const stat = fs.lstatSync(source);
+        if (!keep) fs.renameSync(source, target);
+        else if (stat.isSymbolicLink()) fs.symlinkSync(fs.readlinkSync(source), target);
+        else {
+          fs.copyFileSync(source, target);
+          fs.utimesSync(target, stat.atime, stat.mtime);
+        }
       }
       if (keep) return;
       arrived.length = 0;
@@ -1164,16 +1169,16 @@ const there = {
       fs.writeFileSync(`${log}.failed`, "the setup of this copy was interrupted, so it may not be complete. Repeat with `away` what is missing.");
     }
     const isNew = !fs.existsSync(ready);
-    let steps = isNew ? await stepsOf(root) : [];
-    // A setup can need them, and change them. Without Git, they can have the setup.
-    receive(isNew && (steps.length > 0 || commit === undefined));
-    if (isNew && commit === undefined) steps = await stepsOf(root);
+    // A setup can be in them, need them, and change them.
+    receive(isNew);
+    const steps = isNew ? await stepsOf(root) : [];
     if (steps.length > 0) {
       await setUp(root, log, steps);
-      fs.writeFileSync(ready, "");
       // It can also change files that Git knows. What Git ignores stays, such as installed packages.
       await place();
     }
+    // Without Git, the setup can still come with a later command.
+    if (steps.length > 0 || commit !== undefined) fs.writeFileSync(ready, "");
     receive(false);
     if (!isAlive(runner)) return 0;
     if (fs.existsSync(`${log}.failed`)) {
@@ -1307,8 +1312,10 @@ const there = {
   /** What no command touches now, so it need not be packed before the next one. */
   more: async ({ root }) => {
     const files = lines(fs.readFileSync(0)).filter((file) => statOf(path.join(placed(root), file)));
-    await call("tar", ["-czf", "-", "-C", placed(root), "--null", "--files-from=-"], {
+    await call("tar", ["-czf", "-", "-C", placed(root), "--no-recursion", "--null", "--files-from=-"], {
       stdio: ["pipe", "inherit", "pipe"],
+      // One can still disappear. Home sees which.
+      ok: [0, 1, 2],
       input: files.map((file) => `./${file}\0`).join(""),
     });
     return 0;
