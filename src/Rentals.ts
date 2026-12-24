@@ -45,8 +45,6 @@ export const Rental = Schema.Struct({
   /** An agent asked for it, within the owner's budget. */
   agent: Schema.optionalKey(
     Schema.Struct({
-      /** The Git project that it is for. It does not get the code of others. */
-      project: Schema.NonEmptyString,
       size: Schema.NonEmptyString,
       /** Per hour. See src/budget.ts. */
       price: Schema.Int,
@@ -183,16 +181,15 @@ export const makeDoor = (fs: FileSystem.FileSystem, folders: Asks["folders"]) =>
       }
     });
   return {
-    /** Safe to repeat. Only commands of `project` use it, if there is one. */
-    open: (name: string, access: Access, project?: string) =>
+    /** Safe to repeat. */
+    open: (name: string, access: Access) =>
       run(
         Effect.gen(function* () {
-          const { ssh_config, ...rest } = sshFiles(access, `${ASKS}/out/door`);
+          const { ssh_config, ...files } = sshFiles(access, `${ASKS}/out/door`);
           const now = yield* Effect.orElseSucceed(fs.readFileString(at(name, "ssh_config")), () => "");
           if (now === ssh_config) return;
           yield* fs.remove(at(name), { recursive: true, force: true });
           yield* fs.makeDirectory(at(name), { recursive: true, mode: 0o700 });
-          const files = { ...rest, ...(project === undefined ? {} : { project }) };
           for (const [file, text] of Object.entries(files))
             yield* fs.writeFileString(at(name, file), text, { mode: 0o600 });
           // Last: from here on it is used.
@@ -360,10 +357,7 @@ export const tend = Effect.fn("Rentals.tend")(function* (ports: RentalPorts, bef
   if (used !== undefined && now - used > rental.idleMs) return yield* end(ports, rental);
   // Without an answer from the bucket, this can be another workspace with the same name.
   if (record !== undefined)
-    yield* files.unlessEnded(
-      rental,
-      door.open(rental.name, rental.access, rental.agent?.project),
-    );
+    yield* files.unlessEnded(rental, door.open(rental.name, rental.access));
   // Also after the clock was set back.
   if (Math.abs(now - rental.seenAt) < LOOK_EVERY_MS) return;
   if ((yield* cloud.find(rental.machine)) === undefined) return yield* end(ports, rental);

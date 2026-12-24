@@ -101,9 +101,9 @@ be empty, while the other side counts on what was there.
 - A rented machine gets no sign-in, no key of yours, and nothing of the workspace but the projects in which
   someone uses `away`. On Cloudflare R2 it gets one bucket key, which only reads the workspace images and ends
   after an hour. On another bucket it builds the image itself.
-- A budget lets agents send a project to the provider without asking you, and spend up to that amount. An agent
-  that is misled by something it reads can do so too. An agent that runs on the machine itself, outside a
-  workspace, can read the provider's key like any program of yours.
+- A budget lets agents send any project of the workspace to the provider without asking you, and spend up to that
+  amount. An agent that is misled by something it reads can do so too. An agent that runs on the machine itself,
+  outside a workspace, can read the provider's key like any program of yours.
 - A machine that lends lets agents of all your workspaces run any command in an empty container on it. It has no
   privileges and nothing of yours. It cannot reach your other containers there directly, but it can use the network
   of that machine, as a workspace there can. The port of its SSH server is open on one address, by default the one on

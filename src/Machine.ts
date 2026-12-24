@@ -79,7 +79,7 @@ export interface BurstInput {
   readonly idleMinutes: number;
   readonly tell: (text: string) => Effect.Effect<void>;
   /** An agent asked for it. The size then has this price per hour. */
-  readonly agent?: { readonly project: string; readonly size: string; readonly price: number };
+  readonly agent?: { readonly size: string; readonly price: number };
 }
 
 /** There if this machine lends. */

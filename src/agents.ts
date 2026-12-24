@@ -92,7 +92,7 @@ export interface AgentPorts {
     readonly size: string;
     readonly hours: number;
     readonly idleMinutes: number;
-    readonly agent: { readonly project: string; readonly size: string; readonly price: number };
+    readonly agent: { readonly size: string; readonly price: number };
     readonly tell: (text: string) => Effect.Effect<void>;
   }) => Effect.Effect<Rental, Trouble>;
   /** False if new commands can still go there. */
@@ -114,18 +114,13 @@ const HOUR_MS = 3_600_000;
 const DECIDED_WITHIN_MS = 60_000;
 const READY_WITHIN_MS = 100_000;
 
-const inWords = (rental: Rental, project: string | undefined, now: number, currency: string) => {
+const inWords = (rental: Rental, now: number, currency: string) => {
   const { agent, access, until } = rental;
   const what =
     rental.cloud === OWN
       ? `${agent?.size ?? access?.own ?? "a machine"}, which is the owner's own,`
       : `a ${agent === undefined ? "" : `${agent.size} `}machine from ${rental.cloud}`;
-  const whose =
-    agent === undefined
-      ? "The owner rented it for this workspace"
-      : agent.project === project
-        ? "An agent rented it for this project"
-        : "An agent rented it for another project, so commands of this one run here";
+  const who = agent === undefined ? "The owner" : "An agent";
   const state =
     isOver(rental, now)
       ? "is being deleted"
@@ -138,7 +133,7 @@ const inWords = (rental: Rental, project: string | undefined, now: number, curre
       : rental.cloud === OWN
         ? " It is free."
         : ` It cost ${money(billOf(rental, now).cost, currency)} so far.`;
-  return `${what} ${state}. ${whose}.${cost}`;
+  return `${what} ${state}. ${who} got it for all projects of this workspace.${cost}`;
 };
 export const money = (millionths: number, currency: string) =>
   `${currency}${(Math.ceil(millionths / 1000) / 1000).toFixed(3).replace(/0$/u, "")}`;
@@ -151,7 +146,7 @@ export const answerAsk = Effect.fn("agents.answerAsk")(function* (
 ) {
   if (question === null)
     return yield* reply({ state: "refused", text: "The service does not understand that. Use 1 to 72 hours and a size that `away --status` shows." });
-  const { ask, size, project } = question;
+  const { ask, size } = question;
   const now = yield* Clock.currentTimeMillis;
   const refuse = (text: string) => reply({ state: "refused", text });
   // Whoever asks does not wait long for a first answer.
@@ -164,15 +159,13 @@ export const answerAsk = Effect.fn("agents.answerAsk")(function* (
       text:
         agent === undefined
           ? "The owner chose a machine for this workspace already."
-          : `This project already has ${agent.size}, so you did not get another one.`,
+          : `This workspace already has ${agent.size}, so you did not get another one.`,
     });
   /** For whoever asks when there is a machine already, or almost. Nobody rents a second one. */
   const share = Effect.gen(function* () {
     let told = false;
     while ((yield* Clock.currentTimeMillis) - now < READY_WITHIN_MS) {
       const other = yield* current;
-      if (other?.agent !== undefined && other.agent.project !== project)
-        return yield* refuse("Another project of this workspace has a machine now. See `away --status`.");
       const over =
         other === undefined
           ? !ports.renting.has(name)
@@ -193,8 +186,6 @@ export const answerAsk = Effect.fn("agents.answerAsk")(function* (
           ? "Nothing is rented."
           : "The owner rented this machine, so only the owner ends it.",
       );
-    if (rental.agent.project !== project)
-      return yield* refuse("This machine was rented for another project.");
     return yield* reply({
       state: "done",
       text: (yield* ports.stop(rental))
@@ -246,7 +237,7 @@ export const answerAsk = Effect.fn("agents.answerAsk")(function* (
         own,
         rented:
           rental !== undefined
-            ? inWords(rental, project, now, market?.currency ?? "")
+            ? inWords(rental, now, market?.currency ?? "")
             : ports.renting.has(name)
               ? "a machine is getting ready."
               : null,
@@ -287,8 +278,7 @@ export const answerAsk = Effect.fn("agents.answerAsk")(function* (
     });
   }
 
-  if (size === undefined || project === undefined)
-    return yield* refuse("Name a size and a Git project.");
+  if (size === undefined) return yield* refuse("Name a size.");
   if (rental !== undefined && isOver(rental, now))
     return yield* refuse("The machine before this one is still being deleted. Try again in a minute.");
   const decidedAt = yield* Clock.currentTimeMillis;
@@ -314,14 +304,14 @@ export const answerAsk = Effect.fn("agents.answerAsk")(function* (
     return yield* refuse("The provider took too long to answer. Try again.");
   ports.renting.add(name);
   yield* reply({ state: "working", text: most });
-  yield* Effect.logInfo("An agent rents a machine", { name, project, size, hours, most });
+  yield* Effect.logInfo("An agent rents a machine", { name, size, hours, most });
   yield* ports
     .burst({
       ...{ name, size, hours },
       ...(mine === undefined
         ? { cloud: cloud!, idleMinutes: IDLE_MINUTES }
         : { cloud: OWN, idleMinutes: OWN_IDLE_MINUTES }),
-      agent: { project, size, price },
+      agent: { size, price },
       tell: (text) => Effect.logInfo(text, { name }),
     })
     .pipe(

@@ -28,10 +28,10 @@ The rented machine has the tools of the workspace image. Install a project's own
 
   --status       show how busy this machine and the owner's other ones are, and what is rented or can be
   --rent <name>  use another machine of the owner, which is free, or rent a size within the owner's budget. Tell
-                 the user when you do. It is for this project only, and starts without its installed packages.
+                 the user when you do. It is for all projects of this workspace, and starts without installed packages.
   --hours <n>    for so many hours at most, instead of 1, or 12 on a machine of the owner. Without a command it
                  ends after 15 minutes, or an hour on a machine of the owner.
-  --stop-renting end that earlier`;
+  --stop-renting end that earlier, for everyone in this workspace`;
 
 /** Where the service on the owner's machine answers questions. */
 const ASKS = process.env.AWAY_ASKS ?? "/run/away";
@@ -211,7 +211,7 @@ const ask = async (question) => {
 
 const amount = (millionths, currency) => `${currency}${(Math.ceil(millionths / 1000) / 1000).toFixed(3).replace(/0$/u, "")}`;
 
-const showStatus = async (project) => {
+const showStatus = async () => {
   const { cpus, overloaded, share } = loadHere();
   const print = (text) => console.log(text);
   const here = (name) =>
@@ -220,7 +220,7 @@ const showStatus = async (project) => {
     );
   let status;
   try {
-    const { state, text, status: known } = (await ask({ ask: "status", ...(project ? { project } : {}) }))();
+    const { state, text, status: known } = (await ask({ ask: "status" }))();
     if (state !== "done") throw new Failure(text ?? "the service could not answer.");
     status = known;
   } catch (error) {
@@ -253,7 +253,7 @@ const showStatus = async (project) => {
     );
   }
   if (closed !== null) print(closed);
-  else print(`You may rent for this project. ${amount(left, currency)} of ${amount(month, currency)} is left this month, ${hours} h at a time at most.`);
+  else print(`You may rent for this workspace. ${amount(left, currency)} of ${amount(month, currency)} is left this month, ${hours} h at a time at most.`);
   if (offers.length > 0) {
     if (closed !== null) print("The owner can rent one with `roamspace burst`:");
     for (const { size, cpus: there, memoryGb, price, unavailable } of offers)
@@ -265,23 +265,22 @@ const showStatus = async (project) => {
     if (best > 0 && best <= (overloaded ? share : cpus))
       print(`For those: work here gets ${overloaded ? `about ${share}` : cpus} CPUs, so none of these is faster. Renting then only takes work off this machine.`);
     if (closed === null && best > 0)
-      print("Rent with `away --rent <size> --hours 1`. It takes 1 to 3 minutes to get ready, and the first command sends the project. Tell the user when you rent, and what it costs.");
+      print("Rent with `away --rent <size> --hours 1`. It takes 1 to 3 minutes to get ready, and the first command in a project sends that project. Tell the user when you rent, and what it costs.");
   }
   return 0;
 };
 
-const rent = async (size, hours, project) => {
+const rent = async (size, hours) => {
   if (!/^\w[\w.-]{0,39}$/u.test(size ?? "")) throw new Failure("name a size. `away --status` shows them.");
   if (hours !== undefined && !(/^\d+$/u.test(hours) && Number(hours) >= 1 && Number(hours) <= 72)) throw new Failure("--hours needs a whole number from 1 to 72.");
-  if (!project) throw new Failure("this is not a Git project, so `away` cannot use a rented machine for it.");
-  const read = await ask({ ask: "rent", size, ...(hours ? { hours: Number(hours) } : {}), project });
+  const read = await ask({ ask: "rent", size, ...(hours ? { hours: Number(hours) } : {}) });
   let told = false;
   for (const end = Date.now() + READY_MS; ; await sleep(500)) {
     const { state, text } = read();
     const about = text ? ` ${text}` : "";
     if (state === "refused" || state === "failed") throw new Failure(text ?? "that did not work.");
     if (state === "ready") {
-      say(`${text ?? "the machine is ready."} Commands of this project with \`away\` in front run there now. Tell the user.`);
+      say(`${text ?? "the machine is ready."} Commands with \`away\` in front run there now, in all projects of this workspace. Tell the user.`);
       return 0;
     }
     // First it only says that it got the question.
@@ -289,7 +288,7 @@ const rent = async (size, hours, project) => {
     told ||= text !== undefined;
     if (Date.now() > end) {
       // The service forgets who asked when it restarts, and then also ends what was not ready.
-      const { status } = (await ask({ ask: "status", project }))();
+      const { status } = (await ask({ ask: "status" }))();
       if (status?.rented === null) throw new Failure("the machine did not get ready, and is gone. Try again.");
       say(`this takes longer than usual. Rented: ${status?.rented ?? "nobody knows."} You can go on: when a machine is ready, \`away\` uses it. \`away --status\` shows it.`);
       return NOT_RUN;
@@ -297,8 +296,8 @@ const rent = async (size, hours, project) => {
   }
 };
 
-const stopRenting = async (project) => {
-  const read = await ask({ ask: "stop", ...(project ? { project } : {}) });
+const stopRenting = async () => {
+  const read = await ask({ ask: "stop" });
   for (const end = Date.now() + 2 * ANSWER_MS; read().state === "working" && Date.now() < end; ) await sleep(200);
   const { state, text } = read();
   if (state === "working") throw new Failure("the machine is being ended, but that takes long. See `away --status`.");
@@ -670,10 +669,9 @@ const main = async (args) => {
   }
   const { flag, ...options } = parseQuestion(args);
   if (flag !== undefined) {
-    const project = await findProject().then(({ common }) => common, () => undefined);
-    if (flag === "--status") return showStatus(project);
-    if (flag === "--rent") return rent(options.size, options.hours, project);
-    return stopRenting(project);
+    if (flag === "--status") return showStatus();
+    if (flag === "--rent") return rent(options.size, options.hours);
+    return stopRenting();
   }
   const { command, ...wanted } = parse(args);
   try {
@@ -702,16 +700,6 @@ const main = async (args) => {
     project = await findProject();
   } catch {
     say("this is not a Git project, so this runs here.");
-    return runHere(command);
-  }
-  // An agent rented it for one project. The code of others stays here.
-  let only;
-  try {
-    only = fs.readFileSync(path.join(DOOR, "project"), "utf8");
-  } catch {}
-  if (only !== undefined && only !== project.common) {
-    say(`${place} is for another project, so this runs here.`);
-    hint();
     return runHere(command);
   }
   const [extra, back] = ["send", "back"].map((flag) =>

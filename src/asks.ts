@@ -23,8 +23,6 @@ const Ask = Schema.Struct({
   hours: Schema.optionalKey(
     Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 72 })),
   ),
-  /** The folder with the project's Git data. */
-  project: Schema.optionalKey(Schema.String.check(Schema.isPattern(/^\/[^\n\0]{1,1000}$/u))),
 });
 export type Ask = typeof Ask.Type;
 const decode = Schema.decodeUnknownSync(Schema.fromJsonString(Ask));

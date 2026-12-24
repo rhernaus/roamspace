@@ -16,8 +16,8 @@ import { type Rental, type RentalPorts, rent, stop, tend } from "../src/Rentals.
 const MINUTE = 60_000;
 const HOUR = 60 * MINUTE;
 const START = Date.UTC(2026, 11, 10, 12);
-const RENT: Ask = { at: 0, ask: "rent", size: "big", project: "/p" };
-const STOP: Ask = { at: 0, ask: "stop", project: "/p" };
+const RENT: Ask = { at: 0, ask: "rent", size: "big" };
+const STOP: Ask = { at: 0, ask: "stop" };
 const offline = new StorageUnavailableError({ detail: "no answer", rejected: false });
 const failed = (detail: string) => new CloudError({ detail });
 
@@ -258,7 +258,7 @@ it.effect("an agent uses another machine of the owner, for free, and nothing sta
     yield* TestClock.setTime(START);
     const world = makeWorld();
     const running = yield* begin(world);
-    yield* running.home.ask({ at: 0, ask: "status", project: "/p" });
+    yield* running.home.ask({ at: 0, ask: "status" });
     const { own, closed } = last(world).status!;
     assert.deepStrictEqual(own, [{ size: "big", cpus: 16, memoryGb: 15, price: 0, busy: 2, unavailable: null }]);
     assert.include(closed, "not added a cloud provider");
@@ -274,7 +274,7 @@ it.effect("an agent uses another machine of the owner, for free, and nothing sta
     assert.deepInclude(world.file!.access!.address, { host: "100.1.1.1", user: "t3" });
     assert.strictEqual(world.loan()!.machine, machine);
     assert.notInclude(world.text, "KEY");
-    yield* running.home.ask({ at: 0, ask: "status", project: "/p" });
+    yield* running.home.ask({ at: 0, ask: "status" });
     assert.include(last(world).status!.rented, "big, which is the owner's own, can be used until 00:00 UTC");
     assert.include(last(world).status!.rented, "It is free.");
 
@@ -353,7 +353,7 @@ it.effect("says why a machine cannot be used, and asks for nothing then", () =>
     yield* refused("nothing was heard of it for 5 minutes");
     // After a day, it is not worth telling.
     set({ at: START - 25 * HOUR });
-    yield* running.home.ask({ at: 0, ask: "status", project: "/p" });
+    yield* running.home.ask({ at: 0, ask: "status" });
     assert.deepStrictEqual(last(world).status!.own, []);
     // This machine is no other one.
     world.text = JSON.stringify({ lenders: { home: known } });
