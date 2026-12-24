@@ -67,6 +67,16 @@ class Fig:
                 self.step(n, x + 10, at)
                 self.text("note", x + 30, at + 4.5, s)
 
+    def cross(self, x, y):
+        self.o.append(f'  <path d="M{x-7} {y-7} L{x+7} {y+7} M{x+7} {y-7} L{x-7} {y+7}" class="bad"/>')
+
+    def meter(self, label, x, y, x2, part, cls="full"):
+        """How much is in use: a bar behind its label."""
+        a = x + 40
+        self.text("note", x, y + 4.5, label)
+        self.o.append(f'  <rect x="{a}" y="{y - 4}" width="{x2 - a:g}" height="8" rx="4" class="empty"/>')
+        self.o.append(f'  <rect x="{a}" y="{y - 4}" width="{(x2 - a) * part:g}" height="8" rx="4" class="{cls}"/>')
+
     def save(self):
         body = "\n".join(self.o)
         svg = f'''<svg xmlns="http://www.w3.org/2000/svg" width="720" height="{self.h}" viewBox="0 0 720 {self.h}" role="img" aria-labelledby="title desc">
@@ -91,6 +101,10 @@ class Fig:
     .lost {{ fill: #080808; stroke: #4a4a4a; stroke-dasharray: 4 4; }}
     .money {{ fill: #1c1608; stroke: #fbbf24; stroke-dasharray: 4 4; }}
     .step {{ fill: #000; stroke: #737373; }}
+    .empty {{ fill: #262626; }}
+    .full {{ fill: #2dd4bf; }}
+    .busy {{ fill: #f87171; }}
+    .spent {{ fill: #fbbf24; }}
     .dot {{ fill: #2dd4bf; }}
     .go {{ fill: none; stroke: #2dd4bf; stroke-width: 2.5; stroke-linecap: round; }}
     .bad {{ fill: none; stroke: #f87171; stroke-width: 2.5; stroke-linecap: round; }}
@@ -110,7 +124,7 @@ def overview():
     f.card("Your devices", "Phone, web, desktop", 16.5, 116.5, 184.5)
     f.line((100.5, 181.5), (100.5, 215.5)); f.word("use", 92, 197, "right")
     f.card("Your addresses", "T3 Connect or Tailscale", 16.5, 216.5, 184.5)
-    f.word("opens", 207, 255)
+    f.word("open", 207, 255)
     for i, (name, space) in enumerate([("Machine A", "demo"), ("Machine B", "site")]):
         y = 16.5 + 230 * i
         f.host(name, 250.5, y, 477.5, y + 214)
@@ -127,6 +141,73 @@ def overview():
         f.text("note", 16.5, 305 + 19 * i, t)
     for i, t in enumerate(["Each machine checks", "ownership and uploads", "encrypted saves."]):
         f.text("note", 547.5, 355 + 19 * i, t)
+    f.save()
+
+
+def feature_move():
+    f = Fig("feature-move", 268, "Move a workspace to another machine",
+            "The workspace demo moves from machine A to machine B, with its threads, code and address. Your phone opened it on machine A, and now opens it on machine B, at the same address.")
+    f.host("Machine A", 16.5, 16.5, 262.5, 146.5); f.card("Workspace demo", "Was here", 32.5, 56.5, 246.5, 126.5, "off")
+    f.host("Machine B", 457.5, 16.5, 703.5, 146.5); f.card("Workspace demo", "The same threads and code", 473.5, 56.5, 687.5, 126.5, "space")
+    f.line((247.5, 91.5), (472.5, 91.5)); f.word("moves", 360, 99)
+    f.card("Your phone", "Keeps the same address", 262.5, 186.5, 457.5)
+    f.line((261.5, 218.5), (139.5, 218.5), (139.5, 127.5), cls="later"); f.word("opened", 200, 226)
+    f.line((458.5, 218.5), (580.5, 218.5), (580.5, 127.5)); f.word("opens", 520, 226)
+    f.save()
+
+
+def feature_restore():
+    f = Fig("feature-restore", 163, "Restore a workspace when its machine dies",
+            "Machine A saved the workspace demo in your S3 bucket, and then died. Machine B restores the workspace from the last save.")
+    f.host("Machine A", 16.5, 16.5, 206.5, 146.5, "lost"); f.card("Workspace demo", "Died with it", 32.5, 56.5, 190.5, 126.5, "off")
+    f.cross(182, 37)
+    f.host("Your S3 bucket", 277.5, 16.5, 442.5, 146.5); f.card("Last save", "Encrypted", 293.5, 56.5, 426.5, 126.5)
+    f.host("Machine B", 513.5, 16.5, 703.5, 146.5); f.card("Workspace demo", "Goes on from there", 529.5, 56.5, 687.5, 126.5, "space")
+    f.line((191.5, 91.5), (292.5, 91.5), cls="later"); f.word("saved", 242, 99)
+    f.line((427.5, 91.5), (528.5, 91.5)); f.word("restored", 478, 99)
+    f.save()
+
+
+def feature_several():
+    f = Fig("feature-several", 331, "Run several workspaces on one machine",
+            "Three workspaces run on one machine: work, home and lab. Each has its own projects, sign-ins and budget for renting. Your devices open each one at its own address.")
+    f.card("Your devices", "One address for each workspace", 238.5, 16.5, 481.5)
+    f.host("One machine", 16.5, 130.5, 703.5, 314.5)
+    rows = [("work", "app, api", "company account", "$20 a month"), ("home", "website, photos", "your own account", "no"), ("lab", "experiments", "a test account", "$5 a month")]
+    for i, (name, projects, accounts, rent) in enumerate(rows):
+        x = 32.5 + 224 * i
+        f.part(f"Workspace {name}", None, x, 170.5, x + 207, [("Projects", projects), ("Signed in", accounts), ("May rent", rent)], "space")
+        f.line((360, 81.5), (360, 105.5), (x + 103.5, 105.5), (x + 103.5, 169.5)) if i != 1 else f.line((360, 81.5), (360, 169.5))
+    f.word("open", 352, 93, "right")
+    f.save()
+
+
+def feature_lend():
+    f = Fig("feature-lend", 317, "Use your other machines for free",
+            "The workspace demo runs on your machine, which is busy. Its agents choose to run the tests on my-server and a build on old-pc, two other machines of yours that have room for it. That costs nothing.")
+    f.host("Your machine", 16.5, 16.5, 262.5, 300.5)
+    f.card("Workspace demo", "Its agents stay here", 32.5, 56.5, 246.5, 254.5, "space")
+    f.meter("CPU", 32.5, 277, 246.5, 0.94, "busy")
+    f.text("note", 46, 152, "They choose where their"); f.text("note", 46, 171, "heavy commands run")
+    for i, (name, does, note, used) in enumerate([("my-server", "tests", "Runs the tests", 0.45), ("old-pc", "builds", "Runs a build", 0.3)]):
+        y = 16.5 + 148 * i
+        f.host(name, 457.5, y, 703.5, y + 136); f.text("good", 688, y + 24.5, "No cost", ' text-anchor="end"')
+        f.card("Copy of the project", note, 473.5, y + 36, 687.5, cls="next")
+        f.meter("CPU", 473.5, y + 117, 687.5, used)
+        f.line((247.5, y + 68), (472.5, y + 68)); f.word(does, 360, y + 76)
+    f.save()
+
+
+def feature_rent():
+    f = Fig("feature-rent", 209, "Rent a machine when you need more",
+            "An agent in the workspace demo asks roamspace for a machine. If it fits in the budget that you gave the agents, such as $5 per month, roamspace rents one from a cloud provider, by the hour. The agent runs a build there, and the machine ends by itself.")
+    f.host("Your machine", 16.5, 16.5, 206.5, 192.5); f.card("Workspace demo", "Its agents stay here", 32.5, 56.5, 190.5, 176.5, "space")
+    f.card("roamspace", "Agents' budget: $5 a month", 262.5, 42.5, 457.5, 134.5); f.meter("Used", 276, 113, 444, 0.35, "spent")
+    f.host("Cloud provider", 513.5, 16.5, 703.5, 192.5, "lost"); f.card("Rented machine", "Paid by the hour", 529.5, 56.5, 687.5, 176.5, "money")
+    f.text("note", 543, 124, "Copy of the project"); f.text("note", 543, 146, "Ends by itself")
+    f.line((191.5, 88.5), (261.5, 88.5)); f.word("asks", 234, 96)
+    f.line((458.5, 88.5), (528.5, 88.5)); f.word("rents", 486, 96)
+    f.line((191.5, 160.5), (528.5, 160.5)); f.word("builds", 360, 168)
     f.save()
 
 
@@ -262,10 +343,10 @@ def machines():
     f.card("Workspace site", "Its agents work here", 32.5, 52.5, 256.5, 142.5, "space")
     f.text("code", 46, 126, "away --on my-server make")
     f.card("Workspace demo", "Agents and their sign-in stay here", 32.5, 168.5, 256.5, 467.5, "space")
-    f.host("my-server", 440.5, 16.5, 703.5, 200.5); f.text("good", 688, 41, "Free", ' text-anchor="end"')
+    f.host("my-server", 440.5, 16.5, 703.5, 200.5); f.text("good", 688, 41, "No cost", ' text-anchor="end"')
     f.card("Container for site", "Copy of the project", 456.5, 52.5, 687.5, 116.5, "next")
     f.card("Container for demo", "Copy of the project", 456.5, 124.5, 687.5, 188.5, "next")
-    f.host("old-pc", 440.5, 216.5, 703.5, 332.5); f.text("good", 688, 241, "Free", ' text-anchor="end"')
+    f.host("old-pc", 440.5, 216.5, 703.5, 332.5); f.text("good", 688, 241, "No cost", ' text-anchor="end"')
     f.card("Container for demo", "Copy of the project", 456.5, 252.5, 687.5, 316.5, "next")
     f.host("rented-default", 440.5, 348.5, 703.5, 464.5, "lost"); f.text("paid", 688, 373, "Paid by the hour", ' text-anchor="end"')
     f.card("Container for demo", "Copy of the project", 456.5, 384.5, 687.5, 448.5, "money")
@@ -403,5 +484,6 @@ def rented():
     f.save()
 
 
-overview(); setup(); moving(); saves(); machines(); files()
+overview(); feature_move(); feature_restore(); feature_several(); feature_lend(); feature_rent()
+setup(); moving(); saves(); machines(); files()
 parts(); owner(); move(); lost(); command(); agents(); rented()

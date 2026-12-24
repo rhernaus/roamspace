@@ -1,0 +1,56 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="720" height="163" viewBox="0 0 720 163" role="img" aria-labelledby="title desc">
+  <title id="title">Restore a workspace when its machine dies</title>
+  <desc id="desc">Machine A saved the workspace demo in your S3 bucket, and then died. Machine B restores the workspace from the last save.</desc>
+  <style>
+    text { font-family: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", system-ui, sans-serif; fill: #f5f5f5; }
+    .label { font-size: 16px; font-weight: 600; }
+    .note { font-size: 13px; fill: #a3a3a3; }
+    .word { font-size: 13px; font-weight: 600; fill: #d4d4d4; }
+    .no { font-size: 13px; font-weight: 600; fill: #f87171; }
+    .name { fill: #f5f5f5; font-weight: 600; }
+    .num { font-size: 12px; font-weight: 600; text-anchor: middle; }
+    .code { font-size: 12.5px; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; fill: #d4d4d4; }
+    .good { font-size: 13px; font-weight: 600; fill: #2dd4bf; }
+    .paid { font-size: 13px; font-weight: 600; fill: #fbbf24; }
+    .card { fill: #141414; stroke: #3a3a3a; }
+    .space { fill: #10201d; stroke: #2dd4bf; }
+    .next { fill: #080808; stroke: #2dd4bf; stroke-dasharray: 4 4; }
+    .off { fill: #080808; stroke: #3a3a3a; stroke-dasharray: 4 4; }
+    .host { fill: #080808; stroke: #2a2a2a; }
+    .lost { fill: #080808; stroke: #4a4a4a; stroke-dasharray: 4 4; }
+    .money { fill: #1c1608; stroke: #fbbf24; stroke-dasharray: 4 4; }
+    .step { fill: #000; stroke: #737373; }
+    .empty { fill: #262626; }
+    .full { fill: #2dd4bf; }
+    .busy { fill: #f87171; }
+    .spent { fill: #fbbf24; }
+    .dot { fill: #2dd4bf; }
+    .go { fill: none; stroke: #2dd4bf; stroke-width: 2.5; stroke-linecap: round; }
+    .bad { fill: none; stroke: #f87171; stroke-width: 2.5; stroke-linecap: round; }
+    .line { fill: none; stroke: #737373; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
+    .later { fill: none; stroke: #737373; stroke-width: 1.5; stroke-dasharray: 4 5; stroke-linecap: round; }
+  </style>
+  <rect width="720" height="163" rx="16" fill="#000"/>
+  <rect x="16.5" y="16.5" width="190" height="130" rx="14" class="lost"/>
+  <text x="32.5" y="41" class="note">Machine A</text>
+  <rect x="32.5" y="56.5" width="158" height="70" rx="10" class="off"/>
+  <text x="46" y="82.5" class="label">Workspace demo</text>
+  <text x="46" y="102.5" class="note">Died with it</text>
+  <path d="M175 30 L189 44 M189 30 L175 44" class="bad"/>
+  <rect x="277.5" y="16.5" width="165" height="130" rx="14" class="host"/>
+  <text x="293.5" y="41" class="note">Your S3 bucket</text>
+  <rect x="293.5" y="56.5" width="133" height="70" rx="10" class="card"/>
+  <text x="307" y="82.5" class="label">Last save</text>
+  <text x="307" y="102.5" class="note">Encrypted</text>
+  <rect x="513.5" y="16.5" width="190" height="130" rx="14" class="host"/>
+  <text x="529.5" y="41" class="note">Machine B</text>
+  <rect x="529.5" y="56.5" width="158" height="70" rx="10" class="space"/>
+  <text x="543" y="82.5" class="label">Workspace demo</text>
+  <text x="543" y="102.5" class="note">Goes on from there</text>
+  <path d="M191.5 91.5 L292.5 91.5" class="later"/>
+  <path d="M287 86 L292.5 91.5 L287 97" class="line"/>
+  <text x="242" y="83" class="word" text-anchor="middle">saved</text>
+  <path d="M427.5 91.5 L528.5 91.5" class="line"/>
+  <path d="M523 86 L528.5 91.5 L523 97" class="line"/>
+  <text x="478" y="83" class="word" text-anchor="middle">restored</text>
+</svg>

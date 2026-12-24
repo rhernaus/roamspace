@@ -1,0 +1,61 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="720" height="209" viewBox="0 0 720 209" role="img" aria-labelledby="title desc">
+  <title id="title">Rent a machine when you need more</title>
+  <desc id="desc">An agent in the workspace demo asks roamspace for a machine. If it fits in the budget that you gave the agents, such as $5 per month, roamspace rents one from a cloud provider, by the hour. The agent runs a build there, and the machine ends by itself.</desc>
+  <style>
+    text { font-family: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", system-ui, sans-serif; fill: #f5f5f5; }
+    .label { font-size: 16px; font-weight: 600; }
+    .note { font-size: 13px; fill: #a3a3a3; }
+    .word { font-size: 13px; font-weight: 600; fill: #d4d4d4; }
+    .no { font-size: 13px; font-weight: 600; fill: #f87171; }
+    .name { fill: #f5f5f5; font-weight: 600; }
+    .num { font-size: 12px; font-weight: 600; text-anchor: middle; }
+    .code { font-size: 12.5px; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; fill: #d4d4d4; }
+    .good { font-size: 13px; font-weight: 600; fill: #2dd4bf; }
+    .paid { font-size: 13px; font-weight: 600; fill: #fbbf24; }
+    .card { fill: #141414; stroke: #3a3a3a; }
+    .space { fill: #10201d; stroke: #2dd4bf; }
+    .next { fill: #080808; stroke: #2dd4bf; stroke-dasharray: 4 4; }
+    .off { fill: #080808; stroke: #3a3a3a; stroke-dasharray: 4 4; }
+    .host { fill: #080808; stroke: #2a2a2a; }
+    .lost { fill: #080808; stroke: #4a4a4a; stroke-dasharray: 4 4; }
+    .money { fill: #1c1608; stroke: #fbbf24; stroke-dasharray: 4 4; }
+    .step { fill: #000; stroke: #737373; }
+    .empty { fill: #262626; }
+    .full { fill: #2dd4bf; }
+    .busy { fill: #f87171; }
+    .spent { fill: #fbbf24; }
+    .dot { fill: #2dd4bf; }
+    .go { fill: none; stroke: #2dd4bf; stroke-width: 2.5; stroke-linecap: round; }
+    .bad { fill: none; stroke: #f87171; stroke-width: 2.5; stroke-linecap: round; }
+    .line { fill: none; stroke: #737373; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
+    .later { fill: none; stroke: #737373; stroke-width: 1.5; stroke-dasharray: 4 5; stroke-linecap: round; }
+  </style>
+  <rect width="720" height="209" rx="16" fill="#000"/>
+  <rect x="16.5" y="16.5" width="190" height="176" rx="14" class="host"/>
+  <text x="32.5" y="41" class="note">Your machine</text>
+  <rect x="32.5" y="56.5" width="158" height="120" rx="10" class="space"/>
+  <text x="46" y="82.5" class="label">Workspace demo</text>
+  <text x="46" y="102.5" class="note">Its agents stay here</text>
+  <rect x="262.5" y="42.5" width="195" height="92" rx="10" class="card"/>
+  <text x="276" y="68.5" class="label">roamspace</text>
+  <text x="276" y="88.5" class="note">Agents&#x27; budget: $5 a month</text>
+  <text x="276" y="117.5" class="note">Used</text>
+  <rect x="316" y="109" width="128" height="8" rx="4" class="empty"/>
+  <rect x="316" y="109" width="44.8" height="8" rx="4" class="spent"/>
+  <rect x="513.5" y="16.5" width="190" height="176" rx="14" class="lost"/>
+  <text x="529.5" y="41" class="note">Cloud provider</text>
+  <rect x="529.5" y="56.5" width="158" height="120" rx="10" class="money"/>
+  <text x="543" y="82.5" class="label">Rented machine</text>
+  <text x="543" y="102.5" class="note">Paid by the hour</text>
+  <text x="543" y="124" class="note">Copy of the project</text>
+  <text x="543" y="146" class="note">Ends by itself</text>
+  <path d="M191.5 88.5 L261.5 88.5" class="line"/>
+  <path d="M256 83 L261.5 88.5 L256 94" class="line"/>
+  <text x="234" y="80" class="word" text-anchor="middle">asks</text>
+  <path d="M458.5 88.5 L528.5 88.5" class="line"/>
+  <path d="M523 83 L528.5 88.5 L523 94" class="line"/>
+  <text x="486" y="80" class="word" text-anchor="middle">rents</text>
+  <path d="M191.5 160.5 L528.5 160.5" class="line"/>
+  <path d="M523 155 L528.5 160.5 L523 166" class="line"/>
+  <text x="360" y="152" class="word" text-anchor="middle">builds</text>
+</svg>

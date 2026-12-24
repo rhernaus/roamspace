@@ -1,0 +1,61 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="720" height="331" viewBox="0 0 720 331" role="img" aria-labelledby="title desc">
+  <title id="title">Run several workspaces on one machine</title>
+  <desc id="desc">Three workspaces run on one machine: work, home and lab. Each has its own projects, sign-ins and budget for renting. Your devices open each one at its own address.</desc>
+  <style>
+    text { font-family: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", system-ui, sans-serif; fill: #f5f5f5; }
+    .label { font-size: 16px; font-weight: 600; }
+    .note { font-size: 13px; fill: #a3a3a3; }
+    .word { font-size: 13px; font-weight: 600; fill: #d4d4d4; }
+    .no { font-size: 13px; font-weight: 600; fill: #f87171; }
+    .name { fill: #f5f5f5; font-weight: 600; }
+    .num { font-size: 12px; font-weight: 600; text-anchor: middle; }
+    .code { font-size: 12.5px; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; fill: #d4d4d4; }
+    .good { font-size: 13px; font-weight: 600; fill: #2dd4bf; }
+    .paid { font-size: 13px; font-weight: 600; fill: #fbbf24; }
+    .card { fill: #141414; stroke: #3a3a3a; }
+    .space { fill: #10201d; stroke: #2dd4bf; }
+    .next { fill: #080808; stroke: #2dd4bf; stroke-dasharray: 4 4; }
+    .off { fill: #080808; stroke: #3a3a3a; stroke-dasharray: 4 4; }
+    .host { fill: #080808; stroke: #2a2a2a; }
+    .lost { fill: #080808; stroke: #4a4a4a; stroke-dasharray: 4 4; }
+    .money { fill: #1c1608; stroke: #fbbf24; stroke-dasharray: 4 4; }
+    .step { fill: #000; stroke: #737373; }
+    .empty { fill: #262626; }
+    .full { fill: #2dd4bf; }
+    .busy { fill: #f87171; }
+    .spent { fill: #fbbf24; }
+    .dot { fill: #2dd4bf; }
+    .go { fill: none; stroke: #2dd4bf; stroke-width: 2.5; stroke-linecap: round; }
+    .bad { fill: none; stroke: #f87171; stroke-width: 2.5; stroke-linecap: round; }
+    .line { fill: none; stroke: #737373; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
+    .later { fill: none; stroke: #737373; stroke-width: 1.5; stroke-dasharray: 4 5; stroke-linecap: round; }
+  </style>
+  <rect width="720" height="331" rx="16" fill="#000"/>
+  <rect x="238.5" y="16.5" width="243" height="64" rx="10" class="card"/>
+  <text x="252" y="42.5" class="label">Your devices</text>
+  <text x="252" y="62.5" class="note">One address for each workspace</text>
+  <rect x="16.5" y="130.5" width="687" height="184" rx="14" class="host"/>
+  <text x="32.5" y="155" class="note">One machine</text>
+  <rect x="32.5" y="170.5" width="207" height="132" rx="10" class="space"/>
+  <text x="46" y="208.5" class="label">Workspace work</text>
+  <text x="46" y="242.5" class="note"><tspan class="name">Projects</tspan>  app, api</text>
+  <text x="46" y="264.5" class="note"><tspan class="name">Signed in</tspan>  company account</text>
+  <text x="46" y="286.5" class="note"><tspan class="name">May rent</tspan>  $20 a month</text>
+  <path d="M360 81.5 L360 97.5 Q360 105.5 352 105.5 L144 105.5 Q136.0 105.5 136 113.5 L136.0 169.5" class="line"/>
+  <path d="M130.5 164 L136.0 169.5 L141.5 164" class="line"/>
+  <rect x="256.5" y="170.5" width="207" height="132" rx="10" class="space"/>
+  <text x="270" y="208.5" class="label">Workspace home</text>
+  <text x="270" y="242.5" class="note"><tspan class="name">Projects</tspan>  website, photos</text>
+  <text x="270" y="264.5" class="note"><tspan class="name">Signed in</tspan>  your own account</text>
+  <text x="270" y="286.5" class="note"><tspan class="name">May rent</tspan>  no</text>
+  <path d="M360 81.5 L360 169.5" class="line"/>
+  <path d="M354.5 164 L360 169.5 L365.5 164" class="line"/>
+  <rect x="480.5" y="170.5" width="207" height="132" rx="10" class="space"/>
+  <text x="494" y="208.5" class="label">Workspace lab</text>
+  <text x="494" y="242.5" class="note"><tspan class="name">Projects</tspan>  experiments</text>
+  <text x="494" y="264.5" class="note"><tspan class="name">Signed in</tspan>  a test account</text>
+  <text x="494" y="286.5" class="note"><tspan class="name">May rent</tspan>  $5 a month</text>
+  <path d="M360 81.5 L360 97.5 Q360 105.5 368 105.5 L576 105.5 Q584.0 105.5 584 113.5 L584.0 169.5" class="line"/>
+  <path d="M578.5 164 L584.0 169.5 L589.5 164" class="line"/>
+  <text x="369" y="97.5" class="word" text-anchor="start">open</text>
+</svg>
