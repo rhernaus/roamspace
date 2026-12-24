@@ -41,7 +41,7 @@ export interface Answer {
   /** `working` is followed by one of the others. */
   readonly state: "done" | "working" | "ready" | "refused" | "failed";
   readonly text?: string;
-  /** What a command printed on the machine that only the owner can reach. */
+  /** What a command printed on the machine that only the owner can reach, in base64. */
   readonly relay?: { readonly command: string; readonly code: number; readonly output: string };
   readonly status?: {
     readonly machine: string;

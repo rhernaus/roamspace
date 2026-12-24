@@ -346,7 +346,7 @@ const relay = async (question) => {
     const { state, text, relay: result } = read();
     if (state === "done" && result) {
       if (question.command === undefined) say(`this is the answer to: ${result.command}`);
-      await new Promise((resolve) => process.stdout.write(result.output, resolve));
+      await new Promise((resolve) => process.stdout.write(Buffer.from(result.output, "base64"), resolve));
       return result.code;
     }
     if (state !== "working") throw new Failure(text ?? "that did not work.");

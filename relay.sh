@@ -104,7 +104,9 @@ run() { # Runs $command apart from this terminal. Sets $code, and puts what it s
 show() { # Page by page, so that nothing leaves the screen before you could read it. Fails if you stop halfway
   local lines page i
   measure; page=$((rows > 9 ? rows - 4 : 5))
-  mapfile -t lines < <(expand "$dir/out" | cat -v | fold -w $((columns > 34 ? columns - 4 : 30)) | sed 's/^/| /')
+  expand "$dir/out" | cat -v | fold -w $((columns > 34 ? columns - 4 : 30)) | sed 's/^/| /' > "$dir/shown" ||
+    stop "The output cannot be shown, so it was not sent. The command did run, with exit code $code."
+  mapfile -t lines < "$dir/shown"
   [ "${#lines[@]}" -gt 0 ] || echo "(no output)"
   for ((i = 0; i < ${#lines[@]}; i += page)); do
     printf '%s\n' "${lines[@]:i:page}"
@@ -159,6 +161,9 @@ for ((n = 1; ; n += 1)); do
   case $risk in high | unknown) yes=yes; field "Risk:" "*** ${risk^^} *** $reason" ;; *) field "Risk:" "$risk. $reason" ;; esac
   field "Command:" "$command" || stop "The command cannot be shown. Stopped."
   choose "[$yes] run   [n] refuse   [q] stop" "$yes n q"
+  if [ "$key" = "$yes" ] && [ "$(date +%s)" -ge "$until" ]; then
+    note "expired risk=$risk $command"; stop "The time of this session is over, so it did not run."
+  fi
   age=$(($(date +%s) - at))
   if [ "$key" = "$yes" ] && { [ "$age" -gt 900 ] || [ "$age" -lt -900 ]; }; then
     echo "It did not run: this is from $((age / 60)) minutes ago, or the clock here ($(date '+%F %T')) is wrong."
