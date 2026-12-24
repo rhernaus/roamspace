@@ -1396,7 +1396,8 @@ const there = {
     if (install) fs.writeFileSync(tried, missing);
     // A setup can be in them, need them, and change them.
     receive(isNew || install);
-    const steps = [install && "mise install", isNew && setupOf(root)].filter(Boolean);
+    const setup = isNew ? setupOf(root) : undefined;
+    const steps = [install && "mise install", setup].filter(Boolean);
     if (steps.length > 0) {
       await setUp(root, log, steps, isNew);
       // It can also change files that Git knows. What Git ignores stays, such as installed packages.
@@ -1404,7 +1405,7 @@ const there = {
       receive(false);
     }
     // Without Git, the setup can still come with a later command.
-    if (steps.length > 0 || commit !== undefined) fs.writeFileSync(ready, "");
+    if (setup !== undefined || commit !== undefined) fs.writeFileSync(ready, "");
     fs.rmSync(box, { recursive: true, force: true });
     if (!isAlive(runner)) return 0;
     if (fs.existsSync(`${log}.failed`)) {

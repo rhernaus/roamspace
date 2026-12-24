@@ -1373,6 +1373,16 @@ it("runs the Setup action also if a tool cannot be installed, and says why", () 
   assert.include(said, "failed with exit code 5, so commands run without it. no such tool");
 });
 
+it("without Git, still runs a Setup action that comes after a command that needed tools", () => {
+  const plain = path.join(env.AWAY_PROJECTS!, "plain");
+  fs.mkdirSync(plain, { recursive: true });
+  fs.writeFileSync(path.join(plain, "a.txt"), "a");
+  script("mise", '[ "$1" = ls ] && echo "x  1 (missing)"; true');
+  assert.include(away(["--send", "a.txt", "ls"], plain).said, "mise install");
+  fs.writeFileSync(path.join(plain, "t3.json"), JSON.stringify({ scripts: [{ name: "Setup", runOnWorktreeCreate: true, command: "touch made" }] }));
+  assert.strictEqual(away(["--send", "t3.json", "ls"], plain).out, "a.txt\nmade\nt3.json");
+});
+
 it("goes on with the setup of a copy when the agent stops waiting for it", async () => {
   const log = path.join(home, "../setup-log");
   script("mise", `case "$1" in ls) echo "node  24.1.0 (missing)";; install) echo tools >> "${log}"; sleep 2;; esac`);
