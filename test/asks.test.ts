@@ -42,6 +42,23 @@ it("takes the question for a free machine", () => {
   assert.deepStrictEqual(take().map(({ ask }) => ask), [null]);
 });
 
+it("takes a command for the owner only if they can see exactly what it is", () => {
+  const good = { at: Date.now(), ask: "relay", why: "it\u2019s\nfull", command: "df -h" };
+  put(1, good);
+  put(2, { at: Date.now(), ask: "relay" });
+  assert.deepStrictEqual(
+    take().map(({ ask }) => [ask?.why, ask?.command]).sort(),
+    [[undefined, undefined], ["it\u2019s\nfull", "df -h"]].sort(),
+  );
+  for (const change of [
+    { command: "" }, { command: " " }, { command: "a\nb" }, { command: "echo \u202e" }, { command: "\u001b[2K" },
+    { command: "x".repeat(301) }, { command: 1 }, { why: "" }, { why: " \n" }, { why: "x".repeat(501) },
+  ]) {
+    put(1, { ...good, ...change });
+    assert.deepStrictEqual(take(), [{ id: `${ID}1`, ask: null }], JSON.stringify(change));
+  }
+});
+
 it("takes only a few at a time", () => {
   for (let i = 0; i < 8; i += 1) put(i, { at: Date.now(), ask: "status" });
   assert.deepStrictEqual([take().length, take().length, take().length], [5, 3, 0]);

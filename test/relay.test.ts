@@ -15,7 +15,7 @@ import * as Effect from "effect/Effect";
 
 import { type Answer, makeAsks } from "../src/asks.ts";
 import { StorageUnavailableError } from "../src/Records.ts";
-import { makeRelay, type RelayPorts, seal, startOf } from "../src/relay.ts";
+import { makeRelay, type RelayPorts, REVIEWER, seal, startOf } from "../src/relay.ts";
 
 const RELAY_SH = path.resolve("relay.sh");
 const AWAY = path.resolve("image/away.mjs");
@@ -136,6 +136,11 @@ const tidy = () => {
   return Effect.runPromise(relay.tidy);
 };
 
+const expire = (folder = session().folder) => {
+  const file = path.join(folder, "session.json");
+  fs.writeFileSync(file, JSON.stringify({ ...JSON.parse(fs.readFileSync(file, "utf8")), until: now() - 61 }));
+};
+
 it("a new session takes the place of the one before, also of a damaged one", async () => {
   await start();
   const old = session();
@@ -144,20 +149,31 @@ it("a new session takes the place of the one before, also of a damaged one", asy
   assert.notStrictEqual(session().id, old.id);
   assert.deepStrictEqual([...objects.keys()], [`relay/${session().id}/in`]);
   assert.isFalse(fs.existsSync(path.join(old.folder, "secret")));
+  // Its link still works, so something can come later.
   await tidy();
-  assert.isFalse(fs.existsSync(old.folder));
+  objects.set(`relay/${old.id}/out`, "late");
+  await tidy();
+  assert.isTrue(fs.existsSync(old.folder));
+  expire(old.folder);
+  await tidy();
+  assert.isFalse(fs.existsSync(old.folder) || objects.has(`relay/${old.id}/out`));
   assert.isTrue(fs.existsSync(session().folder));
   // After a power cut.
   const { id, folder } = session();
   fs.writeFileSync(path.join(folder, "1.asked.json"), "");
   await tidy();
   assert.match((await answer({})).text!, /could not answer/u);
+  await Effect.runPromise(relay.history("demo")).then(() => assert.fail(), (error) => assert.match(String(error), /cannot be read/u));
   assert.isUndefined((await start()).unknown);
   await tidy();
   assert.isFalse(fs.existsSync(folder));
   assert.isFalse([...objects.keys()].some((key) => key.includes(id)));
+  const lost = session();
   fs.writeFileSync(path.join(root, "demo/current"), "");
   await start();
+  await tidy();
+  assert.deepStrictEqual([...objects.keys()], [`relay/${session().id}/in`]);
+  expire(lost.folder);
   // One that is in the making is left alone.
   const other = path.join(root, "demo", "0123456789abcdef");
   fs.mkdirSync(other);
@@ -178,10 +194,6 @@ const answerOf = (keys: { id: string; secret: string }, n: number, text: string)
   const [, body] = seal(keys, n, text).split("\n") as [string, string];
   const key = createHash("sha256").update(`mac-${keys.secret}`).digest();
   return `${n} ${createHmac("sha256", key).update(`${keys.id}|out|${n}|${body}`).digest("hex")}\n${body}\n`;
-};
-const expire = () => {
-  const file = path.join(session().folder, "session.json");
-  fs.writeFileSync(file, JSON.stringify({ ...JSON.parse(fs.readFileSync(file, "utf8")), until: now() - 1 }));
 };
 
 it("ends a session that is over, and says that a command may have run", async () => {
@@ -217,9 +229,10 @@ it("ends with the workspace: when it starts again, moves or is deleted", async (
   await start();
   greet();
   await answer({ command: "id", why: "x" });
-  // Away and back.
+  // Away and back. What was asked before that can have run.
   running = "w1 3";
-  assert.match((await answer({})).text!, /There is no session/u);
+  assert.match((await answer({ command: "id", why: "x" })).text!, /There is no session/u);
+  assert.match((await answer({})).text!, /^About the last command, `id`: The session is over, .* may have run/u);
   await tidy();
   assert.throws(session, /secret/u);
   assert.strictEqual(objects.size, 0);
@@ -328,7 +341,36 @@ it("an answer that nobody waited for is not lost when the session ends", async (
     assert.throws(session, /secret/u);
     assert.deepStrictEqual((await answer({})).relay, { command: "id", code: 0, output: base64("yes") });
   }
-  assert.match((await answer({})).text!, /Nothing was asked in this session\. If you asked something in one before it/u);
+  // Also after the owner started over.
+  assert.deepStrictEqual((await answer({})).relay, { command: "id", code: 0, output: base64("yes") });
+  await start();
+  assert.match((await answer({})).text!, /Nothing was asked in this session/u);
+  const keys = greet();
+  await answer({ command: "whoami", why: "x" });
+  assert.isUndefined((await Effect.runPromise(relay.history("demo")))!.steps[0]!.decision);
+  objects.set(`relay/${keys.id}/out`, answerOf(keys, 1, "refused\nno"));
+  assert.strictEqual((await Effect.runPromise(relay.history("demo")))!.steps[0]!.decision, "refused");
+  await start();
+  assert.match((await answer({})).text!, /^About the last command, `whoami`, in the session before this one: The user refused this/u);
+});
+
+it("the reviewer is the image's own, without anything that an agent can write", () => {
+  assert.deepStrictEqual(REVIEWER.slice(0, 4), ["/usr/bin/env", "PATH=/usr/local/bin:/usr/bin:/bin", "CLAUDE_CODE_DISABLE_CLAUDE_MDS=1", "/usr/local/bin/claude"]);
+  for (const [flag, value] of [["--tools", ""], ["--setting-sources", ""]])
+    assert.strictEqual(REVIEWER[REVIEWER.indexOf(flag!) + 1], value);
+  assert.include(REVIEWER, "--strict-mcp-config");
+});
+
+it("one workspace's trouble does not hold up the others", async () => {
+  await start();
+  await Effect.runPromise(relay.start("site", "look"));
+  const id = fs.readFileSync(path.join(root, "site/current"), "utf8");
+  expire(path.join(root, "site", id));
+  fs.chmodSync(path.join(root, "demo/current"), 0);
+  await tidy();
+  fs.chmodSync(path.join(root, "demo/current"), 0o600);
+  assert.isFalse(fs.existsSync(path.join(root, "site", id, "secret")));
+  assert.isDefined(session().secret);
 });
 
 it("leaves a session alone that cannot be read now", async () => {
@@ -356,7 +398,8 @@ it("says which command an answer belongs to, and needs a reason", async () => {
   relay = makeService(100);
   await start();
   const keys = greet();
-  assert.match((await answer({ command: "id" })).text!, /Say why/u);
+  for (const why of [undefined, " ", "\u0301"])
+    assert.match((await answer({ command: "id", ...(why === undefined ? {} : { why }) })).text!, /Say why/u);
   await answer({ command: "echo OLD", why: "x" });
   assert.match((await answer({})).text!, /^About the last command, `echo OLD`: No answer yet/u);
   objects.set(`relay/${keys.id}/out`, answerOf(keys, 1, "refused\nnot now"));
@@ -834,12 +877,19 @@ describe.skipIf(process.platform !== "linux")("with the other machine", () => {
     await sleep(200);
     type("Keep it secret.\r");
     for (const line of paste.split("\n")) {
-      await sleep(10);
+      await sleep(250);
       type(`${line}\r`);
     }
     await shows("left: []");
     assert.include(screen, "That is not complete");
     for (const line of paste.split("\n")) assert.isFalse(screen.includes(line.slice(0, 20)) && line.length > 20, screen);
+    // Windows can send an empty line after each one. What is copied along below it is not a key.
+    box.kill();
+    screen = "";
+    await openBox(`${paste.replaceAll("\n", "\n\n")}\n\n3. Tell an agent in qa`);
+    await shows("Waiting for the agent");
+    await sleep(3000);
+    assert.isFalse(screen.includes("Stopped") || screen.includes("Tell an agent"), screen);
     // If only the dot is missing, another Enter is enough.
     box.kill();
     await openBox(paste.slice(0, -1));

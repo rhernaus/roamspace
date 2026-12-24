@@ -43,6 +43,8 @@ const Session = Schema.Struct({
   goal: Schema.String,
   /** In seconds, as the other side has it. */
   until: Schema.Int,
+  /** The ID of the session before this one. */
+  before: Schema.optionalKey(Schema.String),
 });
 const Asked = Schema.Struct({
   command: Schema.String,
@@ -353,7 +355,7 @@ export const makeRelay = ({ root, objects, workspace, check, review, waitMs = WA
       try: () => {
         const folder = NodePath.join(place(name), id);
         NodeFS.mkdirSync(folder, { recursive: true, mode: 0o700 });
-        writeOnce(NodePath.join(folder, "session.json"), { id, workspace: owner, goal, until });
+        writeOnce(NodePath.join(folder, "session.json"), { id, workspace: owner, goal, until, ...(before ? { before } : {}) });
         NodeFS.writeFileSync(NodePath.join(folder, "secret"), secret, { mode: 0o600 });
         NodeFS.writeFileSync(`${current(name)}.next`, id);
         NodeFS.renameSync(`${current(name)}.next`, current(name));
@@ -370,15 +372,21 @@ export const makeRelay = ({ root, objects, workspace, check, review, waitMs = WA
     };
   });
 
-  /** The session that an agent of this workspace can use. "away" if the bucket cannot tell whose it is. */
-  const find = Effect.fn("relay.find")(function* (name: string) {
+  /**
+   * The session that an agent of this workspace can use. "away" if the bucket cannot tell whose it is. To only look
+   * back, one from before the workspace started again counts too.
+   */
+  const find = Effect.fn("relay.find")(function* (name: string, toLookBack = false) {
     const session = load(name);
     const owner = yield* Effect.orElseSucceed(workspace(name), () => "away" as const);
-    if (session === undefined || (owner !== "away" && owner !== session.workspace))
+    const isOther = session !== undefined && owner !== "away" && owner !== session.workspace;
+    if (toLookBack && isOther && owner?.split(" ")[0] === session.workspace.split(" ")[0])
+      return { session, secret: secretOf(session), isAway: false, isOver: true };
+    if (session === undefined || isOther)
       return yield* fail(
         `There is no session. Only the user can start one, on the machine that runs this workspace: \`roamspace relay ${name} "<what they want done>"\`.`,
       );
-    return { session, secret: secretOf(session), isAway: owner === "away" };
+    return { session, secret: secretOf(session), isAway: owner === "away", isOver: false };
   });
 
   /** Without an answer the risk is unknown, and the owner decides as always. */
@@ -431,7 +439,7 @@ export const makeRelay = ({ root, objects, workspace, check, review, waitMs = WA
     return { folder: session.folder, n };
   });
 
-  const outcomeOf = ({ command, decision, code = 0, output = "" }: Step, about: string) => {
+  const outcomeOf = ({ n, command, decision, code = 0, output = "" }: Step, about: string) => {
     const tell = (text: string) => fail(`${about}${text}`);
     const said = Buffer.from(output, "base64").toString();
     switch (decision) {
@@ -446,7 +454,12 @@ export const makeRelay = ({ root, objects, workspace, check, review, waitMs = WA
       case "expired":
         return tell("This waited for more than 15 minutes, or the clocks of the two machines differ. It did not run. Ask the user.");
       case "bye":
-        return tell("The user stopped the session. This command did not run.");
+        return tell(
+          // Until then, the same text works in a second place.
+          n === 1
+            ? "The user stopped the session, and this command did not run there. If they had `relay.sh` open twice, ask them."
+            : "The user stopped the session. This command did not run.",
+        );
       default:
         return tell(
           "The session is over, and there was no answer. The command may have run, and may still run. Do not repeat it. Ask the user to look on the other side.",
@@ -463,10 +476,21 @@ export const makeRelay = ({ root, objects, workspace, check, review, waitMs = WA
     asked: { readonly folder: string; readonly n: number } | undefined,
     end: number,
   ) {
-    const { folder, steps } = asked === undefined ? (yield* find(name)).session : { ...asked, steps: [] };
-    const n = asked?.n ?? steps.length;
-    if (n === 0)
-      return yield* fail("Nothing was asked in this session. If you asked something in one before it, nobody here knows whether that ran. Ask the user.");
+    let target = asked;
+    let when = "";
+    let isOver = false;
+    if (target === undefined) {
+      const found = yield* find(name, true);
+      isOver = found.isOver;
+      const { folder, steps, before } = found.session;
+      const older = steps.length > 0 || before === undefined ? undefined : loadIfWhole(NodePath.join(place(name), before));
+      if (older !== undefined && older.steps.length > 0) {
+        [isOver, when] = [true, ", in the session before this one"];
+        target = { folder: older.folder, n: older.steps.length };
+      } else target = { folder, n: steps.length };
+    }
+    const { folder, n } = target;
+    if (n === 0) return yield* fail("Nothing was asked in this session.");
     let sentAt: number | undefined;
     while (true) {
       const session = loadFrom(folder);
@@ -474,7 +498,7 @@ export const makeRelay = ({ root, objects, workspace, check, review, waitMs = WA
       if (session === undefined || step === undefined)
         return yield* fail("The user started another session. Nobody here knows whether your command ran. Ask them.");
       // Whoever only waits can have been stopped before their own command was written down.
-      const about = asked === undefined ? `About the last command, \`${step.command}\`: ` : "";
+      const about = asked === undefined ? `About the last command, \`${step.command}\`${when}: ` : "";
       // What is written down counts, whoever got it.
       if (step.decision !== undefined) return yield* outcomeOf(step, about);
       const now = yield* Clock.currentTimeMillis;
@@ -484,9 +508,10 @@ export const makeRelay = ({ root, objects, workspace, check, review, waitMs = WA
           const latest = loadFrom(folder);
           if (latest === undefined || latest.steps[n - 1]?.decision !== undefined) return true;
           const state = yield* collect(latest);
-          if (state === "stopped" || secretOf(latest) === undefined || (state === "waiting" && now / 1000 > latest.until))
+          const ends = isOver || now / 1000 > latest.until;
+          if (state === "stopped" || secretOf(latest) === undefined || (state === "waiting" && ends))
             yield* closeNow(folder);
-          if (state !== "waiting" || now / 1000 > latest.until) return state !== "away";
+          if (state !== "waiting" || ends) return state !== "away";
           // The same message again changes nothing, and it may not have got there.
           if (sentAt === undefined || now - sentAt > SEND_AGAIN_MS)
             if ((yield* Effect.result(objects.write(objectOf(latest.id, "in"), step.message)))._tag === "Success") sentAt = now;
@@ -514,13 +539,19 @@ export const makeRelay = ({ root, objects, workspace, check, review, waitMs = WA
         // One that is being made is not the latest yet.
         if (!isLatest && now - NodeFS.statSync(folder).mtimeMs < NEW_MS) return;
         const session = loadIfWhole(folder);
+        // The owner replaces it with a new one.
+        if (isLatest && session === undefined) return;
         if (isLatest && session !== undefined && secretOf(session) !== undefined) {
           const owner = yield* Effect.orElseSucceed(workspace(name), () => session.workspace);
           if (owner === session.workspace && now / 1000 < session.until) return;
         }
         if (session !== undefined && !(yield* close(session))) return;
-        // Once more: a message can have been on its way when the owner started another session.
-        if (isLatest || !(yield* clear(id))) return;
+        // The other side can still write until its link ends. Then this looks once more.
+        const swept = NodePath.join(folder, "swept");
+        const isDeleted = readText(current(name)) === undefined;
+        if (!isDeleted && session !== undefined && now / 1000 < session.until + 60) return;
+        if (!NodeFS.existsSync(swept) && !(yield* clear(id))) return;
+        if (isLatest) return NodeFS.writeFileSync(swept, "");
         NodeFS.rmSync(folder, { recursive: true, force: true });
         locks.delete(id);
       });
@@ -541,7 +572,15 @@ export const makeRelay = ({ root, objects, workspace, check, review, waitMs = WA
       if (session !== undefined && (yield* close(session))) NodeFS.rmSync(folder, { recursive: true, force: true });
     }),
     /** The latest session of a workspace, for its owner. */
-    history: (name: string) => Effect.sync(() => load(name)),
+    history: Effect.fn("relay.history")(function* (name: string) {
+      const session = yield* Effect.try({
+        try: () => load(name),
+        catch: (cause) => new RelayError({ detail: `What is kept of the latest session cannot be read: ${(cause as Error).message}` }),
+      });
+      // An answer can be there that no agent waited for.
+      if (session !== undefined) yield* Effect.ignore(collect(session));
+      return session && loadFrom(session.folder);
+    }),
     /** Asks for a command, or without one waits on for the answer to the last. */
     answer: (
       name: string,
