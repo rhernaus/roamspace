@@ -560,6 +560,75 @@ it("sends large ignored files without Git, and only what changed", () => {
   assert.include(fs.readFileSync(path.join(dir, "../calls"), "utf8"), "--there files");
 });
 
+it("never replaces a file here with an older one that was sent before", () => {
+  write("dist/in", "one\n");
+  away(["--send", "dist", "true"]);
+  write("dist/in", "newer\n");
+  // The command did not touch it, so there is nothing to bring back.
+  const idle = away(["--back", "dist", "echo made > dist/out"]);
+  assert.deepStrictEqual([idle.code, read("dist/in"), read("dist/out")], [0, "newer\n", "made\n"], idle.said);
+  const both = away(["--back", "dist", "echo there >> dist/in"]);
+  assert.strictEqual(both.code, 75);
+  assert.include(both.said, "dist/in changed here after it was sent.");
+  assert.strictEqual(read("dist/in"), "newer\n");
+  // Sent again, it comes back, also twice in a row.
+  assert.strictEqual(away(["--send", "dist", "--back", "dist", "echo 1 >> dist/in"]).code, 0);
+  assert.strictEqual(away(["--back", "dist", "echo 2 >> dist/in"]).code, 0);
+  assert.strictEqual(read("dist/in"), "newer\n1\n2\n");
+});
+
+it("sends what changed, also with the same size and time, and also a folder that was a file", () => {
+  write("dist/in", "aaa\n");
+  write("dist/kind", "file\n");
+  assert.strictEqual(away(["--send", "dist", "cat dist/in dist/kind"]).out, "aaa\nfile");
+  const { atime, mtime } = fs.statSync(path.join(home, "dist/in"));
+  write("dist/in", "bbb\n");
+  fs.utimesSync(path.join(home, "dist/in"), atime, mtime);
+  fs.rmSync(path.join(home, "dist/kind"));
+  write("dist/kind/deep", "folder\n");
+  assert.strictEqual(away(["--send", "dist", "cat dist/in dist/kind/deep"]).out, "bbb\nfolder");
+  fs.rmSync(path.join(home, "dist/kind"), { recursive: true });
+  write("dist/kind", "file\n");
+  const back = away(["--send", "dist", "cat dist/kind"]);
+  assert.strictEqual(back.out, "file", back.said);
+});
+
+it("keeps what was sent there, also if only Git at home ignores it", () => {
+  fs.appendFileSync(path.join(home, ".git/info/exclude"), "/mine \\[1]/\n");
+  write("mine [1]/a", "a\n");
+  assert.strictEqual(away(["--send", "mine [1]", "cat 'mine [1]/a'"]).out, "a");
+  write("a.txt", "two\n");
+  assert.strictEqual(away(["cat 'mine [1]/a' a.txt; git status --short"]).out, "a\ntwo\n M a.txt");
+});
+
+it("sends nothing through a link that leads out of the project", () => {
+  fs.mkdirSync(path.join(home, "../secrets"));
+  fs.writeFileSync(path.join(home, "../secrets/token"), "secret\n");
+  fs.mkdirSync(path.join(home, "dist"));
+  fs.symlinkSync("../../secrets", path.join(home, "dist/out"));
+  const through = away(["--send", "dist/out/token", "true"]);
+  assert.strictEqual(through.code, 75);
+  assert.include(through.said, "is behind a link here. Nothing ran.");
+  // The link itself goes, and not what it leads to.
+  write("dist/.credentials.json", "sign-in\n");
+  const linked = away(["--send", "dist", "ls -A dist; cat dist/out/token"]);
+  assert.strictEqual(linked.out, "out");
+  assert.include(linked.said, "dist/.credentials.json");
+});
+
+it("does not change the files under a command that still runs", async () => {
+  write("dist/in", "old\n");
+  away(["--send", "dist/in", "true"]);
+  const one = later([`touch dist/up; ${waits("dist/go")}; cat dist/in; rm dist/up`]);
+  await until(() => fs.existsSync(copy("dist/up")));
+  write("dist/in", "new\n");
+  const two = later(["--send", "dist/in", "cat dist/in"]);
+  await new Promise((resolve) => setTimeout(resolve, 2500));
+  fs.writeFileSync(copy("dist/go"), "");
+  assert.deepStrictEqual([(await one).out, (await two).out], ["old", "new"]);
+  assert.include((await two).said, "waiting for another command");
+}, 30_000);
+
 it("takes a file name as it is, not as a pattern", () => {
   write("dist/file[1].txt", "1\n");
   write("dist/file1.txt", "2\n");
