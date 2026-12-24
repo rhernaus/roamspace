@@ -81,8 +81,8 @@ roamspace machine add my-server --share-login
 roamspace move demo my-server
 ```
 
-`my-server` is a host from your SSH config. `machine add` copies roamspace there and gives it the bucket
-and the save key, so **it can read and change all your workspaces**. `--share-login` also copies the file
+`my-server` is a host from your SSH config. If the machine calls itself something else, `machine add` shows the name to use
+with `move`. It copies roamspace there and gives it the bucket and the save key, so **it can read and change all your workspaces**. `--share-login` also copies the file
 with your agents' API keys. Each machine needs its own hostname.
 
 A move is refused while a turn runs or waits for your answer. Commits, uncommitted changes, untracked

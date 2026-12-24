@@ -79,4 +79,6 @@
   <text x="510" y="690.5" class="note">How busy, and who uses it</text>
   <path d="M417.5 684.5 L479.5 684.5" class="line"/>
   <path d="M474 679 L479.5 684.5 L474 690" class="line"/>
+  <path d="M324.5 651.5 L324.5 637.5" class="line"/>
+  <path d="M330 643 L324.5 637.5 L319 643" class="line"/>
 </svg>

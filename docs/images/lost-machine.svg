@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="720" height="570" viewBox="0 0 720 570" role="img" aria-labelledby="title desc">
   <title id="title">How a workspace continues after a machine is lost</title>
-  <desc id="desc">Machine A is lost. You continue from the last save on machine B, where the command downloads the save, claims ownership and starts the workspace. You then remove the old address and connect the new copy. If machine A returns, its roamspace service checks ownership and stops the old copy, whose files are kept.</desc>
+  <desc id="desc">Machine A is lost. You continue from the last save on machine B, where the command downloads the save, claims ownership and starts the workspace. You then remove the old address and give the new copy a new one. If machine A returns, its roamspace service checks ownership and stops the old copy, whose files are kept.</desc>
   <style>
     text { font-family: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", system-ui, sans-serif; fill: #f5f5f5; }
     .label { font-size: 16px; font-weight: 600; }
@@ -51,8 +51,8 @@
   <path d="M513 273 L518.5 278.5 L513 284" class="line"/>
   <circle cx="477.5" cy="326" r="10" class="step"/>
   <text x="477.5" y="330.2" class="num">1</text>
-  <path d="M518.5 252.5 L436.5 252.5" class="line"/>
-  <path d="M442 258 L436.5 252.5 L442 247" class="line"/>
+  <path d="M436.5 252.5 L518.5 252.5" class="line"/>
+  <path d="M513 247 L518.5 252.5 L513 258" class="line"/>
   <circle cx="477.5" cy="252.5" r="10" class="step"/>
   <text x="477.5" y="256.7" class="num">2</text>
   <path d="M518.5 172.5 L436.5 172.5" class="line"/>
@@ -96,5 +96,5 @@
   <text x="497" y="523.5" class="note">Starts the workspace</text>
   <circle cx="477" cy="544" r="10" class="step"/>
   <text x="477" y="548.2" class="num">5</text>
-  <text x="497" y="548.5" class="note">You connect the new copy</text>
+  <text x="497" y="548.5" class="note">You give it a new address</text>
 </svg>

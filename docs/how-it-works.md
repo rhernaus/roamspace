@@ -1,7 +1,7 @@
 # How it works
 
-The [README](../README.md#architecture) shows the parts, and has a diagram of each feature. This page has the details:
-why it works that way, what it guarantees and what it does not.
+The [README](../README.md#architecture) shows the parts, and has diagrams of the main features. This page has the
+details: why it works that way, what it guarantees and what it does not.
 
 ## Moving
 
