@@ -48,13 +48,15 @@ web() { # web <link> <options of curl>. Sets $status to the HTTP status, or to 0
     -w '%{http_code}' -K <(printf 'url = "%s"\n' "$1") "${@:2}" 2> /dev/null) || status=000
 }
 send() { # send <number> <what happened>, with the output in $dir/out
+  local last=/dev/null
+  [ "$2" = bye ] && last=$dir/sent # They may not have read that yet.
   { { echo "$2"; cat "$dir/out"; } | cipher -e | base64 -w 0 > "$dir/body" &&
-    { echo "$1 $({ printf '%s' "$id|out|$1|"; cat "$dir/body"; } | hmac)"; cat "$dir/body"; } > "$dir/message"; } ||
+    { echo "$1 $({ printf '%s' "$id|out|$1|"; cat "$dir/body"; } | hmac)"; cat "$dir/body"; echo; cat "$last"; } > "$dir/message"; } ||
     stop "There is no space for temporary files. The answer was not sent."
   trap - INT
   for _ in {1..60}; do
     web "$out_link" -X PUT -H 'content-type:' -o "$dir/reply" --data-binary "@$dir/message"
-    [ "$status" = 200 ] && { : > "$dir/out"; return; }
+    [ "$status" = 200 ] && { : > "$dir/out"; mv "$dir/message" "$dir/sent"; return; }
     echo "It cannot be sent now ($status). Trying again. Ctrl-C stops."; sleep 5
   done
   stop "It is not sure that this arrived. Tell your agent what happened. Stopped."

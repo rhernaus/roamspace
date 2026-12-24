@@ -706,10 +706,10 @@ const relayCommand = Command.make("relay", {
         if (!(process.stdin.isTTY && process.stdout.isTTY))
           return yield* usage("Run this yourself, in a terminal. It shows a secret that only you may have.");
         yield* machine.ensureService;
-        const { paste, hours, unanswered } = yield* relay.start(name, flags.request.value);
-        if (unanswered)
+        const { paste, hours, unknown } = yield* relay.start(name, flags.request.value);
+        if (unknown !== undefined)
           yield* Console.log(
-            "The session before this one is over. Its last command has no answer, so look on the other side whether it ran.\n",
+            `The session before this one is over. Nobody here knows whether its last command ran, so look on the other side:\n  ${unknown}\n`,
           );
         yield* Console.log(
           `1. On the other machine, run \`bash relay.sh\`. You find it here, for this version of roamspace:\n   https://raw.githubusercontent.com/rhernaus/roamspace/v${version}/relay.sh\n2. Paste this there. It works for ${hours} hours. Keep it secret: whoever has it can read the commands, and answer in your place.\n\n${paste}\n\n3. Tell an agent in ${name} what you want done, and that it can use \`away --relay\`.`,

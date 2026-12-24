@@ -18,7 +18,7 @@ import { HttpClient } from "effect/http";
 import packageJson from "../package.json" with { type: "json" };
 import { type CloudError, CLOUDS, type Offers } from "./clouds.ts";
 import * as ProcessRunner from "./ProcessRunner.ts";
-import { makeRelay, REVIEWER } from "./relay.ts";
+import { makeRelay, REVIEWER, startOf } from "./relay.ts";
 import * as WorkspaceContainers from "./Containers.ts";
 import * as WorkspaceContents from "./Contents.ts";
 import type { WorkspaceRuns } from "./Contents.ts";
@@ -555,10 +555,7 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
     return makeRelay({
       root: files.relay,
       objects: Context.get(ports, WorkspaceRecords.WorkspaceRecords).objects,
-      workspace: (name) =>
-        Effect.map(workspaces.status(name), ({ record, owned }) =>
-          owned && record?.state === "active" ? record.workspace : undefined,
-        ),
+      workspace: (name) => Effect.flatMap(workspaces.status(name), startOf),
       review: (name, stdin) => workspaces.exec(name, REVIEWER, { stdin }),
     });
   };
@@ -1047,6 +1044,13 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
         Rentals.stop({ files: rentalFiles, door: Rentals.makeDoor(fs, asks.folders) }, rental),
     };
     const relay = relayOf(ports);
+    // Apart from the rest: a bucket that does not answer can hold this up for minutes.
+    yield* Effect.flatMap(workspaces.local, relay.tidy).pipe(
+      Effect.catchCause((cause) => Effect.logWarning(cause)),
+      Effect.andThen(Effect.sleep("1 minute")),
+      Effect.forever,
+      Effect.forkDetach,
+    );
     /** How many questions of a workspace are being answered. */
     const open = new Map<string, number>();
     const count = (name: string, change: number) => open.set(name, (open.get(name) ?? 0) + change);
@@ -1092,9 +1096,7 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
           ),
         );
       }
-      const local = yield* workspaces.local;
-      yield* Effect.catchCause(relay.tidy(local), (cause) => Effect.logWarning(cause));
-      for (const name of local) {
+      for (const name of yield* workspaces.local) {
         const state: Progress = progress.get(name) ?? {
           stepping: false,
           savingSince: null,

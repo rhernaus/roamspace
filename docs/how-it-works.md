@@ -88,7 +88,8 @@ command, and one to write another, the answer. So that machine gets no key of th
 **Each message is encrypted and signed** with that secret (AES-256-CBC, then HMAC-SHA256), and the signature covers the
 session, the direction and a number. Someone who can only reach the bucket, or a proxy that looks into the traffic, cannot
 read a message, change it, add one or use one again. They can hold it back, and a command from more than 15 minutes ago does
-not run. Each number is used once, and written down on your machine before the command is sent.
+not run. Each number is used once, and written down on your machine before the command is sent. So is the first answer that
+comes back, and that one counts. If a session ends without one, the agent hears that nobody knows whether the command ran.
 
 **The secret stays out of the workspace.** `away --relay` puts the question in the folder that the service reads, as it does for
 a machine. The service has the secret, your request and the history, so an agent cannot change those, or send anything past

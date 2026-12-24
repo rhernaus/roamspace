@@ -237,8 +237,8 @@ your bucket and to the provider of your agent.
    roamspace relay demo "Find out why the disk is full. Change nothing yet."
    ```
 
-   Say it in your own words, because the risk score depends on them. This shows a text with a secret. It works for 8 hours,
-   on one machine.
+   Say it in your own words, because the risk score depends on them, and without accents, because the other machine shows
+   only plain letters. This shows a text with a secret. It works for 8 hours, on one machine.
 2. Log in to the other machine, and run `bash relay.sh`. Behind a proxy: `https_proxy=http://proxy:3128 bash relay.sh`. Paste
    the text there. It shows which address it connects to.
 3. Tell an agent in the workspace what you want done there. It knows `away --relay`.
@@ -265,7 +265,7 @@ unknown, and you decide without it. It is advice: it can be wrong, and nothing i
 and look there first. When the login itself ends, the command ends too, except a program that really wants to stay, such
 as a service that it started. For a new session, run `roamspace relay` again. That ends the one before.
 
-A move ends the session: start a new one where the workspace runs then.
+The session also ends when the workspace stops, starts again or moves. Start a new one where it runs then.
 
 ## Threads on a laptop
 

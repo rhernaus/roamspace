@@ -345,7 +345,6 @@ const relay = async (question) => {
     const { state, text, relay: result } = read();
     if (state === "done" && result) {
       await new Promise((resolve) => process.stdout.write(result.output, resolve));
-      if (result.output && !result.output.endsWith("\n")) console.log();
       return result.code;
     }
     if (state !== "working") throw new Failure(text ?? "that did not work.");

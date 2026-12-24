@@ -3,6 +3,7 @@
  * terminal, with a bucket in memory. That needs `script` of Linux and bash 4.4 or newer.
  */
 import { type ChildProcess, execFileSync, spawn } from "node:child_process";
+import { createHash, createHmac } from "node:crypto";
 import * as fs from "node:fs";
 import * as https from "node:https";
 import type { AddressInfo } from "node:net";
@@ -14,7 +15,7 @@ import * as Effect from "effect/Effect";
 
 import { type Answer, makeAsks } from "../src/asks.ts";
 import { StorageUnavailableError } from "../src/Records.ts";
-import { makeRelay, type RelayPorts, seal } from "../src/relay.ts";
+import { makeRelay, type RelayPorts, seal, startOf } from "../src/relay.ts";
 
 const RELAY_SH = path.resolve("relay.sh");
 const AWAY = path.resolve("image/away.mjs");
@@ -54,12 +55,12 @@ const makeService = (waitMs = 20_000) =>
     root,
     waitMs,
     objects: bucketPorts,
-    workspace: () => Effect.succeed(running),
+    workspace: () => (down ? startOf({ record: undefined, owned: false }) : Effect.succeed(running)),
     review: (_, input) => review(input),
   });
 const start = async (request = "find out why the disk is full") => {
-  const { paste, unanswered } = await Effect.runPromise(relay.start("demo", request));
-  return { paste, unanswered };
+  const { paste, unknown } = await Effect.runPromise(relay.start("demo", request));
+  return { paste, unknown };
 };
 const session = () => {
   const id = fs.readFileSync(path.join(root, "demo/current"), "utf8");
@@ -93,11 +94,13 @@ it("starts only for a workspace that runs here, and keeps the secret out of what
   await start("x".repeat(301)).then(() => assert.fail(), (error) => assert.match(String(error), /at most 300/u));
   assert.match((await answer({ command: "id", why: "x" })).text!, /There is no session\. Only the user can start one/u);
 
-  const { paste } = await start("één\nkeer");
+  // The reviewer and the owner have to see the same words.
+  await start("één\nkeer").then(() => assert.fail(), (error) => assert.match(String(error), /without: "é" "\\n"/u));
+  const { paste } = await start("one time");
   assert.isTrue(paste.endsWith(".") && paste.split("\n").every((line) => line.length <= 100));
   const { id, folder, secret } = session();
   const lines = Buffer.from(paste.replaceAll("\n", "").slice(0, -1), "base64").toString().split("\n");
-  assert.deepStrictEqual(lines, [id, secret, lines[2], `${origin}/b/relay/${id}/in?X-Amz-Method=GET`, `${origin}/b/relay/${id}/out?X-Amz-Method=PUT`, "een?keer", ""]);
+  assert.deepStrictEqual(lines, [id, secret, lines[2], `${origin}/b/relay/${id}/in?X-Amz-Method=GET`, `${origin}/b/relay/${id}/out?X-Amz-Method=PUT`, "one time", ""]);
   assert.closeTo(Number(lines[2]), now() + 8 * 3600, 5);
   assert.strictEqual(fs.statSync(path.join(folder, "secret")).mode & 0o077, 0);
   assert.isFalse(JSON.stringify(await Effect.runPromise(relay.history("demo"))).includes(secret));
@@ -115,33 +118,120 @@ it("a new session takes the place of the one before", async () => {
   objects.set(`relay/${old.id}/in`, "x");
   await start();
   assert.notStrictEqual(session().id, old.id);
-  assert.isFalse(fs.existsSync(old.folder));
   assert.strictEqual(objects.size, 0);
+  assert.isFalse(fs.existsSync(path.join(old.folder, "secret")));
+  await Effect.runPromise(relay.tidy(["demo"]));
+  assert.isFalse(fs.existsSync(old.folder));
   // After a crash, this can be empty.
   fs.writeFileSync(path.join(root, "demo/current"), "");
-  await start();
+  assert.isUndefined((await start()).unknown);
+  await Effect.runPromise(relay.tidy(["demo"]));
   assert.deepStrictEqual(fs.readdirSync(path.join(root, "demo")).sort(), ["current", session().id].sort());
 });
 
-it("keeps nothing of a session that is over, or of a workspace that is gone", async () => {
-  const tidy = (...here: string[]) => Effect.runPromise(relay.tidy(here));
+const tidy = (...here: string[]) => Effect.runPromise(relay.tidy(here));
+/** As if the owner is there, and allows nothing yet. */
+const greet = () => {
+  const { id, secret } = session();
+  objects.set(`relay/${id}/out`, answerOf({ id, secret }, 0, "hello\n"));
+  return { id, secret };
+};
+/** As relay.sh writes it. */
+const answerOf = (keys: { id: string; secret: string }, n: number, text: string) => {
+  const [, body] = seal(keys, n, text).split("\n") as [string, string];
+  const key = createHash("sha256").update(`mac-${keys.secret}`).digest();
+  return `${n} ${createHmac("sha256", key).update(`${keys.id}|out|${n}|${body}`).digest("hex")}\n${body}\n`;
+};
+const expire = () => {
+  const file = path.join(session().folder, "session.json");
+  fs.writeFileSync(file, JSON.stringify({ ...JSON.parse(fs.readFileSync(file, "utf8")), until: now() - 1 }));
+};
+
+it("ends a session that is over, and says that a command may have run", async () => {
+  relay = makeService(100);
   await tidy("demo");
   await start();
-  const { id, folder } = session();
-  objects.set(`relay/${id}/out`, "x");
+  greet();
+  assert.match((await answer({ command: "id", why: "x" })).text!, /The user may still have to decide/u);
+  const { id } = session();
   await tidy("demo");
   assert.strictEqual(session().id, id);
-  const file = path.join(folder, "session.json");
-  fs.writeFileSync(file, JSON.stringify({ ...JSON.parse(fs.readFileSync(file, "utf8")), until: now() - 3600 }));
+  expire();
   await tidy("demo");
-  assert.strictEqual(objects.size, 0);
   assert.throws(session, /secret/u);
-  assert.isDefined(await Effect.runPromise(relay.history("demo")));
+  assert.strictEqual(objects.size, 0);
+  assert.match((await answer({})).text!, /may have run, and may still run\. Do not repeat it/u);
+  assert.match((await answer({ command: "id", why: "x" })).text!, /The session is over/u);
+  assert.strictEqual((await Effect.runPromise(relay.history("demo")))!.steps[0]!.decision, "unknown");
+  assert.strictEqual((await start()).unknown, "id");
+});
+
+it("ends with the workspace: when it starts again, moves or is deleted", async () => {
+  assert.strictEqual(
+    await Effect.runPromise(startOf({ owned: true, record: { state: "active", workspace: "w", epoch: 3 } as never })),
+    "w 3",
+  );
+  for (const [owned, state] of [[false, "active"], [true, "saved"]] as const)
+    assert.isUndefined(await Effect.runPromise(startOf({ owned, record: { state, workspace: "w", epoch: 3 } as never })));
+  assert.isUndefined(await Effect.runPromise(startOf({ owned: false, record: null })));
+
+  relay = makeService(100);
+  running = "w1 1";
+  await start();
+  greet();
+  await answer({ command: "id", why: "x" });
+  // Away and back.
+  running = "w1 3";
+  assert.match((await answer({})).text!, /There is no session/u);
+  await tidy("demo");
+  assert.throws(session, /secret/u);
+  assert.strictEqual(objects.size, 0);
   await start();
   objects.set(`relay/${session().id}/in`, "x");
   await tidy("other");
   assert.strictEqual(objects.size, 0);
   assert.deepStrictEqual(fs.readdirSync(root), []);
+});
+
+it("does not say that there is no session when the bucket is down, and cleans up when it is back", async () => {
+  relay = makeService(100);
+  await start();
+  const { id } = greet();
+  await answer({ command: "id", why: "x" });
+  down = true;
+  assert.match((await answer({})).text!, /nobody here knows whether the user saw it or ran it\. Go on with/u);
+  await tidy("demo");
+  assert.strictEqual(session().id, id);
+  expire();
+  await tidy("demo");
+  assert.throws(session, /secret/u);
+  assert.strictEqual(objects.size, 2);
+  down = false;
+  await tidy("demo");
+  assert.strictEqual(objects.size, 0);
+  // Nothing was asked there yet, so this is certain.
+  await start();
+  greet();
+  down = true;
+  assert.match((await answer({ command: "id", why: "x" })).text!, /was not sent/u);
+});
+
+it("what the user decided counts, also when two wait for it or the bucket has something newer", async () => {
+  relay = makeService(3000);
+  await start();
+  const keys = greet();
+  const both = [answer({ command: "id", why: "x" }), new Promise((resolve) => setTimeout(resolve, 300)).then(() => answer({}))] as const;
+  await new Promise((resolve) => setTimeout(resolve, 600));
+  // The owner sends the answer, and stops at once.
+  objects.set(`relay/${keys.id}/out`, `${answerOf(keys, 2, "bye\n")}${answerOf(keys, 1, "ran 4\nlast words")}`);
+  for (const one of await Promise.all(both)) assert.deepStrictEqual(one.relay, { code: 4, output: "last words" });
+  objects.delete(`relay/${keys.id}/in`);
+  objects.delete(`relay/${keys.id}/out`);
+  assert.deepStrictEqual((await answer({})).relay, { code: 4, output: "last words" });
+  // It did not send the old command again.
+  assert.strictEqual(objects.size, 0);
+  objects.set(`relay/${keys.id}/out`, answerOf(keys, 2, "bye\n"));
+  assert.match((await answer({ command: "id", why: "x" })).text!, /stopped the session\. This command did not run/u);
 });
 
 describe.skipIf(process.platform !== "linux")("with the other machine", () => {
@@ -193,10 +283,10 @@ describe.skipIf(process.platform !== "linux")("with the other machine", () => {
     type(`${text.replaceAll("\n", " \r")} \r`);
   };
   const connect = async (columns?: number) => {
-    const { paste, unanswered } = await start();
+    const { paste, unknown } = await start();
     await openBox(paste, columns);
     await shows("Waiting for the agent");
-    return { paste, unanswered };
+    return { paste, unknown };
   };
   const again = async (columns?: number) => {
     box.kill();
@@ -373,7 +463,7 @@ describe.skipIf(process.platform !== "linux")("with the other machine", () => {
     await openBox(paste);
     await shows("this text was used before");
     // The owner hears it when they start over.
-    assert.isTrue((await again()).unanswered);
+    assert.strictEqual((await again()).unknown, `sleep 2; touch ${made}`);
   });
 
   it("a high or unknown risk needs more than one key", async () => {
@@ -579,8 +669,8 @@ describe.skipIf(process.platform !== "linux")("with the other machine", () => {
   it("survives a bucket that is down, and a service that starts again", async () => {
     await ask("echo first", RUN);
     relay = makeService(2000);
-    down = true;
-    review = () => Effect.succeed(LOW);
+    // It goes down just before the command is sent.
+    review = () => Effect.sync(() => ((down = true), LOW));
     const lost = await away("--why", "x", "echo second");
     assert.strictEqual(lost.code, 75);
     assert.match(lost.said, /The bucket cannot be reached now/u);
@@ -628,11 +718,25 @@ describe.skipIf(process.platform !== "linux")("with the other machine", () => {
   it("does not say that nothing happened when nobody knows", async () => {
     relay = makeService(500);
     assert.match((await away("--why", "x", "echo gone")).said, /The user may still have to decide/u);
-    const { folder } = session();
-    const file = path.join(folder, "session.json");
-    fs.writeFileSync(file, JSON.stringify({ ...JSON.parse(fs.readFileSync(file, "utf8")), until: now() - 1 }));
+    expire();
     assert.match((await away("--wait")).said, /may have run, and may still run\. Do not repeat it/u);
     assert.strictEqual((await Effect.runPromise(relay.history("demo")))!.steps[0]!.decision, "unknown");
+  });
+
+  it("the last answer arrives, also if the user stops at once", async () => {
+    relay = makeService(1000);
+    const late = await ask("printf 'no new line'", [["[q] stop > ", "y\r"]]);
+    assert.match(late.said, /No answer yet/u);
+    await shows("Exit code");
+    await sleep(300);
+    type("s\r");
+    await shows("Sent.");
+    await sleep(300);
+    type("q");
+    await shows("Stopped.");
+    const { code, out } = await away("--wait");
+    assert.deepStrictEqual([code, out], [0, "no new line"]);
+    assert.match((await away("--why", "x", "echo no")).said, /stopped the session\. This command did not run/u);
   });
 
   it("ends from both sides", async () => {
@@ -643,7 +747,7 @@ describe.skipIf(process.platform !== "linux")("with the other machine", () => {
     assert.match((await got).said, /stopped the session\. This command did not run/u);
     assert.throws(session, /secret/u);
     assert.strictEqual(objects.size, 0);
-    assert.match((await away("--why", "x", "echo no")).said, /There is no session/u);
+    assert.match((await away("--why", "x", "echo no")).said, /The session is over/u);
     await again();
     await ask("echo yes", RUN);
     await start("something else");
