@@ -186,6 +186,7 @@ const makeWorld = (crashAt = 0, after = false) => {
     const agentPorts: AgentPorts = {
       machine: "home",
       workspaces,
+      relay: () => Effect.succeed(undefined),
       rentals: all,
       getting: new Set(),
       stops: new Map(),

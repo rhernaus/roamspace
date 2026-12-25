@@ -16,6 +16,7 @@ import { Argument, Command, Flag, Prompt } from "effect/cli";
 import * as CliError from "effect/cli/CliError";
 
 import packageJson from "../package.json" with { type: "json" };
+import relayScript from "../relay.sh" with { type: "text" };
 import { money } from "./agents.ts";
 import { spentIn } from "./budget.ts";
 import { CLOUDS, type Offer } from "./clouds.ts";
@@ -26,6 +27,7 @@ import { labelOf, type Rental } from "./Rentals.ts";
 import * as ProcessRunner from "./ProcessRunner.ts";
 import * as WorkspaceMachine from "./Machine.ts";
 import { WorkspaceStorage } from "./Records.ts";
+import { lineFor } from "./relay.ts";
 import { TESTED_T3 } from "./t3.ts";
 
 const nameArgument = Argument.String("name").pipe(
@@ -841,7 +843,7 @@ const relayCommand = Command.make("relay", {
   ),
 }).pipe(
   Command.withDescription(
-    "Let agents ask for commands on a machine that only you can reach. You approve each one there.",
+    "Let agents ask for commands on a machine that only you can reach. There, you choose what needs your approval.",
   ),
   Command.withHandler((flags) =>
     withMachine(
@@ -853,10 +855,12 @@ const relayCommand = Command.make("relay", {
         if (Option.isNone(flags.request)) {
           const session = yield* relay.history(name);
           if (session === undefined) return yield* Console.log(`There was no session for ${name} on this machine.`);
-          yield* Console.log(`You asked: ${session.goal}`);
-          for (const { command, risk, reason, decision, code } of session.steps)
+          const { there } = session;
+          yield* Console.log(`You asked: ${session.goal}${there === undefined ? "" : `\nOn ${there.host}, as ${there.user}`}`);
+          for (const { command, risk, reason, decision, code, isAuto } of session.steps)
             yield* Console.log(
-              `\n${command}\n  Risk: ${risk}. ${reason}\n  ${decision === undefined ? `No answer yet${session.isAway ? ", as far as this machine knows. The bucket cannot be reached now" : ""}` : DECISIONS[decision]}${code === undefined ? "" : `, exit code ${code}`}`,
+              // The mark shows that a line is from the command.
+              `\n${command.replace(/^/gmu, "| ")}\n  Risk: ${risk}. ${reason}\n  ${isAuto ? "By itself, because you asked for it. " : ""}${decision === undefined ? `No answer yet${session.isAway ? ", as far as this machine knows. The bucket cannot be reached now" : ""}` : DECISIONS[decision]}${code === undefined ? "" : `, exit code ${code}`}`,
             );
           return;
         }
@@ -864,20 +868,25 @@ const relayCommand = Command.make("relay", {
         if (!(process.stdin.isTTY && process.stdout.isTTY))
           return yield* usage("Run this yourself, in a terminal. It shows a secret that only you may have.");
         yield* machine.ensureService;
-        const { paste, hours, unknown } = yield* relay.start(name, flags.request.value);
+        const { id, link, code, minutes, hours, unknown } = yield* relay.start(name, flags.request.value);
         if (unknown !== undefined)
           yield* Console.log(
             `The session before this one is over. Nobody here knows whether its last command ran, so look on the other side:\n  ${unknown}\n`,
           );
         yield* Console.log(
-          `1. On the other machine, run \`bash relay.sh\`. You find it here, for this version of roamspace:\n   https://raw.githubusercontent.com/rhernaus/roamspace/v${version}/relay.sh\n2. Paste this there. It works for ${hours} hours. Keep it secret: whoever has it can read the commands, and answer in your place.\n\n${paste}\n\n3. Tell an agent in ${name} what you want done, and that it can use \`away --relay\`.`,
+          `1. Paste this line on the other machine. It gets relay.sh, checks it, and starts it:\n\n${lineFor({ version, script: relayScript, link })}\n\n2. Type this code there. It works once, in the next ${minutes} minutes. Keep it to yourself until then:\n\n   ${code}\n\nWaiting for the other machine. Ctrl-C stops only this waiting.`,
+        );
+        const there = yield* relay.joined(name, id);
+        if (there === undefined) return yield* usage("The code was not used in time, or this session is over. Run this again for a new one.");
+        yield* Console.log(
+          `\n✓ Connected, as ${there.user} on ${there.host}. The code does not work anymore.\n\n3. Tell an agent in ${name} what you want done there. It knows \`away --relay\`. The session lasts ${hours} hours at most.`,
         );
       }),
     ),
   ),
 );
 const DECISIONS = {
-  ran: "Ran, and you sent the output",
+  ran: "Ran, and the agent got the output",
   withheld: "Ran, and you kept the output",
   refused: "You refused it",
   expired: "Did not run, because it waited too long",

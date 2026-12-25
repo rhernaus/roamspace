@@ -50,9 +50,12 @@ it("takes a command for the owner only if they can see exactly what it is", () =
     take().map(({ ask }) => [ask?.why, ask?.command]).sort(),
     [[undefined, undefined], ["it\u2019s\nfull", "df -h"]].sort(),
   );
+  // The largest one that is allowed, in the largest form.
+  put(1, { ...good, command: `a\n${"\"".repeat(15_998)}`, why: "\u2019".repeat(500), thread: "mcp:00000000-0000", step: "0123456789abcdef/12" });
+  assert.strictEqual(take()[0]!.ask!.command!.length, 16_000);
   for (const change of [
-    { command: "" }, { command: " " }, { command: "a\nb" }, { command: "echo \u202e" }, { command: "\u001b[2K" },
-    { command: "x".repeat(301) }, { command: 1 }, { why: "" }, { why: " \n" }, { why: "x".repeat(501) },
+    { command: "" }, { command: " " }, { command: " \n" }, { command: "a\tb" }, { command: "echo \u202e" }, { command: "\u001b[2K" },
+    { command: "x".repeat(16_001) }, { thread: "../x" }, { step: "x/1" }, { command: 1 }, { why: "" }, { why: " \n" }, { why: "x".repeat(501) },
   ]) {
     put(1, { ...good, ...change });
     assert.deepStrictEqual(take(), [{ id: `${ID}1`, ask: null }], JSON.stringify(change));

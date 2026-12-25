@@ -192,6 +192,7 @@ const makeWorld = (crash?: { readonly side: Side; readonly at: number; readonly 
     const agentPorts: AgentPorts = {
       machine: "home",
       workspaces,
+      relay: () => Effect.succeed(undefined),
       rentals: all,
       getting: new Set(),
       stops: new Map(),

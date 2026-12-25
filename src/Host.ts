@@ -13,6 +13,7 @@ import * as WorkspaceContainers from "./Containers.ts";
 import * as WorkspaceContents from "./Contents.ts";
 import * as WorkspaceRecords from "./Records.ts";
 import * as WorkspaceSaves from "./Saves.ts";
+import type { Said } from "./t3.ts";
 
 const Claim = Schema.Struct({
   claim: Schema.String,
@@ -173,6 +174,12 @@ export class WorkspaceHost extends Context.Service<
     readonly runs: (
       name: string,
     ) => Effect.Effect<WorkspaceContents.WorkspaceRuns, WorkspaceHostError>;
+    /** The last messages of a thread. */
+    readonly chat: (
+      name: string,
+      thread: string,
+      most: number,
+    ) => Effect.Effect<ReadonlyArray<Said>, WorkspaceHostError>;
     readonly status: (name: string) => Effect.Effect<WorkspaceStatus, WorkspaceHostError>;
     readonly exec: (
       name: string,
@@ -884,6 +891,10 @@ const make = Effect.fn("WorkspaceHost.make")(function* (options: {
     const lease = yield* requireLocal(name);
     return yield* contents.runs(stateDir(name, lease.current.state));
   });
+  const chat = Effect.fn("WorkspaceHost.chat")(function* (name: string, thread: string, most: number) {
+    const lease = yield* requireLocal(name);
+    return yield* contents.chat(stateDir(name, lease.current.state), thread, most);
+  });
   const exec = Effect.fn("WorkspaceHost.exec")(function* (
     name: string,
     args: ReadonlyArray<string>,
@@ -948,6 +959,7 @@ const make = Effect.fn("WorkspaceHost.make")(function* (options: {
     remove,
     supervise,
     runs,
+    chat,
     status,
     exec,
     local: localNames,

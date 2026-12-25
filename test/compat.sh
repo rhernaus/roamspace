@@ -34,7 +34,7 @@ probe() { node test/compat.ts "$1" "$work/state" "${@:2}"; }
 
 start
 ok "the server reports that it is ready"
-docker exec -d "$name" node -e 'require("net").createServer(() => {}).listen(9099, "127.0.0.1")'
+docker exec -d "$name" node -e 'require("net").createServer((socket) => socket.on("error", () => {})).listen(9099, "127.0.0.1")'
 
 inside sh -c 'mkdir -p /state/workspaces/demo && cd /state/workspaces/demo && git init -q -b main && git -c user.name=C -c user.email=c@example.invalid commit -q --allow-empty -m Start'
 inside t3 project add /state/workspaces/demo --title Demo > /dev/null || fail "t3 project add"
@@ -43,6 +43,14 @@ inside timeout 60 t3 thread start /state/workspaces/demo "Hello" --provider clau
 for _ in $(seq 60); do probe busy && break; sleep 0.5; done
 probe busy || { cat "$work/thread.log"; fail "a running turn counts as busy"; }
 ok "a running turn counts as busy"
+variable=$(probe thread) || fail "a message of an agent is in its thread, and does not count as the user's"
+ok "a message of an agent is in its thread, and does not count as the user's"
+knows() { inside sh -c "cat /proc/[0-9]*/environ 2> /dev/null | tr '\\0' '\\n' | grep -qxF '$variable'"; }
+for _ in $(seq 60); do knows && break; sleep 0.5; done # The agent itself starts a little later.
+knows || fail "an agent knows its thread"
+ok "an agent knows its thread"
+inside sh -c "grep -qaE '$(probe typed)' /opt/t3-*/t3 || grep -rqaE '$(probe typed)' /opt/t3-*" || fail "T3 Code still marks what the user types"
+ok "T3 Code still marks what the user types"
 
 token() { inside t3 auth session issue --token-only; }
 server=http://127.0.0.1:3773
