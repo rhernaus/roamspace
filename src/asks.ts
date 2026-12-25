@@ -16,8 +16,8 @@ export const ASKS = "/run/away";
 /** `away` touches a file in here, named after the machine, while a command runs there. */
 export const USED = "used";
 
-/** The owner has to see exactly what it is, at a glance. */
-const Line = Schema.String.check(Schema.isPattern(/^(?=.*\S)[\x20-\x7e]{1,300}$/u));
+/** The owner has to see exactly what it is, so nothing in it can hide or move something on a screen. */
+const Command = Schema.String.check(Schema.isPattern(/^(?=\s*\S)[\n\x20-\x7e]{1,16000}$/u));
 
 const Ask = Schema.Struct({
   at: Schema.Finite,
@@ -32,9 +32,13 @@ const Ask = Schema.Struct({
   ),
   /** Only one that has more CPUs left than this. */
   above: Schema.optionalKey(Schema.Int),
-  /** For `relay`. Without them, it waits on for the answer to the last command. */
+  /** For `relay`. Without `command`, it waits on for the answer to the last one. */
   why: Schema.optionalKey(Schema.String.check(Schema.isPattern(/^(?=.*\S).{1,500}$/su))),
-  command: Schema.optionalKey(Line),
+  command: Schema.optionalKey(Command),
+  /** The thread of T3 Code that it is for. What the user wrote there says what they want. */
+  thread: Schema.optionalKey(Schema.String.check(Schema.isPattern(/^[\w:.-]{1,200}$/u))),
+  /** Waits on for this command, as an earlier answer named it. */
+  step: Schema.optionalKey(Schema.String.check(Schema.isPattern(/^[0-9a-f]{16}\/[1-9]\d{0,5}$/u))),
 });
 export type Ask = typeof Ask.Type;
 const decode = Schema.decodeUnknownSync(Schema.fromJsonString(Ask));
@@ -46,6 +50,12 @@ export interface Answer {
   readonly text?: string;
   /** What a command printed on the machine that only the owner can reach, in base64. */
   readonly relay?: { readonly command: string; readonly code: number; readonly output: string };
+  /** With `refused`: there is no answer yet, and this is what to ask for. */
+  readonly waits?: {
+    readonly step: string;
+    /** The user has to hear that this needs their approval, so nobody waits before they do. */
+    readonly tellUser: boolean;
+  };
   readonly status?: {
     readonly machine: string;
     /** For the `away` of 0.7, which shows nothing else if this is not null. */
@@ -68,11 +78,13 @@ export interface Answer {
     readonly provider?: string | null;
     /** The owner's other machines. They are free, and need no budget. */
     readonly own?: ReadonlyArray<Offer>;
+    /** Where commands with `--relay` go. */
+    readonly relay?: string;
   };
 }
 
 const NAME = /^([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})\.json$/u;
-const LARGEST = 4096;
+const LARGEST = 40_000;
 /** After this, whoever asked is gone. */
 const FRESH_MS = 60_000;
 const KEEP_ANSWERS_MS = 3 * 60_000;

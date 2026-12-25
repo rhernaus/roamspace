@@ -42,6 +42,36 @@ export const NOT_SAVED = [
   "codex/auth.json",
 ];
 
+/** Agents have the ID of their thread in this variable. `image/away.mjs` reads it. */
+export const THREAD = "T3CODE_THREAD_ID";
+/**
+ * Where only a person types. Agents also write in threads, with T3 Code's tools and with `t3 thread send`. With other
+ * names, nothing counts as typed, and then everything needs the user's approval.
+ */
+export const TYPED = ["web", "mobile"];
+
+export interface Said {
+  /** In milliseconds. */
+  readonly at: number;
+  readonly from: "user" | "agent";
+  readonly text: string;
+}
+/** The last messages of a thread, the oldest first. Nothing that the user did not type counts as theirs. */
+export function readChat(db: DatabaseSync, thread: string, most: number): ReadonlyArray<Said> {
+  return db
+    .prepare(
+      `SELECT role, created_at AS at, payload_json AS payload FROM orchestration_v2_projection_messages
+       WHERE thread_id = ? ORDER BY created_at DESC, message_id DESC LIMIT ?`,
+    )
+    .all(thread, most)
+    .reverse()
+    .map(({ role, at, payload }) => {
+      const { text, createdBy, creationSource } = JSON.parse(String(payload));
+      const isTyped = role === "user" && createdBy === "user" && TYPED.includes(creationSource);
+      return { at: Date.parse(String(at)), from: isTyped ? "user" : "agent", text: String(text ?? "") };
+    });
+}
+
 const BUSY = ["preparing", "queued", "starting", "running", "waiting"];
 
 /** Runs that a stop would cut short, and all runs. */

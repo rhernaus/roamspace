@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="720" height="209" viewBox="0 0 720 209" role="img" aria-labelledby="title desc">
   <title id="title">Run commands where only you can log in</title>
-  <desc id="desc">The workspace demo cannot connect to a machine where only you can log in, such as a server behind a jump host. Its agent asks for a command, which waits encrypted in your S3 bucket. relay.sh, which you started on that machine, fetches it. It runs only if you allow it, and the agent gets the output only if you send it.</desc>
+  <desc id="desc">The workspace demo cannot connect to a machine where only you can log in, such as a server behind a jump host. Its agent asks for a command, which waits encrypted in your S3 bucket. relay.sh, which you started on that machine, fetches it. It runs if you asked for it in the chat, or if you allow it.</desc>
   <style>
     text { font-family: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", system-ui, sans-serif; fill: #f5f5f5; }
     .label { font-size: 16px; font-weight: 600; }
@@ -45,7 +45,7 @@
   <text x="533" y="82.5" class="label">relay.sh</text>
   <text x="533" y="102.5" class="note">You started it</text>
   <text x="533" y="126" class="code">df -h /var</text>
-  <text x="533" y="152" class="good">Runs if you allow it</text>
+  <text x="533" y="152" class="good">Runs if you want it</text>
   <path d="M191.5 88.5 L261.5 88.5" class="line"/>
   <path d="M256 83 L261.5 88.5 L256 94" class="line"/>
   <text x="234" y="80" class="word" text-anchor="middle">asks</text>

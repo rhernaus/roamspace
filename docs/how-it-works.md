@@ -98,25 +98,47 @@ create a machine that runs a script and ends by itself, tell its address, find o
 
 ## Commands where only you can log in
 
-[The seven steps](guide.md#run-commands-where-only-you-can-log-in) are in the guide. Nothing connects to the other
+[The steps](guide.md#run-commands-where-only-you-can-log-in) are in the guide. Nothing connects to the other
 machine: `relay.sh` looks in the bucket every two seconds.
 
 | What | Who has it | What it can do |
 | --- | --- | --- |
-| **Secret** of the session | The service at home, and what you paste | Encrypt and sign messages (AES-256-CBC, then HMAC-SHA256) |
-| **Two links**, for 8 hours | What you paste | Read the command, and write the answer. Nothing else in the bucket |
+| **The code**, 10 letters, for 30 minutes | You | Open one message, together with the link. Nothing after that |
+| **The link** in the line that you paste | You | Read that message, which only the code opens |
+| **The secret** of the session | The service at home, and `relay.sh` | Encrypt and sign messages (AES-256-CBC, then HMAC-SHA256) |
+| **Two links**, for 8 hours, in that message | `relay.sh` | Read the command, and write the answer. Nothing else in the bucket |
 | **Your request, and the history** | The service at home | An agent cannot change them |
 
+- **The code only starts the session.** With it, both sides prove who they are, and make the secret with a key exchange
+  (ECDH, P-256). The secret itself is never sent. So whoever finds the code later, in a chat or a recording, cannot read
+  a command or answer one. With an old copy of the first message, they can at most read your request, and disturb the
+  session.
+- **It works once.** `roamspace relay` waits for the other machine, and then closes the door behind it. If you stopped
+  that command, the service does so within a minute.
+- **Ten letters are enough for that**: 21 letters are used, which makes 17 trillion codes. Each try takes a million rounds
+  of PBKDF2, so trying them all takes a fast graphics card decades. After 30 minutes, the code is worth nothing.
 - **Someone with only the bucket or the proxy** can hold a message back, but not read, change, add or repeat one. Each
   has a number, and belongs to one session and one direction.
-- **`relay.sh` trusts nobody**, also not someone with the secret. It takes one line of at most 300 plain characters, not
-  older than 15 minutes, and stops at anything else. So nothing runs that you did not see.
+- **`relay.sh` takes only messages of the service at home.** They have plain characters, are not older than 15 minutes,
+  and everything in them is on the screen. It stops at anything else.
 - **The first answer to a command is written down, and counts.** If a session ends without one, the agent hears that
   nobody knows whether the command ran.
+
+**What runs by itself**, if you chose that:
+
+- **Only what follows from your own words.** The service at home reads the thread from T3 Code's database, and gives the
+  reviewer the last messages. Only what you typed in the browser or on your phone counts as yours. What agents write
+  counts as a claim, also if they send it to the thread themselves.
+- **Anything else needs your approval**: if it does not fit, if that is not clear, and if the reviewer does not answer.
+  Also if you refused the same command before, if you wrote something while the reviewer was busy, if the command is older
+  than two minutes, and if there is no thread with words of yours, such as for an agent that you started in a terminal.
+  The agent hears that at once, so that it can tell you. It does not hear why, because it could look for words that help.
 - **The reviewer runs in the workspace**, because the sign-in is there. It starts from the image's own program, without
   tools, settings, or notes that an agent can write.
-- **Nothing is approved automatically**, also not a low risk. An AI can be misled, and does not always give the same
-  score.
+- **This stops mistakes and agents that were misled, not one that attacks its own workspace.** The chat and the reviewer
+  are in the same container as the agent. An agent that changes T3 Code's database can put words in your mouth.
+- **It also trusts the machine at home.** Whoever can log in there as you, can send commands as if you asked for them.
+  So if a workspace has an SSH key for the machine that runs it, choose to be asked each time.
 
 ## Limits
 
@@ -134,14 +156,14 @@ machine: `relay.sh` looks in the bucket every two seconds.
 | **An agent in a workspace** | Use its agent sign-in, the network, and machines that lend. Send any project of the workspace to a provider, if you rented a machine or gave it a budget | Get the bucket's keys, the save key or the provider's key |
 | **A container on a machine that lends** | Run any command, and use that machine's network | See that machine's own files, or reach other containers directly |
 | **A rented machine and its provider** | See the projects sent there, with their Git history, and what commands print | Open your saves, or get your sign-ins |
-| **An agent, with `roamspace relay`** | Ask for commands on the machine where you started it. Those that you allow have all the rights of your account there | Run one that you did not allow, or see output that you did not send |
+| **An agent, with `roamspace relay`** | Ask for commands on the machine where you started it. They have all the rights of your account there. [What you asked for can run by itself](#commands-where-only-you-can-log-in), if you chose that | Run anything else without your approval, or see output that you keep |
 | **A device on your tailnet** | Open the workspace's address | Use it before you pair it in T3 Code |
 
 **Keep in mind:**
 
 - **An agent can be misled** by something that it reads. It can then do everything in its row above.
-- **What you paste for `roamspace relay` is a key.** Whoever has it can read the commands and answer in your place, for
-  8 hours.
+- **The code of `roamspace relay` is a key until you typed it.** Whoever has it and the link before you do, can take your
+  place for that session.
 - **An agent outside a workspace**, on the machine itself, can read all keys there, like any program of yours.
 - **Do not keep secrets in tracked files.** `away` leaves out what Git ignores, and new files with names such as `.env`
   or `*.pem`. It does not look at contents.

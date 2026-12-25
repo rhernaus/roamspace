@@ -100,10 +100,10 @@ roamspace connect work --for you@example.com   # or --tailscale
 
 ### Run commands where only you can log in
 
-![The workspace demo cannot connect to a machine where only you can log in. Its agent asks for a command, which waits encrypted in your S3 bucket. relay.sh, which you started on that machine, fetches it. It runs only if you allow it.](docs/images/feature-relay.svg)
+![The workspace demo cannot connect to a machine where only you can log in. Its agent asks for a command, which waits encrypted in your S3 bucket. relay.sh, which you started on that machine, fetches it. It runs if you asked for it in the chat, or if you allow it.](docs/images/feature-relay.svg)
 
-For a server behind a jump host, for example. Log in as you always do, start [`relay.sh`](relay.sh) there, and paste
-what this command shows. You allow each command, and choose whether the agent gets its output.
+For a server behind a jump host, for example. Log in there as you always do, paste one line, and type a short code. You
+approve each command, or only those that do not follow from what you asked in the chat.
 
 ```sh
 roamspace relay demo "Find out why the disk is full. Change nothing yet."

@@ -588,10 +588,13 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
     const workspaces = Context.get(ports, WorkspaceHost.WorkspaceHost);
     return makeRelay({
       root: files.relay,
+      machine: NodeOS.hostname(),
       objects: Context.get(ports, WorkspaceRecords.WorkspaceRecords).objects,
       workspace: (name) => Effect.flatMap(workspaces.status(name), startOf),
-      check: (name) => checkAway(workspaces, name, "--relay"),
+      // An older one does not say for which thread it asks.
+      check: (name) => checkAway(workspaces, name, "--minutes"),
       review: (name, stdin) => workspaces.exec(name, REVIEWER, { stdin }),
+      chat: workspaces.chat,
     });
   };
   const budgetsOf = (ports: Effect.Success<typeof built>) =>
@@ -1071,8 +1074,10 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
       timeToLive: "1 minute",
       lookup: (name: string) => Effect.flatMap(cloudOf(name), (cloud) => cloud.offers),
     });
+    const relay = relayOf(ports);
     const agentPorts: AgentPorts = {
       machine: NodeOS.hostname(),
+      relay: relay.about,
       workspaces,
       rentals: rentalFiles.all,
       clouds: Effect.map(
@@ -1089,7 +1094,6 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
       stop: (rental) =>
         Rentals.stop({ files: rentalFiles, door: Rentals.makeDoor(fs, asks.folders) }, rental),
     };
-    const relay = relayOf(ports);
     // Apart from the rest: a bucket that does not answer can hold this up for minutes.
     yield* relay.tidy.pipe(
       Effect.catchCause((cause) => Effect.logWarning(cause)),

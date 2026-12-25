@@ -19,6 +19,18 @@ switch (check) {
     const row = open(true).prepare("SELECT max(sequence) AS head FROM orchestration_events").get();
     process.exit(Number(row?.head) > START ? 0 : 1);
   }
+  case "thread": {
+    // It was started with `t3 thread start`, which an agent can do too. So it is there, and does not count as typed.
+    const db = open(true);
+    const row = db.prepare("SELECT thread_id AS id FROM orchestration_v2_projection_messages WHERE role = 'user'").get();
+    const [said] = T3.readChat(db, String(row?.id), 10);
+    if (said?.text !== "Hello" || said.from !== "agent" || !(Date.now() - said.at < 600_000)) process.exit(1);
+    console.log(`${T3.THREAD}=${row!.id}`);
+    break;
+  }
+  case "typed":
+    console.log(T3.TYPED.map((source) => `["\`]${source}["\`]`).join(",[[:space:]]*"));
+    break;
   case "secrets":
     console.log(T3.CONNECT_SECRETS.join("\n"));
     break;

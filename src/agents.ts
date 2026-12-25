@@ -101,6 +101,8 @@ export interface AgentPorts {
   /** The owner's other machines that lend. */
   readonly own: Effect.Effect<ReadonlyArray<Offer>, Trouble>;
   readonly budgets: Pick<Budgets, "read">;
+  /** Where commands with `away --relay` go, for an agent. Undefined without a session. */
+  readonly relay: (name: string) => Effect.Effect<string | undefined>;
   readonly burst: (input: {
     readonly name: string;
     readonly cloud: string;
@@ -273,6 +275,7 @@ export const answerAsk = Effect.fn("agents.answerAsk")(function* (
     const policy = budget?.policies.find((entry) => entry.workspace === workspace);
     const coming = getting().filter((one) => !one.another);
     const rentals = yield* all;
+    const relay = yield* ports.relay(name);
     const known = rentals.map((one) => ({
       label: labelOf(one),
       isOwn: one.cloud === OWN,
@@ -283,6 +286,7 @@ export const answerAsk = Effect.fn("agents.answerAsk")(function* (
       status: {
         machine: ports.machine,
         rented: null,
+        ...(relay === undefined ? {} : { relay }),
         own,
         used: [
           ...known,

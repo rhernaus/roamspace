@@ -202,6 +202,7 @@ const makeWorld = Effect.gen(function* () {
             }
             return { busy, total: (yield* readWork(state)).split("\n").length };
           }),
+        chat: () => Effect.succeed([]),
         check: () => Effect.void,
         unreadable: () => Effect.sync(() => unreadable),
         bytes: () => Effect.sync(() => size),

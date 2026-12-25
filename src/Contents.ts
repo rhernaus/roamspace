@@ -33,6 +33,12 @@ export class WorkspaceContents extends Context.Service<
   WorkspaceContents,
   {
     readonly runs: (directory: string) => Effect.Effect<WorkspaceRuns, WorkspaceContentsError>;
+    /** The last messages of a thread. Empty if there is no such thread. */
+    readonly chat: (
+      directory: string,
+      thread: string,
+      most: number,
+    ) => Effect.Effect<ReadonlyArray<T3.Said>, WorkspaceContentsError>;
     /** Fails when a restored T3 database is damaged. */
     readonly check: (directory: string) => Effect.Effect<void, WorkspaceContentsError>;
     /**
@@ -107,6 +113,15 @@ const make = Effect.gen(function* () {
   const runs = Effect.fn("WorkspaceContents.runs")(function* (directory: string) {
     if (!(yield* hasDatabase(directory))) return { busy: 0, total: 0 };
     return yield* query(directory, T3.countRuns);
+  });
+
+  const chat = Effect.fn("WorkspaceContents.chat")(function* (
+    directory: string,
+    thread: string,
+    most: number,
+  ) {
+    if (!(yield* hasDatabase(directory))) return [];
+    return yield* query(directory, (db) => T3.readChat(db, thread, most));
   });
 
   const check = Effect.fn("WorkspaceContents.check")(function* (directory: string) {
@@ -222,6 +237,7 @@ const make = Effect.gen(function* () {
 
   return WorkspaceContents.of({
     runs,
+    chat,
     check,
     unreadable,
     bytes,

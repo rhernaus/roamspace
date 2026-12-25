@@ -215,11 +215,11 @@ def feature_rent():
 
 def feature_relay():
     f = Fig("feature-relay", 209, "Run commands where only you can log in",
-            "The workspace demo cannot connect to a machine where only you can log in, such as a server behind a jump host. Its agent asks for a command, which waits encrypted in your S3 bucket. relay.sh, which you started on that machine, fetches it. It runs only if you allow it, and the agent gets the output only if you send it.")
+            "The workspace demo cannot connect to a machine where only you can log in, such as a server behind a jump host. Its agent asks for a command, which waits encrypted in your S3 bucket. relay.sh, which you started on that machine, fetches it. It runs if you asked for it in the chat, or if you allow it.")
     f.host("Your machine", 16.5, 16.5, 206.5, 192.5); f.card("Workspace demo", "An agent works here", 32.5, 56.5, 190.5, 176.5, "space")
     f.card("Your S3 bucket", "Passes it on, encrypted", 262.5, 56.5, 440.5)
     f.host("Only you can log in here", 503.5, 16.5, 703.5, 192.5, "lost"); f.card("relay.sh", "You started it", 519.5, 56.5, 687.5, 176.5, "next")
-    f.text("code", 533, 126, "df -h /var"); f.text("good", 533, 152, "Runs if you allow it")
+    f.text("code", 533, 126, "df -h /var"); f.text("good", 533, 152, "Runs if you want it")
     f.line((191.5, 88.5), (261.5, 88.5)); f.word("asks", 234, 96)
     f.line((518.5, 88.5), (441.5, 88.5)); f.word("fetches", 472, 96)
     f.line((191.5, 156.5), (502.5, 156.5), cls="later"); f.cross(347, 156.5); f.word("cannot connect", 347, 164, "down", "no")
@@ -501,7 +501,7 @@ def rented():
 
 def relay():
     f = Fig("relay", 497, "How an agent works where only you can log in",
-            "An agent in the workspace asks for one command, and says why. roamspace on your machine uploads it to your S3 bucket, encrypted, with the risk score of a second AI. relay.sh on the other machine, where you logged in yourself, fetches it. Nothing connects to that machine. You allow the command, or not. relay.sh sends the output, if you say so. roamspace reads the answer, and tells the agent.")
+            "An agent in the workspace asks for one command, and says why. roamspace on your machine uploads it to your S3 bucket, encrypted, with what a second AI says about it. relay.sh on the other machine, where you logged in yourself, fetches it. Nothing connects to that machine. The command runs if you asked for it in the chat, or if you allow it. relay.sh sends the output, by itself or if you say so. roamspace reads the answer, and tells the agent.")
     f.host("Your machine", 16.5, 16.5, 202.5, 292.5)
     f.card("roamspace", "Keeps the secret", 28.5, 56.5, 190.5, 152.5)
     f.card("Workspace", "The agent works here", 28.5, 212.5, 190.5, cls="space")
@@ -512,16 +512,16 @@ def relay():
     f.card("Answer", "Encrypted", 312.5, 212.5, 438.5)
     f.host("Only you log in here", 540.5, 16.5, 703.5, 292.5, "lost")
     f.card("relay.sh", "You started it", 552.5, 56.5, 691.5, 276.5)
-    f.step(4, 576.5, 166.5, "you allow", "right")
+    f.step(4, 576.5, 166.5, "runs", "right")
     f.line((191.5, 88.5), (311.5, 88.5)); f.step(2, 251.5, 88.5, "uploads")
     f.line((551.5, 88.5), (439.5, 88.5)); f.step(3, 495.5, 88.5, "fetches")
     f.line((551.5, 244.5), (439.5, 244.5)); f.step(5, 495.5, 244.5, "sends")
     f.line((191.5, 132.5), (242.5, 132.5), (242.5, 244.5), (311.5, 244.5)); f.step(6, 242.5, 192, "reads", "right")
     f.steps(16.5, 321, [(1, "The agent asks for one command, and says why"),
-                        (2, "roamspace uploads it, with the risk score of a second AI"),
+                        (2, "roamspace uploads it, with what a second AI says about it"),
                         (3, "relay.sh fetches it. Nothing ever connects to that machine"),
-                        (4, "You allow it, or not. Without that, it never runs"),
-                        (5, "relay.sh sends the output, if you say so"),
+                        (4, "It runs if you asked for it in the chat, or if you allow it"),
+                        (5, "relay.sh sends the output, by itself or if you say so"),
                         (6, "roamspace reads the answer"),
                         (7, "It tells the agent")])
     f.save()
