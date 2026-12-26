@@ -3,7 +3,7 @@ import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as TestClock from "effect/testing/TestClock";
 
-import { type Budget, costOf, makeBudgets, spentIn, whyNot } from "../src/budget.ts";
+import { type Budget, costOf, makeBudgets, spentIn, whyNot, whyNotTotal } from "../src/budget.ts";
 import { StorageUnavailableError } from "../src/Records.ts";
 
 const HOUR = 3_600_000;
@@ -18,33 +18,41 @@ const entry = (machine: string, more: object = {}) => ({
 
 /** A bucket with conditional writes. `lose` makes the next ones break off, before or after they count. */
 const makeBucket = () => {
+  const files = new Map<string, { text: string; version: number }>();
   const bucket = {
-    text: undefined as string | undefined,
-    version: 0,
+    files,
+    /** Of the first provider. */
+    get text() {
+      return files.get("budgets/c")?.text;
+    },
+    set text(text: string | undefined) {
+      if (text !== undefined) files.set("budgets/c", { text, version: (files.get("budgets/c")?.version ?? 0) + 1 });
+    },
     lose: [] as Array<"before" | "after" | "down">,
-    before: undefined as (() => void) | undefined,
+    before: undefined as ((key: string) => void) | undefined,
   };
   const down = () => new StorageUnavailableError({ detail: "no answer", rejected: false });
-  const budgets = makeBudgets({
-    readShared: () =>
-      Effect.suspend(() => {
-        if (bucket.lose[0] === "down") return Effect.fail(down());
-        return Effect.succeed(
-          bucket.text === undefined ? undefined : { text: bucket.text, etag: String(bucket.version) },
-        );
-      }),
-    writeShared: (_cloud, text, etag) =>
-      Effect.suspend(() => {
-        bucket.before?.();
-        const lost = bucket.lose[0] === "down" ? "before" : bucket.lose.shift();
-        if (lost === "before") return Effect.fail(down());
-        if (etag !== (bucket.text === undefined ? null : String(bucket.version)))
-          return Effect.succeed(false);
-        bucket.text = text;
-        bucket.version += 1;
-        return lost === "after" ? Effect.fail(down()) : Effect.succeed(true);
-      }),
-  });
+  const budgets = makeBudgets(
+    {
+      readShared: (key) =>
+        Effect.suspend(() => {
+          if (bucket.lose[0] === "down") return Effect.fail(down());
+          const file = files.get(key);
+          return Effect.succeed(file && { text: file.text, etag: String(file.version) });
+        }),
+      writeShared: (key, text, etag) =>
+        Effect.suspend(() => {
+          bucket.before?.(key);
+          const lost = bucket.lose[0] === "down" ? "before" : bucket.lose.shift();
+          if (lost === "before") return Effect.fail(down());
+          const file = files.get(key);
+          if (etag !== (file === undefined ? null : String(file.version))) return Effect.succeed(false);
+          files.set(key, { text, version: (file?.version ?? 0) + 1 });
+          return lost === "after" ? Effect.fail(down()) : Effect.succeed(true);
+        }),
+    },
+    ["c", "d"],
+  );
   return Object.assign(bucket, { budgets });
 };
 /** Time is not real in the tests, so it has to be moved for everything that waits. */
@@ -126,7 +134,6 @@ it.effect("two machines cannot both spend the last of it", () =>
       const { hours: _, ...rest } = entry("other");
       other.rentals.push({ ...rest, until: NOW + 2 * HOUR, cost: 72_000, settled: false });
       bucket.text = JSON.stringify(other);
-      bucket.version += 1;
     };
     const result = yield* settled(budgets.reserve("c", entry("mine")));
     assert.strictEqual(result._tag, "Failure");
@@ -273,3 +280,108 @@ it.effect("keeps the budget of 0.6.1, unless other workspaces shared it or spent
     assert.deepStrictEqual(yield* none.budgets.read("c"), { policies: [], rentals: spent() });
   }),
 );
+
+const CAP = { name: "demo", workspace: "w1", month: 100_000 };
+const machinesOf = (budgets: ReturnType<typeof makeBucket>["budgets"], cloud: string) =>
+  Effect.map(budgets.read(cloud), ({ rentals }) => rentals.map(({ machine }) => machine));
+
+it.effect("the maximum of a workspace counts what it rents at all providers", () =>
+  Effect.gen(function* () {
+    const { budgets } = makeBucket();
+    for (const cloud of ["c", "d"]) yield* budgets.allow(cloud, NOW, [POLICY, { ...POLICY, name: "site", workspace: "w2" }]);
+    assert.isUndefined(yield* budgets.total("w1"));
+    // What was rented before there was a maximum counts too.
+    yield* budgets.reserve("c", entry("a"));
+    yield* budgets.cap([CAP]);
+    const total = (yield* budgets.total("w1"))!;
+    assert.deepStrictEqual([total.month, total.at(NOW)], [100_000, 72_000]);
+    assert.isUndefined(whyNotTotal(total, entry("b", { hours: 0.5 })));
+    assert.include(whyNotTotal(total, entry("b")), "maximum of this workspace for 2026-12, for all providers together");
+    assert.isUndefined(whyNotTotal(undefined, entry("b")));
+    // At the other provider, there would be enough.
+    const no = yield* settled(budgets.reserve("d", entry("b")));
+    assert.isTrue(no._tag === "Failure" && no.failure.refused && no.failure.message.includes("for all providers together"));
+    yield* budgets.settle("d", NOW, "b", "free");
+    // It names the month that is full.
+    const night = Date.UTC(2026, 11, 31, 23, 30);
+    yield* budgets.reserve("c", entry("jan", { from: Date.UTC(2027, 0, 1, 1), approved: true, hours: 2, price: 45_000 }));
+    const full = yield* settled(budgets.reserve("d", entry("late", { from: night, hours: 1, price: 20_000 })));
+    assert.isTrue(full._tag === "Failure" && full.failure.message.includes("for 2027-01"), JSON.stringify(full));
+    yield* budgets.settle("d", NOW, "late", "free");
+    yield* budgets.settle("c", NOW, "jan", "free");
+    // Another workspace is not limited by it, and the user can go over it.
+    assert.strictEqual((yield* settled(budgets.reserve("d", entry("s", { workspace: "w2" }))))._tag, "Success");
+    assert.strictEqual((yield* settled(budgets.reserve("d", entry("ok", { approved: true }))))._tag, "Success");
+    assert.strictEqual((yield* budgets.total("w1"))!.at(NOW), 144_000);
+    assert.notInclude(JSON.stringify(yield* budgets.read("d")), "approved");
+    // It ends only for those that are named.
+    yield* budgets.cap([{ ...CAP, name: "site", workspace: "w2" }, { ...CAP, month: 7 }]);
+    assert.deepStrictEqual((yield* budgets.caps).map(({ name, month }) => [name, month]), [["site", 100_000], ["demo", 7]]);
+    yield* budgets.uncap(["demo", "never-heard-of"]);
+    assert.isUndefined(yield* budgets.total("w1"));
+    yield* budgets.uncap(null);
+    assert.deepStrictEqual(yield* budgets.caps, []);
+  }),
+);
+
+it.effect("two machines that rent at two providers at once never go over the maximum together", () =>
+  Effect.gen(function* () {
+    // The other one does all of its work just before or just after each write of this one.
+    for (const first of [true, false]) {
+      const bucket = makeBucket();
+      const { budgets } = bucket;
+      for (const cloud of ["c", "d"]) yield* budgets.allow(cloud, NOW, [POLICY]);
+      yield* budgets.cap([CAP]);
+      const outcomes: string[] = [];
+      const rent = (cloud: string, machine: string) =>
+        Effect.gen(function* () {
+          const { _tag } = yield* Effect.result(budgets.reserve(cloud, entry(machine)));
+          outcomes.push(_tag);
+          // What `rent` in src/Rentals.ts does then.
+          if (_tag === "Failure") yield* budgets.settle(cloud, NOW, machine, "free");
+        });
+      const both = first
+        ? Effect.all([rent("c", "one"), rent("d", "two")], { concurrency: "unbounded" })
+        : Effect.andThen(rent("c", "one"), rent("d", "two"));
+      yield* settled(both);
+      const rented = [...(yield* machinesOf(budgets, "c")), ...(yield* machinesOf(budgets, "d"))];
+      assert.isAtMost(rented.length, 1);
+      assert.strictEqual(outcomes.filter((one) => one === "Success").length, rented.length);
+      assert.isAtMost((yield* budgets.total("w1"))!.at(NOW), CAP.month);
+    }
+  }),
+);
+
+it.effect("two that both wrote before either adds up see each other, and nobody goes over the maximum", () =>
+  Effect.gen(function* () {
+    const bucket = makeBucket();
+    const { budgets } = bucket;
+    for (const cloud of ["c", "d"]) yield* budgets.allow(cloud, NOW, [POLICY]);
+    yield* budgets.cap([CAP]);
+    // Just after the first one wrote, the other one does too.
+    let wrote = false;
+    bucket.before = (key) => {
+      if (key !== "budgets/c" || wrote) return;
+      wrote = true;
+      const { hours: _, ...rest } = entry("two");
+      const { text, version } = bucket.files.get("budgets/d")!;
+      const other = JSON.parse(text);
+      other.rentals.push({ ...rest, until: NOW + 2 * HOUR, cost: 72_000, settled: false });
+      bucket.files.set("budgets/d", { text: JSON.stringify(other), version: version + 1 });
+    };
+    const one = yield* settled(budgets.reserve("c", entry("one")));
+    assert.isTrue(wrote && one._tag === "Failure" && one.failure.refused);
+    // The other one adds up later, and sees the first one for as long as that is not taken back.
+    assert.include(whyNotTotal((yield* budgets.total("w1"))!, entry("two"), true), "for all providers together");
+  }),
+);
+
+it("the user can approve money, and not what the owner did not allow", () => {
+  const budget = { policies: [{ ...POLICY, month: 1 }], rentals: [] };
+  const wish = { ...entry("m"), approved: true };
+  assert.include(whyNot(budget, entry("m")), "left of the budget");
+  assert.isUndefined(whyNot(budget, wish));
+  assert.include(whyNot(budget, { ...wish, size: "huge" }), "only these sizes");
+  assert.include(whyNot(budget, { ...wish, hours: 3 }), "1 to 2 whole hours");
+  assert.include(whyNot(budget, { ...wish, workspace: "w9" }), "not set a budget");
+});

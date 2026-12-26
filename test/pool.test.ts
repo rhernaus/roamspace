@@ -4,6 +4,7 @@ import * as Effect from "effect/Effect";
 import * as TestClock from "effect/testing/TestClock";
 
 import packageJson from "../package.json" with { type: "json" };
+import { makeApprovals } from "../src/approvals.ts";
 import { type AgentPorts, answerAsk, endUnready, FREE } from "../src/agents.ts";
 import type { Answer, Ask } from "../src/asks.ts";
 import { CloudError } from "../src/clouds.ts";
@@ -199,7 +200,9 @@ const makeWorld = (crash?: { readonly side: Side; readonly at: number; readonly 
       clouds: Effect.succeed([]),
       offers: () => Effect.die("no cloud"),
       own: own.offers,
-      budgets: { read: () => Effect.die("no budget") },
+      budgets: { read: () => Effect.die("no budget"), total: () => Effect.die("no budget") },
+      approvals: makeApprovals(),
+      chat: () => Effect.die("no chat"),
       isOpen: () => Effect.sync(() => world.door !== null),
       stop: (rental) => stop(ports, rental),
       // What `burst` in src/Machine.ts does.

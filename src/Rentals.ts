@@ -53,6 +53,8 @@ export const Rental = Schema.Struct({
       /** Per hour. See src/budget.ts. */
       price: Schema.Int,
       from: Schema.Finite,
+      /** The user agreed to go over the budget for it. */
+      approved: Schema.optionalKey(Schema.Boolean),
     }),
   ),
   /** For an agent's: the longest that it was seen to exist. A clock can be set back. */

@@ -45,6 +45,8 @@ If there is none, or packages change, install them there with: away <install com
                  Without this, they end by themselves
   --rent <size>  rent a machine within the owner's budget, and call it rented-<size>. Tell the user when you do. All
                  projects of this workspace can use it. With --another, also if there is one of that size already.
+                 Each size is of one provider, as --status shows. If it goes over the budget, this rents nothing, and
+                 says how to ask the user.
   --hours <n>    for so many hours at most, instead of 1. It ends earlier after 15 minutes without a command, and a
                  machine of the owner after an hour.
 
@@ -387,7 +389,9 @@ const showStatus = async () => {
     if (!(error instanceof Failure)) throw error;
     trouble = error.message;
   }
-  const { machine = "here", used = [], closed, currency, left, month, hours, offers = [], provider, own = [], relay: relayed } = status;
+  const { machine = "here", used = [], closed, own = [], relay: relayed, total } = status;
+  /** An older service knows one provider, and not its name. */
+  const providers = status.providers ?? [{ ...status, offers: status.offers ?? [], note: status.provider }];
   let open = [];
   try {
     open = openMachines();
@@ -438,21 +442,40 @@ const showStatus = async () => {
     print(`Other machines: ${trouble}`);
     return 0;
   }
+  const leftOf = ({ left, month, currency }) => `${amount(left, currency)} of ${amount(month, currency)} is left this month`;
   if (closed !== null) print(closed);
-  else print(`You may rent for this workspace. ${amount(left, currency)} of ${amount(month, currency)} is left this month, ${hours} h at a time at most.`);
-  if (offers.length > 0) {
-    if (closed !== null) print("The owner can rent one with `roamspace burst <workspace> --size <size>`:");
-    const width = Math.max(10, ...offers.map(({ size }) => size.length));
-    for (const { size, cpus: there, memoryGb, price, unavailable } of offers)
+  else if (total) print(`You may rent for this workspace. For all providers together, ${leftOf(total)}.`);
+  else print("You may rent for this workspace.");
+  const offers = providers.flatMap((one) => (closed === null && one.month === undefined ? [] : one.offers));
+  if (closed !== null && offers.length > 0)
+    print(`The owner can rent one with \`roamspace burst <workspace> ${providers.length > 1 ? "--cloud <provider> " : ""}--size <size>\`:`);
+  const width = Math.max(10, ...offers.map(({ size }) => size.length));
+  for (const { cloud, currency, month, hours, note, others = [], ...one } of providers) {
+    const name = cloud === undefined ? "" : `${cloud}: `;
+    // What they may not rent, they can still suggest.
+    if (closed === null && month === undefined) {
+      if (one.offers.length > 0) print(`${name}not allowed for this workspace. It has ${one.offers.map(({ size }) => size).join(", ")}. The user can allow that with \`roamspace cloud budget ${cloud}\`.`);
+      continue;
+    }
+    if (currency === undefined) {
+      if (closed === null) print(`${name}does not answer now.`);
+      continue;
+    }
+    if (closed === null) print(`${name}${leftOf({ ...one, month, currency })}, ${hours} h at a time at most.`);
+    else if (name && one.offers.length > 0) print(name.trim());
+    for (const { size, cpus: there, memoryGb, price, unavailable } of one.offers)
       print(
         `  ${size.padEnd(width)}${String(there).padStart(3)} CPUs ${String(memoryGb).padStart(4)} GB  ${price === null ? "price unknown" : `${amount(price, currency)} per hour`}${unavailable === null ? "" : `  (not now: ${unavailable})`}`,
       );
-    if (provider) print(`  ${provider}.`);
+    if (others.length > 0) print(`  Not allowed for this workspace: ${others.join(", ")}.`);
+    if (note) print(`  ${note}.`);
+  }
+  if (offers.length > 0) {
     const best = Math.max(0, ...offers.filter((one) => one.unavailable === null).map((one) => one.cpus));
     if (best > 0 && best <= (overloaded ? share : cpus))
       print(`For those: work here gets ${overloaded ? `about ${share}` : cpus} CPUs, so none of these is faster. Renting then only takes work off this machine.`);
-    if (closed === null && best > 0)
-      print("Rent with `away --rent <size> --hours 1`. It takes 1 to 3 minutes to get ready, and the first command in a project sends that project. Tell the user when you rent, and what it costs.");
+    if (closed === null && (best > 0 || offers.some((one) => one.asks)))
+      print("Rent with `away --rent <size> --hours 1`. It takes 1 to 10 minutes to get ready, and the first command in a project sends that project. Tell the user when you rent, where, and what it costs. If it goes over the budget, the user has to approve it first: then this gives you the text for a question card.");
   }
   return 0;
 };
@@ -466,7 +489,7 @@ const get = async (question) => {
     if (state === "refused" || state === "failed") throw new Failure(text ?? "that did not work.");
     if (state === "ready") return text ?? "it is ready.";
     // First it only says that it got the question.
-    if (!told && text) say(`getting ${question.size}. This takes up to 3 minutes. ${text}`);
+    if (!told && text) say(`getting ${question.size}. This takes 1 to 10 minutes. ${text}`);
     told ||= text !== undefined;
   }
   return undefined;
@@ -507,7 +530,9 @@ const rent = async ({ size, hours, another }) => {
   if (!NAME.test(size ?? "")) throw new Failure("name a size. `away --status` shows them.");
   if (hours !== undefined && !(/^\d+$/u.test(hours) && Number(hours) >= 1 && Number(hours) <= 72)) throw new Failure("--hours needs a whole number from 1 to 72.");
   if (!(await findProject())) throw new Failure("this is not a project, so `away` could not use the machine here.");
-  const ready = await get({ ask: "rent", size, ...(hours && { hours: Number(hours) }), ...(another && { another }) });
+  // The user can approve in this thread what goes over the budget.
+  const thread = /^[\w:.-]{1,200}$/u.test(THREAD ?? "") && { thread: THREAD };
+  const ready = await get({ ask: "rent", size, ...(hours && { hours: Number(hours) }), ...(another && { another }), ...thread });
   if (ready !== undefined) {
     say(`${ready} Commands go there with \`away --on\` and its name, in all projects of this workspace. Tell the user.`);
     return 0;

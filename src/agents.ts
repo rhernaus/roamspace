@@ -1,12 +1,15 @@
 /** What the service answers when an agent asks, through `away`, what it can use or to rent a machine. */
 import * as Clock from "effect/Clock";
+import type * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 
 import type { Answer, Ask } from "./asks.ts";
-import { type Bill, type Budgets, BudgetError, costOf, spentIn, whyNot } from "./budget.ts";
+import { type Approvals, isApproved, labelFor, typedFor, type Wanted } from "./approvals.ts";
+import { type Bill, type Budgets, BudgetError, CAP_CURRENCY, costOf, spentIn, whyNever, whyNot, whyNotTotal } from "./budget.ts";
 import type { CloudError, Offer, Offers } from "./clouds.ts";
 import type { WorkspaceHost } from "./Host.ts";
 import { OWN, RENTED } from "./pool.ts";
+import type { Said } from "./t3.ts";
 import { billOf, isOver, isSame, labelOf, type Rental, type RentalPorts } from "./Rentals.ts";
 
 type Trouble = { readonly message: string };
@@ -14,9 +17,9 @@ type Trouble = { readonly message: string };
 /** How a rental uses the owner's budget. `host` is this machine. */
 export const makeBudgetPort = (budgets: Budgets, host: string): RentalPorts["budget"] => ({
   reserve: ({ cloud, machine, name, workspace, until, agent }) => {
-    const { size, price, from } = agent!;
+    const { from, ...wish } = agent!;
     const hours = (until - from) / HOUR_MS;
-    return budgets.reserve(cloud, { machine, name, workspace, host, size, price, from, hours });
+    return budgets.reserve(cloud, { machine, name, workspace, host, ...wish, from, hours });
   },
   raise: (rental) =>
     Effect.flatMap(Clock.currentTimeMillis, (now) =>
@@ -100,7 +103,10 @@ export interface AgentPorts {
   readonly offers: (cloud: string) => Effect.Effect<Offers, Trouble | CloudError>;
   /** The owner's other machines that lend. */
   readonly own: Effect.Effect<ReadonlyArray<Offer>, Trouble>;
-  readonly budgets: Pick<Budgets, "read">;
+  readonly budgets: Pick<Budgets, "read" | "total">;
+  readonly approvals: Approvals;
+  /** The last messages of a thread. */
+  readonly chat: (name: string, thread: string) => Effect.Effect<ReadonlyArray<Said>, Trouble>;
   /** Where commands with `away --relay` go, for an agent. Undefined without a session. */
   readonly relay: (name: string) => Effect.Effect<string | undefined>;
   readonly burst: (input: {
@@ -109,7 +115,7 @@ export interface AgentPorts {
     readonly size: string;
     readonly hours: number;
     readonly idleMinutes: number;
-    readonly agent: { readonly size: string; readonly price: number };
+    readonly agent: { readonly size: string; readonly price: number; readonly approved?: boolean };
     readonly another: boolean;
     /** Called when it has a file. False if an agent ended it before that. */
     readonly onFile: () => boolean;
@@ -131,6 +137,8 @@ const HOURS = 1;
 const OWN_IDLE_MINUTES = 60;
 const OWN_HOURS = 12;
 const HOUR_MS = 3_600_000;
+/** `away` waits for 20 seconds, and some providers have long price lists. The next time, those are known. */
+const STATUS_WITHIN = "12 seconds";
 /** `away` waits a little longer than this. Later, nobody would know about the machine. */
 const DECIDED_WITHIN_MS = 60_000;
 const READY_WITHIN_MS = 100_000;
@@ -251,36 +259,67 @@ export const answerAsk = Effect.fn("agents.answerAsk")(function* (
     );
   const size = mine?.size ?? question.size;
 
-  /** The provider whose budget is for this workspace, or else any. */
+  /** The providers with a budget for this workspace. */
   const clouds = yield* ports.clouds;
-  let cloud: string | undefined = clouds[0];
-  let budget = undefined;
-  for (const one of mine === undefined ? clouds : []) {
-    const known = yield* ports.budgets.read(one);
-    if (!known.policies.some((entry) => entry.workspace === workspace)) continue;
-    [cloud, budget] = [one, known];
-    break;
-  }
-  if (ask === "rent" && budget === undefined && mine === undefined)
+  const together = { concurrency: "unbounded" } as const;
+  const known = yield* Effect.forEach(
+    mine === undefined ? clouds : [],
+    (cloud) => Effect.map(ports.budgets.read(cloud), (budget) => ({ cloud, budget })),
+    together,
+  );
+  const allowed = known.flatMap(({ cloud, budget }) => {
+    const policy = budget.policies.find((entry) => entry.workspace === workspace);
+    return policy === undefined ? [] : [{ cloud, budget, policy }];
+  });
+  if (ask === "rent" && allowed.length === 0 && mine === undefined)
     return yield* refuse(`${mayNot(clouds)}${freeInWords}`);
-  // Without one, what is rented can still be told.
-  const market =
-    cloud === undefined || mine !== undefined
-      ? undefined
-      : yield* Effect.catch(ports.offers(cloud), (error) =>
-          Effect.as(Effect.logWarning(error.message), undefined),
-        );
+  const total = allowed.length === 0 ? undefined : yield* ports.budgets.total(workspace);
+  // Without an answer, what is rented can still be told.
+  const marketOf = (cloud: string, within: Duration.Input = "Infinity") =>
+    Effect.catch(Effect.timeout(ports.offers(cloud), within), (error) => Effect.as(Effect.logWarning(error.message), undefined));
 
   if (ask === "status") {
-    const policy = budget?.policies.find((entry) => entry.workspace === workspace);
     const coming = getting().filter((one) => !one.another);
     const rentals = yield* all;
     const relay = yield* ports.relay(name);
-    const known = rentals.map((one) => ({
+    const markets = yield* Effect.forEach(
+      known,
+      ({ cloud, budget }) =>
+        Effect.map(marketOf(cloud, STATUS_WITHIN), (market) => {
+          const policy = budget.policies.find((entry) => entry.workspace === workspace);
+          const offers = market?.offers ?? [];
+          const about = { cloud, ...(market === undefined ? {} : { currency: market.currency, note: market.left }) };
+          // Without permission, agents can still tell the user what there is.
+          if (policy === undefined) return { ...about, offers };
+          return {
+            ...about,
+            left: Math.max(policy.month - spentIn(budget, workspace, now), 0),
+            month: policy.month,
+            hours: policy.hours,
+            others: offers.map(({ size }) => size).filter((one) => !policy.sizes.includes(one)),
+            offers: offers
+              .filter((one) => policy.sizes.includes(one.size))
+              .map((one) => {
+                const wish = { ...one, workspace, price: one.price ?? 0, from: now, hours: 1 };
+                // Why it does not fit now.
+                const no = one.price === null ? "nobody knows what it costs" : (whyNever(budget, wish) ?? one.unavailable);
+                if (no !== null) return { ...one, unavailable: no };
+                return (whyNot(budget, wish) ?? whyNotTotal(total, wish)) === undefined
+                  ? one
+                  : { ...one, unavailable: "over the budget, so the user has to approve it", asks: true };
+              }),
+          };
+        }),
+      together,
+    );
+    const used = rentals.map((one) => ({
       label: labelOf(one),
       isOwn: one.cloud === OWN,
-      text: stateOf(one, now, market?.currency),
+      text: stateOf(one, now, markets.find(({ cloud }) => cloud === one.cloud)?.currency),
     }));
+    /** For an older `away`, which knows one provider. */
+    const mayRent = allowed.length === 0 ? markets : markets.filter((one) => "month" in one);
+    const first = mayRent.find(({ currency }) => currency !== undefined) ?? mayRent[0];
     return yield* reply({
       state: "done",
       status: {
@@ -289,47 +328,35 @@ export const answerAsk = Effect.fn("agents.answerAsk")(function* (
         ...(relay === undefined ? {} : { relay }),
         own,
         used: [
-          ...known,
+          ...used,
           ...coming
-            .filter((one) => !known.some(({ label }) => label === nameOf(one)))
+            .filter((one) => !used.some(({ label }) => label === nameOf(one)))
             .map((one) => ({ label: nameOf(one), isOwn: one.isOwn, text: "is getting ready." })),
         ],
         closed:
-          clouds.length > 0 && market === undefined
-            ? `${cloud} does not answer now.`
-            : policy
+          mayRent.length > 0 && mayRent.every(({ currency }) => currency === undefined)
+            ? `${mayRent.map(({ cloud }) => cloud).join(" and ")} ${mayRent.length === 1 ? "does" : "do"} not answer now.`
+            : allowed.length > 0
               ? null
               : mayNot(clouds),
-        ...(market === undefined
-          ? {}
-          : { currency: market.currency, offers: market.offers, provider: market.left }),
-        ...(policy && budget
-          ? {
-              left: Math.max(policy.month - spentIn(budget, workspace, now), 0),
-              month: policy.month,
-              hours: policy.hours,
-              // Only what the owner allows, and why it does not fit now.
-              ...(market === undefined
-                ? {}
-                : {
-                    offers: market.offers
-                      .filter((one) => policy.sizes.includes(one.size))
-                      .map((one) => ({
-                        ...one,
-                        unavailable:
-                          one.price === null
-                            ? "nobody knows what it costs"
-                            : (whyNot(budget, { ...one, workspace, price: one.price, from: now, hours: 1 }) ??
-                              one.unavailable),
-                      })),
-                  }),
-            }
-          : {}),
+        providers: markets,
+        ...(total === undefined ? {} : { total: { left: Math.max(total.month - total.at(now), 0), month: total.month, currency: CAP_CURRENCY } }),
+        ...(first === undefined ? {} : { ...first, provider: first.note ?? null }),
       },
     });
   }
 
   if (size === undefined) return yield* refuse("Name a size.");
+  // The sizes of the providers have different names, so a size says which one it is.
+  const chosen = allowed.find(({ policy }) => policy.sizes.includes(size)) ?? (allowed.length === 1 ? allowed[0] : undefined);
+  if (mine === undefined && chosen === undefined)
+    return yield* refuse(`The owner allows only these sizes: ${allowed.flatMap(({ cloud, policy }) => policy.sizes.map((one) => `${one} (${cloud})`)).join(", ")}.`);
+  const market = chosen === undefined ? undefined : yield* marketOf(chosen.cloud);
+  const { thread } = question;
+  const chat =
+    thread !== undefined && ports.approvals.waits(workspace, thread)
+      ? yield* Effect.catch(ports.chat(name, thread), (error) => Effect.as(Effect.logWarning(error.message), []))
+      : [];
   // Another agent can have got it while the provider was asked.
   const isOwn = mine !== undefined;
   const another = !isOwn && question.another === true;
@@ -347,22 +374,43 @@ export const answerAsk = Effect.fn("agents.answerAsk")(function* (
     return yield* refuse(`${size} is deleted when its last commands are done. Try again later.`);
   const hours = mine === undefined ? (question.hours ?? HOURS) : Math.min(question.hours ?? OWN_HOURS, OWN_HOURS);
   let price = 0;
+  let approved = false;
+  let wanted: Wanted | undefined;
   let most = "It is a machine of the owner, so it is free.";
   if (mine !== undefined) {
     if (mine.unavailable !== null)
       return yield* refuse(`${size} cannot be used now: ${mine.unavailable}.`);
   } else {
-    if (market === undefined) return yield* refuse("The provider does not answer now.");
+    const { cloud, budget } = chosen!;
+    if (market === undefined) return yield* refuse(`${cloud} does not answer now.`);
     const offer = market.offers.find((one) => one.size === size);
     if (!offer || offer.price === null) return yield* refuse(`There is no size ${size} with a known price.`);
-    const reason = whyNot(budget!, { workspace, size, price: offer.price, from: now, hours });
-    if (reason !== undefined) return yield* refuse(reason);
+    const wish = { workspace, size, price: offer.price, from: now, hours };
+    const never = whyNever(budget, wish);
+    if (never !== undefined) return yield* refuse(never);
     if (offer.unavailable !== null) return yield* refuse(`${size} is not available: ${offer.unavailable}`);
+    if (total !== undefined && market.currency !== CAP_CURRENCY)
+      return yield* refuse(`This workspace has a maximum in ${CAP_CURRENCY}, and ${cloud} has other prices.`);
+    const cost = money(costOf(offer.price, hours * HOUR_MS), market.currency);
+    if (thread !== undefined) wanted = { workspace, thread, cloud, size, hours, another, cost };
+    const over = whyNot(budget, wish) ?? whyNotTotal(total, wish);
+    if (over !== undefined) {
+      if (thread === undefined)
+        return yield* refuse(`${over} The user can approve more, but only for an agent in a thread of T3 Code. If you are in one, this workspace has to be restarted once.`);
+      const approval = ports.approvals.ask(wanted!, decidedAt);
+      if (!isApproved(chat, approval))
+        return yield* refuse(
+          `${over} So ask the user, in this thread. Use your tool for questions, with only this question. Say why you need it, and give two options: "No", and exactly this one:\n\n  ${labelFor(approval)}\n\nIf they choose that, run the same command once more. If they do not, do not ask again. Without such a tool, they can type: ${typedFor(approval)}`,
+        );
+      approved = true;
+    }
     price = offer.price;
-    most = `It costs ${money(costOf(price, hours * HOUR_MS), market.currency)} at most${market.withoutTraffic === true ? ", and data that it sends out can cost extra" : ""}.`;
+    most = `It is from ${chosen!.cloud}, and costs ${money(costOf(price, hours * HOUR_MS), market.currency)} at most${market.withoutTraffic === true ? ", and data that it sends out can cost extra" : ""}.${approved ? " The user approved that." : ""}`;
   }
   if (decidedAt - now > DECIDED_WITHIN_MS)
     return yield* refuse("The provider took too long to answer. Try again.");
+  // An approval is for one rental, also if that fails.
+  if (wanted !== undefined) ports.approvals.use(wanted);
   const mineNow = { name, size, isOwn, another, isOver: false };
   ports.getting.add(mineNow);
   yield* reply({ state: "working", text: most });
@@ -371,9 +419,9 @@ export const answerAsk = Effect.fn("agents.answerAsk")(function* (
     .burst({
       ...{ name, size, hours, another, onFile: () => ports.getting.delete(mineNow) && !mineNow.isOver },
       ...(mine === undefined
-        ? { cloud: cloud!, idleMinutes: IDLE_MINUTES }
+        ? { cloud: chosen!.cloud, idleMinutes: IDLE_MINUTES }
         : { cloud: OWN, idleMinutes: OWN_IDLE_MINUTES }),
-      agent: { size, price },
+      agent: { size, price, ...(approved ? { approved } : {}) },
       tell: (text) => Effect.logInfo(text, { name }),
     })
     .pipe(
@@ -381,7 +429,11 @@ export const answerAsk = Effect.fn("agents.answerAsk")(function* (
       Effect.catch((error) =>
         // The rest can hold what the machine printed at its start.
         error instanceof BudgetError || mine !== undefined
-          ? Effect.andThen(Effect.logInfo(error.message, { name }), refuse(error.message))
+          ? Effect.andThen(
+              Effect.logInfo(error.message, { name }),
+              // Another rental was faster. The next time, it says what the user can do.
+              refuse(error instanceof BudgetError ? `${error.message} If you still need it, run the same command once more.` : error.message),
+            )
           : Effect.andThen(
               Effect.logWarning(error.message, { name }),
               reply({ state: "failed", text: "That did not work. If there is a machine, it is being deleted. The owner's log says why." }),

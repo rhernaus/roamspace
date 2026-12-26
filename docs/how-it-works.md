@@ -62,6 +62,12 @@ again.
 - **Two machines cannot spend the same dollar.** The budget is one object in the bucket, with the same conditional
   writes. The full price is in it before a machine is made. It becomes the real price when the provider says that the
   machine is gone.
+- **Nor go over the maximum for all providers.** Each has its own object. So a rental is first written in one, and then
+  all are added up. Of two at the same time, at least one sees both, and gives up before a machine is made.
+- **Only you can approve more.** The service at home makes the text for the card, and looks in T3 Code's database for the
+  option that you saw and chose. So the agent can say anything around it, but price, size, provider and hours are what you
+  agree to. It works for one machine, once, for 12 hours, or until the service restarts. As with `relay`, [an agent that
+  attacks its own workspace](#commands-where-only-you-can-log-in) could fake your answer there.
 - **A machine that lends reads its list every ten seconds**, and makes its containers match. So it does not matter where
   either side stopped.
 - **Its container also ends by itself**, even if the service there is down and the other machine is gone. It never comes
