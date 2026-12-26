@@ -80,38 +80,32 @@ unkept() { [ ! -e "$own/kept" ] || [ /var/log/sudo.log -nt "$own/kept" ]; }
 
 # Those that are not from Ubuntu also need their source, which is back already.
 install_again() {
-  local names=() name options=(-q -y -o DPkg::Lock::Timeout=600 -o Dpkg::Options::=--force-confold)
+  local names=() name one left='' options=(-q -y -o DPkg::Lock::Timeout=600 -o Dpkg::Options::=--force-confold)
   mapfile -t names < "$own/missing"
-  # Without these, the old archives would keep their place on the disk.
-  if [ ${#names[@]} = 0 ]; then
-    rm -rf "$pending"
-    # Their users can be in a newer image already.
-    [ ! -e "$whose" ] || (flock 8; "$own_programs/changes" owners "$whose" "$own/back"; rm -f "$own/state.kept" "$own/kept") 8> "$own/lock" || true
-    return 0
+  if [ ${#names[@]} -gt 0 ]; then
+    # Until Ubuntu answers. Another source can be gone for good.
+    for _ in $(seq 60); do
+      ! apt-get -q -o APT::Update::Error-Mode=any update || break
+      ! compgen -G '/var/lib/apt/lists/*ubuntu.com*Packages*' > /dev/null || break
+      sleep 10
+    done
+    # One of them can be gone.
+    apt-get "${options[@]}" install -- "${names[@]}" || for name in "${names[@]}"; do apt-get "${options[@]}" install -- "$name" || true; done
+    comm -13 <(installed) <(sort -u "$own/missing") > "$own/missing.next"
+    mv "$own/missing.next" "$own/missing"
+    [ ! -s "$own/missing" ] || echo "These packages could not be installed again: $(paste -sd' ' "$own/missing")"
   fi
-  # Until Ubuntu answers. Another source can be gone for good.
-  for _ in $(seq 60); do
-    ! apt-get -q -o APT::Update::Error-Mode=any update || break
-    ! compgen -G '/var/lib/apt/lists/*ubuntu.com*Packages*' > /dev/null || break
-    sleep 10
-  done
-  # One of them can be gone.
-  apt-get "${options[@]}" install -- "${names[@]}" || for name in "${names[@]}"; do apt-get "${options[@]}" install -- "$name" || true; done
-  comm -13 <(installed) <(sort -u "$own/missing") > "$own/missing.next"
-  mv "$own/missing.next" "$own/missing"
-  [ ! -s "$own/missing" ] || echo "These packages could not be installed again: $(paste -sd' ' "$own/missing")"
+  [ -e "$pending" ] || [ -e "$whose" ] || return 0
   (
     flock 8 # not during a save
     # The newest first, because this leaves alone what is not as the package made it. If that one does not fit, an older
     # one must not take its place.
-    local one
-    local left=''
-    while read -r one; do "$own_programs/changes" packaged "$one" || { left=1; break; }; done < <(find "$pending" -name '*.tar' 2> /dev/null | sort -r)
+    while read -r one; do "$own_programs/changes" packaged "$one" "$own/missing" || { left=1; break; }; done < <(find "$pending" -name '*.tar' 2> /dev/null | sort -r)
     # Now the users of these packages are there, who own some of the files.
     [ ! -e "$whose" ] || "$own_programs/changes" owners "$whose" "$own/back" || true
     # And the next archive has their names again.
     rm -f "$own/state.kept" "$own/kept"
-    # What did not fit gets another chance at the next start.
+    # What did not fit, or has no package yet, gets another chance at the next start.
     [ -n "$left" ] || rm -rf "$pending"
   ) 8> "$own/lock"
 }
@@ -178,6 +172,8 @@ case $1 in
       mkdir -p "$pending"
       last=$(find "$pending" -name '*.tar' | sort | tail -n 1)
       [ -n "$last" ] && [ "$last" -ef "$changes" ] || ln "$changes" "$pending/$(date +%s%N).tar" || true
+      # Not one more for each start, if something stays undone.
+      find "$pending" -name '*.tar' | sort -r | tail -n +6 | xargs -r rm -f
       give "$pending"
     fi
     comm -13 <(installed) <(sort -u "$packages" 2> /dev/null) > "$own/missing"

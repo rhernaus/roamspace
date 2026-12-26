@@ -43,6 +43,7 @@ beforeEach(() => {
   write("var/lib/dpkg/info/app.list", "/etc/app.conf\n/usr/local/bin/packaged\n");
   run("image");
   spawnSync("sleep", ["0.02"]);
+  fs.writeFileSync(at("missing"), "");
   fs.writeFileSync(at("began"), "");
   spawnSync("sleep", ["0.02"]);
 });
@@ -106,7 +107,7 @@ it("keeps what an agent changed in a file of a package, and puts it back over th
   // The package comes back, and someone is faster with one of them.
   install();
   write("opt/app/later", "echo newer\n");
-  run("packaged", at("a.tar"));
+  run("packaged", at("a.tar"), at("missing"));
   assert.deepStrictEqual(["start", "other", "later"].map((name) => read(`opt/app/${name}`)), ["echo mine\n", theirs, "echo newer\n"]);
 });
 
@@ -119,9 +120,21 @@ it("leaves the file of a package alone if the archive has only half of the chang
   pack(["opt/app/start"]);
   write("opt/app/start", theirs);
   fs.truncateSync(at("a.tar"), 17_000);
-  run("packaged", at("a.tar"));
+  run("packaged", at("a.tar"), at("missing"));
   assert.strictEqual(read("opt/app/start"), theirs);
   assert.deepStrictEqual(fs.readdirSync(at("root/opt/app")), ["start"]);
+});
+
+it("waits for a package that is not there yet, and for no others", () => {
+  write("opt/app/start", "mine\n");
+  write("opt/own", "an agent's own");
+  pack(["opt/app/start", "opt/own"]);
+  assert.strictEqual(run("packaged", at("a.tar"), at("missing")).status, 0);
+  // Without a network: a save halfway did not have the file, so it is gone with its package.
+  fs.rmSync(at("root/opt/app"), { recursive: true });
+  fs.writeFileSync(at("missing"), "vendor\n");
+  assert.strictEqual(run("packaged", at("a.tar"), at("missing")).status, 1);
+  assert.isFalse(fs.existsSync(at("root/opt/app")));
 });
 
 it("goes on with the others if one of them has no place anymore", () => {
@@ -134,7 +147,7 @@ it("goes on with the others if one of them has no place anymore", () => {
   fs.rmSync(at("root/opt/app/gone"), { recursive: true });
   write("opt/app/gone", "a file now");
   write("opt/app/later", theirs);
-  assert.strictEqual(run("packaged", at("a.tar")).status, 0);
+  assert.strictEqual(run("packaged", at("a.tar"), at("missing")).status, 0);
   assert.strictEqual(read("opt/app/later"), "mine\n");
 });
 
@@ -146,10 +159,10 @@ it("says that a change is still to do if there is no room for it", () => {
   pack(["opt/app/start"]);
   write("opt/app/start", theirs);
   fs.chmodSync(at("root/opt/app"), 0o500);
-  assert.strictEqual(run("packaged", at("a.tar")).status, 1);
+  assert.strictEqual(run("packaged", at("a.tar"), at("missing")).status, 1);
   assert.strictEqual(read("opt/app/start"), theirs);
   fs.chmodSync(at("root/opt/app"), 0o700);
-  assert.strictEqual(run("packaged", at("a.tar")).status, 0);
+  assert.strictEqual(run("packaged", at("a.tar"), at("missing")).status, 0);
   assert.strictEqual(read("opt/app/start"), "mine\n");
 });
 

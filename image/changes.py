@@ -8,7 +8,8 @@
                                         With `other`, the archive is of another system than this one, such as Debian. Its
                                         settings and sources of packages do not fit here
   changes names <archive> <file> [other] remembers in <file> which files are of users that are not there yet
-  changes packaged <archive>            once the packages are there: puts back what an agent changed in their files
+  changes packaged <archive> <missing>  once the packages are there: puts back what an agent changed in their files.
+                                        <missing> has the names of those that are not
   changes owners <file> <since>         and gives the files of <file> to the users of the packages
 """
 
@@ -221,16 +222,20 @@ def names(archive: str, file: str, system: str = "") -> None:
         os.remove(file)
 
 
-def packaged(archive: str) -> int:
-    """1 if one of them is still to do, such as with a full disk."""
+def packaged(archive: str, missing: str) -> int:
+    """1 if one of them is still to do: with a full disk, or if its package can be one that is not there yet."""
     theirs, original = packages(), sums()
     left = 0
+    waits = os.path.getsize(missing) > 0
     # What comes after a damaged part is not there.
     with contextlib.suppress(OSError, EOFError, tarfile.TarError), tarfile.open(archive) as tar:
         tar.extraction_filter = getattr(tarfile, "fully_trusted_filter", None)
         for one in tar:
-            if one.isfile() and not one.name.startswith("etc/") and one.name in theirs and not OURS.fullmatch(one.name):
+            if one.isfile() and not one.name.startswith("etc/") and not OURS.fullmatch(one.name):
                 path = os.path.join(ROOT, one.name)
+                if one.name not in theirs:
+                    left = left or int(waits and not os.path.lexists(path))
+                    continue
                 # Not if someone changed it since the package came back, or if it has no place anymore.
                 with contextlib.suppress(OSError):
                     if one.name not in original or not is_as_packaged(path, original[one.name]):
