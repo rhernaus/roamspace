@@ -61,8 +61,8 @@ describe.skipIf(IMAGE === undefined)("a workspace", () => {
     return false;
   };
   /** What Claude Code and Codex do. */
-  const agent = () => {
-    const child = spawn(engine, [...prefix, "exec", "-i", NAME, "screens", "tools"], { stdio: ["pipe", "pipe", "inherit"] });
+  const agent = (session = "") => {
+    const child = spawn(engine, [...prefix, "exec", "-i", "-e", `CLAUDE_CODE_SESSION_ID=${session}`, NAME, "screens", "tools"], { stdio: ["pipe", "pipe", "inherit"] });
     const waiting = new Map<number, (answer: any) => void>();
     readline.createInterface(child.stdout).on("line", (line) => {
       const answer = JSON.parse(line);
@@ -126,15 +126,19 @@ describe.skipIf(IMAGE === undefined)("a workspace", () => {
     works("sudo service redis-server start && redis-cli ping && systemctl is-active redis-server && sudo systemctl stop redis-server");
     works("systemctl --user is-active screens.service && systemd-run --user --quiet --wait --collect true");
     // The browser has its own sandbox, also under the name that Playwright looks for.
-    for (const browser of ["chromium", "google-chrome", "/opt/google/chrome/chrome"])
-      assert.include(works(`${browser} --headless --user-data-dir=$(mktemp -d) --dump-dom 'data:text/html,<h1>hi</h1>' 2> /dev/null; ! grep -aq no-sandbox /proc/[0-9]*/cmdline 2> /dev/null || true`), "<h1>hi</h1>");
-    assert.strictEqual(works(". /etc/chromium.d/roamspace; echo \"[$CHROMIUM_FLAGS]\""), "[]");
+    for (const browser of ["google-chrome", "chromium", "google-chrome-stable", "/opt/google/chrome/chrome"])
+      assert.include(works(`${browser} --headless --user-data-dir=$(mktemp -d) --dump-dom 'data:text/html,<h1>hi</h1>' 2> /dev/null`), "<h1>hi</h1>");
+    works("unshare -Ur chroot / true");
+    // What people type on Ubuntu, and what a large file needs.
+    works("magick -size 9x9 xc:red /tmp/red.png && identify /tmp/red.png && stat --version | grep -q GNU && [ $(stat -f -c %T /tmp) != tmpfs ]");
+    works("d=$(mktemp -d) && cd $d && npm init -y > /dev/null && pnpm add -g cowsay && cowsay hi && go version && bun --version");
+    works("workspace-doctor");
   });
 
   it("says what to do about a command that is not there, and installs well-known ones", { timeout: 120_000 }, () => {
     const none = inside("bash", "-c", "nosuchcommand; echo $?; dot -V; echo $?");
     assert.strictEqual(none.out, "127\n127");
-    assert.include(none.errors, "Debian has no such command");
+    assert.include(none.errors, "Ubuntu has no such command");
     assert.include(none.errors, "apt-get install -y graphviz");
     const known = inside("bash", "-c", "kubectl version --client; echo $?; sh -c 'kubectl version --client'");
     assert.match(known.out, /^Client Version: .*\n(?:.*\n)*0\nClient Version/u, known.errors);
@@ -224,7 +228,7 @@ describe.skipIf(IMAGE === undefined)("a workspace", () => {
 
   it("gives each agent a screen of its own, for as long as it is there", { timeout: 120_000 }, async () => {
     assert.isTrue(await until(20, () => inside("screens", "list").status === 0), sh("cat /tmp/session.log"));
-    const [one, two] = [agent(), agent()];
+    const [one, two] = [agent("session-one"), agent("session-two")];
     const { tools } = await one.ask("tools/list");
     assert.includeMembers(tools.map((tool: { name: string }) => tool.name), ["screenshot", "click", "type_text", "open_url"]);
     const screens = await Promise.all([one, two].map(async (each) => /DISPLAY=(:\d+)/u.exec((await each.use("screen_info")).text)![1]!));
@@ -241,6 +245,23 @@ describe.skipIf(IMAGE === undefined)("a workspace", () => {
     );
     await until(10, () => sh("cat /tmp/typed0 /tmp/typed1").split("\n").length === 2);
     assert.strictEqual(sh("cat /tmp/typed0 /tmp/typed1"), "agent 0, zoë\nagent 1, zoë");
+    // Its own shells find the screen, and no others do.
+    const shell = (session: string) => inside("env", `CLAUDE_CODE_SESSION_ID=${session}`, "bash", "-c", "echo $DISPLAY").out;
+    assert.deepStrictEqual([shell("session-one"), shell("session-two"), shell("session-three"), shell("../x")], [screens[0], screens[1], "", ""]);
+    assert.strictEqual(sh("DISPLAY= CLAUDE_CODE_SESSION_ID=session-one CODEX_THREAD_ID=x bash -c 'echo $DISPLAY'"), screens[0]);
+    // Something watches each screen, so that it stays fast.
+    assert.isTrue(await until(10, () => sh("ss -Htn state established '( sport = :5911 or sport = :5912 )' | wc -l") === "2"));
+    // A person can look at all of them from one place.
+    const main = sh("screens main");
+    assert.match(main, /Password: +[a-z2-9]{8}\n/u);
+    assert.include(main, ":102");
+    assert.include(sh("DISPLAY=:100 screens menu"), 'command>screens view 2<');
+    assert.notInclude(sh("DISPLAY=:101 screens menu"), "screens view");
+    // Each has a browser of its own, also from a shell.
+    sh(`for d in ${screens.join(" ")}; do DISPLAY=$d setsid google-chrome 'data:text/html,<title>Page'$d'</title>' > /dev/null 2>&1 & done`);
+    await shows(one, `Page${screens[0]}`);
+    await shows(two, `Page${screens[1]}`);
+    assert.notInclude((await one.use("windows")).text, `Page${screens[1]}`);
     // One who takes over finds a window back after minimizing it, and cannot scroll to an empty desktop.
     const see = (what: string) => sh(`DISPLAY=${screens[0]} ${what}`);
     assert.include(see("xprop -root _NET_NUMBER_OF_DESKTOPS"), "= 1");
@@ -280,10 +301,12 @@ describe.skipIf(IMAGE === undefined)("a workspace", () => {
     const { content } = await two.ask("tools/call", { name: "windows", arguments: {} });
     assert.include(content[0].text, "Your screen was gone");
     assert.strictEqual((await two.use("windows")).text, "There are no windows.");
+    const { content: empty } = await two.ask("tools/call", { name: "screenshot", arguments: {} });
+    assert.deepStrictEqual(empty.map(({ type }: { type: string }) => type), ["image", "text"]);
     await two.use("launch", { command: "xterm -T mine1" });
     await shows(two, "mine1");
     assert.isTrue(await until(10, () => sh("pgrep -fc 'xterm -T shell$'; pgrep -fc 'sleep 1234$'") === "0\n1"));
-    assert.strictEqual(sh("pgrep -c chromium"), "0");
+    assert.strictEqual(sh("pgrep -fc -- '--user-data-dir=/state/cache/screens/1( |$)'"), "0");
     assert.include((await two.use("windows")).text, "mine1");
     two.child.kill("SIGKILL");
     sh("pkill -KILL -f 'screens tools'");
@@ -296,6 +319,20 @@ describe.skipIf(IMAGE === undefined)("a workspace", () => {
     const built = spawnSync(engine, [...prefix, "build", "-t", tag, "-"], { input, encoding: "utf8" });
     assert.strictEqual(built.status, 0, built.stderr.slice(-500));
     spawnSync(engine, [...prefix, "rmi", tag]);
+  });
+
+  it("tells an agent about a newer version, once a day, and not if the user said no", () => {
+    const news = () => sh("/usr/local/lib/roamspace/news");
+    assert.match(fs.readFileSync(path.join(asks.folders("demo").out, "version"), "utf8"), /^\d+\.\d+\.\d+\n$/u);
+    const newest = (version: string) => sh(`mkdir -p /state/cache/roamspace; echo ${version} > /state/cache/roamspace/newest`);
+    newest("0.0.1");
+    assert.strictEqual(news(), "");
+    newest("99.0.0");
+    assert.include(news(), "roamspace 99.0.0 is out");
+    assert.strictEqual(news(), "");
+    sh("rm -r /state/home/.config/roamspace/told-*; touch /state/home/.config/roamspace/skip-99.0.0");
+    assert.strictEqual(news(), "");
+    assert.include(sh("jq -r .hooks.SessionStart[0].hooks[0].command /etc/claude-code/managed-settings.json /etc/codex/hooks.json | sort -u"), "news");
   });
 
   it("has the tools for Claude Code and Codex", () => {

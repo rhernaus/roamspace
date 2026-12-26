@@ -51,15 +51,15 @@ keep() {
 }
 unkept() { [ ! -e "$own/kept" ] || [ /var/log/sudo.log -nt "$own/kept" ]; }
 
-# Those that are not from Debian also need their source, which is back already.
+# Those that are not from Ubuntu also need their source, which is back already.
 install_again() {
   local names=() name options=(-q -y -o DPkg::Lock::Timeout=600 -o Dpkg::Options::=--force-confold)
   mapfile -t names < "$own/missing"
   [ ${#names[@]} -gt 0 ] || return 0
-  # Until Debian answers. Another source can be gone for good.
+  # Until Ubuntu answers. Another source can be gone for good.
   for _ in $(seq 60); do
     ! apt-get -q -o APT::Update::Error-Mode=any update || break
-    ! compgen -G '/var/lib/apt/lists/*debian.org*Packages*' > /dev/null || break
+    ! compgen -G '/var/lib/apt/lists/*ubuntu.com*Packages*' > /dev/null || break
     sleep 10
   done
   # One of them can be gone.

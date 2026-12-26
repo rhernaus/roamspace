@@ -146,6 +146,14 @@ export const makeAsks = (root: string) => {
         for (const left of NodeFS.readdirSync(at(name, "in"), { withFileTypes: true }))
           discard(NodePath.join(at(name, "in"), left.name), left.isDirectory());
       }),
+    /** Which roamspace runs this workspace, for `image/news.sh`. */
+    tell: (name: string, version: string) =>
+      Effect.sync(() => {
+        const file = NodePath.join(at(name, "out"), "version");
+        if (!NodeFS.existsSync(at(name, "out"))) return;
+        NodeFS.writeFileSync(`${file}.new`, `${version}\n`);
+        NodeFS.renameSync(`${file}.new`, file);
+      }),
     /** New questions, once. Null for one that makes no sense. */
     take: (
       name: string,

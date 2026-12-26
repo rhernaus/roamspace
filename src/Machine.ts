@@ -18,6 +18,7 @@ import { HttpClient } from "effect/http";
 
 import packageJson from "../package.json" with { type: "json" };
 import type { CloudError, Offers } from "./clouds.ts";
+import { type Facts, memory, numberIn, textIn } from "./doctor.ts";
 import * as ProcessRunner from "./ProcessRunner.ts";
 import { makeRelay, REVIEWER, startOf } from "./relay.ts";
 import * as WorkspaceContainers from "./Containers.ts";
@@ -248,6 +249,10 @@ export class WorkspaceMachine extends Context.Service<
     readonly rentals: Effect.Effect<ReadonlyArray<Rental>>;
     /** The command that runs this same program with this same home. */
     readonly command: string;
+    /** For `roamspace doctor`. */
+    readonly facts: Effect.Effect<Facts, WorkspaceSetupError>;
+    /** Lets the service run the program that is there now. Workspaces go on. */
+    readonly restartService: Effect.Effect<boolean>;
     /** This program as one file that another machine can run, if it is one. */
     readonly executable: string | null;
     readonly saveKeyFile: string;
@@ -1126,9 +1131,13 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
       return null;
     });
 
+    /** Workspaces that know which version runs them. */
+    const told = new Set<string>();
     const step = Effect.fn("WorkspaceMachine.step")(function* (name: string, state: Progress) {
       const now = yield* Clock.currentTimeMillis;
       const supervised = yield* workspaces.supervise(name);
+      if (!told.has(name)) yield* asks.tell(name, packageJson.version).pipe(Effect.ignore);
+      told.add(name);
       const cannot = (detail: string) =>
         Effect.andThen(cannotSave(name, state, detail), report(name, state, detail));
       if (supervised === "offline")
@@ -1338,6 +1347,43 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
     }).pipe(Effect.forever);
   });
 
+  const facts = Effect.gen(function* () {
+    const { machine } = yield* configured;
+    const says = (command: string, ...args: ReadonlyArray<string>) =>
+      runner.run({ command, args, timeout: "20 seconds" }).pipe(
+        Effect.map(({ stdout }) => stdout.trim()),
+        Effect.orElseSucceed(() => ""),
+      );
+    const [engine, ...prefix] = machine.engine;
+    const isDocker = machine.engine.at(-1) === "docker";
+    const disk = yield* Effect.try({
+      try: () => NodeFS.statfsSync(root),
+      catch: (cause) => new WorkspaceSetupError({ detail: `Could not look at the disk of ${root}.`, cause }),
+    });
+    const clock = yield* Effect.tryPromise(async () => {
+      const began = Date.now();
+      const { headers } = await fetch("https://www.cloudflare.com", { method: "HEAD", signal: AbortSignal.timeout(10_000) });
+      return (Date.parse(headers.get("date") ?? "") - (began + Date.now()) / 2) / 1000;
+    }).pipe(Effect.orElseSucceed(() => undefined));
+    const group = /^0::(.*)$/mu.exec(textIn("/proc/self/cgroup"))?.[1]?.split("/user@")[0] ?? "";
+    const user = process.getuid?.() ?? 1000;
+    return {
+      engine: isDocker ? "Docker" : "Podman",
+      docker: isDocker
+        ? Number.parseInt(yield* says(engine!, ...prefix, "version", "-f", "{{.Server.Version}}"), 10) || undefined
+        : undefined,
+      service: yield* succeeds(["systemctl", "--user", "is-active", SERVICE]),
+      watches: numberIn("/proc/sys/fs/inotify/max_user_watches"),
+      instances: numberIn("/proc/sys/fs/inotify/max_user_instances"),
+      // Docker's own daemon divides them.
+      controllers: isDocker ? "memory" : textIn(`/sys/fs/cgroup${group}/user@${user}.service/cgroup.controllers`),
+      freeDisk: disk.bavail * disk.bsize,
+      ...memory(),
+      clock: clock === undefined || Number.isNaN(clock) ? undefined : clock,
+      btrfs: (yield* says("stat", "-f", "-c", "%T", files.workspaces)) === "btrfs",
+    };
+  });
+
   const command = ["env", `ROAMSPACE_HOME=${options.home}`, ...program].map(quoteShell).join(" ");
 
   return WorkspaceMachine.of({
@@ -1368,6 +1414,8 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
     relay: Effect.map(built, relayOf),
     rentals: rentalFiles.all,
     command,
+    facts,
+    restartService: succeeds(["systemctl", "--user", "restart", SERVICE]),
     executable: isSea() ? process.execPath : null,
     saveKeyFile: files.saveKey,
   });

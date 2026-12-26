@@ -1,0 +1,68 @@
+import * as NodeCrypto from "node:crypto";
+import * as fs from "node:fs";
+import * as os from "node:os";
+import * as path from "node:path";
+
+import { afterEach, assert, beforeEach, it } from "@effect/vitest";
+
+import { type Facts, judge, show } from "../src/doctor.ts";
+import { install, isNewer, newest } from "../src/update.ts";
+
+const GB = 1024 ** 3;
+const good: Facts = {
+  ...{ engine: "docker", docker: 29, service: true, watches: 524_288, instances: 1024, controllers: "cpu memory pids" },
+  ...{ freeDisk: 100 * GB, freeMemory: 20 * GB, memory: 30 * GB, clock: 0.4, btrfs: true },
+};
+const bad = (facts: Partial<Facts>) => judge({ ...good, ...facts }).filter(({ state }) => state !== "ok");
+
+it("finds nothing on a good machine, and each problem on another", () => {
+  assert.deepStrictEqual(bad({}), []);
+  assert.deepStrictEqual(bad({ engine: "podman", docker: undefined }), []);
+  const cases: ReadonlyArray<readonly [Partial<Facts>, string, string]> = [
+    [{ docker: 27 }, "warn", "screens"],
+    [{ service: false }, "fail", "Nothing is saved"],
+    [{ controllers: "cpu" }, "warn", "screens"],
+    [{ instances: 128 }, "warn", "max_user_instances=1024"],
+    [{ freeDisk: 2 * GB }, "fail", "Make room"],
+    [{ freeDisk: 12 * GB }, "warn", "15 GB"],
+    [{ freeMemory: 1 * GB }, "warn", "burst"],
+    [{ clock: -400 }, "fail", "set-ntp"],
+    [{ clock: undefined }, "warn", "online"],
+    [{ btrfs: false }, "warn", "btrfs"],
+  ];
+  for (const [facts, state, says] of cases) {
+    const [one, ...more] = bad(facts);
+    assert.deepStrictEqual([one!.state, more.length], [state, 0], JSON.stringify(facts));
+    assert.include(show(one!), says);
+  }
+});
+
+let folder = "";
+beforeEach(() => void (folder = fs.mkdtempSync(path.join(os.tmpdir(), "update-"))));
+afterEach(() => fs.rmSync(folder, { recursive: true, force: true }));
+
+const github = (sum: (bytes: string) => string) => (async (address: string) => {
+  const text = "the new one";
+  if (address.endsWith("/latest")) return new Response(null, { status: 302, headers: { location: "https://github.com/rhernaus/roamspace/releases/tag/v0.16.1" } });
+  return new Response(address.endsWith("SHA256SUMS") ? `${sum(text)}  roamspace-linux-x64\n` : text);
+}) as unknown as typeof fetch;
+
+it("installs the newest release only if it is what the release names", async () => {
+  const program = path.join(folder, "roamspace");
+  fs.writeFileSync(program, "the old one", { mode: 0o755 });
+  const right = github((text) => NodeCrypto.createHash("sha256").update(text).digest("hex"));
+  assert.strictEqual(await newest(right), "0.16.1");
+  let refused = "";
+  await install("0.16.1", program, github(() => "0".repeat(64))).catch((error: Error) => void (refused = error.message));
+  assert.include(refused, "nothing changed");
+  assert.strictEqual(fs.readFileSync(program, "utf8"), "the old one");
+  await install("0.16.1", program, right);
+  assert.strictEqual(fs.readFileSync(program, "utf8"), "the new one");
+  assert.strictEqual(fs.statSync(program).mode & 0o777, 0o755);
+  assert.deepStrictEqual(fs.readdirSync(folder), ["roamspace"]);
+});
+
+it("knows which version is newer", () => {
+  for (const [one, other, is] of [["0.16.0", "0.15.9", true], ["0.15.0", "0.15.0", false], ["0.9.0", "0.10.0", false], ["1.0.0", "0.99.9", true]] as const)
+    assert.strictEqual(isNewer(one, other), is, `${one} ${other}`);
+});

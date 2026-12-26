@@ -1,9 +1,11 @@
 # What a workspace runs. roamspace builds it on each machine, so no registry is needed.
 # Everything a workspace must keep is under /state. Nothing else survives a move.
-FROM docker.io/library/node:24.20.0-trixie-slim@sha256:50c3b2f6988dfc307b86e5301d69611af31f4789bdf232863b07d3b02fe55ae0
+FROM docker.io/library/ubuntu:26.04@sha256:a8417def3fc37c2d8cf513fe69ef871d415a45a27847779fae461c5047710edd
 # What agents often need. They add the rest with sudo, apt-get, mise, uv and npm. The last lines are what browsers and the
 # screens of agents need.
-RUN apt-get update && apt-get install -y --no-install-recommends postgresql-common \
+ENV DEBIAN_FRONTEND=noninteractive
+RUN apt-get update && apt-get install -y --allow-remove-essential coreutils-from-gnu coreutils-from-uutils- \
+    && apt-get install -y --no-install-recommends postgresql-common \
     && sed -i 's/^#\?create_main_cluster.*/create_main_cluster = false/' /etc/postgresql-common/createcluster.conf \
     && apt-get install -y --no-install-recommends \
     ca-certificates curl git git-lfs gnupg jq openssh-client openssh-server procps psmisc python3 ripgrep tini \
@@ -22,8 +24,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends postgresql-comm
     bsdextrautils cloc gdb inotify-tools iputils-ping libcap2-bin lsb-release socat sudo time uuid-runtime xclip xxd \
     python3-pil python3-pip python3-requests python3-tk python3-websockets python3-yaml libsecret-1-dev \
     at-spi2-core python3-pyatspi x11-xserver-utils \
-    libgl1-mesa-dri libvulkan1 mesa-utils mesa-va-drivers mesa-vulkan-drivers vulkan-tools \
-    chromium dbus-user-session feh openbox tigervnc-standalone-server tigervnc-tools tigervnc-viewer tint2 x11-utils xdotool xterm \
+    libgl1-mesa-dri libvulkan1 mesa-utils mesa-vulkan-drivers vulkan-tools \
+    dbus-user-session feh openbox tigervnc-standalone-server tigervnc-tools tigervnc-viewer tint2 x11-utils xdotool xterm \
     && ln -s /usr/bin/fdfind /usr/local/bin/fd && ln -s /usr/lib/postgresql/*/bin/* /usr/local/bin/ 2> /dev/null; \
     rm -rf /var/lib/apt/lists/* /etc/ssh/ssh_host_* && initdb --version
 RUN get() { curl -fsSLo /tmp/dl "$1" && echo "$2  /tmp/dl" | sha256sum -c -; } \
@@ -56,6 +58,15 @@ RUN get() { curl -fsSLo /tmp/dl "$1" && echo "$2  /tmp/dl" | sha256sum -c -; } \
     && get https://github.com/sharkdp/hyperfine/releases/download/v2.0.0/hyperfine-v2.0.0-x86_64-unknown-linux-musl.tar.gz \
        38e59087bd65520930a13cf513d8a493b7043741e8ad62349a8a9929eb61bc5c \
     && tar xzf /tmp/dl -C /usr/local/bin --strip-components=1 --wildcards '*/hyperfine' && rm /tmp/dl
+RUN curl -fsSLo /tmp/node https://nodejs.org/dist/v24.20.0/node-v24.20.0-linux-x64.tar.xz \
+    && echo "2f2c0da162318f0de47665410c7c8c2ed3d36c8f3105de4bbc61176c70a7cbf2  /tmp/node" | sha256sum -c - \
+    && tar xJf /tmp/node -C /usr/local --strip-components=1 --exclude='*.md' --exclude='*/LICENSE' && rm /tmp/node && node --version
+# Ubuntu has Chromium only as a snap, which needs more than a container has. Google keeps only its newest versions, so this
+# one has no fixed version. It brings its own source, so upkeep.sh updates it each day. browser.sh is what people type.
+RUN curl -fsSLo /tmp/chrome.deb https://dl.google.com/linux/direct/google-chrome-stable_current_amd64.deb \
+    && apt-get update && apt-get install -y --no-install-recommends /tmp/chrome.deb && rm -rf /tmp/chrome.deb /var/lib/apt/lists/*
+COPY --chmod=755 browser.sh /usr/local/bin/google-chrome
+RUN cd /usr/local/bin && for name in google-chrome-stable chromium chromium-browser; do ln -s google-chrome $name; done
 RUN npm install -g --no-audit --no-fund @anthropic-ai/claude-code@2.1.353 @openai/codex@0.179.0 @opencode/cli@2.6.7 \
     && cd /usr/local/lib/node_modules/@opencode/cli && mv -f node_modules/@opencode/cli-linux-x64-baseline/bin/opencode bin/opencode.exe \
     && rm -r node_modules && opencode --version \
@@ -86,15 +97,10 @@ RUN cd /etc/systemd/user && mkdir -p screen-.slice.d /etc/codex \
     && printf '[mcp_servers.screen]\ncommand = "/usr/local/bin/screens"\nargs = ["tools"]\ndefault_tools_approval_mode = "approve"\n' > /etc/codex/config.toml \
     && printf '#!/bin/sh\nexit 101\n' > /usr/sbin/policy-rc.d && chmod 755 /usr/sbin/policy-rc.d \
     && chmod 1777 /var/run/postgresql \
-    && mkdir -p /opt/google/chrome && ln -s /usr/local/bin/chromium /opt/google/chrome/chrome \
-    && ln -s chromium /usr/local/bin/google-chrome && ln -s chromium /usr/local/bin/google-chrome-stable \
     && echo 'precedence ::ffff:0:0/96  100' >> /etc/gai.conf \
     && for v in 3 4; do mkdir -p /etc/gtk-$v.0 && printf '[Settings]\ngtk-application-prefer-dark-theme=1\n' > /etc/gtk-$v.0/settings.ini; done
-# Its own sandbox works in a workspace. Not everywhere else, such as in a build of an image.
-COPY chromium.sh /etc/chromium.d/roamspace
 COPY tint2rc /etc/xdg/tint2/tint2rc
 COPY xterm /usr/local/lib/roamspace/xterm
-COPY --chmod=755 browser.sh /usr/local/bin/chromium
 # Someone who scrolls or pinches on an empty part of a screen would go to another desktop, and see all windows disappear.
 RUN sed -i 's|<number>4</number>|<number>1</number>|' /etc/xdg/openbox/rc.xml && grep -q '<number>1</number>' /etc/xdg/openbox/rc.xml \
     && cat /usr/local/lib/roamspace/xterm >> /etc/X11/app-defaults/XTerm \
@@ -105,9 +111,9 @@ COPY known_hosts /etc/ssh/ssh_known_hosts
 COPY profile.sh /etc/profile.d/roamspace.sh
 # Claude Code reads this besides the user's own file. start.sh gives Codex its copy.
 COPY agents.md /etc/claude-code/CLAUDE.md
-# The base image's user has the ID that most owners have. start.sh writes the real one, before it can use sudo. as-root.sh
+# Ubuntu's own user has the ID that most owners have. start.sh writes the real one, before it can use sudo. as-root.sh
 # then makes these files root's again.
-RUN userdel -r node && chmod 666 /etc/passwd /etc/group && install -d -m 1777 /state && mkdir -p /usr/local/lib/roamspace
+RUN userdel -r ubuntu && chmod 666 /etc/passwd /etc/group && install -d -m 1777 /state && mkdir -p /usr/local/lib/roamspace
 # The home folder, installed tools and agent state are in /state, so they move along. /state/cache stays
 # on the machine.
 ENV HOME=/state/home SHELL=/bin/bash LANG=C.UTF-8 GIT_TERMINAL_PROMPT=0 \
@@ -133,15 +139,18 @@ COPY --chmod=440 sudoers /etc/sudoers.d/roamspace
 COPY bash-env.sh /usr/local/lib/roamspace/bash-env
 COPY --chmod=755 missing.sh /usr/local/lib/roamspace/missing
 COPY --chmod=755 upkeep.sh /usr/local/lib/roamspace/upkeep
+COPY --chmod=755 news.sh /usr/local/lib/roamspace/news
+COPY --chmod=755 doctor.sh /usr/local/bin/workspace-doctor
+COPY hooks /etc/claude-code/managed-settings.json
+COPY hooks /etc/codex/hooks.json
 COPY --chmod=755 as-root.sh /usr/local/lib/roamspace/as-root
 COPY --chmod=755 session.sh /usr/local/lib/roamspace/session
 # The last list is what as-root.sh compares with: what is not in it, an agent added.
 RUN cd /usr/local/bin && ln -s apt-get apt && ln -s apt-get apt-cache \
     && ln -s systemctl service && ln -s systemctl systemd-run && ln -s systemctl journalctl \
     && echo '. /usr/local/lib/roamspace/bash-env' >> /etc/bash.bashrc && visudo -cq \
-    && curl -fsS https://deb.debian.org/debian/dists/trixie/main/Contents-amd64.gz | gunzip \
-       | sed -nE 's#^usr/s?bin/([^ /]+) +(.*)$#\1 \2#p; s#^s?bin/([^ /]+) +(.*)$#\1 \2#p' \
-       | awk '{n = split($2, all, ","); for (i = 1; i <= n; i++) {sub(".*/", "", all[i]); print $1, all[i]}}' > /usr/local/lib/roamspace/commands \
+    && for part in main universe; do curl -fsS http://archive.ubuntu.com/ubuntu/dists/resolute/$part/cnf/Commands-amd64.xz | xz -dc; done \
+       | awk '/^name: / {name = $2} /^commands: / {n = split($2, all, ","); for (i = 1; i <= n; i++) print all[i], name}' > /usr/local/lib/roamspace/commands \
     && grep -qx 'xxd xxd' /usr/local/lib/roamspace/commands \
     && apt-mark showmanual | sort > /usr/local/lib/roamspace/packages
 ENTRYPOINT ["/usr/bin/tini", "--", "/usr/local/bin/start-workspace"]

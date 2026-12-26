@@ -6,12 +6,14 @@ import apt from "../image/apt.sh" with { type: "text" };
 import asRoot from "../image/as-root.sh" with { type: "text" };
 import bashEnv from "../image/bash-env.sh" with { type: "text" };
 import browser from "../image/browser.sh" with { type: "text" };
-import chromium from "../image/chromium.sh" with { type: "text" };
+import doctor from "../image/doctor.sh" with { type: "text" };
 import dockerfile from "../image/Dockerfile" with { type: "text" };
 import gitconfig from "../image/gitconfig" with { type: "text" };
+import hooks from "../image/hooks" with { type: "text" };
 import knownHosts from "../image/known_hosts" with { type: "text" };
 import lent from "../image/lent.sh" with { type: "text" };
 import missing from "../image/missing.sh" with { type: "text" };
+import news from "../image/news.sh" with { type: "text" };
 import profile from "../image/profile.sh" with { type: "text" };
 import screens from "../image/screens.py" with { type: "text" };
 import session from "../image/session.sh" with { type: "text" };
@@ -32,11 +34,13 @@ export const RECIPE: Readonly<Record<string, string>> = {
   "away.mjs": away,
   "bash-env.sh": bashEnv,
   "browser.sh": browser,
-  "chromium.sh": chromium,
+  "doctor.sh": doctor,
   gitconfig,
+  hooks,
   known_hosts: knownHosts,
   "lent.sh": lent,
   "missing.sh": missing,
+  "news.sh": news,
   "profile.sh": profile,
   "screens.py": screens,
   "session.sh": session,
