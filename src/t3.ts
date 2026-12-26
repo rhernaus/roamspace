@@ -5,7 +5,7 @@
 import type { DatabaseSync } from "node:sqlite";
 
 /** The release `create` uses unless told otherwise. */
-export const TESTED_T3 = "0.1.17";
+export const TESTED_T3 = "0.1.18";
 
 /** Relative to the workspace's state directory. */
 export const HOME = "t3";
@@ -22,9 +22,11 @@ export const CONNECT_SECRETS = [
   "cloud-linked-user-id",
   "cloud-link-revoked",
   "cloud-mint-ed25519-public-key",
+  "cloud-mint-key-manifest",
   "cloud-relay-url",
   "cloud-relay-issuer",
   "cloud-publish-agent-activity",
+  "cloud-agent-activity-pending-removals",
   "cloud-hold-webhooks-while-offline",
   "cloud-host-request",
   "cloud-cli-desired-link",
