@@ -20,9 +20,9 @@ words=() verb=
 for ((i = 1; i <= $#; i++)); do
   case ${!i} in
     -o | --option) i=$((i + 1)) ;;
-    -y | --yes | --assume-yes | -q | -qq | -q=* | --quiet | --no-install-recommends | --no-install-suggests | -f | --fix-broken | -o?* | --option=*) ;;
+    -- | --yes | --assume-yes | --quiet | --no-install-* | --fix-* | --allow-* | -q=* | -o?* | --option=*) ;;
     # Such as --simulate or --download-only.
-    -*) exec "/usr/bin/$name" "$@" ;;
+    -*) [[ ${!i} =~ ^-[yqfm]+$ ]] || exec "/usr/bin/$name" "$@" ;;
     *) if [ -z "$verb" ]; then verb=${!i}; else words+=("${!i}"); fi ;;
   esac
 done

@@ -165,6 +165,7 @@ describe.skipIf(IMAGE === undefined)("a workspace", () => {
     spawnSync(engine, [...prefix, "exec", "--user=0:0", NAME, "rm", "/run/roamspace/ready"]);
     await use((containers) => containers.equip(ID, "again"));
     assert.strictEqual(sh("id -un uuidd"), "uuidd");
+    assert.strictEqual(sh("sleep 2; pgrep -fc '^/usr/lib/systemd/systemd --user'"), "1");
     // What only looks does no more than that.
     assert.include(sh("apt-get -s install bsdgames 2>&1"), "Inst bsdgames");
     assert.strictEqual(sh("sudo -n true 2>&1; ls /usr/games"), "sudo: there is no root in this workspace. Only `apt-get install <package>` works.\ncowsay\ncowthink\nsl");

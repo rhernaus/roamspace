@@ -199,12 +199,12 @@ const packagesHere = () => {
     return [];
   }
 };
-const install = async (names) => {
+const install = async (names, patience = READY_MS) => {
   if (names.length === 0) throw new Failure(USAGE);
   const wrong = names.find((name) => !PACKAGE.test(name));
   if (wrong !== undefined) throw new Failure(`${wrong} is no name of a Debian package. Only names work here, without a version or a file.`);
   if (!fs.existsSync(ASKS)) throw new Failure("Debian packages can only be installed in the workspace itself, and not on another machine.");
-  const end = Date.now() + READY_MS;
+  const end = Date.now() + patience;
   const read = await ask({ ask: "install", packages: names });
   while (read()?.state === "working") {
     if (Date.now() > end) throw new Slow("this takes long, and goes on. Run the same command again to wait for it.");
@@ -218,10 +218,11 @@ const installAgain = async () => {
   const end = Date.now() + AGAIN_MS;
   /** Those that did not work yet. */
   const attempt = async (names) => {
-    // The service can restart meanwhile. Asking again is safe, because each waits for the one before.
+    // The service can restart meanwhile. Asking again is safe, because each waits for the one before. But not often,
+    // because it answers only so many questions at once.
     while (Date.now() < end) {
       try {
-        await install(names);
+        await install(names, AGAIN_MS / 2);
         return [];
       } catch (error) {
         if (!(error instanceof Failure)) throw error;

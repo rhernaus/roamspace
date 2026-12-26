@@ -104,15 +104,20 @@ class Screens:
         start_on(n, "Xtigervnc", display(n), "-geometry", SIZE, "-depth", "24", "-localhost", "-rfbport", str(port(n)),
                  "-SecurityTypes", "VncAuth", "-PasswordFile", f"{folder}/password", "-AlwaysShared",
                  "-desktop", f"{os.uname().nodename}, screen {n}", log=f"{folder}/x.log")
-        for _ in range(100):
-            if answers(n):
-                break
-            time.sleep(0.1)
-        else:
-            with open(f"{folder}/x.log", errors="replace") as file:
-                raise RuntimeError(f"The screen did not start. {file.read()[-1500:]}")
-        start_on(n, "openbox", log=f"{folder}/openbox.log")
+        self.until(lambda: answers(n), f"{folder}/x.log")
+        # It would miss the window of a program that starts before it is ready.
+        start_on(n, "openbox", "--startup", f"touch {folder}/ready", log=f"{folder}/openbox.log")
+        self.until(lambda: os.path.exists(f"{folder}/ready"), f"{folder}/openbox.log")
         return {"n": n, "display": display(n), "password": password}
+
+    @staticmethod
+    def until(is_ready, log: str) -> None:
+        for _ in range(200):
+            if is_ready():
+                return
+            time.sleep(0.05)
+        with open(log, errors="replace") as file:
+            raise RuntimeError(f"The screen did not start. {file.read()[-1500:]}")
 
     def remove(self, n: int) -> None:
         """Programs from an agent's own shell are not in the slice. They lose their screen, and end by that."""
@@ -291,7 +296,9 @@ def screen_info() -> str:
     address = ""
     with contextlib.suppress(OSError, subprocess.TimeoutExpired, ValueError, KeyError, TypeError):
         status = subprocess.run(["tailscale", "status", "--json"], capture_output=True, timeout=10).stdout
-        address = f"vnc://{json.loads(status)['Self']['DNSName'].rstrip('.')}:{port(s['n'])}"
+        known = json.loads(status)
+        name = known["Self"]["DNSName"].rstrip(".")
+        address = f"vnc://{name}:{port(s['n'])}" if name and known["BackendState"] == "Running" else ""
     watch = (f"The user can watch and take over with a VNC viewer on their tailnet: {address}, password {s['password']}. "
              "On a Mac: Finder, Go, Connect to Server." if address else
              "The user cannot watch it: this workspace is not on Tailscale. Show them screenshots.")

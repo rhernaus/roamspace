@@ -1489,7 +1489,7 @@ it("asks for Debian packages, and remembers them for the next start", async () =
     { state: "done" },
     { state: "failed", text: "Debian has no package nope." },
   ]);
-  assert.strictEqual((await type("sudo apt-get update && sudo -E DEBIAN_FRONTEND=noninteractive apt-get -o A=b install -y --no-install-recommends xxd g++")).code, 0);
+  assert.strictEqual((await type("sudo apt-get update && sudo -E DEBIAN_FRONTEND=noninteractive apt-get -o A=b install -yqq --fix-missing --no-install-recommends xxd g++")).code, 0);
   assert.strictEqual((await type("apt install graphviz xxd")).code, 0);
   assert.include((await type("sudo -n true")).said, "there is no root");
   const nope = await type("apt-get install nope");
