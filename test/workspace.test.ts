@@ -125,7 +125,7 @@ describe.skipIf(IMAGE === undefined)("a workspace", () => {
     works("sleep 20 & timeout 2 sudo strace -p $! ; [ $? = 124 ]");
     // The usual ways to start a database.
     works("d=$(mktemp -d) && initdb -D $d/pg -U postgres -A trust > /dev/null && pg_ctl -w -D $d/pg -l $d/log start && psql -U postgres -h /var/run/postgresql -c 'select 1' && pg_ctl -D $d/pg stop");
-    works("sudo service redis-server start && redis-cli ping && systemctl is-active redis-server && sudo systemctl stop redis-server");
+    works("sudo service redis-server start && timeout 10 bash -c 'until redis-cli ping 2> /dev/null; do sleep 0.1; done' && systemctl is-active redis-server && sudo systemctl stop redis-server");
     works("systemctl --user is-active screens.service && systemd-run --user --quiet --wait --collect true");
     // The browser has its own sandbox, also under the name that Playwright looks for.
     for (const browser of ["google-chrome", "chromium", "google-chrome-stable", "/opt/google/chrome/chrome"])
