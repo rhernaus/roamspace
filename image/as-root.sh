@@ -18,6 +18,8 @@ install_once() {
     [ ${#failed[@]} -eq 0 ] || echo "It has a new system since roamspace 0.18.0, and that does not have these packages: ${failed[*]}." > /state/system-note
   fi
   rm -f "$list"
+  # An agent's own services can need one of these programs, and failed without it.
+  runuser -u t3 -- env XDG_RUNTIME_DIR=/run/user/1000 /usr/bin/systemctl --user --no-block start default.target || true
 }
 
 # A systemd of the user's own needs a part of the control groups for itself. Only the owner of a group may move programs
@@ -51,8 +53,6 @@ case $1 in
   after)
     install_once
     [ ! -e /state/startup.sh ] || bash /state/startup.sh || echo "/state/startup.sh failed."
-    # An agent's own services can need one of these programs, and failed without it.
-    runuser -u t3 -- env XDG_RUNTIME_DIR=/run/user/1000 /usr/bin/systemctl --user --no-block start default.target || true
     touch "$own/installed"
     ;;
 esac
