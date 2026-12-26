@@ -28,7 +28,7 @@ const bash = (...args: string[]) => {
 const asRoot = (...args: string[]) => bash(at("programs/as-root"), ...args);
 const keep = () => asRoot("keep");
 /** What `watch` does first. */
-const installAgain = () => bash("-c", `${fs.readFileSync(at("programs/as-root"), "utf8").split("\ncase $1 in")[0]}\ninstall_again`);
+const installAgain = () => bash("-c", `${fs.readFileSync(at("programs/as-root"), "utf8").split("\ncase $1 in")[0]}\ninstall_again`, at("programs/as-root"));
 /** A new container has the image and /state, and nothing else. */
 const start = () => {
   for (const name of fs.readdirSync(at("root"))) if (name !== "state") fs.rmSync(at("root", name), { recursive: true });
@@ -59,7 +59,7 @@ beforeEach(() => {
   program("programs/changes", `CHANGES_ROOT=${at("root")} CHANGES_IMAGE=${at("image.json")} CHANGES_OWNER=${process.getuid!()} exec python3 ${path.resolve("image/changes.py")} "$@"`);
   const info = at("root/var/lib/dpkg/info");
   program("bin/dpkg-query", `[[ $* != *Provides* ]] || exit 0; cd ${info}; for one in *.list; do echo "\${one%.list}"; done`);
-  program("bin/apt-mark", "exec dpkg-query");
+  program("bin/apt-mark", `[ ! -e ${at("unsaved")} ] || exit 1; exec dpkg-query`);
   program("bin/pgrep", "exit 1");
   program("bin/setsid", "");
   // Of the packages, only `vendor` can be had.
@@ -130,9 +130,45 @@ it("does not bring back what someone undid, also if another package can never be
   assert.strictEqual(file(), THEIRS);
 });
 
-it("goes on without room for anything in /state", () => {
-  fs.chmodSync(at("root/state"), 0o500);
-  start();
-  assert.strictEqual(fs.readFileSync(at("root/run/roamspace/missing"), "utf8"), "vendor\n");
-  assert.strictEqual(file(), "mine\n");
+it("still has the change after a stop right after it was put back", () => {
+  for (const saved of [true, false]) {
+    write("root/state/packages", "by-hand\nvendor\n");
+    write("root/opt/own", "an agent's own");
+    start();
+    // A save while apt is busy, and a file of an agent that is removed meanwhile.
+    install("vendor");
+    keep();
+    fs.rmSync(at("root/opt/own"), { force: true });
+    if (!saved) write("unsaved", "");
+    installAgain();
+    assert.strictEqual(file(), "mine\n");
+    fs.rmSync(at("unsaved"), { force: true });
+    start();
+    installAgain();
+    assert.strictEqual(file(), "mine\n");
+  }
+});
+
+it("goes on without room for anything in /state, and loses nothing when there is room again", () => {
+  for (const early of [true, false]) {
+    fs.chmodSync(at("root/state"), 0o500);
+    start();
+    assert.strictEqual(fs.readFileSync(at("root/run/roamspace/missing"), "utf8"), "vendor\n");
+    assert.strictEqual(file(), "mine\n");
+    install("vendor");
+    // There is room before the packages are back, or only later.
+    if (early) {
+      fs.chmodSync(at("root/state"), 0o700);
+      keep();
+    } else {
+      installAgain();
+      assert.strictEqual(file(), "mine\n");
+      fs.chmodSync(at("root/state"), 0o700);
+      keep();
+    }
+    start();
+    installAgain();
+    assert.strictEqual(file(), "mine\n");
+    assert.deepStrictEqual(waiting(), []);
+  }
 });

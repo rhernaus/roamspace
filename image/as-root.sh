@@ -36,6 +36,20 @@ set_aside() {
   cp "$own/incomplete" /state/system-note && give /state/system-note || true # until news.sh has told it
   [ ! -e "$own/untouchable" ]
 }
+# The same for the archive that this start put back, until the packages are back and a save has all of it again.
+hold() {
+  local last
+  [ -e "$own/unheld" ] || return 0
+  mkdir -p "$pending" || return 1
+  last=$(find "$pending" -name '*.tar' | sort | tail -n 1)
+  if [ -z "$last" ] || [ ! "$last" -ef "$changes" ]; then
+    last=$pending/$(date +%s%N).tar
+    ln "$changes" "$last" || return 1
+  fi
+  give "$pending" || true
+  echo "$last" > "$own/restored"
+  rm -f "$own/unheld"
+}
 keep() {
   [ ! -e /state/clean-system ] || return 0
   exec 8> "$own/lock"
@@ -52,9 +66,10 @@ keep() {
   mv "$new/packages" "$packages"
 
   # Someone made room by removing it. So there is nothing left to protect, and all of it has to be written again.
-  [ -e "$changes" ] || rm -f "$own/untouchable" "$own/state.kept"
+  [ -e "$changes" ] || rm -f "$own/untouchable" "$own/state.kept" "$own/unheld"
   # There was no second name for it yet, such as with a full disk. Without that, it stays as it is.
   [ ! -e "$own/untouchable" ] || set_aside "$(cat "$own/untouchable")" || { echo "$changes has what could not be put back, and there is no room for a second name." >&2; return 1; }
+  hold || { echo "$changes has changes for packages that are not back yet, and there is no room for a second name." >&2; return 1; }
   local code
   for _ in 1 2 3; do
     code=0
@@ -80,7 +95,7 @@ unkept() { [ ! -e "$own/kept" ] || [ /var/log/sudo.log -nt "$own/kept" ]; }
 
 # Those that are not from Ubuntu also need their source, which is back already.
 install_again() {
-  local names=() name one wait left='' options=(-q -y -o DPkg::Lock::Timeout=600 -o Dpkg::Options::=--force-confold)
+  local names=() name one wait restored left='' options=(-q -y -o DPkg::Lock::Timeout=600 -o Dpkg::Options::=--force-confold)
   mapfile -t names < "$own/missing"
   if [ ${#names[@]} -gt 0 ]; then
     # Until Ubuntu answers. Another source can be gone for good.
@@ -95,26 +110,32 @@ install_again() {
     mv "$own/missing.next" "$own/missing"
     [ ! -s "$own/missing" ] || echo "These packages could not be installed again: $(paste -sd' ' "$own/missing")"
   fi
-  [ -e "$pending" ] || [ -e "$whose" ] || return 0
+  [ -e "$pending" ] || [ -e "$own/unheld" ] || [ -e "$whose" ] || return 0
+  rm -f "$own/replayed"
   (
     flock 8 # not during a save
+    hold || true # without room, no save took its place either
+    restored=$(cat "$own/restored" 2> /dev/null || true)
     # The newest first, because this leaves alone what is not as the package made it. If that one does not fit, an older
     # one must not take its place.
     while read -r one; do
       wait=$own/missing
       # All of this one was put back at this start. So what is gone now was removed since, and needs no package.
-      [ "$one" != "$(cat "$own/restored")" ] || wait=/dev/null
+      [ "$one" != "$changes" ] && [ "$one" != "$restored" ] || wait=/dev/null
       "$own_programs/changes" packaged "$one" "$wait" || { left=1; break; }
       # So only those of starts that were cut off can wait, and not one more for each start.
-      [ "$wait" != /dev/null ] || rm -f "$one"
-    done < <(find "$pending" -name '*.tar' 2> /dev/null | sort -r)
+      [ "$wait" != /dev/null ] || { echo "$restored" > "$own/replayed"; rm -f "$own/unheld"; }
+    done < <([ ! -e "$own/unheld" ] || echo "$changes"; find "$pending" -name '*.tar' 2> /dev/null | sort -r)
     # Now the users of these packages are there, who own some of the files.
     [ ! -e "$whose" ] || "$own_programs/changes" owners "$whose" "$own/back" || true
     # And the next archive has their names again.
     rm -f "$own/state.kept" "$own/kept"
     # What did not fit, or has no package yet, gets another chance at the next start.
-    [ -n "$left" ] || rm -rf "$pending"
+    [ -n "$left" ] || echo "$pending" > "$own/replayed"
   ) 8> "$own/lock"
+  # Not before a save has it all, because a stop can come at any moment.
+  "$0" keep || return 0
+  [ ! -e "$own/replayed" ] || rm -rf "$(cat "$own/replayed")" || true
 }
 
 watch() {
@@ -175,16 +196,11 @@ case $1 in
     touch "$own/back"
     if [ "$system" = "$before" ]; then "$own_programs/changes" names "$changes" "$whose"; else "$own_programs/changes" names "$changes" "$whose" other; fi || true
     [ "$system" = "$before" ] || rm -rf "$pending"
-    last=''
-    if [ -s "$changes" ] && [ "$system" = "$before" ] && mkdir -p "$pending"; then # not with a full disk
-      last=$(find "$pending" -name '*.tar' | sort | tail -n 1)
-      if [ -z "$last" ] || [ ! "$last" -ef "$changes" ]; then
-        last=$pending/$(date +%s%N).tar
-        ln "$changes" "$last" || last=''
-      fi
-      give "$pending" || true
+    rm -f "$own/restored" "$own/unheld"
+    if [ -s "$changes" ] && [ "$system" = "$before" ]; then
+      touch "$own/unheld"
+      hold || true # with a full disk, the next save does it
     fi
-    echo "$last" > "$own/restored"
     comm -13 <(installed) <(sort -u "$packages" 2> /dev/null) > "$own/missing"
     divide "$2" "$3" || echo "So there are no screens in this workspace."
     setsid "$0" watch > /var/log/roamspace.log 2>&1 < /dev/null &
