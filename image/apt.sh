@@ -9,5 +9,7 @@ if [ "$verb" != update ] && [ -n "$verb" ] && ! compgen -G '/var/lib/apt/lists/*
 case $name:$verb in
   apt-cache:* | *: | *:look | *:search | *:show | *:list | *:policy | *:depends | *:rdepends | *:changelog | *:download | *:source | *:help) exec "$real" "$@" ;;
 esac
-[ "$(id -u)" = 0 ] && exec "$real" "$@"
-exec sudo -n "$real" "$@"
+# Something else can be installing, such as upkeep.sh.
+wait=(-o DPkg::Lock::Timeout=600)
+[ "$(id -u)" = 0 ] && exec "$real" "${wait[@]}" "$@"
+exec sudo -n "$real" "${wait[@]}" "$@"

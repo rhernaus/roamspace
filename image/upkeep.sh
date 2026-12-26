@@ -24,7 +24,7 @@ agent() {
   [ "$newest" != "$(jq -r .version "$at/package.json")" ] || return 0
   # Beside the old one first, because that takes a while and can fail.
   rm -rf "$next"
-  npm install -g --prefix "$next" --no-audit --no-fund --allow-scripts="$package" "$package@$newest" && "$next/bin/$name" --version || { rm -rf "$next"; return 1; }
+  timeout 20m npm install -g --prefix "$next" --no-audit --no-fund --allow-scripts="$package" "$package@$newest" && "$next/bin/$name" --version || { rm -rf "$next"; return 1; }
   # As in the Dockerfile.
   [ "$name" != opencode ] || rm -rf "$next/lib/node_modules/$package/node_modules"
   if ! runs "$at"; then
@@ -36,7 +36,7 @@ agent() {
 once() {
   [ ! -e /state/no-updates ] || return 0
   # Playwright's own browser, which many projects ask for. Not in a save, so again after a move.
-  compgen -G "$PLAYWRIGHT_BROWSERS_PATH/chromium*" > /dev/null || npx -y playwright@latest install chromium || true
+  compgen -G "$PLAYWRIGHT_BROWSERS_PATH/chromium*" > /dev/null || timeout 20m npx -y playwright@latest install chromium || true
   # For news.sh.
   local newest
   newest=$(curl -fsSI -m 20 https://github.com/rhernaus/roamspace/releases/latest | sed -n 's|^location: .*/tag/v\([0-9.]*\).*|\1|Ip')

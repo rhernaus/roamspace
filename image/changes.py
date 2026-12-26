@@ -27,9 +27,10 @@ import tarfile
 ROOT = os.environ.get("CHANGES_ROOT", "/")
 IMAGE = os.environ.get("CHANGES_IMAGE", "/usr/local/lib/roamspace/image.json")
 PLACES = ["etc", "opt", "root", "srv", "usr/local", "usr/share/keyrings", "var/lib/dpkg/arch"]
-# The engine writes the names of this machine, and users come back with their packages.
+# The engine writes the names of this machine, users come back with their packages, and as-root.sh makes the list of
+# trusted certificates again.
 NEVER = re.compile(r"etc/((passwd|group|g?shadow|subuid|subgid)-?|hosts|hostname|resolv\.conf|mtab|machine-id|ld\.so\.cache"
-                   r"|\.pwd\.lock)|root/\.cache(/.*)?", re.S)
+                   r"|\.pwd\.lock|ssl/certs(/.*)?)|root/\.cache(/.*)?", re.S)
 # Of roamspace itself. An old one that comes back would run instead of the one in a newer image.
 OURS = re.compile(r"opt/t3-[^/]*(/.*)?|usr/local/(lib|share)/roamspace(/.*)?|usr/local/share/novnc(/.*)?"
                   r"|usr/local/lib/node_modules/(@anthropic-ai|@openai|@opencode)(/.*)?"
@@ -64,6 +65,9 @@ def sums() -> dict[str, str]:
         if name.endswith(".md5sums"):
             with open(os.path.join(lists, name), errors="surrogateescape") as file:
                 known.update((line[34:].rstrip("\n"), line[:32]) for line in file)
+    # Settings are in another list: ` /etc/app.conf <sum>`.
+    with contextlib.suppress(OSError), open(os.path.join(ROOT, "var/lib/dpkg/status"), errors="surrogateescape") as file:
+        known.update((match[1], match[2]) for match in re.finditer(r"^ /(etc/.+?) ([0-9a-f]{32})(?: obsolete)?$", file.read(), re.M))
     return known
 
 
@@ -116,7 +120,7 @@ def changed(since: str, state: str, last: str) -> int:
                 return 3
     with open(IMAGE) as file:
         known = json.load(file)
-    original = sums() if any(name in packaged for name, _ in found) else {}
+    original = sums()
     for name, about in found:
         path = os.path.join(ROOT, name)
         try:
@@ -124,8 +128,10 @@ def changed(since: str, state: str, last: str) -> int:
                 # Such as after `chown -R` of all of /usr/local.
                 if name in known and content(path) == known[name]:
                     continue
-                # What a package brought is there again anyway, except for settings.
-                if not name.startswith("etc/") and name in packaged and (name not in original or is_as_packaged(path, original[name])):
+                # What a package brought is there again anyway. Also a newer one, which must not become an old one later.
+                if stat.S_ISREG(about.st_mode) and name in original and is_as_packaged(path, original[name]):
+                    continue
+                if not name.startswith("etc/") and name in packaged and name not in original:
                     continue
         except OSError:
             continue  # gone meanwhile

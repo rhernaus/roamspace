@@ -136,6 +136,7 @@ case $1 in
     elif [ -s "$changes" ]; then
       "$own_programs/changes" restore "$changes" || set_aside "Not all changes to the system could be put back." || true
     fi
+    [ -z "$(ls /usr/local/share/ca-certificates 2> /dev/null)" ] || update-ca-certificates > /dev/null || true
     echo "$system" > /state/system.base && give /state/system.base
     touch "$own/back"
     "$own_programs/changes" names "$changes" "$whose" || true

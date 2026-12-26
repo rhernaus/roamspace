@@ -1356,10 +1356,16 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
       );
     const [engine, ...prefix] = machine.engine;
     const isDocker = machine.engine.at(-1) === "docker";
-    const disk = yield* Effect.try({
-      try: () => NodeFS.statfsSync(root),
-      catch: (cause) => new WorkspaceSetupError({ detail: `Could not look at the disk of ${root}.`, cause }),
-    });
+    // Images, and what containers write outside their workspace, can be on another disk.
+    const store = yield* says(engine!, ...prefix, "info", "-f", isDocker ? "{{.DockerRootDir}}" : "{{.Store.GraphRoot}}");
+    const room = (folder: string) => {
+      try {
+        const { bavail, bsize } = NodeFS.statfsSync(folder);
+        return bavail * bsize;
+      } catch {
+        return Number.POSITIVE_INFINITY; // this user may not look there
+      }
+    };
     const clock = yield* Effect.tryPromise(async () => {
       const began = Date.now();
       const { headers } = await fetch("https://www.cloudflare.com", { method: "HEAD", signal: AbortSignal.timeout(10_000) });
@@ -1376,7 +1382,7 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
       instances: numberIn("/proc/sys/fs/inotify/max_user_instances"),
       // Docker's own daemon divides them.
       controllers: isDocker ? "memory" : textIn(`/sys/fs/cgroup/user.slice/user-${user}.slice/user@${user}.service/cgroup.controllers`),
-      freeDisk: disk.bavail * disk.bsize,
+      freeDisk: Math.min(room(root), room(store || root)),
       ...memory(),
       clock: clock === undefined || Number.isNaN(clock) ? undefined : clock,
       btrfs: (yield* says("stat", "-f", "-c", "%T", files.workspaces)) === "btrfs",

@@ -127,6 +127,16 @@ it("remembers whose files they are until their package is back, also after an ea
   assert.isFalse(fs.existsSync(at("owners")));
 });
 
+it("leaves out settings that are as their package made them", () => {
+  const theirs = "newer defaults\n";
+  write("etc/theirs.conf", theirs);
+  write("etc/ssl/certs/ca-certificates.crt", "a list that is made again");
+  write("var/lib/dpkg/status", `Package: app\nConffiles:\n /etc/theirs.conf ${createHash("md5").update(theirs).digest("hex")}\nDescription: x\n`);
+  assert.deepStrictEqual(list().names.filter((name) => !name.endsWith("/certs") && name !== "etc" && name !== "etc/ssl"), []);
+  write("etc/theirs.conf", "mine\n");
+  assert.include(list().names, "etc/theirs.conf");
+});
+
 it("keeps a folder in place of a file of the image", () => {
   fs.rmSync(at("root/usr/local/bin/just"));
   write("usr/local/bin/just/inside", "x");
