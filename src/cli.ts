@@ -1247,7 +1247,8 @@ const copyTo = Effect.fn("cli.copyTo")(function* (target: string, executable: st
     yield* runOn(
       target,
       sh(
-        `set -e; mkdir -p "$HOME/.local/bin"; cat > ${REMOTE}.next; chmod 755 ${REMOTE}.next; mv ${REMOTE}.next ${REMOTE}`,
+        // A connection that breaks looks like the end of the file.
+        `set -e; mkdir -p "$HOME/.local/bin"; cat > ${REMOTE}.next; [ "$(sha256sum < ${REMOTE}.next)" = "${ours}  -" ] || { rm ${REMOTE}.next; echo "It did not arrive whole, so nothing changed." >&2; exit 1; }; chmod 755 ${REMOTE}.next; mv ${REMOTE}.next ${REMOTE}`,
       ),
       { file: executable },
     );

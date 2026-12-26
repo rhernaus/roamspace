@@ -30,7 +30,7 @@ PLACES = ["etc", "opt", "root", "srv", "usr/local", "usr/share/keyrings", "var/l
 # The engine writes the names of this machine, users come back with their packages, and as-root.sh makes the list of
 # trusted certificates again.
 NEVER = re.compile(r"etc/((passwd|group|g?shadow|subuid|subgid)-?|hosts|hostname|resolv\.conf|mtab|machine-id|ld\.so\.cache"
-                   r"|\.pwd\.lock|ssl/certs(/.*)?)|root/\.cache(/.*)?", re.S)
+                   r"|\.pwd\.lock|ssl/certs/(ca-certificates\.crt|[0-9a-f]{8}\.\d+))|root/\.cache(/.*)?", re.S)
 # Of roamspace itself. An old one that comes back would run instead of the one in a newer image.
 OURS = re.compile(r"opt/t3-[^/]*(/.*)?|usr/local/(lib|share)/roamspace(/.*)?|usr/local/share/novnc(/.*)?"
                   r"|usr/local/lib/node_modules/(@anthropic-ai|@openai|@opencode)(/.*)?"
@@ -125,6 +125,8 @@ def changed(since: str, state: str, last: str) -> int:
         path = os.path.join(ROOT, name)
         try:
             if stat.S_ISREG(about.st_mode) or stat.S_ISLNK(about.st_mode):
+                if name.startswith("etc/ssl/certs/") and re.match(r"link /usr/(local/)?share/ca-certificates/", content(path) if stat.S_ISLNK(about.st_mode) else ""):
+                    continue
                 # Such as after `chown -R` of all of /usr/local.
                 if name in known and content(path) == known[name]:
                     continue

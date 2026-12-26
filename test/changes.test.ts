@@ -131,10 +131,13 @@ it("leaves out settings that are as their package made them", () => {
   const theirs = "newer defaults\n";
   write("etc/theirs.conf", theirs);
   write("etc/ssl/certs/ca-certificates.crt", "a list that is made again");
+  fs.symlinkSync("/usr/share/ca-certificates/mozilla/One.crt", at("root/etc/ssl/certs/One.pem"));
+  fs.symlinkSync("One.pem", at("root/etc/ssl/certs/0a1b2c3d.0"));
   write("var/lib/dpkg/status", `Package: app\nConffiles:\n /etc/theirs.conf ${createHash("md5").update(theirs).digest("hex")}\nDescription: x\n`);
   assert.deepStrictEqual(list().names.filter((name) => !name.endsWith("/certs") && name !== "etc" && name !== "etc/ssl"), []);
   write("etc/theirs.conf", "mine\n");
-  assert.include(list().names, "etc/theirs.conf");
+  write("etc/ssl/certs/my-server.pem", "nobody else has this one");
+  assert.includeMembers(list().names, ["etc/theirs.conf", "etc/ssl/certs/my-server.pem"]);
 });
 
 it("keeps a folder in place of a file of the image", () => {

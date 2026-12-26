@@ -36,6 +36,7 @@ keep() {
   give "$new/packages"
   mv "$new/packages" "$packages"
 
+  [ ! -e "$own/untouchable" ] || { echo "$changes has what could not be put back, so it stays as it is." >&2; return 1; }
   local code
   for _ in 1 2 3; do
     code=0
@@ -129,16 +130,24 @@ case $1 in
     # It asks for a right that a container may not have, and then does not start at all. It can do without.
     /usr/bin/ping -V > /dev/null 2>&1 || setcap -r /usr/bin/ping || true
     # What an agent changed in /etc of Debian does not fit in Ubuntu, and a source of its packages would stop all updates.
-    system=$(. /etc/os-release && echo "$ID-$VERSION_ID") before=$(cat /state/system.base 2> /dev/null || echo debian-12)
-    set_aside() { cp "$changes" /state/system-old.tar && give /state/system-old.tar; echo "$1 All of it is in /state/system-old.tar." | tee "$own/incomplete"; }
+    # The archive itself says which system it is of, so that the two cannot differ. Before 0.17.0 it was always Debian 12.
+    system=$(. /etc/os-release && echo "$ID-$VERSION_ID")
+    before=$(tar xOf "$changes" etc/roamspace-system 2> /dev/null || echo debian-12)
+    # A second name for the same file, so this needs no room and cannot end halfway.
+    set_aside() {
+      local old=/state/system-old.tar
+      [ ! -e "$old" ] || old=/state/system-old-$(date +%Y%m%d-%H%M%S).tar
+      ln "$changes" "$old" || { touch "$own/untouchable"; old=$changes; }
+      echo "$1 All of it is in $old." | tee "$own/incomplete"
+    }
     if [ -s "$changes" ] && [ "$system" != "$before" ]; then
       set_aside "The system was $before and is $system now. So your changes in /etc and the sources of packages are not put back." || true
       "$own_programs/changes" restore "$changes" other || true
     elif [ -s "$changes" ]; then
       "$own_programs/changes" restore "$changes" || set_aside "Not all changes to the system could be put back." || true
     fi
+    echo "$system" > /etc/roamspace-system
     [ -z "$(ls /usr/local/share/ca-certificates 2> /dev/null)" ] || update-ca-certificates > /dev/null || true
-    echo "$system" > /state/system.base && give /state/system.base
     touch "$own/back"
     "$own_programs/changes" names "$changes" "$whose" || true
     # Packages will write over their files that an agent changed. This one stays until then, also if there is a save.

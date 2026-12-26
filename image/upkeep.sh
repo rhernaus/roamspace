@@ -43,10 +43,13 @@ once() {
   local newest
   newest=$(curl -fsSI -m 20 https://github.com/rhernaus/roamspace/releases/latest | sed -n 's|^location: .*/tag/v\([0-9.]*\).*|\1|Ip')
   [ -z "$newest" ] || echo "$newest" > "$here/newest"
-  system
-  agent claude @anthropic-ai/claude-code
-  agent codex @openai/codex
-  agent opencode @opencode/cli
+  local failed=()
+  system || failed+=("the system")
+  agent claude @anthropic-ai/claude-code || failed+=("Claude Code")
+  agent codex @openai/codex || failed+=("Codex")
+  agent opencode @opencode/cli || failed+=("OpenCode")
+  # The doctor tells about it if it stays.
+  if [ ${#failed[@]} = 0 ]; then rm -f "$here/failed"; elif [ ! -e "$here/failed" ]; then printf '%s\n' "${failed[@]}" > "$here/failed"; fi
   touch "$here/looked"
 }
 
