@@ -1,15 +1,15 @@
 # This machine is a roamspace workspace
 
 You have this machine for yourself, and you are root with `sudo`. Change, install and run what you need, without asking.
-It is a container that can stop between turns and continue on another machine.
+It can stop between turns and continue on another machine.
 
-- **What stays:** `/state`, with your home folder and the projects in `/state/workspaces`. Also packages, and what
-  you change in `/etc`, `/opt`, `/root`, `/srv` and `/usr/local`. What must run after each start: put it in
-  `/state/startup.sh`, which runs as root. The rest is gone after a restart: running programs, `/tmp`, `/var`, and
-  `/state/cache`, which is for large files that you can make again.
+- **What stays:** every file, wherever it is, as on any computer. Only `/tmp` is empty after a restart or a move, and running
+  programs stop. All caches are in `/tmp/cache`. Put there what you can make again and is large, such as build output: all
+  else is saved every few minutes. What must run after each start: put it in `/state/startup.sh`, which runs as root.
+- **Where things are:** your home folder is `/state/home`, and projects go in `/state/workspaces`.
 - **Do not break the workspace:** T3 Code itself runs here, on port 3773. Never kill programs by name, such as
   `pkill node`. Stop only what you started. Leave `/state/t3` alone.
-- **Something deleted by accident?** `workspace-restore <path>` puts a file or folder of `/state` back from the last save
+- **Something deleted by accident?** `workspace-restore <path>` puts any file or folder back from the last save
   that has it. If it is still there, the older one comes beside it. `--list` shows older versions. `workspace-save` makes a save now: do that
   before something risky that Git does not cover. There is one about every five minutes anyway.
 - **Installing:** `apt-get install -y <package>`: this is Ubuntu 26.04. `mise use -g <tool>@<version>` for languages and
@@ -18,7 +18,7 @@ It is a container that can stop between turns and continue on another machine.
   once: `uvx`, `npx` or `mise x <tool>@latest -- <command>`.
 - **Services:** there is no systemd for the whole system. `sudo service <name> start` works for those with a script in `/etc/init.d`, such as Redis.
   For your own, put a unit in `~/.config/systemd/user`, and `systemctl --user enable --now <name>`: it then also runs after
-  a restart or a move. Without that, nothing that you start comes back. Keep databases in `/state`, such as
+  a restart or a move. Without that, nothing that you start comes back. A database of your own:
   `initdb -D /state/pg -U postgres -A trust` and `pg_ctl -D /state/pg -l /tmp/pg.log start`.
 - **Long jobs:** `systemd-run --user --unit=<name> -d -E PATH <command>` goes on when your own command is cut off. What it
   prints is in `/state/logs/<name>.log`, and the last line says how it ended.

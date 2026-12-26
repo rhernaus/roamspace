@@ -1463,7 +1463,7 @@ const machineAddCommand = Command.make("add", {
   ),
 }).pipe(
   Command.withDescription(
-    "Let another machine run your workspaces. It needs SSH and Docker or Podman, and gets full access to your saves.",
+    "Let another machine run your workspaces. It needs SSH, Podman and btrfs, and gets full access to your saves.",
   ),
   Command.withHandler((flags) =>
     withMachine(

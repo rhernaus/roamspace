@@ -137,7 +137,8 @@ Set up roamspace on this machine by following https://raw.githubusercontent.com/
 
 It follows [these instructions](docs/agent-setup.md). Your existing T3 Code and its threads stay as they are.
 
-**By hand:** you need Docker or Podman. The first machine keeps the saves of all your workspaces, so nothing leaves your
+**By hand:** you need Podman, and [a disk with btrfs](docs/guide.md#a-disk-with-btrfs), which can be a file. A machine that only lends
+can have Docker instead. The first machine keeps the saves of all your workspaces, so nothing leaves your
 machines. You can also [use an S3 bucket](docs/guide.md#your-own-storage).
 
 ```sh
@@ -146,6 +147,7 @@ curl -fLo ~/.local/bin/roamspace https://github.com/rhernaus/roamspace/releases/
 chmod +x ~/.local/bin/roamspace
 
 roamspace setup --login agents.env   # your API keys. With a subscription, leave out --login
+# Then make the disk with btrfs
 roamspace create demo
 roamspace connect demo --for you@example.com   # or --tailscale
 ```
@@ -158,7 +160,7 @@ step in the guide](docs/guide.md#set-up-the-first-machine)
 - **Agents:** Claude Code, Codex and OpenCode are in the image. T3 Code's other providers [work
   too](docs/guide.md#other-agents-and-accounts).
 - **Tools:** compilers, Postgres, Redis, `git`, `gh`, `glab` and T3 Code's browser. Agents are root in it, and
-  [what they change stays](docs/guide.md#what-agents-can-change).
+  [every file stays](docs/guide.md#what-agents-can-change), as on any computer.
 - **Docker:** with `--docker`, a workspace gets [a Docker of its own](docs/guide.md#docker-in-a-workspace).
 - **GPU and Android emulators:** with `--devices`, it can use [the GPU and KVM](docs/guide.md#gpu-and-virtual-machines) of
   its machine.

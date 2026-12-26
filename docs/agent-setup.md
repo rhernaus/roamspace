@@ -12,17 +12,18 @@ workspaces can move between them. It is unofficial.
   `request_secret` tool with `delivery: "file"` and read each file only inside the command that needs it.
   If you do not have that tool, ask the user to create the files themselves.
 - Do not touch the user's existing T3 Code install, its `~/.t3` folder or its service.
-- Do not install Docker, change group membership or use `sudo` without asking.
+- Do not install Podman, change group membership or use `sudo` without asking.
 - Stop and explain if a check fails. Do not work around it.
 
 ## 1. Check the machine
 
 ```sh
 uname -sm                                   # must be: Linux x86_64
-docker info || podman info                  # one must work for this user
+podman info                                 # must work for this user, without sudo
+stat -f -c %T ~/.roamspace/workspaces ~     # btrfs? Then only its mount option can be missing
 systemctl --user show-environment >/dev/null # must work. Its output can have secrets
 ldconfig -p | grep libatomic                # must print a line
-df -h ~                                     # at least 10 GB free
+df -h ~                                     # at least 30 GB free, and more for their projects
 command -v roamspace; ls -d ~/.roamspace    # already set up? Then ask what the user wants.
 ```
 
@@ -75,7 +76,13 @@ last 2 days, one per day for 30 days, and one per month for 12 months:
 ~/.local/bin/roamspace thin --days 2 --daily 30 --monthly 12 --yes
 ```
 
-## 5. Create and connect
+## 5. Make the disk
+
+Workspaces need btrfs, which can be in a file. Unless `~/.roamspace/workspaces` is on it already, follow [A disk with
+btrfs](https://github.com/rhernaus/roamspace/blob/main/docs/guide.md#a-disk-with-btrfs). It uses `sudo` and changes `/etc/fstab`, so
+show the user the commands and the size first, and wait for their OK.
+
+## 6. Create and connect
 
 ```sh
 ~/.local/bin/roamspace create <name>        # the first time takes a few minutes
@@ -87,7 +94,7 @@ last 2 days, one per day for 30 days, and one per month for 12 months:
 - **Tailscale:** ask the user to run `~/.local/bin/roamspace connect <name> --tailscale` in their own
   terminal. It prints a sign-in link and a pairing link that should not be in a chat.
 
-## 6. Check and hand over
+## 7. Check and hand over
 
 Run `~/.local/bin/roamspace list`. It should say `here (running)`, and show a last save within five
 minutes. Then tell the user:

@@ -1701,9 +1701,6 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
     return {
       engine: isDocker ? "Docker" : "Podman",
       answers: store !== "",
-      docker: isDocker
-        ? Number.parseInt(yield* says(engine!, ...prefix, "version", "-f", "{{.Server.Version}}"), 10) || undefined
-        : undefined,
       service: yield* succeeds(["systemctl", "--user", "is-active", SERVICE]),
       storage:
         (yield* keptHere) === undefined ? undefined : yield* succeeds(["systemctl", "--user", "is-active", STORAGE_SERVICE]),
@@ -1715,6 +1712,7 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
       ...memory(),
       clock: clock === undefined || Number.isNaN(clock) ? undefined : clock,
       btrfs: (yield* says("stat", "-f", "-c", "%T", files.workspaces)) === "btrfs",
+      runs: (yield* Effect.flatMap(host, (workspaces) => workspaces.local)).length > 0 || (yield* lending) === undefined,
     };
   });
 
