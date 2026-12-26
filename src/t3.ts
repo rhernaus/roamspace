@@ -44,6 +44,8 @@ export const NOT_SAVED = [
   "codex/auth.json",
 ];
 
+/** Answers without a sign-in. `image/doctor.sh` asks for it, and `test/compat.sh` checks it. */
+export const ABOUT = "/.well-known/t3/environment";
 /** Agents have the ID of their thread in this variable. `image/away.mjs` reads it. */
 export const THREAD = "T3CODE_THREAD_ID";
 /**

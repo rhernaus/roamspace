@@ -14,12 +14,25 @@ changes=/state/system.tar packages=/state/packages whose=/state/system.owners
 new=/state/cache/roamspace
 
 # Those of another architecture are called `name:i386`.
-installed() { dpkg-query -W -f '${Package}\n${Package}:${Architecture}\n' | sort -u; }
+# And some have another name in a newer system, which says what it stands in for.
+installed() { { dpkg-query -W -f '${Package}\n${Package}:${Architecture}\n'; dpkg-query -W -f '${Provides}\n' | tr ',' '\n' | sed 's/^ *//; s/[ :(].*//'; } | sort -u; }
 give() { chown "$(cat "$own/user")" "$@"; }
 
 others_use_sudo() { pgrep -ax sudo | grep -qv roamspace/as-root; }
 # The log has only the start of a command. So while one runs, it is not known whether this has all of it.
 finished() { others_use_sudo || mv "$own/keeping" "$own/kept"; }
+# Another name for the archive, before a new one takes its place. That is the same file, so it cannot end halfway.
+set_aside() {
+  local old=/state/system-old.tar one
+  [ ! -e "$old" ] || old=/state/system-old-$(date +%Y%m%d-%H%M%S).tar
+  # An earlier start that was cut off can have done this already.
+  for one in /state/system-old*.tar; do [ -L "$one" ] || [ ! "$one" -ef "$changes" ] || old=$one; done
+  if [ "$old" -ef "$changes" ] || ln "$changes" "$old"; then rm -f "$own/untouchable"; else echo "$1" > "$own/untouchable"; old=$changes; fi
+  echo "$1 All of it is in $old." > "$own/incomplete"
+  cat "$own/incomplete"
+  cp "$own/incomplete" /state/system-note && give /state/system-note || true # until news.sh has told it
+  [ ! -e "$own/untouchable" ]
+}
 keep() {
   [ ! -e /state/clean-system ] || return 0
   exec 8> "$own/lock"
@@ -35,6 +48,8 @@ keep() {
   give "$new/packages"
   mv "$new/packages" "$packages"
 
+  # There was no second name for it yet, such as with a full disk. Without that, it stays as it is.
+  [ ! -e "$own/untouchable" ] || set_aside "$(cat "$own/untouchable")" || { echo "$changes has what could not be put back, and there is no room for a second name." >&2; return 1; }
   local code
   for _ in 1 2 3; do
     code=0
@@ -58,16 +73,16 @@ keep() {
 # Only for `watch`, which looks often. A root shell that was opened before goes on without a line in the log.
 unkept() { [ ! -e "$own/kept" ] || [ /var/log/sudo.log -nt "$own/kept" ]; }
 
-# Those that are not from Debian also need their source, which is back already.
+# Those that are not from Ubuntu also need their source, which is back already.
 install_again() {
   local names=() name options=(-q -y -o DPkg::Lock::Timeout=600 -o Dpkg::Options::=--force-confold)
   mapfile -t names < "$own/missing"
   # Without this link, the old archive would keep its place on the disk.
   [ ${#names[@]} -gt 0 ] || { rm -f "$new/first.tar"; return 0; }
-  # Until Debian answers. Another source can be gone for good.
+  # Until Ubuntu answers. Another source can be gone for good.
   for _ in $(seq 60); do
     ! apt-get -q -o APT::Update::Error-Mode=any update || break
-    ! compgen -G '/var/lib/apt/lists/*debian.org*Packages*' > /dev/null || break
+    ! compgen -G '/var/lib/apt/lists/*ubuntu.com*Packages*' > /dev/null || break
     sleep 10
   done
   # One of them can be gone.
@@ -127,11 +142,23 @@ case $1 in
     [ ! -e /state/clean-system ] || rm -f "$changes" "$packages" "$whose" /state/clean-system
     # It asks for a right that a container may not have, and then does not start at all. It can do without.
     /usr/bin/ping -V > /dev/null 2>&1 || setcap -r /usr/bin/ping || true
-    [ ! -s "$changes" ] || "$own_programs/changes" restore "$changes" || { cp "$changes" /state/system-old.tar && give /state/system-old.tar; echo "All of it is still in /state/system-old.tar."; }
+    # What an agent changed in /etc of Debian does not fit in Ubuntu, and a source of its packages would stop all updates.
+    # The archive itself says which system it is of, so that the two cannot differ. Before 0.17.0 it was always Debian 12.
+    system=$(. /etc/os-release && echo "$ID-$VERSION_ID")
+    before=$(tar xOf "$changes" etc/roamspace-system 2> /dev/null || true) # it also fails if a later part is damaged
+    before=${before:-debian-12}
+    if [ -s "$changes" ] && [ "$system" != "$before" ]; then
+      set_aside "The system was $before and is $system now. So your changes in /etc and the sources of packages are not put back." || true
+      "$own_programs/changes" restore "$changes" other || true
+    elif [ -s "$changes" ]; then
+      "$own_programs/changes" restore "$changes" || set_aside "Not all changes to the system could be put back." || true
+    fi
+    echo "$system" > /etc/roamspace-system
+    [ -z "$(ls /usr/local/share/ca-certificates 2> /dev/null)" ] || update-ca-certificates > /dev/null || true
     touch "$own/back"
     "$own_programs/changes" names "$changes" "$whose" || true
     # Packages will write over their files that an agent changed. This one stays until then, also if there is a save.
-    mkdir -p "$new" && rm -f "$new/first.tar" && { [ ! -s "$changes" ] || ln "$changes" "$new/first.tar" || cp "$changes" "$new/first.tar"; } || rm -f "$new/first.tar"
+    mkdir -p "$new" && rm -f "$new/first.tar" && { [ ! -s "$changes" ] || [ "$system" != "$before" ] || ln "$changes" "$new/first.tar" || cp "$changes" "$new/first.tar"; } || rm -f "$new/first.tar"
     comm -13 <(installed) <(sort -u "$packages" 2> /dev/null) > "$own/missing"
     divide "$2" "$3" || echo "So there are no screens in this workspace."
     setsid "$0" watch > /var/log/roamspace.log 2>&1 < /dev/null &

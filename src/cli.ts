@@ -20,6 +20,8 @@ import relayScript from "../relay.sh" with { type: "text" };
 import { money } from "./agents.ts";
 import { CAP_CURRENCY, spentIn } from "./budget.ts";
 import type { Offer } from "./clouds.ts";
+import { judge, show } from "./doctor.ts";
+import { install, isNewer, newest } from "./update.ts";
 import type { WorkspaceHost, WorkspaceStatus } from "./Host.ts";
 import { describeImage, imageForT3 } from "./image.ts";
 import { OWN } from "./pool.ts";
@@ -46,6 +48,7 @@ const dockerFlag = Flag.Boolean("docker");
 const devicesFlag = Flag.Boolean("devices");
 const timeZoneFlag = Flag.String("time-zone").pipe(Flag.withMetavar("zone"));
 const OVERDUE_MS = 15 * 60_000;
+const NOTES = "https://github.com/rhernaus/roamspace/blob/main/docs/updates.md";
 
 const usage = (message: string) =>
   Effect.fail(new CliError.UserError({ cause: "workspace", userMessage: message }));
@@ -570,15 +573,25 @@ const saveCommand = Command.make("save", {
   ),
 );
 
-const listCommand = Command.make("list", homeFlag).pipe(
+const listCommand = Command.make("list", {
+  ...homeFlag,
+  name: Argument.String("name").pipe(Argument.withDescription("Only this workspace."), Argument.optional),
+}).pipe(
+  // What people type first.
+  Command.withAlias("status"),
   Command.withDescription("Show all your workspaces and where they are, and the extra machines in use from here."),
   Command.withHandler((flags) =>
     withMachine(
       flags,
       Effect.fnUntraced(function* (machine) {
         const host = yield* machine.host;
-        const { workspaces, missing } = yield* host.all;
-        const rentals = yield* machine.rentals;
+        const only = Option.getOrUndefined(flags.name);
+        const all = yield* host.all;
+        const { missing } = all;
+        const workspaces = all.workspaces.filter(({ name }) => only === undefined || name === only);
+        const rentals = (yield* machine.rentals).filter(({ name }) => only === undefined || name === only);
+        if (only !== undefined && workspaces.length === 0)
+          return yield* usage(`There is no workspace named ${only}${missing === null ? "" : `, as far as this machine knows. ${missing}`}. See all with \`roamspace list\`.`);
         if (missing !== null) yield* Console.log(`Workspaces of your other machines are not in this list. ${missing}`);
         else if (workspaces.length === 0 && rentals.length === 0) yield* Console.log("No workspaces yet.");
         for (const workspace of workspaces) {
@@ -611,7 +624,7 @@ const listCommand = Command.make("list", homeFlag).pipe(
             ].join("\n"),
           );
         }
-        const lending = yield* machine.lending;
+        const lending = only === undefined ? yield* machine.lending : undefined;
         if (lending !== undefined) {
           const loans = lending === "unknown" ? [] : lending.loans;
           yield* Console.log(
@@ -639,6 +652,10 @@ const connectCommand = Command.make("connect", {
     Flag.withDescription("Use Tailscale: the workspace joins your tailnet as its own device."),
     Flag.withDefault(false),
   ),
+  ssh: Flag.Boolean("ssh").pipe(
+    Flag.withDescription("Also let your tailnet log in with `ssh t3@<name>`, as far as its rules allow. Off again with --no-ssh."),
+    Flag.optional,
+  ),
   authKey: Flag.String("auth-key").pipe(
     Flag.withDescription("File with a Tailscale auth key. Without it, you sign in with a link."),
     Flag.optional,
@@ -651,6 +668,12 @@ const connectCommand = Command.make("connect", {
       Effect.fnUntraced(function* (machine) {
         const { name } = flags;
         yield* checkName(name);
+        // It joined before, and only this changes.
+        if (Option.isSome(flags.ssh) && Option.isNone(flags.for) && !flags.tailscale) {
+          yield* (yield* machine.host).exec(name, ["tailscale", "set", `--ssh=${flags.ssh.value}`]);
+          return yield* Console.log(flags.ssh.value ? `✓ ssh t3@${name}   (with \`tmux\`, work goes on when you leave)` : "✓ No SSH anymore.");
+        }
+        if (Option.isSome(flags.ssh) && Option.isSome(flags.for)) return yield* usage("--ssh is for a workspace on Tailscale. Use it alone, or with --tailscale.");
         if (Option.isSome(flags.for) === flags.tailscale)
           return yield* usage("Choose one: --for <email> for T3 Connect, or --tailscale.");
         const host = yield* machine.host;
@@ -659,6 +682,7 @@ const connectCommand = Command.make("connect", {
         const key = Option.isSome(flags.authKey) ? (yield* readFile(flags.authKey.value)).trim() : "";
         yield* host.exec(name, ["tailscale", "workspace-join", name], { stdin: key, show: true });
         yield* host.exec(name, ["t3", "pair", "--tailscale"], { show: true });
+        if (Option.isSome(flags.ssh)) yield* host.exec(name, ["tailscale", "set", `--ssh=${flags.ssh.value}`]);
       }),
     ),
   ),
@@ -684,6 +708,104 @@ const execCommand = Command.make("exec", {
         const code = yield* (yield* machine.host).enter(flags.name, flags.command, terminal);
         // The command said what was wrong itself.
         process.exitCode = code;
+      }),
+    ),
+  ),
+);
+
+const screensCommand = Command.make("screens", { ...homeFlag, name: nameArgument }).pipe(
+  Command.withDescription("Open a main screen in a workspace, from which you can watch the screens of all its agents. Shows its address and password."),
+  Command.withHandler((flags) =>
+    withMachine(
+      flags,
+      Effect.fnUntraced(function* (machine) {
+        yield* checkName(flags.name);
+        yield* Console.log(yield* (yield* machine.host).exec(flags.name, ["screens", "main"]));
+      }),
+    ),
+  ),
+);
+
+const doctorCommand = Command.make("doctor", homeFlag).pipe(
+  Command.withDescription("Check this machine and the workspaces that run on it. It changes nothing."),
+  Command.withHandler((flags) =>
+    withMachine(
+      flags,
+      Effect.fnUntraced(function* (machine) {
+        const findings = judge(yield* machine.facts);
+        yield* Console.log(["This machine", ...findings.map(show)].join("\n"));
+        const host = yield* machine.host;
+        let failed = findings.some(({ state }) => state === "fail");
+        for (const name of yield* host.local) {
+          if ((yield* host.status(name)).container !== "running") continue;
+          yield* Console.log(`\n${name}`);
+          const code = yield* host.enter(name, ["sh", "-c", "command -v workspace-doctor > /dev/null || { echo 'WARN  It runs on an older image. Restart it once: roamspace restart'; exit 0; }; exec workspace-doctor"], false);
+          failed ||= code !== 0;
+        }
+        if (failed) process.exitCode = 1;
+      }),
+    ),
+  ),
+);
+
+const reasonOf = (error: { readonly message: string }) => ("userMessage" in error ? String(error.userMessage) : error.message);
+
+const updateCommand = Command.make("update", {
+  ...homeFlag,
+  all: Flag.Boolean("all").pipe(
+    Flag.withDescription("Also on your other machines, which all need the same version."),
+    Flag.withDefault(false),
+  ),
+  yes: Flag.Boolean("yes").pipe(Flag.withDescription("Without asking first."), Flag.withDefault(false)),
+}).pipe(
+  Command.withDescription("Update roamspace. Workspaces keep running, and get the new image when you restart them."),
+  Command.withHandler((flags) =>
+    withMachine(
+      flags,
+      Effect.fnUntraced(function* (machine) {
+        const { executable } = machine;
+        if (executable === null) return yield* usage("This runs from its source, so there is nothing to update. Use `git pull`.");
+        const attempt = <A>(run: () => Promise<A>) =>
+          Effect.tryPromise({ try: run, catch: (cause) => cause as Error }).pipe(
+            Effect.catch((error) => usage(`Not updated. ${error.message}`)),
+          );
+        const peers = Object.entries(yield* machine.peers);
+        const versionOf = (peer: { readonly target: string; readonly command: string }) =>
+          runOn(peer.target, `${peer.command} --version`).pipe(Effect.map((text) => /(\d+\.\d+\.\d+)\s*$/u.exec(text)?.[1] ?? "unknown"));
+        if (flags.all)
+          for (const [name, peer] of peers)
+            yield* versionOf(peer).pipe(
+              Effect.catch((error) => usage(`${name} does not answer, so nothing changed: all machines need the same version. ${reasonOf(error).slice(-200)}`)),
+            );
+        const wanted = yield* attempt(() => newest());
+        const isOut = isNewer(wanted, version);
+        if (isOut) {
+          yield* Console.log(`roamspace ${wanted} is out. Here is ${version}.\nWhat changes, and what to do first: ${NOTES}`);
+          if (!flags.yes && !(yield* Prompt.run(Prompt.Confirm({ message: "Update now?", initial: false })))) return;
+          yield* attempt(() => install(wanted, executable));
+        }
+        // Also if it is the newest already: an earlier attempt can have stopped here.
+        if (!(yield* machine.restartService))
+          return yield* usage("The new version is there, but the service did not restart. Run `systemctl --user restart roamspace`, and then this again.");
+        const now = isOut ? wanted : version;
+        yield* Console.log(`✓ This machine has ${now}${isOut ? "" : ", the newest"}.`);
+        if (!flags.all && peers.length > 0)
+          return yield* Console.log(`\nYour other machines need the same version. For ${peers.map(([name]) => name).join(", ")}: roamspace update --all`);
+        if (flags.all && !isOut && !flags.yes && peers.length > 0 && !(yield* Prompt.run(Prompt.Confirm({ message: `Copy it to ${peers.map(([name]) => name).join(", ")}?`, initial: false })))) return;
+        let failed = 0;
+        for (const [name, peer] of peers)
+          // Exactly this program, which also works for a machine that cannot update itself yet.
+          yield* copyTo(peer.target, executable).pipe(
+            Effect.andThen(runOn(peer.target, `sh -c ${quote("[ ! -e ~/.config/systemd/user/roamspace.service ] || systemctl --user restart roamspace")}`)),
+            Effect.andThen(versionOf(peer)),
+            Effect.flatMap((there) => (there === now ? Console.log(`✓ ${name} too.`) : usage(`it still has ${there}, in another place than ~/.local/bin`))),
+            Effect.catch((error) => {
+              failed += 1;
+              return Console.log(`✗ ${name}: ${reasonOf(error).slice(-300)}`);
+            }),
+          );
+        if (failed > 0) return yield* usage(`${failed} of your machines do not have ${now} yet. Solve that and run this again, before you restart or move a workspace.`);
+        yield* Console.log("\nThen restart each workspace once, when its agents are done: roamspace restart <workspace>");
       }),
     ),
   ),
@@ -1127,7 +1249,8 @@ const copyTo = Effect.fn("cli.copyTo")(function* (target: string, executable: st
     yield* runOn(
       target,
       sh(
-        `set -e; mkdir -p "$HOME/.local/bin"; cat > ${REMOTE}.next; chmod 755 ${REMOTE}.next; mv ${REMOTE}.next ${REMOTE}`,
+        // A connection that breaks looks like the end of the file.
+        `set -e; mkdir -p "$HOME/.local/bin"; cat > ${REMOTE}.next; [ "$(sha256sum < ${REMOTE}.next)" = "${ours}  -" ] || { rm ${REMOTE}.next; echo "It did not arrive whole, so nothing changed." >&2; exit 1; }; chmod 755 ${REMOTE}.next; mv ${REMOTE}.next ${REMOTE}`,
       ),
       { file: executable },
     );
@@ -1268,7 +1391,10 @@ export const command = Command.make("roamspace").pipe(
     createCommand,
     connectCommand,
     execCommand,
+    screensCommand,
     listCommand,
+    doctorCommand,
+    updateCommand,
     moveCommand,
     burstCommand,
     relayCommand,

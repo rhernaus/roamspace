@@ -4,7 +4,9 @@
   changes image                         when the image is built: writes down what it has below /opt and /usr/local
   changes list <since> <state> <last>   names what changed since the file <since> was made, with a NUL after each. Writes
                                         to <state> what it saw. Exit code 3 if that is the same as in <last>
-  changes restore <archive>             puts all of it back that it can, and says what it cannot. Then the exit code is 1
+  changes restore <archive> [other]     puts all of it back that it can, and says what it cannot. Then the exit code is 1.
+                                        With `other`, the archive is of another system than this one, such as Debian. Its
+                                        settings and sources of packages do not fit here
   changes names <archive> <file>        remembers in <file> which files are of users that are not there yet
   changes packaged <archive>            once the packages are there: puts back what an agent changed in their files
   changes owners <file> <since>         and gives the files of <file> to the users of the packages
@@ -23,16 +25,21 @@ import sys
 import tarfile
 
 ROOT = os.environ.get("CHANGES_ROOT", "/")
+# Where packages put programs below /etc. Someone can turn one off by taking away that right.
+SCRIPTS = re.compile(r"etc/(cron\.(hourly|daily|weekly|monthly)|init\.d|network/if-[a-z-]+\.d|kernel/[a-z]+\.d)/")
+OWNER = int(os.environ.get("CHANGES_OWNER", "0"))
 IMAGE = os.environ.get("CHANGES_IMAGE", "/usr/local/lib/roamspace/image.json")
 PLACES = ["etc", "opt", "root", "srv", "usr/local", "usr/share/keyrings", "var/lib/dpkg/arch"]
-# The engine writes the names of this machine, and users come back with their packages.
+# The engine writes the names of this machine, users come back with their packages, and as-root.sh makes the list of
+# trusted certificates again.
 NEVER = re.compile(r"etc/((passwd|group|g?shadow|subuid|subgid)-?|hosts|hostname|resolv\.conf|mtab|machine-id|ld\.so\.cache"
-                   r"|\.pwd\.lock)|root/\.cache(/.*)?", re.S)
+                   r"|\.pwd\.lock|ssl/certs/ca-certificates\.crt)|root/\.cache(/.*)?", re.S)
 # Of roamspace itself. An old one that comes back would run instead of the one in a newer image.
 OURS = re.compile(r"opt/t3-[^/]*(/.*)?|usr/local/(lib|share)/roamspace(/.*)?|usr/local/share/novnc(/.*)?"
                   r"|usr/local/lib/node_modules/(@anthropic-ai|@openai|@opencode)(/.*)?"
                   r"|usr/local/bin/(t3|start-workspace|start-lent|tailscale|away|screens|apt|apt-get|apt-cache|systemctl"
-                  r"|service|systemd-run|journalctl|claude|codex|opencode)", re.S)
+                  r"|service|systemd-run|journalctl|claude|codex|opencode|google-chrome|google-chrome-stable|chromium|chromium-browser"
+                  r"|workspace-doctor)", re.S)
 
 
 def content(path: str) -> str:
@@ -61,12 +68,23 @@ def sums() -> dict[str, str]:
         if name.endswith(".md5sums"):
             with open(os.path.join(lists, name), errors="surrogateescape") as file:
                 known.update((line[34:].rstrip("\n"), line[:32]) for line in file)
+    # Settings are in another list: ` /etc/app.conf <sum>`.
+    with contextlib.suppress(OSError), open(os.path.join(ROOT, "var/lib/dpkg/status"), errors="surrogateescape") as file:
+        known.update((match[1], match[2]) for match in re.finditer(r"^ /(etc/.+?) ([0-9a-f]{32})(?: obsolete)?$", file.read(), re.M))
     return known
 
 
 def is_as_packaged(path: str, known: str) -> bool:
     with open(path, "rb") as file:
         return hashlib.file_digest(file, lambda: hashlib.md5(usedforsecurity=False)).hexdigest() == known
+
+
+def is_made_again(path: str) -> bool:
+    """A link that update-ca-certificates makes: to a certificate that it knows, or to such a link by the hash of its name."""
+    to = os.readlink(path)
+    if re.fullmatch(r"[0-9a-f]{8}\.\d+", os.path.basename(path)) and "/" not in to and os.path.islink(os.path.join(os.path.dirname(path), to)):
+        to = os.readlink(os.path.join(os.path.dirname(path), to))
+    return re.match(r"/usr/(local/)?share/ca-certificates/", to) is not None
 
 
 def walk(place: str):
@@ -94,7 +112,7 @@ def image() -> None:
     known = {name: content(os.path.join(ROOT, name)) for place in ("opt", "usr/local") for name, about in walk(place)
              if stat.S_ISREG(about.st_mode) or stat.S_ISLNK(about.st_mode)}
     with open(IMAGE, "w") as file:
-        json.dump(known, file)
+        json.dump({"files": known, "modes": {name: stat.S_IMODE(about.st_mode) for name, about in walk("etc") if stat.S_ISREG(about.st_mode)}}, file)
 
 
 def changed(since: str, state: str, last: str) -> int:
@@ -113,16 +131,23 @@ def changed(since: str, state: str, last: str) -> int:
                 return 3
     with open(IMAGE) as file:
         known = json.load(file)
-    original = sums() if any(name in packaged for name, _ in found) else {}
+    original = sums()
     for name, about in found:
         path = os.path.join(ROOT, name)
         try:
             if stat.S_ISREG(about.st_mode) or stat.S_ISLNK(about.st_mode):
-                # Such as after `chown -R` of all of /usr/local.
-                if name in known and content(path) == known[name]:
+                if stat.S_ISLNK(about.st_mode) and name.startswith("etc/ssl/certs/") and is_made_again(path):
                     continue
-                # What a package brought is there again anyway, except for settings.
-                if not name.startswith("etc/") and name in packaged and (name not in original or is_as_packaged(path, original[name])):
+                # Such as after `chown -R` of all of /usr/local.
+                if name in known["files"] and content(path) == known["files"][name]:
+                    continue
+                # What a package brought is there again anyway. Also a newer one, which must not become an old one later.
+                # Unless someone changed who may read it.
+                mode = known["modes"].get(name, 0o755 if SCRIPTS.match(name) else 0o644)
+                usual = not name.startswith("etc/") or (about.st_uid, about.st_gid, stat.S_IMODE(about.st_mode)) == (OWNER, OWNER, mode)
+                if stat.S_ISREG(about.st_mode) and usual and name in original and is_as_packaged(path, original[name]):
+                    continue
+                if not name.startswith("etc/") and name in packaged and name not in original:
                     continue
         except OSError:
             continue  # gone meanwhile
@@ -130,7 +155,7 @@ def changed(since: str, state: str, last: str) -> int:
     return 0
 
 
-def restore(archive: str) -> int:
+def restore(archive: str, system: str = "") -> int:
     failed = []
     try:
         with tarfile.open(archive) as tar:
@@ -138,6 +163,8 @@ def restore(archive: str) -> int:
             tar.extraction_filter = getattr(tarfile, "fully_trusted_filter", None)
             for one in tar:
                 if NEVER.fullmatch(one.name) or OURS.fullmatch(one.name):
+                    continue
+                if system == "other" and re.match(r"(etc|usr/share/keyrings|var/lib/dpkg)(/|$)", one.name):
                     continue
                 path = os.path.join(ROOT, one.name)
                 try:

@@ -2,5 +2,5 @@
 # With Podman, only the groups that it started with can use KVM.
 Defaults !env_reset, !secure_path, preserve_groups, logfile=/var/log/sudo.log
 # This one only reads what the others changed.
-Defaults!/usr/local/lib/roamspace/as-root !logfile
+Defaults!/usr/local/lib/roamspace/as-root,/usr/bin/true !logfile
 t3 ALL=(ALL:ALL) NOPASSWD: ALL

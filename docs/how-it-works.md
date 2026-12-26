@@ -176,6 +176,8 @@ Agents are root in the container, and nothing on your machine:
   that all of it can be stopped at once, and that a program that uses too much memory ends alone.
 - **T3 Code does not know about that `systemd`**, so it manages its agents as before.
 - **A screen** is an X server with a password of its own, which is new for each screen.
+- **Each agent has a browser profile of its own**, and its shells find its screen by the name of its session.
+- **The main screen** has the passwords of all others, so its own password opens all of them.
 - **The page to watch it** has [noVNC](https://novnc.com), and comes from the same service, on port 5910. It passes
   everything on to the X server, which checks the password. While you click or type there, and for 10 seconds after, the
   agent's tools refuse to do so. For longer pauses, agents are told to look at who has control in T3 Code. This is not a
@@ -199,7 +201,7 @@ Agents are root in the container, and nothing on your machine:
 | **A container on a machine that lends** | Run any command, and use that machine's network | See that machine's own files, or reach other containers directly |
 | **A rented machine and its provider** | See the projects sent there, with their Git history, and what commands print | Open your saves, or get your sign-ins |
 | **An agent, with `roamspace relay`** | Ask for commands on the machine where you started it. They have all the rights of your account there. [What you asked for can run by itself](#commands-where-only-you-can-log-in), if you chose that | Run anything else without your approval, or see output that you keep |
-| **A device on your tailnet** | Reach every port in a workspace that is on Tailscale, such as T3 Code, a dev server or a screen | Use T3 Code before you pair it, or see a screen without its password |
+| **A device on your tailnet** | Reach every port in a workspace that is on Tailscale, such as T3 Code, a dev server or a screen | Use T3 Code before you pair it, or see a screen without its password. With `connect --ssh`, the rules of your tailnet say who can log in, and that person is root there |
 
 **Keep in mind:**
 

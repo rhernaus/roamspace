@@ -47,7 +47,8 @@ alone=0
 while kill -0 $! 2> /dev/null; do
   # A command here can kill this too, such as `pkill sleep`.
   sleep 5 || true
-  if pgrep -f '^sshd: t3' > /dev/null; then alone=0; else alone=$((alone + 5)); fi
+  # Since OpenSSH 9.8, each connection has a program of its own.
+  if pgrep -f '^sshd(-session)?: t3' > /dev/null; then alone=0; else alone=$((alone + 5)); fi
   [ "$alone" -lt "$idle_seconds" ] || exit 0
   # The owner's own programs need the rest.
   [ "$(free_mb)" -ge 5120 ] || { echo "The disk is almost full, so this ends." >&2; exit 1; }

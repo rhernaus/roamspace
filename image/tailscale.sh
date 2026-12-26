@@ -22,12 +22,14 @@ case "${1:-}" in
   workspace-join)
     daemon
     key=$(cat)
+    # `up` refuses if it does not hear about what is not the default.
+    ssh=$(/opt/tailscale/tailscale --socket="$socket" debug prefs 2> /dev/null | jq -r '.RunSSH // false' || echo false)
     if [ -n "$key" ]; then
-      printf %s "$key" > /tmp/tailscale-key
-      trap 'rm -f /tmp/tailscale-key' EXIT
-      /opt/tailscale/tailscale --socket="$socket" up --hostname="$2" --auth-key=file:/tmp/tailscale-key --timeout=60s
+      printf %s "$key" > /dev/shm/tailscale-key
+      trap 'rm -f /dev/shm/tailscale-key' EXIT
+      /opt/tailscale/tailscale --socket="$socket" up --ssh="$ssh" --hostname="$2" --auth-key=file:/dev/shm/tailscale-key --timeout=60s
     else
-      /opt/tailscale/tailscale --socket="$socket" up --hostname="$2"
+      /opt/tailscale/tailscale --socket="$socket" up --ssh="$ssh" --hostname="$2"
     fi
     ;;
   *) exec /opt/tailscale/tailscale --socket="$socket" "$@" ;;

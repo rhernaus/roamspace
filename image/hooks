@@ -1,0 +1,5 @@
+{
+  "hooks": {
+    "SessionStart": [{ "hooks": [{ "type": "command", "command": "/usr/local/lib/roamspace/news", "timeout": 10 }] }]
+  }
+}

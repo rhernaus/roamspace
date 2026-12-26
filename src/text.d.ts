@@ -38,3 +38,11 @@ declare module "*/tint2rc" {
   const text: string;
   export default text;
 }
+declare module "*/xterm" {
+  const text: string;
+  export default text;
+}
+declare module "*/hooks" {
+  const text: string;
+  export default text;
+}

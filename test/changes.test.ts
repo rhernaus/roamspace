@@ -17,7 +17,7 @@ const read = (name: string) => fs.readFileSync(at("root", name), "utf8");
 const run = (...args: string[]) => {
   const { status, stdout, stderr } = spawnSync("python3", [path.resolve("image/changes.py"), ...args], {
     encoding: "utf8",
-    env: { ...process.env, CHANGES_ROOT: at("root"), CHANGES_IMAGE: at("image.json") },
+    env: { ...process.env, CHANGES_ROOT: at("root"), CHANGES_IMAGE: at("image.json"), CHANGES_OWNER: `${process.getuid!()}` },
   });
   assert.strictEqual(stderr, "");
   return { status, out: stdout };
@@ -127,6 +127,33 @@ it("remembers whose files they are until their package is back, also after an ea
   assert.isFalse(fs.existsSync(at("owners")));
 });
 
+it("leaves out settings that are as their package made them", () => {
+  const theirs = "newer defaults\n";
+  write("etc/theirs.conf", theirs);
+  write("etc/ssl/certs/ca-certificates.crt", "a list that is made again");
+  fs.symlinkSync("/usr/share/ca-certificates/mozilla/One.crt", at("root/etc/ssl/certs/One.pem"));
+  fs.symlinkSync("One.pem", at("root/etc/ssl/certs/0a1b2c3d.0"));
+  write("var/lib/dpkg/status", `Package: app\nConffiles:\n /etc/theirs.conf ${createHash("md5").update(theirs).digest("hex")}\nDescription: x\n`);
+  assert.deepStrictEqual(list().names.filter((name) => !name.endsWith("/certs") && name !== "etc" && name !== "etc/ssl"), []);
+  // The same text, but not for everyone anymore.
+  fs.chmodSync(at("root/etc/theirs.conf"), 0o600);
+  assert.include(list().names, "etc/theirs.conf");
+  fs.chmodSync(at("root/etc/theirs.conf"), 0o644);
+  write("etc/theirs.conf", "mine\n");
+  fs.symlinkSync("my-server.pem", at("root/etc/ssl/certs/99887766.0"));
+  fs.symlinkSync("One.pem", at("root/etc/ssl/certs/app-ca.pem")); // someone's own name for a known one
+  for (const name of ["my-server.pem", "123abcde.0"]) write(`etc/ssl/certs/${name}`, "nobody else has this one");
+  assert.includeMembers(list().names, ["etc/theirs.conf", "etc/ssl/certs/my-server.pem", "etc/ssl/certs/123abcde.0", "etc/ssl/certs/99887766.0", "etc/ssl/certs/app-ca.pem"]);
+  assert.notInclude(list().names, "etc/ssl/certs/0a1b2c3d.0");
+  // A program that a package runs each day, and that someone turned off.
+  write("etc/cron.daily/theirs", theirs);
+  write("var/lib/dpkg/status", `Package: app\nConffiles:\n /etc/cron.daily/theirs ${createHash("md5").update(theirs).digest("hex")}\n`);
+  fs.chmodSync(at("root/etc/cron.daily/theirs"), 0o755);
+  assert.notInclude(list().names, "etc/cron.daily/theirs");
+  fs.chmodSync(at("root/etc/cron.daily/theirs"), 0o644);
+  assert.include(list().names, "etc/cron.daily/theirs");
+});
+
 it("keeps a folder in place of a file of the image", () => {
   fs.rmSync(at("root/usr/local/bin/just"));
   write("usr/local/bin/just/inside", "x");
@@ -137,6 +164,17 @@ it("keeps a folder in place of a file of the image", () => {
   write("usr/local/bin/just", "just");
   assert.deepStrictEqual(run("restore", at("a.tar")), { status: 0, out: "" });
   assert.strictEqual(read("usr/local/bin/just/inside"), "x");
+});
+
+it("leaves the settings of another system alone, and puts back the rest", () => {
+  for (const name of ["etc/apt/sources.list.d/theirs.list", "etc/app.conf", "opt/mine", "root/notes"]) write(name, "from Debian");
+  pack(list().names);
+  for (const name of ["opt/mine", "root/notes"]) fs.rmSync(at("root", name));
+  fs.rmSync(at("root/etc/apt"), { recursive: true });
+  write("etc/app.conf", "of Ubuntu");
+  assert.deepStrictEqual(run("restore", at("a.tar"), "other"), { status: 0, out: "" });
+  assert.deepStrictEqual(["opt/mine", "root/notes", "etc/app.conf"].map(read), ["from Debian", "from Debian", "of Ubuntu"]);
+  assert.isFalse(fs.existsSync(at("root/etc/apt")));
 });
 
 it("notices an archive with a damaged part, or without its end", () => {

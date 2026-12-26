@@ -5,6 +5,9 @@
                   systemd runs it, see session.sh
   screens tools   the MCP server that gives one agent session the tools to see and use its screen
   screens list    the open screens
+  screens main    the main screen for a person, which shows the others. Prints its address and password
+  screens view N  shows screen N there, on its own page
+  screens menu    what the menu of the bar has
 
 A session holds one connection to the service, from its first use of a tool. When that closes, because the session
 ended or was killed, the service removes the screen and all that runs on it. Everything on screen N is in screen-N.slice,
@@ -15,6 +18,8 @@ From t3os-space and desktop_mcp.py of t3os (https://github.com/pingdotgg/t3os), 
 
 import base64
 import contextlib
+import ctypes
+import glob
 import hashlib
 import http.server
 import inspect
@@ -30,15 +35,20 @@ import sys
 import threading
 import time
 import uuid
+from xml.sax.saxutils import quoteattr
 
 DIR = os.environ.get("SCREENS_DIR", "/tmp/roamspace-screens")
 SOCK = f"{DIR}/service.sock"
 # Of the browser. It can get large, so it is not in memory, and not in a save.
 PROFILES = "/state/cache/screens"
+# A file for each agent session, with its display. bash-env.sh reads it for the agent's own shell.
+SESSIONS = f"{DIR}/by-session"
 # The page to watch a screen on, and noVNC, which it uses.
 PAGE = os.environ.get("SCREENS_PAGE", "/usr/local/share/roamspace/screen.html")
 NOVNC = os.environ.get("SCREENS_NOVNC", "/usr/local/share/novnc")
 MOST = 40
+MAIN = MOST + 1  # for a person, who sees the others from there
+WALLPAPER = os.path.expanduser("~/.config/roamspace/wallpaper.png")
 SIZE = "1440x900"
 # How long the agent's own input waits after the user's last click or key, in seconds.
 PAUSE = 10
@@ -80,6 +90,40 @@ def listens(n: int) -> bool:
         return probe.connect_ex(("127.0.0.1", port(n))) == 0
 
 
+def des(key: bytes, data: bytes) -> bytes:
+    """DES as VNC uses it, with the bits of each byte of the key reversed. Triple DES with one key is the same, and
+    OpenSSL still has that."""
+    crypto = ctypes.CDLL("libcrypto.so.3")
+    crypto.EVP_CIPHER_CTX_new.restype = crypto.EVP_des_ede3_ecb.restype = ctypes.c_void_p
+    context, cipher = ctypes.c_void_p(crypto.EVP_CIPHER_CTX_new()), ctypes.c_void_p(crypto.EVP_des_ede3_ecb())
+    triple = bytes(int(f"{byte:08b}"[::-1], 2) for byte in key) * 3
+    out, size = ctypes.create_string_buffer(len(data) + 8), ctypes.c_int()
+    try:
+        if not (crypto.EVP_CipherInit_ex(context, cipher, None, triple, None, 1)
+                and crypto.EVP_CIPHER_CTX_set_padding(context, 0)
+                and crypto.EVP_CipherUpdate(context, out, ctypes.byref(size), data, len(data))):
+            raise RuntimeError("OpenSSL cannot do DES")
+    finally:
+        crypto.EVP_CIPHER_CTX_free(context)
+    return out.raw[:size.value]
+
+
+def keep_awake(n: int, password: str) -> None:
+    """Watches a screen until it ends, and never asks for a picture. Without any viewer, the X server draws once per
+    second, and programs that wait for that look frozen. From t3os."""
+    with contextlib.suppress(OSError, RuntimeError), socket.create_connection(("127.0.0.1", port(n))) as conn:
+        with conn.makefile("rb") as server:
+            server.read(12)
+            conn.sendall(b"RFB 003.008\n")
+            server.read(server.read(1)[0])
+            conn.sendall(b"\x02")
+            conn.sendall(des(password.encode().ljust(8, b"\0"), server.read(16)))
+            if server.read(4) == b"\0\0\0\0":
+                conn.sendall(b"\x01")  # others may watch too
+                while conn.recv(65536):
+                    pass
+
+
 class Screens:
     def __init__(self) -> None:
         self.live: dict[int, str] = {}
@@ -88,6 +132,28 @@ class Screens:
         self.passwords: dict[int, str] = {}
         self.used: dict[int, float] = {}  # until when it counts as in use by the user
         self.has_page = False
+        self.main: dict = {}
+
+    def open_main(self) -> dict:
+        """Stays until the workspace stops."""
+        with self.lock:
+            if not self.main or not answers(MAIN):
+                try:
+                    self.main = self.start(MAIN)
+                except Exception:
+                    self.main = {}
+                    subprocess.run(["systemctl", "--user", "stop", f"screen-{MAIN}.slice"], capture_output=True)
+                    raise
+            return self.main
+
+    @staticmethod
+    def name(n: int, session: str) -> None:
+        """Tells the shells of an agent session which screen is theirs."""
+        if re.fullmatch(r"[A-Za-z0-9-]{1,64}", session):
+            os.makedirs(SESSIONS, mode=0o700, exist_ok=True)
+            with open(f"{SESSIONS}/.{session}", "w") as file:
+                file.write(display(n) + "\n")
+            os.replace(f"{SESSIONS}/.{session}", f"{SESSIONS}/{session}")
 
     def create(self, label: str) -> dict:
         with self.lock:
@@ -113,16 +179,29 @@ class Screens:
         hidden = subprocess.run(["tigervncpasswd", "-f"], input=password.encode(), capture_output=True, check=True)
         with open(f"{folder}/password", "wb") as file:
             file.write(hidden.stdout)
-        start_on(n, "Xtigervnc", display(n), "-geometry", SIZE, "-depth", "24", "-localhost", "-rfbport", str(port(n)),
-                 "-SecurityTypes", "VncAuth", "-PasswordFile", f"{folder}/password", "-AlwaysShared",
-                 # To the server, everyone comes from this machine. Some wrong passwords would keep the user out too.
-                 "-UseBlacklist=0",
-                 "-desktop", f"{os.uname().nodename}, screen {n}", log=f"{folder}/x.log")
-        self.until(lambda: answers(n), f"{folder}/x.log")
+        gpu = [one for one in sorted(glob.glob("/dev/dri/renderD*")) if os.access(one, os.R_OK | os.W_OK)][:1]
+        def serve_x(*drawn: str) -> None:
+            start_on(n, "Xtigervnc", display(n), "-geometry", SIZE, "-depth", "24", "-localhost", "-rfbport", str(port(n)),
+                     "-SecurityTypes", "VncAuth", "-PasswordFile", f"{folder}/password", "-AlwaysShared",
+                     # To the server, everyone comes from this machine. Some wrong passwords would keep the user out too.
+                     "-UseBlacklist=0",
+                     "-desktop", f"{os.uname().nodename}, {'main screen' if n == MAIN else f'screen {n}'}",
+                     *drawn, log=f"{folder}/x.log")
+            self.until(lambda: answers(n), f"{folder}/x.log")
+
+        try:
+            serve_x(*(["-rendernode", gpu[0]] if gpu else []))
+        except RuntimeError:
+            if not gpu:
+                raise
+            subprocess.run(["systemctl", "--user", "stop", f"screen-{n}.slice"], capture_output=True)
+            serve_x()  # a GPU that it cannot use
         # It would miss the window of a program that starts before it is ready.
         start_on(n, "openbox", "--startup", f"touch {folder}/ready", log=f"{folder}/openbox.log")
         self.until(lambda: os.path.exists(f"{folder}/ready"), f"{folder}/openbox.log")
+        threading.Thread(target=keep_awake, args=(n, password), daemon=True).start()
         # For whoever takes over the screen.
+        start_on(n, *(["feh", "--no-fehbg", "--bg-fill", WALLPAPER] if os.path.exists(WALLPAPER) else ["xsetroot", "-solid", "#26262c"]))
         start_on(n, "tint2", "-c", "/etc/xdg/tint2/tint2rc", log=f"{folder}/tint2.log")
         self.passwords[n] = password
         return {"n": n, "display": display(n), "password": password, "has_page": self.has_page}
@@ -141,6 +220,10 @@ class Screens:
         self.passwords.pop(n, None)
         self.used.pop(n, None)
         subprocess.run(["systemctl", "--user", "stop", f"screen-{n}.slice"], capture_output=True)
+        for file in glob.glob(f"{SESSIONS}/*"):
+            with contextlib.suppress(OSError), open(file) as named:
+                if named.read().strip() == display(n):
+                    os.remove(file)
         for folder in (f"{DIR}/{n}", f"{PROFILES}/{n}"):
             shutil.rmtree(folder, ignore_errors=True)
         for file in (f"/tmp/.X11-unix/X{100 + n}", f"/tmp/.X{100 + n}-lock"):
@@ -161,12 +244,19 @@ class Session(socketserver.StreamRequestHandler):
                     if asked["op"] == "create" and n is None:
                         reply = screens.create(str(asked.get("label", "")))
                         n = reply["n"]
+                        screens.name(n, str(asked.get("session", "")))
+                    elif asked["op"] == "main":
+                        reply = screens.open_main()
                     elif asked["op"] == "run" and n is not None:
                         log = f"{DIR}/{n}/{uuid.uuid4().hex[:8]}.log"
                         start_on(n, *asked["argv"], cwd=asked["cwd"], log=log)
                         reply = {"log": log}
                     elif asked["op"] == "control":
                         reply = {"user": screens.used.get(n, 0) > time.monotonic()}
+                    elif asked["op"] == "addresses":
+                        with screens.lock:
+                            names, passwords = {MAIN: "", **screens.live}, dict(screens.passwords)
+                        reply = {"screens": [(k, names[k], passwords[k]) for k in sorted(names, reverse=True) if k in passwords]}
                     elif asked["op"] == "list":
                         reply = {"screens": sorted(screens.live.items())}
                     else:
@@ -342,6 +432,7 @@ Before you start on it, show it to the user: screen_info says how. They can take
 BUTTONS = {"left": "1", "middle": "2", "right": "3"}
 WHEEL = {"up": "4", "down": "5", "left": "6", "right": "7"}
 
+session = os.environ.get("CLAUDE_CODE_SESSION_ID", "")  # Codex says it with each call
 had_one = False  # and nobody told the agent yet that it is gone
 mine: dict = {}  # this session's screen, and the connection that keeps it
 lock = threading.Lock()  # tools can run at the same time, and share one screen
@@ -391,7 +482,7 @@ def screen() -> dict:
         raise RuntimeError("This workspace has no screens. Its machine needs Podman, or Docker 28 or newer, and the "
                            "workspace a restart with the newest roamspace. Tell the user. Just after a start, try again in a minute.")
     mine.update(conn=conn, io=conn.makefile("rw"))
-    mine.update(ask({"op": "create", "label": os.path.basename(os.getcwd())}))
+    mine.update(ask({"op": "create", "label": os.path.basename(os.getcwd()), "session": session}))
     if had_one:
         had_one = False
         raise RuntimeError("Your screen was gone, with all programs on it. You have a new, empty one now. "
@@ -445,19 +536,23 @@ def tool(fn):
     return fn
 
 
+def tailnet() -> str:
+    """The workspace's name there. Tailscale passes every port on to the tailnet, so a password is what keeps others out."""
+    with contextlib.suppress(OSError, subprocess.TimeoutExpired, ValueError, KeyError, TypeError):
+        known = json.loads(subprocess.run(["tailscale", "status", "--json"], capture_output=True, timeout=10).stdout)
+        return known["Self"]["DNSName"].rstrip(".") if known["BackendState"] == "Running" else ""
+    return ""
+
+
 @tool
 def screen_info() -> str:
     """Get your screen: its DISPLAY for programs that you start from a shell, and how to show it to the user, who can then
     watch and take control."""
     with lock:
         s = screen()
-    # Tailscale passes every port of the workspace on to the tailnet, so the password is what keeps others out.
-    name = ""
-    with contextlib.suppress(OSError, subprocess.TimeoutExpired, ValueError, KeyError, TypeError):
-        status = subprocess.run(["tailscale", "status", "--json"], capture_output=True, timeout=10).stdout
-        known = json.loads(status)
-        name = known["Self"]["DNSName"].rstrip(".") if known["BackendState"] == "Running" else ""
-    lines = [f"Your screen is {SIZE}. For a program that you start from a shell, set DISPLAY={s['display']}."]
+    name = tailnet()
+    lines = [f"Your screen is {SIZE}. New shells of yours have DISPLAY={s['display']} by themselves. "
+             "If one does not, set it for a program with a window."]
     path = f"/{s['n']}#{s['password']}"
     if s["has_page"]:
         lines.append("To show it to the user, so that they can watch and take control: open this workspace's port "
@@ -475,7 +570,10 @@ def screen_info() -> str:
 @tool
 def screenshot():
     """See your whole screen. The other tools use the pixels of this image."""
-    return run("import", "-window", "root", "png:-")
+    image = run("import", "-window", "root", "png:-")
+    if windows() == "There are no windows.":
+        return image, "There are no windows on your screen yet. A program that just started can need a moment."
+    return image
 
 
 def act(*args: str, timeout: float = 30) -> None:
@@ -597,9 +695,10 @@ def send(message: dict) -> None:
 def call(rid, params: dict) -> None:
     try:
         out = TOOLS[params["name"]][0](**(params.get("arguments") or {}))
-        content = ({"type": "image", "data": base64.b64encode(out).decode(), "mimeType": "image/png"}
-                   if isinstance(out, bytes) else {"type": "text", "text": out})
-        send({"id": rid, "result": {"content": [content]}})
+        content = [{"type": "image", "data": base64.b64encode(one).decode(), "mimeType": "image/png"}
+                   if isinstance(one, bytes) else {"type": "text", "text": one}
+                   for one in (out if isinstance(out, tuple) else (out,))]
+        send({"id": rid, "result": {"content": content}})
     except Exception as error:
         text = f"{type(error).__name__}: {error}"
         send({"id": rid, "result": {"content": [{"type": "text", "text": text}], "isError": True}})
@@ -616,6 +715,9 @@ def tools() -> None:
         if rid is None or method is None:
             continue
         if method == "tools/call":
+            global session
+            # First what comes with the call: a Codex that Claude Code started has the name of that session too.
+            session = re.sub(r"[^A-Za-z0-9-]", "", str((params.get("_meta") or {}).get("threadId", "")))[:64] or session
             # Not in turn, so that a long wait holds nothing up.
             threading.Thread(target=call, args=(rid, params), daemon=True).start()
         elif method == "initialize":
@@ -630,13 +732,46 @@ def tools() -> None:
             send({"id": rid, "error": {"code": -32601, "message": f"no method {method}"}})
 
 
-def show() -> None:
+def once(op: str) -> dict:
     with socket.socket(socket.AF_UNIX) as conn:
-        conn.connect(SOCK)
-        conn.sendall(b'{"op": "list"}\n')
-        for n, label in json.loads(conn.makefile().readline())["screens"]:
-            print(f"{n}\t{display(n)}\t{label}")
+        try:
+            conn.connect(SOCK)
+        except OSError:
+            sys.exit("This workspace has no screens, or just started.")
+        conn.sendall(json.dumps({"op": op}).encode() + b"\n")
+        reply = json.loads(conn.makefile().readline())
+    return sys.exit(reply["error"]) if "error" in reply else reply
+
+
+def show() -> None:
+    for n, label in once("list")["screens"]:
+        print(f"{n}\t{display(n)}\t{label}")
+
+
+def main_screen() -> None:
+    once("main")
+    name = tailnet()
+    if not name:
+        print(f"This workspace is not on Tailscale, so its screens have no address. In T3 Code, open its port {port(0)} in the preview.\n")
+    for n, label, password in once("addresses")["screens"]:
+        print(f"{'Main screen' if n == MAIN else f'Screen {n}, {label}'}: http://{name or 'localhost'}:{port(0)}/{n}#{password}")
+
+
+def view() -> None:
+    # On the page, and not in a VNC viewer: the page tells the agent to wait while someone clicks or types.
+    for n, _, password in once("addresses")["screens"]:
+        if n == int(sys.argv[2]):
+            os.execvp("google-chrome", ["google-chrome", f"--app=http://127.0.0.1:{port(0)}/{n}#{password}"])
+
+
+def menu() -> None:
+    items = [("Browser", "chromium"), ("Terminal", "xterm")]
+    if os.environ.get("DISPLAY") == display(MAIN):
+        items += [(f"Screen {n}: {label}", f"screens view {n}") for n, label in once("list")["screens"]]
+    rows = (f'<item label={quoteattr(label)}><action name="Execute"><command>{command}</command></action></item>'
+            for label, command in items)
+    print(f'<openbox_pipe_menu xmlns="http://openbox.org/3.4/menu">{"".join(rows)}</openbox_pipe_menu>')
 
 
 if __name__ == "__main__":
-    {"serve": serve, "tools": tools, "list": show}.get(sys.argv[1] if len(sys.argv) > 1 else "", lambda: sys.exit(__doc__))()
+    {"serve": serve, "tools": tools, "list": show, "main": main_screen, "view": view, "menu": menu}.get(sys.argv[1] if len(sys.argv) > 1 else "", lambda: sys.exit(__doc__))()

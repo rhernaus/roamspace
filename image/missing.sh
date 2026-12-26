@@ -1,5 +1,5 @@
 #!/bin/bash
-# A command that is not there. Well-known tools are installed and run, by their exact name only. For what Debian has, this
+# A command that is not there. Well-known tools are installed and run, by their exact name only. For what Ubuntu has, this
 # says how to get it.
 name=$1 tool=
 case $name in
@@ -26,8 +26,8 @@ fi
 echo "$name: command not found" >&2
 packages=$(awk -v name="$name" '$1 == name {print $2}' /usr/local/lib/roamspace/commands 2> /dev/null | head -n 4 | paste -sd' ')
 case $packages in
-  '') echo "Debian has no such command. Look for it with \`apt-cache search\` or \`mise registry\`, or use \`npx\` or \`uvx\`." >&2 ;;
-  *' '*) echo "It is in these Debian packages: $packages. Install one with: apt-get install -y <package>" >&2 ;;
+  '') echo "Ubuntu has no such command. Look for it with \`apt-cache search\` or \`mise registry\`, or use \`npx\` or \`uvx\`." >&2 ;;
+  *' '*) echo "It is in these packages: $packages. Install one with: apt-get install -y <package>" >&2 ;;
   *) echo "Install it with: apt-get install -y $packages" >&2 ;;
 esac
 exit 127

@@ -9,6 +9,7 @@ import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 
+import packageJson from "../package.json" with { type: "json" };
 import { ASKS, type Asks } from "./asks.ts";
 import { staysInside } from "./Contents.ts";
 import { HELPER_IMAGE, HELPER_RECIPE, localImage, RECIPE } from "./image.ts";
@@ -546,6 +547,7 @@ const make = Effect.fn("WorkspaceContainers.make")(function* (options: Container
         ),
       );
     yield* options.asks.prepare(spec.name);
+    yield* options.asks.tell(spec.name, packageJson.version);
     const asks = options.asks.folders(spec.name);
     // Created first: that can take a while, and a created container does not run.
     const run = Effect.fnUntraced(function* (given: ReadonlyArray<string>) {
@@ -568,10 +570,8 @@ const make = Effect.fn("WorkspaceContainers.make")(function* (options: Container
           options.user,
           ...groups,
           ...given,
-          // Browsers and databases need more than the usual 64 MB.
+          // /tmp is on the disk, because agents put large files there. Browsers and databases need more than the usual 64 MB.
           "--shm-size=1g",
-          "--tmpfs",
-          "/tmp:rw,exec,mode=1777",
           "--env-file",
           options.loginFile,
           ...(spec.timeZone === undefined ? [] : ["-e", `TZ=${spec.timeZone}`]),
@@ -829,8 +829,6 @@ const make = Effect.fn("WorkspaceContainers.make")(function* (options: Container
         `--log-driver=${podman ? "k8s-file" : "json-file"}`,
         "--log-opt=max-size=10m",
         "--shm-size=1g",
-        "--tmpfs",
-        "/tmp:rw,exec,mode=1777",
         "-e",
         `LENT_TO=${publicKey}`,
         "-e",

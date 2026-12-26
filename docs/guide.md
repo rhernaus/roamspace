@@ -6,8 +6,8 @@
 | Work faster | [Commands on other machines](#run-commands-on-other-machines) · [Lend](#lend-your-own-machines) · [Rent](#rent-a-machine) |
 | Change machines | [Move](#add-a-machine-move-a-workspace) · [Bring projects and threads](#bring-projects-and-threads-along) · [Bring a large project](import.md) · [After a breakdown](#when-a-machine-is-lost) |
 | Work elsewhere | [Commands where only you can log in](#run-commands-where-only-you-can-log-in) |
-| Change a workspace | [Agents](#other-agents-and-accounts) · [Screens](#screens-for-agents) · [What agents can change](#what-agents-can-change) · [GPU](#gpu-and-virtual-machines) · [Docker](#docker-in-a-workspace) · [Your own image](#your-own-image) |
-| Look after it | [Update](updates.md) · [Delete](#delete) · [Remove roamspace](#remove-roamspace) |
+| Change a workspace | [Agents](#other-agents-and-accounts) · [Screens](#screens-for-agents) · [What agents can change](#what-agents-can-change) · [GPU](#gpu-and-virtual-machines) · [Automatic updates](#automatic-updates) · [Docker](#docker-in-a-workspace) · [Your own image](#your-own-image) |
+| Look after it | [Update](updates.md) · [Check](#check-your-machines) · [Delete](#delete) · [Remove roamspace](#remove-roamspace) |
 
 ## Set up the first machine
 
@@ -60,6 +60,10 @@ Providers**, and again after each move. roamspace does not copy or save that sig
 **From T3 Connect to Tailscale:** run the Tailscale command as well. Then open **Settings → Environments → demo → Add
 route** in T3 Code, and paste the second link there. You can keep both. To leave T3 Connect, run `t3 connect logout` in
 a T3 Code terminal of the workspace, and deregister it in your T3 account.
+
+**With SSH:** `roamspace connect demo --ssh` lets your tailnet log in with `ssh t3@demo`, as far as the [rules of your
+tailnet](https://tailscale.com/kb/1193/tailscale-ssh) allow. Start `tmux` there if work has to go on after you leave.
+`--no-ssh` turns it off.
 
 The address belongs to the workspace, and stays the same after a move. One workspace can hold many projects. You only
 need another one to keep projects, sign-ins or budgets apart.
@@ -487,8 +491,10 @@ use, with a browser. It goes away with all programs on it when the session ends,
 **To watch:** the agent opens its screen in T3 Code's preview, beside the chat. If it does not, ask: "Show me your screen."
 
 **To take control:** press **Take control** above it, as for any page in the preview, and use the screen. The agent waits.
-The bar at the bottom shows all windows, also minimized
-ones. Give control back when you are done. If the agent stopped meanwhile, tell it to go on.
+The bar at the bottom shows all windows, and has a menu with a browser and a terminal. Give control back when you are done. If the agent stopped meanwhile, tell it to go on.
+
+**To watch several agents:** `roamspace screens demo` shows the address of each screen, and of a main screen. The menu
+there opens the others. They open for watching only: press F8 to take over, or to go back.
 
 | | |
 | --- | --- |
@@ -496,17 +502,19 @@ ones. Give control back when you are done. If the agent stopped meanwhile, tell 
 | **Who can see it** | Whoever has its address, which has a password in it. It is only for that screen. Agents in one workspace are not shielded from each other |
 | **The machine needs** | Podman, or Docker 28 or newer. Without that, the workspace works, but has no screens |
 | **Memory** | About 100 MB for each screen, and what runs on it, up to 6 GB |
+| **With [`--devices`](#gpu-and-virtual-machines)** | They draw with the GPU of AMD and Intel. With NVIDIA, headless browsers, Vulkan and CUDA use it, but the processor draws OpenGL in windows |
+| **Your own background** | Save it as `~/.config/roamspace/wallpaper.png` in the workspace |
 | **A workspace from before 0.15.0** | Restart it once: `roamspace restart demo` |
 | **You do not want the tools** | For Claude Code: `claude mcp remove --scope user screen`. For Codex, `enabled = false` below `[mcp_servers.screen]` in `/state/codex/config.toml` |
 
 ## What agents can change
 
-Agents have a workspace for themselves. They are root in it, with `sudo` and without a password. They install Debian
+Agents have a workspace for themselves. They are root in it, with `sudo` and without a password. They install
 packages, change files in `/etc` and start services, as on a computer of their own. They are not root on your machine.
 
 | | After a restart or a move |
 | --- | --- |
-| **Debian packages** that were installed, also from other sources | Installed again, some moments after the start |
+| **Packages** that were installed, also from other sources | Installed again, some moments after the start |
 | **Changed files** in `/etc`, `/opt`, `/root`, `/srv` and `/usr/local` | Back |
 | **`/state/startup.sh`**, for all else, such as a service | Runs as root at each start |
 | **The rest of the system**, such as `/var` | As new. So keep databases and large files in `/state` |
@@ -557,6 +565,29 @@ it got, and what you can do about the rest:
 A bug in KVM or in the driver of the GPU is [easier to reach](how-it-works.md#security) from such a workspace, so turn it
 on only where you need it.
 
+## Automatic updates
+
+A workspace updates itself while it runs, so that you do not have to:
+
+| What | When |
+| --- | --- |
+| **The system**, also Chrome while it is not open | Each day, and after each start |
+| **Claude Code, Codex and OpenCode** | Each hour, but not while that agent runs |
+| **roamspace** | Never by itself. An agent tells you about a new version, and you run `roamspace update` on the machine |
+| **T3 Code** | [When you choose](updates.md#t3-code-in-a-workspace) |
+
+To turn this off for a workspace, run `touch /state/no-updates` in it.
+
+## Check your machines
+
+```sh
+roamspace status    # where each workspace runs, its last save and any problem. The same as `roamspace list`
+roamspace doctor
+```
+
+`doctor` checks this machine and the workspaces on it, changes nothing, and says what to do about each problem. Agents can run
+`workspace-doctor`. See also the [known problems](known-problems.md).
+
 ## Time zone
 
 A new workspace has the time zone of the machine where you created it. For a server, that is often UTC. An older one stays
@@ -572,7 +603,7 @@ after the change is still at the old moment, because T3 Code planned that one al
 
 ## Your own image
 
-For what is not in Debian, or if commands on other machines need it too, start from the image that roamspace built (`docker images localhost/roamspace`):
+For what is not in Ubuntu, or if commands on other machines need it too, start from the image that roamspace built (`docker images localhost/roamspace`):
 
 ```dockerfile
 FROM localhost/roamspace:<tag>
@@ -587,16 +618,11 @@ roamspace start demo --image registry.example.com/my-workspace:1
 
 ## Tests in a browser
 
-The image has Chromium, as `chromium`, for [the screens of agents](#screens-for-agents) and for tools that use an installed
-browser. Playwright wants the version that belongs to it, which is about 700 MB. So for a project with Playwright tests,
-run this in the workspace, and again after a move:
+The image has Google Chrome, as `google-chrome` and `chromium`. A project that asks Playwright for `channel: "chrome"` gets
+that one. Playwright's own browser belongs to its version. A workspace downloads the newest one a few minutes after its
+start. If a project needs another version, run `npx playwright install chromium` in it, and again after a move.
 
-```bash
-npx playwright install chromium
-```
-
-A project that asks Playwright for `channel: "chrome"` gets the image's Chromium, without a download. The browser of T3
-Code's preview is another one. T3 Code gets it by itself.
+The browser of T3 Code's preview is another one. T3 Code gets it by itself.
 
 ## Delete
 

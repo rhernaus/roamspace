@@ -1,6 +1,6 @@
 #!/bin/bash
 # systemctl, service, systemd-run and journalctl. A workspace has a systemd for its user, which programs do not find by
-# themselves, and none for the whole system. For that, Debian's own start scripts do the same.
+# themselves, and none for the whole system. For that, the start scripts in /etc/init.d do the same.
 name=${0##*/}
 [ "$name" = service ] || for word; do
   case $word in --user | --user-unit*) export XDG_RUNTIME_DIR=${XDG_RUNTIME_DIR:-/run/user/$(id -u)}; exec "/usr/bin/$name" "$@" ;; esac
