@@ -66,8 +66,8 @@ systemctl --user start roamspace-storage
 ```
 
 Stopping it makes the copy whole. Work goes on meanwhile, and saves wait. Run no other `roamspace` commands until it is
-done, because they can start the storage again. `-X` is needed: it copies the details that the
-server keeps with each file. Keep [the save key](#set-up-the-first-machine) somewhere else too.
+done, because they can start the storage again. `-X` is needed: it copies the details that the server keeps with each
+file. Keep [the save key](#set-up-the-first-machine) somewhere else too.
 
 ### Another machine for the storage
 
@@ -83,7 +83,7 @@ systemctl --user disable --now roamspace-storage &&
 **Then, or if the old machine broke,** on the machine with the copy:
 
 ```sh
-mkdir -p -m 700 ~/.roamspace && mv ~/roamspace-storage-copy ~/.roamspace/storage &&
+mkdir -p -m 700 ~/.roamspace && mv -T ~/roamspace-storage-copy ~/.roamspace/storage &&
   roamspace setup                   # a new machine also needs --save-key <file>
 roamspace machine add <machine>     # for each of your others
 ```
@@ -104,8 +104,9 @@ Machines that are not on your tailnet can only reach the storage with this, on t
 sudo tailscale funnel --bg --https=8443 http://127.0.0.1:7171
 ```
 
-If your ports are others, `roamspace burst` and `roamspace relay` show the right command. Everyone can then reach the address, but only
-your machines have the keys. Your tailnet must [allow Funnel](https://tailscale.com/docs/features/tailscale-funnel).
+If your ports are others, `roamspace burst` and `roamspace relay` show the right command. Everyone can then reach the
+address, but only your machines have the keys. Your tailnet must
+[allow Funnel](https://tailscale.com/docs/features/tailscale-funnel).
 
 ### An S3 bucket instead
 
