@@ -107,6 +107,17 @@ const summaryLine = Schema.decodeUnknownEffect(
   ),
 );
 
+/**
+ * A line for restic that leaves out this file and no other. It reads patterns and variables there, and ignores space at
+ * the end. Only a line break cannot be written, so that one stands for any character.
+ */
+export const exactly = (file: string): string =>
+  file
+    .replace(/[\\*?[]/gu, "\\$&")
+    .replaceAll("$", "$$$$")
+    .replaceAll("\n", "?")
+    .replace(/\s$/u, "[$&]");
+
 /** What restic says went wrong: the first thing, and how it ended. With `--json`, each line is an object. */
 export const describeErrors = (stderr: string): string => {
   const lines = stderr.trim().split("\n").map((line) => {
@@ -117,8 +128,9 @@ export const describeErrors = (stderr: string): string => {
       return line;
     }
   });
-  const [first = "", last = ""] = [lines[0], lines.at(-1)];
-  return lines.length === 1 ? first.slice(0, 800) : `${first.slice(0, 400)}\n${last.slice(0, 400)}`;
+  // The path is at the start, and the reason at the end.
+  const cut = (line: string) => (line.length > 800 ? `${line.slice(0, 400)}…${line.slice(-400)}` : line);
+  return [...new Set([lines[0]!, lines.at(-1)!])].map(cut).join("\n");
 };
 
 /** Its exit codes for a repository that does not exist, and one that another run holds. */
@@ -294,11 +306,10 @@ const make = Effect.fn("WorkspaceSaves.make")(function* (options: {
   });
   const backup: WorkspaceSaves["Service"]["backup"] = Effect.fn("WorkspaceSaves.backup")(
     function* (input) {
-      const without = path.join(options.cacheDir, `without-${input.name}`);
-      // Restic reads patterns and variables here. A question mark stands for any one character.
-      const patterns = (input.without ?? []).map((file) => file.replace(/[\\*?[$\n]|\s$/gu, "?"));
-      yield* fs.makeDirectory(options.cacheDir, { recursive: true, mode: 0o700 }).pipe(
-        Effect.andThen(fs.writeFileString(without, patterns.join("\n"), { mode: 0o600 })),
+      // Not one for all: a release can begin while the service still saves, and they leave out other files.
+      const without = yield* fs.makeDirectory(options.cacheDir, { recursive: true, mode: 0o700 }).pipe(
+        Effect.andThen(fs.makeTempFileScoped({ directory: options.cacheDir, prefix: "without-" })),
+        Effect.tap((file) => fs.writeFileString(file, (input.without ?? []).map(exactly).join("\n"))),
         Effect.mapError(
           (cause) => new SaveError({ operation: "save", detail: cause.message, cause }),
         ),
@@ -340,6 +351,7 @@ const make = Effect.fn("WorkspaceSaves.make")(function* (options: {
       known.add(saved);
       return saved;
     },
+    Effect.scoped,
   );
 
   const restore = Effect.fn("WorkspaceSaves.restore")(function* (
