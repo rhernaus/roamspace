@@ -11,6 +11,7 @@ export interface Finding {
 
 export interface Facts {
   readonly engine: string;
+  readonly answers: boolean;
   /** The major version, of Docker only. */
   readonly docker: number | undefined;
   readonly service: boolean;
@@ -32,8 +33,8 @@ export const judge = (facts: Facts): ReadonlyArray<Finding> => {
   const ok = (about: string): Finding => ({ state: "ok", about, detail: "" });
   const bad = (state: "warn" | "fail", about: string, detail: string): Finding => ({ state, about, detail });
   return [
-    facts.engine === "Docker" && facts.docker === undefined
-      ? bad("fail", "Docker does not answer", "No workspace can start. See `systemctl status docker`.")
+    !facts.answers
+      ? bad("fail", `${facts.engine} does not answer`, `No workspace can start. See what \`${facts.engine.toLowerCase()} info\` says.`)
       : facts.docker !== undefined && facts.docker < 28
       ? bad("warn", `Docker ${facts.docker}`, "Agents get no screens. Update it to version 28 or newer.")
       : ok(facts.docker === undefined ? facts.engine : `${facts.engine} ${facts.docker}`),

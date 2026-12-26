@@ -1216,7 +1216,8 @@ const main = async (args) => {
 
 const resultOf = (id) => path.join(STORE, "results", id);
 /** Who uses a copy now. Not on the disk: after a restart, the numbers mean other programs. */
-const runningIn = (root) => path.join(os.tmpdir(), "away-running", hash(root));
+/** In memory: /tmp stays when a rented machine restarts, and nothing runs there anymore. */
+const runningIn = (root) => path.join(process.env.TMPDIR ?? "/dev/shm", "away-running", hash(root));
 /** False if they are on different disks, as with a project in /tmp. */
 const move = (source, target) => {
   try {

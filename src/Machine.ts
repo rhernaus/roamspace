@@ -1374,6 +1374,7 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
     const user = process.getuid?.() ?? 1000;
     return {
       engine: isDocker ? "Docker" : "Podman",
+      answers: store !== "",
       docker: isDocker
         ? Number.parseInt(yield* says(engine!, ...prefix, "version", "-f", "{{.Server.Version}}"), 10) || undefined
         : undefined,
@@ -1420,7 +1421,10 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
     rentals: rentalFiles.all,
     command,
     facts,
-    restartService: succeeds(["systemctl", "--user", "restart", SERVICE]),
+    // A machine without workspaces may not have it.
+    restartService: Effect.flatMap(succeeds(["systemctl", "--user", "is-enabled", SERVICE]), (has) =>
+      has ? succeeds(["systemctl", "--user", "restart", SERVICE]) : Effect.succeed(true),
+    ),
     executable: isSea() ? process.execPath : null,
     saveKeyFile: files.saveKey,
   });

@@ -30,7 +30,11 @@ export const install = async (version: string, program: string, get: typeof fetc
   const wanted = sums.toString().split("\n").find((line) => line.endsWith(`  ${FILE}`))?.slice(0, 64);
   if (wanted === undefined || NodeCrypto.createHash("sha256").update(bytes).digest("hex") !== wanted)
     throw new Error("The download is not what the release names, so nothing changed. Try again.");
-  const next = `${program}.next`;
-  NodeFS.writeFileSync(next, bytes, { mode: 0o755 });
-  NodeFS.renameSync(next, program);
+  const next = `${program}.${process.pid}.next`;
+  try {
+    NodeFS.writeFileSync(next, bytes, { mode: 0o755 });
+    NodeFS.renameSync(next, program);
+  } finally {
+    NodeFS.rmSync(next, { force: true });
+  }
 };

@@ -97,3 +97,7 @@ it("counts what a turn waits for, and nothing else", () => {
 it("away asks for the thread that T3 Code names", () => {
   assert.include(fs.readFileSync("image/away.mjs", "utf8"), `process.env.${T3.THREAD}`);
 });
+
+it("the doctor and the check with a real T3 Code ask for the same address", () => {
+  for (const file of ["image/doctor.sh", "test/compat.sh"]) assert.include(fs.readFileSync(file, "utf8"), T3.ABOUT);
+});

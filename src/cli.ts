@@ -789,6 +789,7 @@ const updateCommand = Command.make("update", {
         yield* Console.log(`✓ This machine has ${now}${isOut ? "" : ", the newest"}.`);
         if (!flags.all && peers.length > 0)
           return yield* Console.log(`\nYour other machines need the same version. For ${peers.map(([name]) => name).join(", ")}: roamspace update --all`);
+        if (flags.all && !isOut && !flags.yes && peers.length > 0 && !(yield* Prompt.run(Prompt.Confirm({ message: `Copy it to ${peers.map(([name]) => name).join(", ")}?`, initial: false })))) return;
         let failed = 0;
         for (const [name, peer] of peers)
           // Exactly this program, which also works for a machine that cannot update itself yet.

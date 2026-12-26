@@ -138,7 +138,12 @@ class Screens:
         """Stays until the workspace stops."""
         with self.lock:
             if not self.main or not answers(MAIN):
-                self.main = self.start(MAIN)
+                try:
+                    self.main = self.start(MAIN)
+                except Exception:
+                    self.main = {}
+                    subprocess.run(["systemctl", "--user", "stop", f"screen-{MAIN}.slice"], capture_output=True)
+                    raise
             return self.main
 
     @staticmethod
@@ -175,13 +180,22 @@ class Screens:
         with open(f"{folder}/password", "wb") as file:
             file.write(hidden.stdout)
         gpu = [one for one in sorted(glob.glob("/dev/dri/renderD*")) if os.access(one, os.R_OK | os.W_OK)][:1]
-        start_on(n, "Xtigervnc", display(n), "-geometry", SIZE, "-depth", "24", "-localhost", "-rfbport", str(port(n)),
-                 "-SecurityTypes", "VncAuth", "-PasswordFile", f"{folder}/password", "-AlwaysShared",
-                 # To the server, everyone comes from this machine. Some wrong passwords would keep the user out too.
-                 "-UseBlacklist=0",
-                 "-desktop", f"{os.uname().nodename}, {'main screen' if n == MAIN else f'screen {n}'}",
-                 *(["-rendernode", gpu[0]] if gpu else []), log=f"{folder}/x.log")
-        self.until(lambda: answers(n), f"{folder}/x.log")
+        def serve_x(*drawn: str) -> None:
+            start_on(n, "Xtigervnc", display(n), "-geometry", SIZE, "-depth", "24", "-localhost", "-rfbport", str(port(n)),
+                     "-SecurityTypes", "VncAuth", "-PasswordFile", f"{folder}/password", "-AlwaysShared",
+                     # To the server, everyone comes from this machine. Some wrong passwords would keep the user out too.
+                     "-UseBlacklist=0",
+                     "-desktop", f"{os.uname().nodename}, {'main screen' if n == MAIN else f'screen {n}'}",
+                     *drawn, log=f"{folder}/x.log")
+            self.until(lambda: answers(n), f"{folder}/x.log")
+
+        try:
+            serve_x(*(["-rendernode", gpu[0]] if gpu else []))
+        except RuntimeError:
+            if not gpu:
+                raise
+            subprocess.run(["systemctl", "--user", "stop", f"screen-{n}.slice"], capture_output=True)
+            serve_x()  # a GPU that it cannot use
         # It would miss the window of a program that starts before it is ready.
         start_on(n, "openbox", "--startup", f"touch {folder}/ready", log=f"{folder}/openbox.log")
         self.until(lambda: os.path.exists(f"{folder}/ready"), f"{folder}/openbox.log")
@@ -240,8 +254,9 @@ class Session(socketserver.StreamRequestHandler):
                     elif asked["op"] == "control":
                         reply = {"user": screens.used.get(n, 0) > time.monotonic()}
                     elif asked["op"] == "addresses":
-                        names = {MAIN: "", **screens.live}
-                        reply = {"screens": [(k, names[k], screens.passwords[k]) for k in sorted(names, reverse=True) if k in screens.passwords]}
+                        with screens.lock:
+                            names, passwords = {MAIN: "", **screens.live}, dict(screens.passwords)
+                        reply = {"screens": [(k, names[k], passwords[k]) for k in sorted(names, reverse=True) if k in passwords]}
                     elif asked["op"] == "list":
                         reply = {"screens": sorted(screens.live.items())}
                     else:

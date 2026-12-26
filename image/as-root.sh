@@ -14,7 +14,8 @@ changes=/state/system.tar packages=/state/packages whose=/state/system.owners
 new=/state/cache/roamspace
 
 # Those of another architecture are called `name:i386`.
-installed() { dpkg-query -W -f '${Package}\n${Package}:${Architecture}\n' | sort -u; }
+# And some have another name in a newer system, which says what it stands in for.
+installed() { { dpkg-query -W -f '${Package}\n${Package}:${Architecture}\n'; dpkg-query -W -f '${Provides}\n' | tr ',' '\n' | sed 's/^ *//; s/[ :(].*//'; } | sort -u; }
 give() { chown "$(cat "$own/user")" "$@"; }
 
 others_use_sudo() { pgrep -ax sudo | grep -qv roamspace/as-root; }

@@ -12,7 +12,9 @@ system() {
   sudo -n apt-get -q update
   # Another source can be gone for good. That must not stop Ubuntu's.
   compgen -G '/var/lib/apt/lists/*ubuntu.com*Packages*' > /dev/null || return 1
-  # Gone at the next start, so again then. Running programs keep their version.
+  # Chrome loads parts of itself later, which must be of the same version.
+  if runs /opt/google/chrome; then sudo -n apt-mark -q hold google-chrome-stable; else sudo -n apt-mark -q unhold google-chrome-stable; fi
+  # Gone at the next start, so again then. Other running programs keep their version.
   sudo -n apt-get -q -y -o DPkg::Lock::Timeout=600 -o Dpkg::Options::=--force-confold upgrade --with-new-pkgs && touch "$here/updated"
 }
 
@@ -36,7 +38,7 @@ agent() {
 once() {
   [ ! -e /state/no-updates ] || return 0
   # Playwright's own browser, which many projects ask for. Not in a save, so again after a move.
-  compgen -G "$PLAYWRIGHT_BROWSERS_PATH/chromium*" > /dev/null || timeout 20m npx -y playwright@latest install chromium || true
+  compgen -G "$PLAYWRIGHT_BROWSERS_PATH/chromium*/INSTALLATION_COMPLETE" > /dev/null || timeout 20m npx -y playwright@latest install chromium || true
   # For news.sh.
   local newest
   newest=$(curl -fsSI -m 20 https://github.com/rhernaus/roamspace/releases/latest | sed -n 's|^location: .*/tag/v\([0-9.]*\).*|\1|Ip')

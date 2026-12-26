@@ -56,7 +56,7 @@ rm -f "$XDG_CACHE_HOME/docker.sock"
 if [ -e /state/tailscale/tailscaled.state ]; then
   tailscale workspace-daemon || echo "Tailscale did not start." >&2
 fi
-(umask 077 && export -p | grep -vE '^declare -x (HOSTNAME|PWD|OLDPWD|SHLVL|_)=' | sudo -n install -m 600 -o "$(id -u)" /dev/stdin /run/roamspace/environment) || true
+(umask 077 && export -p | grep -vE '^declare -x (HOSTNAME|PWD|OLDPWD|SHLVL|_)=' > "/run/user/$(id -u)/roamspace") || true
 (setsid /usr/local/lib/roamspace/upkeep always > /dev/null 2>&1 < /dev/null &)
 # The browser of T3 Code's preview has a sandbox of its own, like Chromium.
 unshare -Ur chroot / true 2> /dev/null || export T3CODE_SERVER_BROWSER_SANDBOX=0

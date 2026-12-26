@@ -201,7 +201,7 @@ Agents are root in the container, and nothing on your machine:
 | **A container on a machine that lends** | Run any command, and use that machine's network | See that machine's own files, or reach other containers directly |
 | **A rented machine and its provider** | See the projects sent there, with their Git history, and what commands print | Open your saves, or get your sign-ins |
 | **An agent, with `roamspace relay`** | Ask for commands on the machine where you started it. They have all the rights of your account there. [What you asked for can run by itself](#commands-where-only-you-can-log-in), if you chose that | Run anything else without your approval, or see output that you keep |
-| **A device on your tailnet** | Reach every port in a workspace that is on Tailscale, such as T3 Code, a dev server or a screen | Use T3 Code before you pair it, or see a screen without its password |
+| **A device on your tailnet** | Reach every port in a workspace that is on Tailscale, such as T3 Code, a dev server or a screen | Use T3 Code before you pair it, or see a screen without its password. With `connect --ssh`, the rules of your tailnet say who can log in, and that person is root there |
 
 **Keep in mind:**
 

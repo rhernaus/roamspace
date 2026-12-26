@@ -571,7 +571,7 @@ A workspace updates itself while it runs, so that you do not have to:
 
 | What | When |
 | --- | --- |
-| **Security updates**, also of Chrome | Each day, and after each start |
+| **The system**, also Chrome while it is not open | Each day, and after each start |
 | **Claude Code, Codex and OpenCode** | Each hour, but not while that agent runs |
 | **roamspace** | Never by itself. An agent tells you about a new version, and you run `roamspace update` on the machine |
 | **T3 Code** | [When you choose](updates.md#t3-code-in-a-workspace) |
