@@ -401,7 +401,7 @@ it.effect("a machine at AWS ends itself, and what runs there cannot read its sta
     assert.strictEqual(run.get("BlockDeviceMapping.1.Ebs.DeleteOnTermination"), "true");
     assert.strictEqual(run.get("MetadataOptions.HttpPutResponseHopLimit"), "1");
     const first = Buffer.from(run.get("UserData")!, "base64").toString();
-    assert.include(first, "+ 7200))");
+    assert.include(first, "+ 7200)) ]");
     assert.strictEqual(bootOf(first), "echo hi");
   }),
 );
@@ -422,6 +422,24 @@ it.effect("AWS without room made nothing, and the owner's own rule for SSH stays
     code = "InternalError";
     assert.isFalse((yield* patiently(Effect.flip(create(request)))).refused);
     assert.isUndefined(yield* find(NAME));
+  }),
+);
+
+it.effect("AWS deletes a machine that it did not know at first, and a closed group stays closed", () =>
+  Effect.gen(function* () {
+    let asked = 0;
+    const { sent, cloud } = play("aws", AWS_KEY, "eu-central-1", (one) => {
+      if (actionOf(one) === "DescribeSecurityGroups")
+        return { body: "<r><groupId>sg-1</groupId><ipPermissions/><ipPermissionsEgress><item><fromPort>1</fromPort></item></ipPermissionsEgress></r>" };
+      return (asked += 1) < 3 ? { status: 400, body: awsError("InvalidInstanceID.NotFound") } : { body: "<r/>" };
+    });
+    const { create, remove } = yield* cloud;
+    yield* patiently(remove("i-1"));
+    assert.strictEqual(asked, 3);
+    const no = yield* Effect.flip(create(request));
+    assert.isTrue(no.refused);
+    assert.include(no.message, "lets nobody in");
+    assert.strictEqual(actionOf(sent.at(-1)!), "DescribeSecurityGroups");
   }),
 );
 
@@ -484,7 +502,7 @@ it.effect("AWS says where a machine is, and deletes it once", () =>
     assert.strictEqual((yield* address("i-1")).host, "203.0.113.6");
     ip = "";
     yield* Effect.flip(address("i-1"));
-    yield* remove("i-1");
+    yield* patiently(remove("i-1"));
     gone = "UnauthorizedOperation";
     assert.include((yield* Effect.flip(remove("i-1"))).message, "UnauthorizedOperation");
   }),
@@ -538,7 +556,8 @@ it("the first start sets the timer first, and runs what it was given", () => {
     assert.strictEqual(NodeFS.readFileSync(`${folder}/home/roamspace/boot`, "utf8"), "echo 'hi' $HOME\n");
     const end = NodeFS.readFileSync(`${folder}/usr/local/sbin/roamspace-end`, "utf8");
     const at = Number(/^while \[ "\$\(date \+%s\)" -lt (\d+) \]/mu.exec(end)?.[1]);
-    assert.closeTo(at, Date.now() / 1000 + 7200, 30);
+    // From when the machine started, because that is when it starts to cost money.
+    assert.closeTo(at, Date.now() / 1000 - NodeOS.uptime() + 7200, 30);
   } finally {
     NodeFS.rmSync(folder, { recursive: true, force: true });
   }

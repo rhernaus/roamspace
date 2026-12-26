@@ -298,6 +298,7 @@ const connect = Effect.fn("google.connect")(function* (key: string, zone: string
           unavailable: null,
         })),
         left: null,
+        withoutTraffic: true,
       };
     }).pipe(provide),
     address: (id) =>

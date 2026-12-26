@@ -359,7 +359,7 @@ export const answerAsk = Effect.fn("agents.answerAsk")(function* (
     if (reason !== undefined) return yield* refuse(reason);
     if (offer.unavailable !== null) return yield* refuse(`${size} is not available: ${offer.unavailable}`);
     price = offer.price;
-    most = `It costs ${money(costOf(price, hours * HOUR_MS), market.currency)} at most.`;
+    most = `It costs ${money(costOf(price, hours * HOUR_MS), market.currency)} at most${market.withoutTraffic === true ? ", and data that it sends out can cost extra" : ""}.`;
   }
   if (decidedAt - now > DECIDED_WITHIN_MS)
     return yield* refuse("The provider took too long to answer. Try again.");

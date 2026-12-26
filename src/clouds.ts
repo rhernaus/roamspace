@@ -48,6 +48,8 @@ export interface Offers {
   readonly offers: ReadonlyArray<Offer>;
   /** What is left at the provider, in words. */
   readonly left: string | null;
+  /** Nobody can say beforehand what data that leaves the machine costs, so it is not in the prices. */
+  readonly withoutTraffic?: boolean;
 }
 
 /** All that a provider has to offer. The machine sets itself up, so an adapter needs no image of ours. */
@@ -66,7 +68,7 @@ export interface Cloud {
     readonly seconds: number;
     readonly boot: string;
   }) => Effect.Effect<{ readonly id: string; readonly seconds: number }, CloudError>;
-  /** Agents rent only what has a price here. That price must include everything that a rental can cost. */
+  /** Agents rent only what has a price here. It must include all that a rental can cost, or say `withoutTraffic`. */
   readonly offers: Effect.Effect<Offers, CloudError>;
   /** Where its SSH server answers, as the user that ran `boot`. */
   readonly address: (id: string) => Effect.Effect<Address, CloudError>;
@@ -153,7 +155,7 @@ ${
     ? ""
     : `cat > /usr/local/sbin/roamspace-end <<END
 #!/bin/bash
-while [ "\\$(date +%s)" -lt $(($(date +%s) + ${seconds})) ]; do sleep 10; done
+while [ "\\$(date +%s)" -lt $(($(date +%s) - $(cut -d. -f1 /proc/uptime) + ${seconds})) ]; do sleep 10; done
 systemctl poweroff
 END
 chmod 755 /usr/local/sbin/roamspace-end

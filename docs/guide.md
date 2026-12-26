@@ -250,6 +250,7 @@ size gives the same machine, unless they add `--another`. [How that works](how-i
   `boat billing extra-starts fail`.
 - **If the machine at home is off,** a rented one still ends when its hours are over, except at Hetzner and DigitalOcean.
   Boat and Google delete it. At AWS, it shuts itself down, and AWS then deletes it.
+- **Did you add more providers?** Then name one: `roamspace burst demo --cloud aws --size c7i.xlarge`.
 - **A workspace has one provider for its agents.** To change it, first use `--off` for the old one.
 - **To use another key or region,** first end what is rented there, and run `roamspace cloud add` again.
 
@@ -280,7 +281,7 @@ aws_secret_access_key = ...
 ```
 
 The region needs its default VPC. The first rental makes a security group `roamspace` there, which lets in SSH from
-everywhere. If you make it stricter, it stays like that. A new account may need a higher limit for **Running On-Demand
+everywhere. If you make it stricter, it stays like that. Your machine at home still has to get in. A new account may need a higher limit for **Running On-Demand
 Standard instances** under **Service Quotas**.
 
 #### A key for Google Cloud
@@ -290,7 +291,7 @@ Standard instances** under **Service Quotas**.
 3. Make a JSON key for it. That file is the key file.
 
 The first rental makes a firewall rule `roamspace-ssh`, which lets in SSH from everywhere, but only to rented machines.
-If you make it stricter, it stays like that.
+If you make it stricter, it stays like that. Google's own rule `default-allow-ssh` may then still let everyone in.
 
 ## Run commands where only you can log in
 

@@ -129,7 +129,8 @@ const connect = Effect.fn("aws.connect")(function* (key: string, region: string)
     let page: string | undefined;
     do {
       const xml: string = (yield* ec2("DescribeInstances", {
-        "Filter.1.Name": "tag:Name",
+        // Unlike its name, nobody can change this.
+        "Filter.1.Name": "client-token",
         "Filter.1.Value.1": name,
         // One that is shutting down costs nothing anymore, and cannot come back.
         "Filter.2.Name": "instance-state-name",
@@ -160,22 +161,24 @@ const connect = Effect.fn("aws.connect")(function* (key: string, region: string)
         // Someone else can have made it meanwhile.
         ["InvalidGroup.Duplicate"],
       );
-      group = made === undefined ? yield* look : { id: field(made, "groupId"), open: false };
-    }
-    if (group.id === undefined)
-      return yield* new CloudError({ detail: `AWS does not show the security group ${GROUP}.` });
-    if (!group.open)
-      yield* ec2(
-        "AuthorizeSecurityGroupIngress",
-        {
-          GroupId: group.id,
+      const id = made === undefined ? undefined : field(made, "groupId");
+      if (id !== undefined)
+        yield* ec2("AuthorizeSecurityGroupIngress", {
+          GroupId: id,
           "IpPermissions.1.IpProtocol": "tcp",
           "IpPermissions.1.FromPort": "22",
           "IpPermissions.1.ToPort": "22",
           "IpPermissions.1.IpRanges.1.CidrIp": "0.0.0.0/0",
-        },
-        ["InvalidPermission.Duplicate"],
-      );
+        });
+      group = id === undefined ? yield* look : { id, open: true };
+    }
+    if (group.id === undefined)
+      return yield* new CloudError({ detail: `AWS does not show the security group ${GROUP}.` });
+    // The owner can have closed it, so it is not opened again.
+    if (!group.open)
+      return yield* new CloudError({
+        detail: `The security group ${GROUP} at AWS lets nobody in. Let in port 22 from this machine, or delete the group.`,
+      });
     return group.id;
   }).pipe(
     // There is no machine yet, whatever went wrong.
@@ -278,6 +281,7 @@ const connect = Effect.fn("aws.connect")(function* (key: string, region: string)
         unavailable: all[i] == null ? `AWS has no price for it in ${region}.` : null,
       })),
       left: null,
+      withoutTraffic: true,
     })).pipe(provide),
     address: (id) =>
       ec2("DescribeInstances", { "InstanceId.1": id }).pipe(
@@ -293,10 +297,14 @@ const connect = Effect.fn("aws.connect")(function* (key: string, region: string)
       ),
     find,
     remove: (id) =>
-      ec2("TerminateInstances", { "InstanceId.1": id }, ["InvalidInstanceID.NotFound"]).pipe(
-        Effect.asVoid,
-        provide,
-      ),
+      Effect.gen(function* () {
+        // AWS can also say this about one that it has only just made.
+        for (let attempt = 0; attempt < 12; attempt += 1) {
+          const ended = yield* ec2("TerminateInstances", { "InstanceId.1": id }, ["InvalidInstanceID.NotFound"]);
+          if (ended !== undefined) return;
+          yield* Effect.sleep("5 seconds");
+        }
+      }).pipe(provide),
   } satisfies Cloud as Cloud;
 });
 
