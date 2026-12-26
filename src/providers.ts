@@ -9,4 +9,4 @@ export const CLOUDS: Readonly<Record<string, Provider>> = { boat, aws, google, h
 
 /** Those where agents can rent. */
 export const forAgents = (names: ReadonlyArray<string>) =>
-  names.filter((name) => CLOUDS[name]?.endsItself === true);
+  names.filter((name) => CLOUDS[name]?.ownerOnly === null);

@@ -79,19 +79,19 @@ again.
 | **A bucket key**, on Cloudflare R2 only | Read the workspace images, for an hour. On another bucket, the machine builds the image itself |
 
 If the machine is not ready within 30 minutes, the service at home deletes it, and tries again until it is gone. If that
-is not possible, the machine still ends when its hours are over:
+is not possible, it depends on the provider what ends the machine when its hours are over:
 
 | Provider | What ends it if your machine at home is off |
 | --- | --- |
 | **Boat, Google Cloud** | The provider deletes it on time |
-| **AWS** | A timer on the machine shuts it down, and AWS then deletes it. The timer is the first thing that the machine sets, and nothing in the container can reach it |
+| **AWS** | A timer on the machine shuts it down, and AWS then deletes it. The timer is the first thing that the machine sets, and nothing in the container can reach it. Nobody has tried it with a real account yet, so agents cannot rent there |
 | **Hetzner, DigitalOcean** | Nothing, until your machine is back. So agents cannot rent there |
 
 Boat's machines have Docker already. The others start as plain Ubuntu 24.04, and install it first.
 
 **Another provider** needs only five functions, as [`src/clouds.ts`](../src/clouds.ts) describes: name its sizes and
-prices, create a machine that runs a script, tell its address, find one by name, and delete one. It also says whether a
-machine ends by itself. [`src/hetzner.ts`](../src/hetzner.ts) is a short example.
+prices, create a machine that runs a script, tell its address, find one by name, and delete one. If agents cannot rent
+there, it also says why. [`src/hetzner.ts`](../src/hetzner.ts) is a short example.
 
 ### How a command gets the project
 

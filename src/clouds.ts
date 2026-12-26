@@ -83,15 +83,19 @@ export interface Provider {
   /** What `--region` needs, such as "a region, such as eu-central-1". Null if there is nothing to choose. */
   readonly region: string | null;
   /**
-   * Whether a machine ends on time without anyone at home. Where it does not, only the owner rents,
-   * because an agent's budget would be no limit.
+   * Why only the owner rents here, and not agents. Null if a machine ends on time without anyone at
+   * home, and that was seen to work. Without that, an agent's budget would be no limit.
    */
-  readonly endsItself: boolean;
+  readonly ownerOnly: string | null;
   readonly connect: (
     key: string,
     region: string,
   ) => Effect.Effect<Cloud, CloudError, HttpClient.HttpClient>;
 }
+
+/** For a provider without a time limit of its own. */
+export const NO_LIMIT =
+  "It does not end a machine by itself: this machine deletes it. If this one is off then, the rented one costs money until it is back.";
 
 const messageIn = (text: string): string | undefined => {
   try {
@@ -403,4 +407,4 @@ const connectBoat = Effect.fn("clouds.boat")(function* (key: string) {
   } satisfies Cloud as Cloud;
 });
 
-export const boat: Provider = { region: null, endsItself: true, connect: connectBoat };
+export const boat: Provider = { region: null, ownerOnly: null, connect: connectBoat };

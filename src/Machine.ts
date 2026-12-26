@@ -720,9 +720,9 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
     const budgets = budgetsOf(ports);
     const now = yield* Clock.currentTimeMillis;
     if (limits === null) return yield* forbid(budgets, rentalFiles, name, names);
-    if (CLOUDS[name]?.endsItself !== true)
+    if (CLOUDS[name]!.ownerOnly !== null)
       return yield* refuse(
-        `Agents cannot rent from ${name}. It does not end a machine by itself, so if this machine is off, the costs could go over a budget. You can rent there yourself, with \`roamspace burst\`.`,
+        `Agents cannot rent from ${name}. ${CLOUDS[name]!.ownerOnly} You can rent there yourself, with \`roamspace burst\`.`,
       );
     // `away` rents a size without naming the provider.
     // Another machine can have a key for the other one.
@@ -831,7 +831,7 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
       const ports = yield* built;
       const workspaces = Context.get(ports, WorkspaceHost.WorkspaceHost);
       const cloudName = yield* cloudNamed(input.cloud);
-      if (input.agent !== undefined && cloudName !== OWN && CLOUDS[cloudName]?.endsItself !== true)
+      if (input.agent !== undefined && cloudName !== OWN && CLOUDS[cloudName]?.ownerOnly !== null)
         return yield* refuse(`Agents cannot rent from ${cloudName}.`);
       const { record, owned } = yield* workspaces.status(name);
       if (record === undefined) return yield* refuse("The bucket cannot be reached.");

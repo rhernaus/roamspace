@@ -95,7 +95,7 @@ export interface AgentPorts {
   readonly machine: string;
   readonly workspaces: Pick<WorkspaceHost["Service"], "status">;
   readonly rentals: Effect.Effect<ReadonlyArray<Rental>>;
-  /** The providers that this machine has a key for, and that end a machine by themselves. */
+  /** The providers that this machine has a key for, and where agents can rent. */
   readonly clouds: Effect.Effect<ReadonlyArray<string>>;
   readonly offers: (cloud: string) => Effect.Effect<Offers, Trouble | CloudError>;
   /** The owner's other machines that lend. */

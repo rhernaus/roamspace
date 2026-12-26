@@ -318,6 +318,8 @@ const connect = Effect.fn("aws.connect")(function* (key: string, region: string)
 
 export const aws: Provider = {
   region: "a region, such as eu-central-1 or us-east-1",
-  endsItself: true,
+  // Null once a real machine there was seen to end by itself.
+  ownerOnly:
+    "Nobody has tried it with a real account yet. A machine there should end by itself on time, but look at AWS's website if this machine was off.",
   connect,
 };

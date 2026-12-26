@@ -51,7 +51,8 @@ const patiently = <A, E>(effect: Effect.Effect<A, E>) =>
     let done = false;
     const running = yield* Effect.forkChild(Effect.ensuring(effect, Effect.sync(() => (done = true))));
     // Signing takes real time, so the code can start to wait after the clock has moved.
-    for (let step = 0; !done && step < 200; step += 1) {
+    // How often depends on how fast this machine is. If it never ends, the test's own time limit tells.
+    while (!done) {
       yield* TestClock.adjust("5 seconds");
       yield* Effect.promise(() => new Promise((resolve) => setTimeout(resolve, 1)));
     }
@@ -63,16 +64,17 @@ const bootOf = (first: string) =>
 
 it("agents can rent only where a machine ends without anyone at home", () => {
   assert.deepStrictEqual(
-    Object.entries(CLOUDS).map(([name, { endsItself }]) => [name, endsItself]),
+    Object.entries(CLOUDS).map(([name, { ownerOnly }]) => [name, ownerOnly === null]),
     [
       ["boat", true],
-      ["aws", true],
+      // Until a real machine there was seen to end by itself.
+      ["aws", false],
       ["google", true],
       ["hetzner", false],
       ["digitalocean", false],
     ],
   );
-  assert.deepStrictEqual(forAgents(["hetzner", "aws", "digitalocean", "unknown", "boat"]), ["aws", "boat"]);
+  assert.deepStrictEqual(forAgents(["hetzner", "aws", "google", "digitalocean", "unknown", "boat"]), ["google", "boat"]);
 });
 
 const hetzner = (answer: (sent: Sent) => Reply) => play("hetzner", "token", "fsn1", answer);
