@@ -51,7 +51,8 @@ const patiently = <A, E>(effect: Effect.Effect<A, E>) =>
     let done = false;
     const running = yield* Effect.forkChild(Effect.ensuring(effect, Effect.sync(() => (done = true))));
     // Signing takes real time, so the code can start to wait after the clock has moved.
-    for (let step = 0; !done && step < 200; step += 1) {
+    // How often depends on how fast this machine is. If it never ends, the test's own time limit tells.
+    while (!done) {
       yield* TestClock.adjust("5 seconds");
       yield* Effect.promise(() => new Promise((resolve) => setTimeout(resolve, 1)));
     }
