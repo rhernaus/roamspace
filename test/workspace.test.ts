@@ -179,7 +179,7 @@ describe.skipIf(IMAGE === undefined)("a workspace", () => {
     const change = `
       echo setting > /etc/my-setting; mkdir -p /opt/mine && echo program > /opt/mine/program; chmod 751 /opt/mine/program
       printf '#!/bin/sh\\necho mine\\n' > /usr/local/bin/mine; chmod 755 /usr/local/bin/mine
-      echo '# mine' >> /usr/local/bin/tailscale; install -d -m 700 /opt/private
+      echo '# mine' >> /usr/local/lib/node_modules/npm/README.md; echo '# old' >> /usr/local/bin/away; chown -R t3 /usr/local/bin /opt; rm -r /usr/local/go/test; ln -s /tmp /usr/local/go/test; install -d -m 700 /opt/private
       echo secret > /state/workspaces/of-root; chmod 600 /state/workspaces/of-root
       apt-get install -y figlet`;
     assert.strictEqual(inside("sudo", "bash", "-c", change).status, 0);
@@ -187,7 +187,7 @@ describe.skipIf(IMAGE === undefined)("a workspace", () => {
     // Without waiting for it: a stop writes it down.
     await launch();
     assert.strictEqual(sh("cat /etc/my-setting; stat -c '%a %U' /opt/mine/program; mine; ls /run/started"), "setting\n751 root\nmine\n/run/started");
-    assert.strictEqual(sh("tail -1 /usr/local/bin/tailscale; stat -c %a /opt/private"), "# mine\n700");
+    assert.strictEqual(sh("tail -1 /usr/local/lib/node_modules/npm/README.md; stat -c %a /opt/private; tail -1 /usr/local/bin/away | grep -c old; readlink /usr/local/go/test"), "# mine\n700\n0\n/tmp");
     assert.strictEqual(sh("command -v figlet; ls /usr/games/sl"), "/usr/bin/figlet\n/usr/games/sl");
     assert.include(sh("cat /state/packages"), "figlet");
     // A save reads the files as the workspace's user.
@@ -195,7 +195,7 @@ describe.skipIf(IMAGE === undefined)("a workspace", () => {
     // Only what an agent changed is in there.
     const kept = sh("tar tf /state/system.tar").split("\n");
     assert.includeMembers(kept, ["etc/my-setting", "opt/mine/program", "usr/local/bin/mine"]);
-    for (const name of ["etc/passwd", "etc/hosts", "usr/local/bin/away", "usr/games/sl"]) assert.notInclude(kept, name);
+    for (const name of ["etc/passwd", "etc/hosts", "usr/local/bin/away", "usr/local/bin/just", "usr/games/sl"]) assert.notInclude(kept, name);
 
     // A save asks for it first, so it has the last change too.
     sh("echo last | sudo tee /etc/my-last");
@@ -225,7 +225,7 @@ describe.skipIf(IMAGE === undefined)("a workspace", () => {
     // The way back after something broke.
     sh("touch /state/clean-system");
     await launch();
-    assert.strictEqual(sh("command -v mine; ls /state/clean-system /etc/my-last; tail -1 /usr/local/bin/tailscale | grep mine; ls /usr/games/sl"), "");
+    assert.strictEqual(sh("command -v mine; ls /state/clean-system /etc/my-last; tail -1 /usr/local/lib/node_modules/npm/README.md | grep mine; ls /usr/games/sl"), "");
   });
 
   it("gives each agent a screen of its own, for as long as it is there", { timeout: 120_000 }, async () => {

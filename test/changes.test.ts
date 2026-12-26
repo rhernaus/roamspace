@@ -1,0 +1,102 @@
+/** image/changes.py, on a folder that stands in for the system. test/workspace.test.ts has it in a real workspace. */
+import { spawnSync } from "node:child_process";
+import * as fs from "node:fs";
+import * as os from "node:os";
+import * as path from "node:path";
+
+import { afterEach, assert, beforeEach, it } from "@effect/vitest";
+
+let folder = "";
+const at = (...names: string[]) => path.join(folder, ...names);
+const write = (name: string, text: string) => {
+  fs.mkdirSync(path.dirname(at("root", name)), { recursive: true });
+  fs.writeFileSync(at("root", name), text);
+};
+const read = (name: string) => fs.readFileSync(at("root", name), "utf8");
+const run = (...args: string[]) => {
+  const { status, stdout, stderr } = spawnSync("python3", [path.resolve("image/changes.py"), ...args], {
+    encoding: "utf8",
+    env: { ...process.env, CHANGES_ROOT: at("root"), CHANGES_IMAGE: at("image.json") },
+  });
+  assert.strictEqual(stderr, "");
+  return { status, out: stdout };
+};
+const list = () => {
+  const { status, out } = run("list", at("began"), at("state"), at("state.kept"));
+  return { status, names: out.split("\0").filter(Boolean) };
+};
+const pack = (names: string[]) => {
+  fs.writeFileSync(at("names"), names.map((name) => `${name}\0`).join(""));
+  assert.strictEqual(spawnSync("tar", ["cSf", at("a.tar"), "-C", at("root"), "--no-recursion", "--null", "--verbatim-files-from", "-T", at("names")]).status, 0);
+};
+
+beforeEach(() => {
+  folder = fs.mkdtempSync(path.join(os.tmpdir(), "changes-"));
+  write("etc/hosts", "this machine");
+  write("etc/app.conf", "a setting");
+  write("opt/t3-0.1.18/t3", "T3 Code 18");
+  write("usr/local/bin/away", "away 16");
+  write("usr/local/bin/just", "just");
+  write("usr/local/go/test/one.go", "go");
+  write("usr/share/packaged/data", "of a package");
+  write("var/lib/dpkg/info/app.list", "/etc/app.conf\n/usr/local/bin/packaged\n");
+  run("image");
+  spawnSync("sleep", ["0.02"]);
+  fs.writeFileSync(at("began"), "");
+  spawnSync("sleep", ["0.02"]);
+});
+afterEach(() => fs.rmSync(folder, { recursive: true, force: true }));
+
+it("finds what an agent changed, and nothing else", () => {
+  assert.deepStrictEqual(list(), { status: 0, names: [] });
+  write("etc/hosts", "another machine");
+  write("etc/app.conf", "changed");
+  write("usr/local/bin/packaged", "a package brings it");
+  write("usr/local/bin/away", "of an agent");
+  write("opt/odd\\nname\n", "odd");
+  // As after `chown -R`: its content is still that of the image.
+  fs.chmodSync(at("root/usr/local/bin/just"), 0o755);
+  const { names } = list();
+  assert.includeMembers(names, ["etc/app.conf", "opt/odd\\nname\n"]);
+  for (const name of ["etc/hosts", "usr/local/bin/packaged", "usr/local/bin/away", "usr/local/bin/just", "opt/t3-0.1.18/t3"])
+    assert.notInclude(names, name);
+  // The next time, only if something is different since.
+  fs.renameSync(at("state"), at("state.kept"));
+  assert.strictEqual(list().status, 3);
+  write("etc/app.conf", "chanGed");
+  assert.strictEqual(list().status, 0);
+});
+
+it("puts all of it back in a new image, also a link in place of a folder", () => {
+  fs.rmSync(at("root/usr/local/go/test"), { recursive: true });
+  fs.symlinkSync("/tmp", at("root/usr/local/go/test"));
+  write("opt/mine/program", "mine");
+  fs.chmodSync(at("root/opt/mine/program"), 0o751);
+  // An archive of an older version can have what this one never keeps.
+  pack([...list().names, "usr/local/bin/away", "opt/t3-0.1.18/t3"]);
+
+  fs.rmSync(at("root/opt/mine"), { recursive: true });
+  fs.rmSync(at("root/usr/local/go/test"));
+  write("usr/local/go/test/one.go", "go");
+  write("usr/local/bin/away", "away 17");
+  assert.deepStrictEqual(run("restore", at("a.tar")), { status: 0, out: "" });
+  assert.strictEqual(fs.readlinkSync(at("root/usr/local/go/test")), "/tmp");
+  assert.strictEqual(read("opt/mine/program"), "mine");
+  assert.strictEqual(fs.statSync(at("root/opt/mine/program")).mode & 0o777, 0o751);
+  assert.strictEqual(read("usr/local/bin/away"), "away 17");
+  // Once more, over itself.
+  assert.strictEqual(run("restore", at("a.tar")).status, 0);
+});
+
+it("puts back what it can from an archive that is cut off, and says so", () => {
+  write("etc/one", "1");
+  write("opt/two", "2".repeat(50_000));
+  pack(["etc/one", "opt/two"]);
+  fs.truncateSync(at("a.tar"), 20_000);
+  for (const name of ["etc/one", "opt/two"]) fs.rmSync(at("root", name));
+  const { status, out } = run("restore", at("a.tar"));
+  assert.strictEqual(status, 1);
+  assert.include(out, "Not put back");
+  assert.strictEqual(read("etc/one"), "1");
+  assert.isFalse(fs.existsSync(at("root/opt/two")), "no half files");
+});

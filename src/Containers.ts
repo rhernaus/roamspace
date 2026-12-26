@@ -159,7 +159,7 @@ export interface ContainerOptions {
 
 const containerName = (id: string) => `roamspace-${id}`;
 const helperName = (id: string) => `${containerName(id)}-docker`;
-/** An image from before 0.15.0 has nothing to keep. See `image/as-root.sh`. */
+/** An image from before 0.16.0 has nothing to keep. See `image/as-root.sh`. */
 const KEEP = '[ ! -e /run/roamspace/began ] || exec sudo -n /usr/local/lib/roamspace/as-root keep';
 /**
  * What a container may ask of the kernel: all, for browsers with a sandbox of their own and programs that debug others.

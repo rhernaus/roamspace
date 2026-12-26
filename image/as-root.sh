@@ -8,11 +8,13 @@
 set -euo pipefail
 export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin HOME=/root LC_ALL=C.UTF-8 DEBIAN_FRONTEND=noninteractive
 umask 022
-own=/run/roamspace
+own=/run/roamspace own_programs=/usr/local/lib/roamspace
 changes=/state/system.tar packages=/state/packages
 # A half one is not in a save.
 new=/state/cache/roamspace
 
+# Those of another architecture are called `name:i386`.
+installed() { dpkg-query -W -f '${Package}\n${Package}:${Architecture}\n' | sort -u; }
 give() { chown "$(cat "$own/user")" "$@"; }
 
 keep() {
@@ -26,24 +28,18 @@ keep() {
   # Those that could not be installed again were not removed by anybody.
   apt-mark showmanual | sort > "$own/manual"
   [ -s "$own/manual" ]
-  { comm -13 /usr/local/lib/roamspace/packages "$own/manual"; cat "$own/missing"; } | sort -u > "$new/packages"
+  { comm -13 "$own_programs/packages" "$own/manual"; cat "$own/missing"; } | sort -u > "$new/packages"
   give "$new/packages"
   mv "$new/packages" "$packages"
 
-  # The old ones could not all be put back, so do not replace them.
-  [ -e "$own/restored" ] || { echo "$changes could not be put back, so it is not replaced." >&2; return 1; }
-  # Users come back with their packages, and the engine writes the names of this machine. What a package brought is there
-  # again anyway, except for settings. A name can have any character but NUL.
-  sed 's|^/||' /var/lib/dpkg/info/*.list | grep -v '^etc/' | tr '\n' '\0' | sort -zu > "$own/known"
+  local code
   for _ in 1 2 3; do
-    { cd / && find etc opt root srv usr/local usr/share/keyrings var/lib/dpkg/arch -xdev ! -type s -cnewer "$own/began" -print0 2> /dev/null || true; } \
-      | { grep -zvE '^(etc/(passwd|group|g?shadow|subuid|subgid)-?|etc/(hosts|hostname|resolv\.conf|mtab|machine-id|ld\.so\.cache|\.pwd\.lock)|root/\.cache(/.*)?)$' || true; } \
-      | sort -zu | comm -z -23 - "$own/known" > "$own/changed"
+    code=0
+    "$own_programs/changes" list "$own/began" "$own/state" "$own/state.kept" > "$own/changed" || code=$?
     # It can be large, so not if nothing is different.
-    (cd / && xargs -0r stat -c '%n %i %z %s %a %u %g' < "$own/changed" 2> /dev/null || true) > "$own/state"
-    if [ -e "$changes" ] && cmp -s "$own/state" "$own/state.kept"; then mv "$own/keeping" "$own/kept"; return 0; fi
+    if [ "$code" = 3 ]; then mv "$own/keeping" "$own/kept"; return 0; fi
     # 1 is for a file that changed meanwhile. The next time has it.
-    if tar cSf "$new/system.tar" -C / --no-recursion --null --verbatim-files-from -T "$own/changed" 2> "$own/tar" || [ $? = 1 ]; then
+    if [ "$code" = 0 ] && { tar cSf "$new/system.tar" -C / --no-recursion --null --verbatim-files-from -T "$own/changed" 2> "$own/tar" || [ $? = 1 ]; }; then
       give "$new/system.tar"
       mv "$new/system.tar" "$changes"
       mv "$own/state" "$own/state.kept"
@@ -72,36 +68,25 @@ install_again() {
   done
   # One of them can be gone.
   apt-get "${options[@]}" install -- "${names[@]}" || for name in "${names[@]}"; do apt-get "${options[@]}" install -- "$name" || true; done
-  comm -13 <(dpkg-query -W -f '${Package}\n' | sort -u) <(sort -u "$own/missing") > "$own/missing.next"
+  comm -13 <(installed) <(sort -u "$own/missing") > "$own/missing.next"
   mv "$own/missing.next" "$own/missing"
   [ ! -s "$own/missing" ] || echo "These packages could not be installed again: $(paste -sd' ' "$own/missing")"
-  # Now the users of these packages are there, who own some of the files. Not of what someone changed meanwhile.
-  [ ! -s "$changes" ] || python3 - "$changes" "$own/back" <<'P' || true
-import grp, os, pwd, stat, sys, tarfile
-back = os.stat(sys.argv[2]).st_ctime_ns
-for one in tarfile.open(sys.argv[1]):
-    try:
-        now = os.lstat("/" + one.name)
-        user, group = pwd.getpwnam(one.uname).pw_uid, grp.getgrnam(one.gname).gr_gid
-        if now.st_ctime_ns <= back and (now.st_uid, now.st_gid) != (user, group):
-            os.lchown("/" + one.name, user, group)
-            if not stat.S_ISLNK(now.st_mode):
-                os.chmod("/" + one.name, one.mode)  # chown takes some away
-    except (KeyError, OSError):
-        pass
-P
+  # Now the users of these packages are there, who own some of the files.
+  [ ! -s "$changes" ] || "$own_programs/changes" owners "$changes" "$own/back" || true
 }
 
 watch() {
-  local waited=0
+  local waited=0 busy
   install_again
   touch "$own/installed"
   [ ! -e /state/startup.sh ] || bash /state/startup.sh || echo "/state/startup.sh failed."
   while sleep 5; do
     # Not halfway through an installation, but do not wait forever for a program that stays.
-    if pgrep -ax sudo | grep -qv roamspace/as-root; then waited=$((waited + 1)); [ "$waited" -ge 12 ] || continue; else unkept || [ "$waited" -gt 0 ] || continue; fi
-    waited=0
-    nice "$0" keep || echo "The changes could not be written down."
+    busy=0
+    if pgrep -ax sudo | grep -qv roamspace/as-root; then busy=1 waited=$((waited + 1)); [ "$waited" -ge 12 ] || continue; else unkept || [ "$waited" -gt 0 ] || continue; fi
+    # The log has only the start of a command. So one that still runs is looked at again after its end.
+    waited=$busy
+    nice "$0" keep || { echo "The changes could not be written down."; sleep 60; }
   done
 }
 
@@ -134,8 +119,9 @@ case $1 in
     [ ! -e /state/clean-system ] || rm -f "$changes" "$packages" /state/clean-system
     # It asks for a right that a container may not have, and then does not start at all. It can do without.
     /usr/bin/ping -V > /dev/null 2>&1 || setcap -r /usr/bin/ping || true
-    if [ ! -s "$changes" ] || tar xpf "$changes" -C /; then touch "$own/restored" "$own/back"; else echo "The changes in $changes could not all be put back."; fi
-    comm -13 <(dpkg-query -W -f '${Package}\n' | sort -u) <(sort -u "$packages" 2> /dev/null) > "$own/missing"
+    [ ! -s "$changes" ] || "$own_programs/changes" restore "$changes" || { cp "$changes" /state/system-old.tar && give /state/system-old.tar; echo "All of it is still in /state/system-old.tar."; }
+    touch "$own/back"
+    comm -13 <(installed) <(sort -u "$packages" 2> /dev/null) > "$own/missing"
     divide "$2" "$3" || echo "So there are no screens in this workspace."
     setsid "$0" watch > /var/log/roamspace.log 2>&1 < /dev/null &
     ;;

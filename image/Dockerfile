@@ -128,8 +128,9 @@ COPY --chmod=440 sudoers /etc/sudoers.d/roamspace
 COPY bash-env.sh /usr/local/lib/roamspace/bash-env
 COPY --chmod=755 missing.sh /usr/local/lib/roamspace/missing
 COPY --chmod=755 as-root.sh /usr/local/lib/roamspace/as-root
+COPY --chmod=755 changes.py /usr/local/lib/roamspace/changes
 COPY --chmod=755 session.sh /usr/local/lib/roamspace/session
-# The last list is what as-root.sh compares with: what is not in it, an agent added.
+# The last two are what as-root.sh compares with: what is not in them, an agent added or changed.
 RUN cd /usr/local/bin && ln -s apt-get apt && ln -s apt-get apt-cache \
     && ln -s systemctl service && ln -s systemctl systemd-run && ln -s systemctl journalctl \
     && echo '. /usr/local/lib/roamspace/bash-env' >> /etc/bash.bashrc && visudo -cq \
@@ -137,5 +138,6 @@ RUN cd /usr/local/bin && ln -s apt-get apt && ln -s apt-get apt-cache \
        | sed -nE 's#^usr/s?bin/([^ /]+) +(.*)$#\1 \2#p; s#^s?bin/([^ /]+) +(.*)$#\1 \2#p' \
        | awk '{n = split($2, all, ","); for (i = 1; i <= n; i++) {sub(".*/", "", all[i]); print $1, all[i]}}' > /usr/local/lib/roamspace/commands \
     && grep -qx 'xxd xxd' /usr/local/lib/roamspace/commands \
-    && apt-mark showmanual | sort > /usr/local/lib/roamspace/packages
+    && apt-mark showmanual | sort > /usr/local/lib/roamspace/packages \
+    && /usr/local/lib/roamspace/changes image
 ENTRYPOINT ["/usr/bin/tini", "--", "/usr/local/bin/start-workspace"]

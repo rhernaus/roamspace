@@ -5,6 +5,7 @@ import agents from "../image/agents.md" with { type: "text" };
 import apt from "../image/apt.sh" with { type: "text" };
 import asRoot from "../image/as-root.sh" with { type: "text" };
 import bashEnv from "../image/bash-env.sh" with { type: "text" };
+import changes from "../image/changes.py" with { type: "text" };
 import chromium from "../image/chromium.sh" with { type: "text" };
 import dockerfile from "../image/Dockerfile" with { type: "text" };
 import gitconfig from "../image/gitconfig" with { type: "text" };
@@ -29,6 +30,7 @@ export const RECIPE: Readonly<Record<string, string>> = {
   "as-root.sh": asRoot,
   "away.mjs": away,
   "bash-env.sh": bashEnv,
+  "changes.py": changes,
   "chromium.sh": chromium,
   gitconfig,
   known_hosts: knownHosts,

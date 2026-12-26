@@ -461,6 +461,8 @@ const make = Effect.fn("WorkspaceHost.make")(function* (options: {
     });
 
   const stopIdle = Effect.fn("WorkspaceHost.stopIdle")(function* (name: string, lease: Lease, hint = "") {
+    // Before the look at the turns: it can take a while, and one that starts meanwhile must not be cut off.
+    if ((yield* containers.status(lease.id)) === "running") yield* containers.keepChanges(lease.id);
     const directory = stateDir(name, lease.current!.state);
     const before = yield* contents.runs(directory);
     if (before.busy > 0)
@@ -468,7 +470,6 @@ const make = Effect.fn("WorkspaceHost.make")(function* (options: {
         "busy",
         `A turn in ${name} is running or waiting for you. Finish or stop it first.${hint}`,
       );
-    if ((yield* containers.status(lease.id)) === "running") yield* containers.keepChanges(lease.id);
     yield* containers.stop(lease.id);
     const after = yield* contents.runs(directory);
     if (after.busy > 0 || after.total !== before.total)
@@ -480,12 +481,12 @@ const make = Effect.fn("WorkspaceHost.make")(function* (options: {
 
   /** Only for a start right after it, with the same files: elsewhere, an agent has no sign-in to continue with. */
   const stopBusy = Effect.fn("WorkspaceHost.stopBusy")(function* (name: string, lease: Lease) {
+    if ((yield* containers.status(lease.id)) === "running") yield* containers.keepChanges(lease.id);
     if ((yield* contents.asking(stateDir(name, lease.current!.state))) > 0)
       return yield* refuse(
         "busy",
         `An agent in ${name} waits for your answer, and would not continue after a restart. Answer it first, or stop that turn.`,
       );
-    if ((yield* containers.status(lease.id)) === "running") yield* containers.keepChanges(lease.id);
     yield* containers.stop(lease.id);
   });
 
