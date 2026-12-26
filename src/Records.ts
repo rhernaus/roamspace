@@ -29,7 +29,8 @@ const IMAGE = /^\w[\w.:/@+-]*$/u;
 
 /** Who may run a workspace. Exactly one conditional write wins each change. */
 export const WorkspaceRecord = Schema.Struct({
-  version: Schema.Literal(1),
+  /** 2 since each workspace has a disk of its own. A roamspace from before that cannot read it, and so never starts it empty. */
+  version: Schema.Literals([1, 2]),
   /** Made once, by `create`. A deleted name can be used again, its old copies and saves cannot. */
   workspace: plain(/^[0-9a-f-]{36}$/u),
   epoch: Schema.Int,

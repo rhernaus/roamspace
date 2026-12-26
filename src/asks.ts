@@ -161,20 +161,6 @@ const discard = (file: string, isFolder: boolean) => {
 
 /** A copy takes much shorter. */
 const KEEP_RESTORED_MS = 3_600_000;
-/** Deletes a folder that only the service writes to. Some programs make folders that nobody may change. */
-export const erase = (folder: string) =>
-  // With many files, the service has to go on with other things meanwhile.
-  Effect.promise(async () => {
-    const { chmod, readdir, rm } = NodeFS.promises;
-    const open = async (one: string) => {
-      await chmod(one, 0o700);
-      for (const entry of await readdir(one, { withFileTypes: true }))
-        if (entry.isDirectory()) await open(NodePath.join(one, entry.name));
-    };
-    await open(folder).catch(() => {});
-    await rm(folder, { recursive: true, force: true }).catch(() => {});
-  });
-
 /** The two folders of one workspace, which only this machine keeps. */
 export const makeAsks = (root: string) => {
   const at = (name: string, side: "in" | "out") => NodePath.join(root, name, side);
@@ -189,9 +175,9 @@ export const makeAsks = (root: string) => {
           discard(NodePath.join(at(name, "in"), left.name), left.isDirectory());
         // How the last save went, before this start.
         NodeFS.rmSync(NodePath.join(at(name, "out"), "save"), { force: true });
-      }).pipe(Effect.andThen(erase(NodePath.join(at(name, "out"), RESTORED)))),
-    /** Deletes what came from a save, if nobody said that they copied it. */
-    tidy: (name: string, now: number) =>
+      }),
+    /** What came from a save, if nobody said that they copied it. */
+    left: (name: string, now: number): Effect.Effect<ReadonlyArray<string>> =>
       Effect.sync(() => {
         const folder = NodePath.join(at(name, "out"), RESTORED);
         try {
@@ -203,7 +189,7 @@ export const makeAsks = (root: string) => {
         } catch {
           return [];
         }
-      }).pipe(Effect.flatMap((old) => Effect.forEach(old, erase, { discard: true }))),
+      }),
     /** Which roamspace runs this workspace, for `image/news.sh`, and how its last save went, for `image/doctor.sh`. */
     tell: (name: string, what: "version" | "save", text: string) =>
       Effect.sync(() => {

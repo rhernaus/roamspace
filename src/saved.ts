@@ -4,7 +4,7 @@ import * as NodePath from "node:path";
 
 import * as Effect from "effect/Effect";
 
-import { type Answer, type Ask, erase, RESTORED } from "./asks.ts";
+import { type Answer, type Ask, RESTORED } from "./asks.ts";
 import type { WorkspaceHost } from "./Host.ts";
 import type { Answer as SaveAnswer } from "./saveNow.ts";
 import type { Save } from "./Saves.ts";
@@ -12,7 +12,7 @@ import type { Save } from "./Saves.ts";
 type Trouble = { readonly message: string };
 
 export interface SavedPorts {
-  readonly workspaces: Pick<WorkspaceHost["Service"], "status" | "history" | "bring">;
+  readonly workspaces: Pick<WorkspaceHost["Service"], "status" | "history" | "bring" | "erase">;
   /** Makes a save that has all work until now, and waits for it. */
   readonly save: (name: string) => Effect.Effect<SaveAnswer, Trouble>;
   /** A folder that the workspace can only read. So nothing in it decides where the service writes. */
@@ -22,15 +22,16 @@ export interface SavedPorts {
 /** How a save is named to people. */
 export const shortId = (id: string) => id.slice(0, 8);
 
-/** Where a save has a file of `/state`. Without a slash at the start, it is seen from there. */
+/** What starts empty, or belongs to the machine. */
+const IN_NO_SAVE = /^\/(?:tmp|run|proc|sys|dev)(?:\/|$)/u;
+/** A file of the workspace that a save can have. Without a slash at the start, it is seen from `/state`. */
 export const placeOf = (text: string): { readonly file: string } | { readonly problem: string } => {
   // It ends up in a line of text, where another line could pass for an answer.
   if (/[\0-\x1f\x7f\ufffd]/u.test(text)) return { problem: "That name has characters that this cannot look for. Name the folder that it is in." };
-  const full = NodePath.posix.resolve("/state", text);
-  if (full === "/state") return { problem: "Name a file or folder in /state." };
-  if (!full.startsWith("/state/")) return { problem: `Saves only have what is in /state, so not ${full}.` };
-  if (/^\/state\/cache(?:\/|$)/u.test(full)) return { problem: "/state/cache is in no save." };
-  return { file: full.slice("/state".length) };
+  const file = NodePath.posix.resolve("/state", text);
+  if (file === "/" || file === "/state") return { problem: `Name a file or folder in ${file}.` };
+  if (IN_NO_SAVE.test(file)) return { problem: `${file} is in no save.` };
+  return { file };
 };
 
 /** A few of many saves, the newest first: the last ones, and then fewer the older they are. */
@@ -68,7 +69,7 @@ export const answerSaved = Effect.fn("saved.answerSaved")(
     const folder = NodePath.join(ports.out(name), RESTORED);
 
     if (question.ask === "restored") {
-      if (question.id !== undefined) yield* erase(NodePath.join(folder, question.id));
+      if (question.id !== undefined) yield* ports.workspaces.erase(NodePath.join(folder, question.id));
       return yield* reply({ state: "done" });
     }
     yield* reply({ state: "working" });
@@ -77,12 +78,11 @@ export const answerSaved = Effect.fn("saved.answerSaved")(
     if (record?.state !== "active" || !owned) return yield* refuse("This workspace is not active here.");
 
     if (question.ask === "save") {
-      const { problem, until, without, save } = yield* patiently(ports.save(name));
+      const { problem, until, save } = yield* patiently(ports.save(name));
       if (problem !== null) return yield* reply({ state: "failed", text: `Not saved. ${problem}` });
       return yield* reply({
         state: "done",
         saved: { until, ...(save === undefined ? {} : { save: shortId(save) }) },
-        ...(without === null ? {} : { text: without }),
       });
     }
 
@@ -111,10 +111,10 @@ export const answerSaved = Effect.fn("saved.answerSaved")(
     const work = Effect.gen(function* () {
       yield* Effect.sync(() => NodeFS.mkdirSync(part, { recursive: true, mode: 0o700 }));
       // The workspace makes a copy of it.
-      const found = yield* ports.workspaces.bring({ name, file, save: question.save, directory: part, copies: 2 });
+      const found = yield* ports.workspaces.bring({ name, file, save: question.save, directory: part, for: "workspace" });
       yield* Effect.sync(() => NodeFS.renameSync(part, NodePath.join(folder, id)));
       return found;
-    }).pipe(Effect.ensuring(erase(part)));
+    }).pipe(Effect.ensuring(ports.workspaces.erase(part)));
     const found = yield* patiently(work);
     yield* Effect.logInfo("An agent restores something", { name, save: shortId(found.id) });
     return yield* reply({
@@ -138,4 +138,4 @@ export const answerSaved = Effect.fn("saved.answerSaved")(
 export const notThere = (file: string, saves: number, hasOlder: boolean) =>
   saves === 0
     ? "There is no save yet."
-    : `No save has /state${file}${hasOlder ? ", as far as this looked back" : ""}. Is that where it was? What came and went between two saves is in none.`;
+    : `No save has ${file}${hasOlder ? ", as far as this looked back" : ""}. Is that where it was? What came and went between two saves is in none.`;

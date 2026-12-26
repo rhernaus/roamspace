@@ -392,7 +392,7 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
       Effect.orElseSucceed(() => false),
     );
   const detectEngine = Effect.gen(function* () {
-    for (const engine of [["docker"], ["podman"], ["sudo", "-n", "docker"]] as const)
+    for (const engine of [["podman"], ["docker"], ["sudo", "-n", "docker"]] as const)
       if (yield* succeeds([...engine, "info"])) return engine;
     return yield* new WorkspaceSetupError({
       detail:
@@ -409,6 +409,7 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
       asks,
       buildDir: path.join(root, "image"),
       helperDir: path.join(root, "docker"),
+      programsDir: path.join(root, "programs"),
       user,
     });
     const ports = Layer.mergeAll(
@@ -485,9 +486,15 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
         return yield* new WorkspaceSetupError({
           detail: `This machine runs its workspaces with \`${enrolled.engine.join(" ")}\`, which does not work now. Fix that first.`,
         });
+      // Workspaces need Podman since 0.18.0. But while one still runs with Docker, a second copy of it could start with that.
+      const mayChange =
+        enrolled !== undefined &&
+        enrolled.engine.at(-1) === "docker" &&
+        (yield* succeeds(["podman", "info"])) &&
+        (yield* succeeds(["sh", "-c", 'none=$("$@") && [ -z "$none" ]', "sh", ...enrolled.engine, "ps", "-aq", "--filter", "label=roamspace"]));
       const machine = {
         name: NodeOS.hostname(),
-        engine: enrolled?.engine ?? (yield* detectEngine),
+        engine: enrolled === undefined || mayChange ? yield* detectEngine : enrolled.engine,
         dns: invite.dns.length === 0 ? (enrolled?.dns ?? []) : invite.dns,
         ...(invite.rented === true ? { rented: true } : {}),
       };
@@ -1216,7 +1223,7 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
       lending,
       pool: poolOf(ports),
       kept: containers.lent,
-      prepare: ({ image }) => workspaces.prepare(image, false),
+      prepare: ({ image }) => workspaces.fetch(image),
       start: ({ machine, image, publicKey, idleMinutes }, { address, seconds, memoryGb }) =>
         containers.lend({
           ...{ machine, image, publicKey, idleMinutes, host, address, seconds },
@@ -1318,10 +1325,9 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
       reported: string | null | undefined;
       /** The workspace works, but not all of it. */
       docker: string | null;
-      without: string | null;
     }
     const trouble = (state: Progress) =>
-      [state.docker, state.without, state.old].filter((text) => text !== null).join(" ") || null;
+      [state.docker, state.old].filter((text) => text !== null).join(" ") || null;
     const progress = new Map<string, Progress>();
 
     const report = Effect.fn("WorkspaceMachine.report")(function* (
@@ -1343,7 +1349,7 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
       problem: string,
     ) {
       if (state.savingSince !== null) return;
-      yield* saveAsks.answer(name, yield* saveAsks.pending(name), { until: 0, problem, without: null });
+      yield* saveAsks.answer(name, yield* saveAsks.pending(name), { until: 0, problem });
     });
 
     /** Says why it failed, or null. */
@@ -1367,15 +1373,10 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
         yield* report(name, state, result.failure.message);
         return result.failure.message;
       }
-      Object.assign(state, { savedAt: now, failures: 0, retryAt: 0, lastSave: result.success.snapshot });
+      Object.assign(state, { savedAt: now, failures: 0, retryAt: 0, lastSave: result.success });
       // A turn that was running is saved again when it ends.
       if (runs.busy === 0) state.savedRuns = runs.total;
-      yield* Effect.logInfo("Workspace saved", { name, snapshot: result.success.snapshot.slice(0, 12) });
-      const [first] = result.success.without;
-      state.without =
-        first === undefined
-          ? null
-          : `You cannot read some files, so they are in no save and do not move: ${first}${result.success.without.length > 1 ? ` and ${result.success.without.length - 1} more` : ""}.`;
+      yield* Effect.logInfo("Workspace saved", { name, snapshot: result.success.slice(0, 12) });
       yield* report(name, state, trouble(state));
       return null;
     });
@@ -1434,7 +1435,7 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
       yield* Effect.forkDetach(
         save(name, state, runs).pipe(
           Effect.flatMap((problem) => saveAsks.answer(name, asked, {
-              ...{ until, problem, without: state.without },
+              ...{ until, problem },
               ...(problem === null && state.lastSave !== undefined ? { save: state.lastSave } : {}),
             }),
           ),
@@ -1570,7 +1571,8 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
     };
     yield* Effect.gen(function* () {
       const now = yield* Clock.currentTimeMillis;
-      for (const name of yield* workspaces.local) yield* asks.tidy(name, now);
+      for (const name of yield* workspaces.local)
+        for (const old of yield* asks.left(name, now)) yield* workspaces.erase(old);
       yield* Effect.sleep("5 minutes");
     }).pipe(
       Effect.catchCause((cause) => Effect.logWarning(cause)),
@@ -1645,7 +1647,6 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
           retryAt: 0,
           reported: undefined,
           docker: null,
-          without: null,
         };
         progress.set(name, state);
         // A start or a stop can outlast the interval.

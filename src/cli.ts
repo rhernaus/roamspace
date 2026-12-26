@@ -18,7 +18,6 @@ import * as CliError from "effect/cli/CliError";
 import packageJson from "../package.json" with { type: "json" };
 import relayScript from "../relay.sh" with { type: "text" };
 import { money } from "./agents.ts";
-import { erase } from "./asks.ts";
 import { CAP_CURRENCY, spentIn } from "./budget.ts";
 import type { Offer } from "./clouds.ts";
 import { judge, show } from "./doctor.ts";
@@ -315,14 +314,6 @@ const startCommand = Command.make("start", {
   ),
 );
 
-/** They stay listed as unsaved work on this machine. */
-const tellLeftBehind = (without: ReadonlyArray<string>) =>
-  without.length === 0
-    ? Effect.void
-    : Console.log(
-        `\nYou cannot read these files, for example because containers made them. They are in no save and stay on this machine:\n${without.map((file) => `  ${file}`).join("\n")}`,
-      );
-
 /** The service ends them when the workspace stops here. */
 const extraOf = (machine: WorkspaceMachine.WorkspaceMachine["Service"], name: string) =>
   Effect.map(machine.rentals, (all) => all.filter((one) => one.name === name));
@@ -342,10 +333,9 @@ const releaseCommand = Command.make("release", {
       Effect.fnUntraced(function* (machine) {
         yield* checkName(flags.name);
         const extra = yield* extraOf(machine, flags.name);
-        const without = yield* (yield* machine.host).release(flags.name);
+        yield* (yield* machine.host).release(flags.name);
         yield* Console.log(`✓ ${flags.name} is saved and released.`);
         yield* tellEnded(extra);
-        yield* tellLeftBehind(without);
       }),
     ),
   ),
@@ -478,7 +468,7 @@ const moveCommand = Command.make("move", {
         // Building an image takes minutes. Do it while the workspace still runs here.
         if (record) yield* runOn(peer.target, `${peer.command} prepare ${record.docker === true ? "--docker " : ""}${quote(record.image)}`);
         const extra = yield* extraOf(machine, flags.name);
-        const without = yield* host.release(flags.name);
+        yield* host.release(flags.name);
         yield* Console.log(`✓ Saved. Starting on ${flags.machine}…`);
         yield* tellEnded(extra);
         yield* runOn(peer.target, `${peer.command} start ${flags.name}`).pipe(
@@ -494,7 +484,6 @@ const moveCommand = Command.make("move", {
           ),
         );
         yield* Console.log(`✓ ${flags.name} is running on ${flags.machine}.`);
-        yield* tellLeftBehind(without);
       }),
     ),
   ),
@@ -535,10 +524,10 @@ const waitForSave = Effect.fnUntraced(function* (
       yield* Effect.sleep("1 second");
     }
   });
-  const { until, problem, without } = yield* Effect.tap(wait, () => forget);
+  const { until, problem } = yield* Effect.tap(wait, () => forget);
   if (problem !== null) return yield* usage(`${name} was not saved. ${problem}`);
   yield* Console.log(
-    `✓ ${name} is saved, with the work until ${clockTime(until)}.${without === null ? "" : ` ${without}`}`,
+    `✓ ${name} is saved, with the work until ${clockTime(until)}.`,
   );
 });
 
@@ -588,7 +577,7 @@ const restoreCommand = Command.make("restore", {
   ...homeFlag,
   name: nameArgument,
   path: Argument.String("path").pipe(
-    Argument.withDescription("A file or folder of the workspace, such as workspaces/site/notes.md. That is in /state."),
+    Argument.withDescription("A file or folder of the workspace, such as /etc/hosts. Without a slash at the start, it is in /state: workspaces/site/notes.md."),
     Argument.optional,
   ),
   to: Flag.String("to").pipe(
@@ -640,11 +629,11 @@ const restoreCommand = Command.make("restore", {
           return yield* Console.log(
             [
               isFile
-                ? `Versions of /state${file}, by the first save that has each:`
-                : `The newest save with /state${file} is the first one. Some that are older:`,
+                ? `Versions of ${file}, by the first save that has each:`
+                : `The newest save with ${file} is the first one. Some that are older:`,
               ...shown,
               ...(versions.length > 20 || hasOlder ? ["  There are older ones too."] : []),
-              `Get it with: roamspace restore ${name} ${quote(file.slice(1))} --to <folder> [--save <id>]`,
+              `Get it with: roamspace restore ${name} ${quote(file)} --to <folder> [--save <id>]`,
             ].join("\n"),
           );
         }
@@ -661,7 +650,7 @@ const restoreCommand = Command.make("restore", {
           return NodeFS.mkdtempSync(NodePath.join(folder, ".roamspace-"));
         });
         const found = yield* Effect.ensuring(
-          Effect.tap(host.bring({ name, file, save, directory: part, copies: 1 }), (found) =>
+          Effect.tap(host.bring({ name, file, save, directory: part, for: "owner" }), (found) =>
             local(() => {
               if (NodeFS.lstatSync(target, { throwIfNoEntry: false }) !== undefined) throw new Error(`${target} is there already now.`);
               const from = NodePath.join(part, NodePath.basename(file));
@@ -672,7 +661,7 @@ const restoreCommand = Command.make("restore", {
               if (found.kind === "folder") NodeFS.chmodSync(target, mode);
             }),
           ),
-          erase(part),
+          host.erase(part),
         );
         yield* Console.log(`✓ ${target}\n  From the save of ${clockTime(found.at)} (${shortId(found.id)}).`);
       }),

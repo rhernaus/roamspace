@@ -10,7 +10,7 @@ import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 
 import packageJson from "../package.json" with { type: "json" };
-import { ASKS, type Asks } from "./asks.ts";
+import { ASKS, type Asks, RESTORED } from "./asks.ts";
 import { staysInside } from "./Contents.ts";
 import { HELPER_IMAGE, HELPER_RECIPE, localImage, RECIPE } from "./image.ts";
 import * as ProcessRunner from "./ProcessRunner.ts";
@@ -37,8 +37,10 @@ export interface ContainerSpec {
   readonly id: string;
   readonly name: string;
   readonly image: string;
-  /** Mounted at /state. */
+  /** Its disk: `system` is `/` in the workspace, and `state` is `/state`. */
   readonly directory: string;
+  /** Its `/tmp`, which no save has. */
+  readonly tmp: string;
   readonly docker: boolean;
   /** Gives it KVM and the GPU, as far as this machine has them. */
   readonly devices?: boolean | undefined;
@@ -54,8 +56,9 @@ export interface Devices {
   readonly problems: ReadonlyArray<string>;
 }
 
-/** Relative to the workspace's state directory. The image's DOCKER_HOST names it too. */
-const DOCKER_SOCKET = ["cache", "docker.sock"] as const;
+/** In the workspace's `/tmp`, which the helper has at another place. The image's DOCKER_HOST names it too. */
+const DOCKER_SOCKET = "docker.sock";
+const SHARED = "/shared";
 // Ubuntu lets rootlesskit make user namespaces only at this path, and only when a shell starts it.
 const ROOTLESSKIT = "exec rootlesskit --net=slirp4netns --mtu=65520 --disable-host-loopback --copy-up=/etc --copy-up=/run";
 // Its own DNS relay only asks the first server, so the workspace's servers come before it.
@@ -68,7 +71,7 @@ ${ROOTLESSKIT} --port-driver=builtin sh -c '
   { cat /tmp/dns; grep -v ^nameserver /etc/resolv.conf; echo nameserver 10.0.2.3; } > /tmp/resolv
   cat /tmp/resolv > /etc/resolv.conf
   exec dockerd $(cat /tmp/bip 2>/dev/null) --data-root=/images --exec-root=/tmp/run/docker --pidfile=/tmp/run/docker.pid \\
-    --host=unix:///state/${DOCKER_SOCKET.join("/")}'`;
+    --host=unix://${SHARED}/${DOCKER_SOCKET}'`;
 
 /** `stopped` still occupies its name. An engine that cannot answer is an error, never `absent`. */
 export type ContainerStatus = "absent" | "stopped" | "paused" | "running";
@@ -85,7 +88,20 @@ export class WorkspaceContainers extends Context.Service<
     /** Call this after `load` has read an image. */
     readonly loaded: (tag: string) => Effect.Effect<void, ContainerError>;
     /** Makes an image available here, building or pulling it if it is missing. */
+    readonly fetch: (image: string) => Effect.Effect<void, ContainerError>;
+    /** That, and all else that a workspace needs for a start. */
     readonly prepare: (image: string, docker: boolean) => Effect.Effect<void, ContainerError>;
+    /** Fails if this machine's engine cannot run a workspace. It may still lend. */
+    readonly canRun: Effect.Effect<void, ContainerError>;
+    /**
+     * What to put before a command, so that it runs as the root of this user's containers. That one can read, keep and delete
+     * the files of all users in them, and is nobody on this machine. Empty with Docker.
+     */
+    readonly asRoot: ReadonlyArray<string>;
+    /** Copies the system of an image to a new folder `system` in `directory`. */
+    readonly furnish: (image: string, name: string, directory: string) => Effect.Effect<void, ContainerError>;
+    /** Copies the files of a workspace from before 0.18.0 to a new folder `state`. They share their room on the disk. */
+    readonly adopt: (from: string, state: string) => Effect.Effect<void, ContainerError>;
     /** Returns once T3 inside serves requests. Without Docker if only that does not start. */
     readonly launch: (spec: ContainerSpec) => Effect.Effect<void, ContainerError>;
     /** What a workspace with `devices` gets on this machine. */
@@ -94,14 +110,11 @@ export class WorkspaceContainers extends Context.Service<
     readonly attachDocker: (spec: ContainerSpec) => Effect.Effect<void, ContainerError>;
     /** Deletes the images, containers and volumes that a workspace's helper kept here. */
     readonly forgetDocker: (id: string) => Effect.Effect<void, ContainerError>;
-    /** Removes a directory with files that a container made as another user. */
+    /** Deletes a folder, also with files that a container made as another user. */
     readonly erase: (directory: string) => Effect.Effect<void, ContainerError>;
-    /**
-     * Writes down what changed in the system of a running workspace, so that a save has it. Never fails. Not a part of
-     * `stop`, because a copy that lost its workspace has to stop at once.
-     */
-    readonly keepChanges: (id: string) => Effect.Effect<void>;
-    readonly pause: (id: string) => Effect.Effect<void, ContainerError>;
+    /** Gives a folder, with all that is in it, to this machine's own user. */
+    readonly own: (directory: string) => Effect.Effect<void, ContainerError>;
+    /** For one that an older version held still for a save, when it was stopped. */
     readonly unpause: (id: string) => Effect.Effect<void, ContainerError>;
     /** Returns only after the engine confirms the container is gone. */
     readonly stop: (id: string) => Effect.Effect<void, ContainerError>;
@@ -155,6 +168,8 @@ export interface ContainerOptions {
   readonly buildDir: string;
   /** Where the Docker helper gets its user and group files. */
   readonly helperDir: string;
+  /** Where the programs of roamspace and T3 Code are, for each version. */
+  readonly programsDir: string;
   readonly user: string;
   /** Where the devices and NVIDIA's description of its files are. Only tests have another one than `/`. */
   readonly root?: string;
@@ -162,12 +177,16 @@ export interface ContainerOptions {
 
 const containerName = (id: string) => `roamspace-${id}`;
 const helperName = (id: string) => `${containerName(id)}-docker`;
-/** An image from before 0.16.0 has nothing to keep. See `image/as-root.sh`. */
-const KEEP = '[ ! -e /run/roamspace/began ] || exec sudo -n /usr/local/lib/roamspace/as-root keep';
+/** Where a workspace has the programs of roamspace. It can only read them, so they work whatever an agent changes. */
+const PROGRAMS = "/opt/roamspace";
+/** In a workspace, its user has this number on each machine. So the numbers in a save mean the same everywhere. */
+const INSIDE = "1000:1000";
+const AS_INSIDE = "--userns=keep-id:uid=1000,gid=1000";
 /**
  * What a container may ask of the kernel: all, for browsers with a sandbox of their own and programs that debug others.
- * But for two things, the kernel does not look at which container asks:
+ * But for some things, the kernel does not look at which container asks:
  * - Deleting a btrfs subvolume by its number, also one of another workspace. `protect` in Contents.ts does not stop root.
+ * - Making one, which the snapshot for a save would leave out without a word.
  * - Keys, such as that of an encrypted disk. Docker's root shares them with the machine. ENOSYS, because then programs
  *   go on without.
  */
@@ -175,13 +194,13 @@ const SYSTEM_CALLS = {
   defaultAction: "SCMP_ACT_ALLOW",
   architectures: ["SCMP_ARCH_X86_64", "SCMP_ARCH_X86", "SCMP_ARCH_X32"],
   syscalls: [
-    {
+    // BTRFS_IOC_SNAP_DESTROY_V2, and SUBVOL_CREATE and SNAP_CREATE, each also as V2. The kernel only looks at the lower half.
+    ...[0x5000943f, 0x5000940e, 0x50009418, 0x50009401, 0x50009417].map((valueTwo) => ({
       names: ["ioctl"],
       action: "SCMP_ACT_ERRNO",
       errnoRet: 1,
-      // BTRFS_IOC_SNAP_DESTROY_V2. The kernel only looks at the lower half.
-      args: [{ index: 1, value: 0xffffffff, valueTwo: 0x5000943f, op: "SCMP_CMP_MASKED_EQ" }],
-    },
+      args: [{ index: 1, value: 0xffffffff, valueTwo, op: "SCMP_CMP_MASKED_EQ" }],
+    })),
     { names: ["add_key", "keyctl", "request_key"], action: "SCMP_ACT_ERRNO", errnoRet: 38 },
   ],
 };
@@ -269,16 +288,6 @@ const make = Effect.fn("WorkspaceContainers.make")(function* (options: Container
   });
   const status = (id: string) => Effect.map(both(id), ({ workspace }) => workspace);
 
-  // A frozen workspace always has a frozen helper or none, so its containers cannot write either.
-  // Unfreezing goes the other way, so a workspace that runs never has a frozen one.
-  const pause = Effect.fn("WorkspaceContainers.pause")(function* (id: string) {
-    const { helper } = yield* both(id);
-    yield* call("pause the workspace", ["pause", containerName(id)]);
-    if (helper === "running")
-      yield* call("pause the workspace's Docker", ["pause", helperName(id)]).pipe(
-        Effect.tapError(() => Effect.ignore(unpause(id))),
-      );
-  });
   const unpause = Effect.fn("WorkspaceContainers.unpause")(function* (id: string) {
     const { helper } = yield* both(id);
     if (helper === "paused")
@@ -306,14 +315,6 @@ const make = Effect.fn("WorkspaceContainers.make")(function* (options: Container
       detail: "it is still listed",
     });
   });
-  // A workspace that cannot do this, such as when its disk is full, must still be able to stop, save and move.
-  const keepChanges = (id: string) =>
-    execute(id, [], ["sh", "-c", KEEP]).pipe(
-      Effect.asVoid,
-      Effect.catch((error) =>
-        Effect.logWarning(`The last changes to the system of this workspace are not kept. ${error.detail}`, { id }),
-      ),
-    );
   const stop = Effect.fn("WorkspaceContainers.stop")(function* (id: string) {
     const { workspace, helper } = yield* both(id);
     // The agents first, so that none asks something while the helper stops. That can take half a minute.
@@ -324,48 +325,33 @@ const make = Effect.fn("WorkspaceContainers.make")(function* (options: Container
     if (workspace !== "absent") yield* removeOne(id, "workspace");
   });
 
-  const keepUser = podman ? ["--userns=keep-id"] : [];
-  const asRoot = (operation: string, args: ReadonlyArray<string>, script: string) =>
-    Effect.asVoid(
-      call(
-        operation,
-        ["run", "--rm", "--pull=never", ...keepUser, "--user=0:0", "--network=none",
-          "--security-opt=label=disable", ...args, HELPER_IMAGE, "sh", "-c", script],
-        "30 minutes",
-      ),
-    );
-
   /**
    * How the helper runs. Its Docker makes its own namespaces, which the engine's default filters
    * forbid, so it has the one of `rights`. The two capabilities are for mapping users. It is not privileged, and sees nothing of
    * this machine but the workspace's folder.
    */
   const helperFlags = Effect.gen(function* () {
-    const [uid, gid] = options.user.split(":").map(Number) as [number, number];
-    // Under rootless Podman only 65,536 IDs exist. Docker has them all, so these are nobody's.
-    const others = (own: number) =>
-      podman
-        ? `docker:1:${own - 1}\ndocker:${own + 1}:${65_535 - own}\n`
-        : "docker:100000:65536\n";
+    // Its user has the same number as the workspace's. Under rootless Podman only 65,536 exist, and it may use all others.
+    const others = "docker:1:999\ndocker:1001:64535\n";
     const files = {
-      passwd: `root:x:0:0::/root:/bin/sh\ndocker:x:${uid}:${gid}::/tmp:/bin/sh\n`,
-      group: `root:x:0:\ndocker:x:${gid}:\n`,
-      subuid: others(uid),
-      subgid: others(gid),
+      passwd: "root:x:0:0::/root:/bin/sh\ndocker:x:1000:1000::/tmp:/bin/sh\n",
+      group: "root:x:0:\ndocker:x:1000:\n",
+      subuid: others,
+      subgid: others,
     };
     yield* writeFiles("prepare Docker", options.helperDir, files);
     yield* rights;
     return [
       "--pull=never",
-      ...keepUser,
-      `--user=${options.user}`,
+      AS_INSIDE,
+      `--user=${INSIDE}`,
       "--cap-drop=ALL",
       "--cap-add=SETUID",
       "--cap-add=SETGID",
       `--security-opt=seccomp=${path.join(options.buildDir, "seccomp.json")}`,
       "--security-opt=apparmor=unconfined",
       "--security-opt=label=disable",
-      `--security-opt=${podman ? "unmask=ALL" : "systempaths=unconfined"}`,
+      "--security-opt=unmask=ALL",
       "--device=/dev/net/tun",
       "--env=HOME=/tmp",
       "--env=XDG_RUNTIME_DIR=/tmp/run",
@@ -383,13 +369,13 @@ const make = Effect.fn("WorkspaceContainers.make")(function* (options: Container
     const { helper } = yield* both(spec.id);
     if (helper === "running") return;
     yield* removeOne(spec.id, "helper");
-    const socket = path.join(spec.directory, ...DOCKER_SOCKET);
-    if (staysInside(spec.directory, socket)) yield* Effect.ignore(fs.remove(socket, { force: true }));
+    const socket = path.join(spec.tmp, DOCKER_SOCKET);
+    yield* Effect.ignore(fs.remove(socket, { force: true }));
     const name = helperName(spec.id);
     const flags = yield* helperFlags;
     // Not in the workspace's folder: it holds files of other users, which no save could read.
     yield* call("prepare Docker", ["volume", "create", name]);
-    yield* asRoot("prepare Docker", ["-v", `${name}:/images`], `chown ${options.user} /images`);
+    yield* call("prepare Docker", ["run", "--rm", "--pull=never", AS_INSIDE, "--user=0:0", "--network=none", "-v", `${name}:/images`, HELPER_IMAGE, "chown", INSIDE, "/images"]);
     yield* call("start Docker", [
       "run",
       "-d",
@@ -405,7 +391,9 @@ const make = Effect.fn("WorkspaceContainers.make")(function* (options: Container
       `${name}:/images`,
       // The same path as in the workspace, so a project can mount its own folders.
       "-v",
-      `${spec.directory}:/state`,
+      `${path.join(spec.directory, "state")}:/state`,
+      "-v",
+      `${spec.tmp}:${SHARED}`,
       HELPER_IMAGE,
       "sh",
       "-c",
@@ -425,15 +413,71 @@ const make = Effect.fn("WorkspaceContainers.make")(function* (options: Container
   const forgetDocker = (id: string) =>
     Effect.asVoid(call("remove Docker's files", ["volume", "rm", "-f", helperName(id)]));
 
+  const asRoot = podman ? [...options.engine, "unshare"] : [];
+  const runAsRoot = Effect.fn("WorkspaceContainers.runAsRoot")(function* (operation: string, args: ReadonlyArray<string>) {
+    const [first, ...rest] = [...asRoot, ...args];
+    const { code, stderr } = yield* runner
+      .run({ command: first!, args: rest, timeout: "30 minutes", group: true })
+      .pipe(Effect.mapError((cause) => new ContainerError({ operation, detail: "it did not finish", cause })));
+    if (code !== 0) return yield* new ContainerError({ operation, detail: stderr.trim().slice(-400) });
+  });
+  // Tools such as Go leave folders that nobody may change, not even their owner.
   const erase = (directory: string) =>
-    Effect.suspend(() => prepareHelper).pipe(Effect.andThen(asRoot("remove files", ["-v", `${directory}:/erase`], "find /erase -mindepth 1 -delete")),
-      Effect.andThen(
-        Effect.mapError(
-          fs.remove(directory, { recursive: true, force: true }),
-          (cause) => new ContainerError({ operation: "remove files", detail: cause.message, cause }),
+    runAsRoot("remove files", ["sh", "-c", 'chmod -R u+rwX "$1" 2> /dev/null; rm -rf "$1"', "sh", directory]);
+  // There, this machine's user is root.
+  const own = (directory: string) => runAsRoot("give files to you", ["chown", "-hR", podman ? "0:0" : options.user, directory]);
+  const adopt = (from: string, state: string) =>
+    runAsRoot("copy the workspace's files", [
+      // No save ever had the cache. All caches are in /tmp now.
+      "sh", "-c", 'mkdir -m 700 "$2" && cd "$1" && find . -mindepth 1 -maxdepth 1 ! -name cache -exec cp -a --reflink=auto -t "$2" {} +', "sh", from, state,
+    ]);
+
+  const canRun = Effect.suspend(() =>
+    podman && !options.user.startsWith("0:")
+      ? Effect.void
+      : Effect.fail(
+          new ContainerError({
+            operation: "run a workspace",
+            detail: "since 0.18.0, workspaces need Podman, for a user who is not root. This machine can still lend. Does it have a workspace? Then run `roamspace release <workspace>`, install Podman, run `roamspace setup`, and start it again",
+          }),
         ),
-      ),
+  );
+  const furnish = Effect.fn("WorkspaceContainers.furnish")(function* (image: string, name: string, directory: string) {
+    const system = path.join(directory, "system");
+    yield* fs.makeDirectory(system).pipe(
+      Effect.mapError((cause) => new ContainerError({ operation: "make a disk", detail: cause.message, cause })),
     );
+    // A rented machine writes its own user in these two files, so there they are open. The names of a workspace stay as
+    // someone writes them, so not the engine's file.
+    const script = `cp -ax /. /mnt/ && chmod 644 /mnt/etc/passwd /mnt/etc/group && rm -rf /mnt${PROGRAMS}/* &&
+      printf '127.0.0.1 localhost %s\n::1 localhost ip6-localhost ip6-loopback\n' "$1" > /mnt/etc/hosts`;
+    yield* call(
+      "make a disk",
+      ["run", "--rm", "--pull=never", AS_INSIDE, "--user=0:0", "--network=none", "--security-opt=label=disable",
+        "-v", `${system}:/mnt`, "--entrypoint", "/bin/sh", localImage(image).tag, "-c", script, "sh", name],
+      "30 minutes",
+    );
+  });
+
+  /** The programs of roamspace and T3 Code in an image, and what it sets for all programs. Once for each image. */
+  const programsOf = (image: string) =>
+    path.join(options.programsDir, NodeCrypto.createHash("sha256").update(localImage(image).tag).digest("hex").slice(0, 16));
+  const preparePrograms = Effect.fn("WorkspaceContainers.preparePrograms")(function* (image: string) {
+    const operation = "prepare the programs of roamspace";
+    const target = programsOf(image);
+    const failed = Effect.mapError((cause: { readonly message: string }) => new ContainerError({ operation, detail: cause.message, cause }));
+    if (yield* failed(fs.exists(target))) return;
+    const { tag } = localImage(image);
+    const env = yield* call(operation, ["image", "inspect", "--format", "{{range .Config.Env}}{{println .}}{{end}}", tag]);
+    yield* failed(fs.makeDirectory(options.programsDir, { recursive: true, mode: 0o700 }));
+    // Two can do this at the same time, and one can be cut off.
+    const next = `${target}.${NodeCrypto.randomUUID()}`;
+    yield* extract(tag, PROGRAMS, next).pipe(
+      Effect.andThen(failed(fs.writeFileString(path.join(next, "env"), `${env}\n`))),
+      Effect.andThen(Effect.catch(failed(fs.rename(next, target)), (error) => Effect.flatMap(failed(fs.exists(target)), (isThere) => (isThere ? Effect.void : Effect.fail(error))))),
+      Effect.ensuring(Effect.ignore(fs.remove(next, { recursive: true, force: true }))),
+    );
+  });
 
   /**
    * Agents are root in their container, and may do there what they want. These rights are only for the container itself:
@@ -462,12 +506,6 @@ const make = Effect.fn("WorkspaceContainers.make")(function* (options: Container
     ];
   });
 
-  /** Lets the workspace divide its own control group, for screens. Docker can do that since version 28. */
-  const ownGroups = podman
-    ? Effect.succeed(["--cgroupns=private", "--security-opt=unmask=ALL"])
-    : Effect.map(call("tell its version", ["version", "-f", "{{.Server.Version}}"]), (version) =>
-        Number.parseInt(version, 10) >= 28 ? ["--cgroupns=private", "--security-opt=writable-cgroups=true"] : [],
-      );
   /**
    * Looked up for each start, because a workspace moves between machines. Only what computes and draws: the device that
    * controls the monitors of this machine (`card0`) stays out.
@@ -529,14 +567,19 @@ const make = Effect.fn("WorkspaceContainers.make")(function* (options: Container
 
   const launch = Effect.fn("WorkspaceContainers.launch")(function* (spec: ContainerSpec) {
     yield* stop(spec.id);
-    const groups = [...(yield* rights), ...(yield* ownGroups)];
+    yield* canRun;
+    // Podman makes files in `/dev`. If an agent left a link there, that would be in a folder of this machine.
+    yield* runAsRoot("start the workspace: its /dev is not a folder", ["sh", "-c", '[ ! -L "$1" ] && [ -d "$1" ]', "sh", path.join(spec.directory, "system/dev")]);
+    const programs = programsOf(spec.image);
+    const groups = yield* rights;
     const extra = spec.devices === true ? yield* devices : undefined;
     // Written again once this start is ready. A crash or a restore leaves an older one.
-    const runtime = path.join(spec.directory, ...T3.RUNTIME);
-    if (!staysInside(spec.directory, runtime))
+    const state = path.join(spec.directory, "state");
+    const runtime = path.join(state, ...T3.RUNTIME);
+    if (!staysInside(state, runtime))
       return yield* new ContainerError({
         operation: "start the workspace",
-        detail: `a link in ${spec.directory} leads out of the workspace, where T3 Code keeps its data`,
+        detail: `a link in ${state} leads out of the workspace, where T3 Code keeps its data`,
       });
     yield* fs
       .remove(runtime, { force: true })
@@ -549,13 +592,13 @@ const make = Effect.fn("WorkspaceContainers.make")(function* (options: Container
     yield* options.asks.prepare(spec.name);
     yield* options.asks.tell(spec.name, "version", packageJson.version);
     const asks = options.asks.folders(spec.name);
+    yield* erase(path.join(asks.out, RESTORED));
     // Created first: that can take a while, and a created container does not run.
     const run = Effect.fnUntraced(function* (given: ReadonlyArray<string>) {
       yield* call(
         "create the workspace's container",
         [
           "create",
-          "--pull=never",
           "--name",
           containerName(spec.id),
           "--hostname",
@@ -564,27 +607,39 @@ const make = Effect.fn("WorkspaceContainers.make")(function* (options: Container
           `roamspace=${spec.id}`,
           // Only the workspace host may start it again, after checking who owns it.
           "--restart=no",
-          ...(podman ? ["--userns=keep-id"] : []),
+          AS_INSIDE,
+          `--user=${INSIDE}`,
           ...options.dns.map((server) => `--dns=${server}`),
-          "--user",
-          options.user,
+          // What someone adds to /etc/hosts is in its disk, and stays.
+          "--no-hosts",
           ...groups,
+          // It divides its own control group, for screens.
+          "--cgroupns=private",
+          "--security-opt=unmask=ALL",
           ...given,
-          // /tmp is on the disk, because agents put large files there. Browsers and databases need more than the usual 64 MB.
+          // Browsers and databases need more than the usual 64 MB.
           "--shm-size=1g",
-          "--env-file",
-          options.loginFile,
+          "--tmpfs=/run:rw,exec,mode=755",
+          // A disk has no settings of its own, as an image has.
+          `--env-file=${path.join(programs, "env")}`,
+          `--env-file=${options.loginFile}`,
           ...(spec.timeZone === undefined ? [] : ["-e", `TZ=${spec.timeZone}`]),
           // It sees that it runs in a container, and would look for its own at another address.
           ...(spec.docker ? ["-e", "TESTCONTAINERS_HOST_OVERRIDE=localhost"] : []),
-          "-v",
-          `${spec.directory}:/state`,
-          // `away` asks the service here. It can only read the answers.
-          "-v",
-          `${asks.in}:${ASKS}/in`,
-          "-v",
-          `${asks.out}:${ASKS}/out:ro`,
-          localImage(spec.image).tag,
+          ...[
+            `${state}:/state`,
+            // On the disk of this machine, because agents put large files there.
+            `${spec.tmp}:/tmp`,
+            `${programs}:${PROGRAMS}:ro`,
+            // `away` asks the service here. It can only read the answers.
+            `${asks.in}:${ASKS}/in`,
+            `${asks.out}:${ASKS}/out:ro`,
+          ].flatMap((mount) => ["-v", mount]),
+          "--rootfs",
+          path.join(spec.directory, "system"),
+          `${PROGRAMS}/bin/tini`,
+          "--",
+          `${PROGRAMS}/bin/start-workspace`,
         ],
         "2 minutes",
       );
@@ -601,12 +656,7 @@ const make = Effect.fn("WorkspaceContainers.make")(function* (options: Container
             ),
           ),
         );
-    // First it puts the changes back, which can be large: at least 10 MB in a second.
-    const kept = yield* Effect.orElseSucceed(
-      Effect.map(fs.stat(path.join(spec.directory, "system.tar")), ({ size }) => Number(size)),
-      () => 0,
-    );
-    for (let attempt = 0; attempt < 480 + kept / 2_500_000; attempt += 1) {
+    for (let attempt = 0; attempt < 480; attempt += 1) {
       if (yield* fs.exists(runtime).pipe(Effect.orElseSucceed(() => false))) {
         if (spec.docker)
           // The supervisor tries again and reports it. Work goes on without.
@@ -631,7 +681,7 @@ const make = Effect.fn("WorkspaceContainers.make")(function* (options: Container
   /** Podman copies an image for this user on first use. Not while a workspace waits to start. */
   const mapUsers = Effect.fn("WorkspaceContainers.mapUsers")(function* (tag: string) {
     if (!podman) return;
-    const args = ["create", "--pull=never", "--userns=keep-id", "--user", options.user, tag];
+    const args = ["create", "--pull=never", AS_INSIDE, "--user", INSIDE, tag];
     const id = (yield* call("prepare the image", args, "30 minutes")).split("\n").at(-1)!;
     yield* call("remove a container", ["rm", id]);
   });
@@ -679,6 +729,7 @@ const make = Effect.fn("WorkspaceContainers.make")(function* (options: Container
     docker: boolean,
   ) {
     yield* prepareImage(image);
+    yield* preparePrograms(image);
     if (docker) yield* prepareDocker;
   });
 
@@ -695,17 +746,8 @@ const make = Effect.fn("WorkspaceContainers.make")(function* (options: Container
     yield* mapUsers(tag);
   });
 
-  const exec: WorkspaceContainers["Service"]["exec"] = (id, args, options) => execute(id, [], args, options);
-  const execute = Effect.fn("WorkspaceContainers.exec")(
-    function* (
-      id: string,
-      flags: ReadonlyArray<string>,
-      args: ReadonlyArray<string>,
-      { stdin, show = false }: {
-        readonly stdin?: string;
-        readonly show?: boolean;
-      } = {},
-    ) {
+  const exec: WorkspaceContainers["Service"]["exec"] = Effect.fn("WorkspaceContainers.exec")(
+    function* (id, args, { stdin, show = false } = {}) {
       const operation = "run a command in the workspace";
       const input = {
         command: command!,
@@ -713,35 +755,18 @@ const make = Effect.fn("WorkspaceContainers.make")(function* (options: Container
           ...prefix,
           "exec",
           ...(stdin === undefined ? [] : ["-i"]),
-          ...flags,
           containerName(id),
           ...args,
         ],
         timeout: "10 minutes",
         ...(stdin === undefined ? {} : { stdin }),
       } as const;
-      // The engine refuses while a save freezes the workspace, and the command never ran.
-      for (let attempt = 0; attempt < 120; attempt += 1) {
-        if ((yield* status(id)) === "paused") {
-          yield* Effect.sleep("500 millis");
-          continue;
-        }
-        const result = yield* (show
-          ? Effect.map(runner.show(input), (code) => ({ code, stdout: "", stderr: "" }))
-          : runner.run(input)
-        ).pipe(
-          Effect.mapError(
-            (cause) => new ContainerError({ operation, detail: "it did not finish", cause }),
-          ),
-        );
-        if (result.code === 0) return result.stdout.trim();
-        if (!/is paused|exec sessions on running containers/u.test(result.stderr))
-          return yield* new ContainerError({
-            operation,
-            detail: show ? "see above" : result.stderr.trim().slice(-400),
-          });
-      }
-      return yield* new ContainerError({ operation, detail: "it stayed frozen for a save" });
+      const result = yield* (show
+        ? Effect.map(runner.show(input), (code) => ({ code, stdout: "", stderr: "" }))
+        : runner.run(input)
+      ).pipe(Effect.mapError((cause) => new ContainerError({ operation, detail: "it did not finish", cause })));
+      if (result.code === 0) return result.stdout.trim();
+      return yield* new ContainerError({ operation, detail: show ? "see above" : result.stderr.trim().slice(-400) });
     },
   );
 
@@ -873,14 +898,18 @@ const make = Effect.fn("WorkspaceContainers.make")(function* (options: Container
     status,
     built: builtImage,
     loaded,
+    fetch: prepareImage,
     prepare,
     launch,
     devices,
     attachDocker,
     forgetDocker,
     erase,
-    keepChanges,
-    pause,
+    own,
+    canRun,
+    asRoot,
+    furnish,
+    adopt,
     unpause,
     stop,
     exec,

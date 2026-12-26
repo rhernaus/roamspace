@@ -11,8 +11,6 @@ const Answer = Schema.fromJsonString(
     until: Schema.Number,
     /** Why it was not saved. */
     problem: Schema.NullOr(Schema.String),
-    /** What the save does not have. */
-    without: Schema.NullOr(Schema.String),
     /** Its ID. */
     save: Schema.optionalKey(Schema.String),
   }),
@@ -83,7 +81,7 @@ export const makeSaveNow = (root: string) => {
         } catch {
           return waits
             ? undefined
-            : { until: 0, without: null, problem: "The workspace is gone, or the service could not answer. See `roamspace list`." };
+            : { until: 0, problem: "The workspace is gone, or the service could not answer. See `roamspace list`." };
         }
       }),
     forget: (name: string, id: string) =>

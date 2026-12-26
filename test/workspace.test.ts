@@ -205,10 +205,11 @@ describe.skipIf(IMAGE === undefined)("a workspace", () => {
     ])
       inside("sudo", "sh", "-c", attack);
     assert.deepStrictEqual(fs.readdirSync(asks.folders("demo").out).filter((name) => name === "evil"), []);
-    // By its number, it could delete the files of another workspace. Without the filter, this is another error than EPERM.
+    // By its number, it could delete the files of another workspace. And a save would miss a subvolume that it makes. Without
+    // the filter, each of these is another error than EPERM.
     const call = (code: string) => inside("sudo", "python3", "-c", `import ctypes, os\nc = ctypes.CDLL(None, use_errno=True)\n${code}\nprint(ctypes.get_errno())`).out;
-    for (const number of ["0x5000943F", "0xFFFFFFFF5000943F"])
-      assert.strictEqual(call(`c.syscall(ctypes.c_long(16), ctypes.c_long(os.open("/state", 0)), ctypes.c_ulong(${number}), ctypes.create_string_buffer(4096))`), "1");
+    for (const number of ["0x5000943F", "0xFFFFFFFF5000943F", "0x5000940E", "0x50009418", "0x50009401", "0x50009417"])
+      assert.strictEqual(call(`c.syscall(ctypes.c_long(16), ctypes.c_long(os.open("/state", 0)), ctypes.c_ulong(${number}), ctypes.create_string_buffer(4096))`), "1", number);
     assert.strictEqual(call("c.syscall(ctypes.c_long(250), ctypes.c_long(0), ctypes.c_long(-4), ctypes.c_long(0))"), "38");
     if (!engine.includes("podman") && !prefix.includes("podman"))
       assert.include(inside("sudo", "python3", "-c", "import socket; socket.socket(socket.AF_PACKET, socket.SOCK_RAW)").errors, "PermissionError");

@@ -1,3 +1,4 @@
+import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 import * as NodeSqlite from "node:sqlite";
@@ -45,36 +46,17 @@ export class WorkspaceContents extends Context.Service<
     ) => Effect.Effect<ReadonlyArray<T3.Said>, WorkspaceContentsError>;
     /** Fails when a restored T3 database is damaged. */
     readonly check: (directory: string) => Effect.Effect<void, WorkspaceContentsError>;
-    /**
-     * What the owner cannot read, such as what a container inside made as another user. No save can
-     * hold it. The whole folder counts when that is what cannot be read.
-     */
-    readonly unreadable: (
-      directory: string,
-    ) => Effect.Effect<ReadonlyArray<string>, WorkspaceContentsError>;
-    readonly bytes: (directory: string) => Effect.Effect<number, WorkspaceContentsError>;
-    /** `target` must not exist yet. */
-    readonly copy: (
-      directory: string,
-      target: string,
-    ) => Effect.Effect<void, WorkspaceContentsError>;
-    /**
-     * Makes an empty folder for a workspace's files. That is a subvolume, for `snapshot`, if this user can make and
-     * delete those here.
-     */
+    /** Makes an empty subvolume for a workspace's disk. Fails where this user cannot make and delete those. */
     readonly create: (directory: string) => Effect.Effect<void, WorkspaceContentsError>;
+    /** Fails if `create` would, in this folder. */
+    readonly canCreate: (parent: string) => Effect.Effect<void, WorkspaceContentsError>;
     /**
      * Where this user may delete subvolumes, a program in one workspace can delete those of others by their number,
      * without seeing them. Not if the folder that they are in cannot be written to.
      */
     readonly protect: (parent: string, open?: "open") => Effect.Effect<void, WorkspaceContentsError>;
-    readonly canSnapshot: (directory: string) => Effect.Effect<boolean>;
-    /**
-     * Copies everything at once, however much it is. False if that did not work.
-     */
-    readonly snapshot: (directory: string, target: string) => Effect.Effect<boolean>;
-    /** Whether a snapshot misses something: it has an empty folder in place of a subvolume that was inside. */
-    readonly hasGaps: (snapshot: string) => Effect.Effect<boolean, WorkspaceContentsError>;
+    /** Copies everything at once, however much it is, while programs go on. As a loss of power at that moment would leave it. */
+    readonly snapshot: (directory: string, target: string) => Effect.Effect<void, WorkspaceContentsError>;
     /** Deletes a subvolume at once. False if it is none, or if this user may not do that. */
     readonly drop: (directory: string) => Effect.Effect<boolean>;
     /**
@@ -111,9 +93,8 @@ export const staysInside = (directory: string, file: string) => {
 };
 
 const BTRFS = 0x9123683e;
-/** What btrfs gives the top folder of each subvolume, and the empty folder that a snapshot has in place of one. */
+/** What btrfs gives the top folder of each subvolume. */
 const TOP = 256;
-const GAP = "2";
 const isOnBtrfs = (directory: string) => {
   try {
     return NodeFS.statfsSync(directory).type === BTRFS;
@@ -211,59 +192,6 @@ const make = Effect.gen(function* () {
     return result.stdout;
   });
 
-  const unreadable = Effect.fn("WorkspaceContents.unreadable")(function* (directory: string) {
-    // Its exit code also says that a file disappeared meanwhile.
-    const { stdout } = yield* runner
-      .run({
-        command: "find",
-        args: [
-          // If the folder itself cannot be read, the save has to fail, and not leave out everything.
-          directory, "-mindepth", "1", "-xdev", "-path", `${directory}/cache`, "-prune", "-o",
-          // It says the same of a link that leads nowhere.
-          "!", "-type", "l", "(", "!", "-readable", "-o", "-type", "d", "!", "-executable", ")", "-prune", "-print0",
-        ],
-        timeout: "5 minutes",
-      })
-      .pipe(
-        Effect.mapError(
-          (cause) => new WorkspaceContentsError({ detail: "Could not read the workspace.", cause }),
-        ),
-      );
-    // It also says it of what disappeared meanwhile. A name that is not UTF-8 is damaged here, so nobody can tell.
-    return stdout
-      .split("\0")
-      .filter((file) => file !== "" && (file.includes("\ufffd") || NodeFS.lstatSync(file, { throwIfNoEntry: false }) !== undefined));
-  });
-
-  const bytes = (directory: string) =>
-    runner
-      .run({
-        command: "du",
-        args: ["-sxk", `--exclude=${directory}/cache`, directory],
-        timeout: "5 minutes",
-      })
-      .pipe(
-        Effect.mapError(({ message }) => message),
-        // Its exit code also says that a file disappeared meanwhile, and then the rest still counts.
-        Effect.flatMap(({ stdout, stderr }) => {
-          const kilobytes = Number.parseInt(stdout, 10);
-          return Number.isNaN(kilobytes) ? Effect.fail(stderr.trim().slice(-300)) : Effect.succeed(kilobytes * 1024);
-        }),
-        Effect.mapError(
-          (why) => new WorkspaceContentsError({ detail: `Could not measure the workspace. ${why}` }),
-        ),
-      );
-  /** All but the cache, which no save has, and which can be larger than the rest. */
-  const copy = Effect.fn("WorkspaceContents.copy")(function* (directory: string, target: string) {
-    const failed = (cause: { readonly message: string }) =>
-      new WorkspaceContentsError({ detail: `Could not copy the workspace. ${cause.message}`, cause });
-    yield* Effect.mapError(fs.makeDirectory(target, { mode: 0o700 }), failed);
-    const entries = (yield* Effect.mapError(fs.readDirectory(directory), failed))
-      .filter((entry) => entry !== "cache")
-      .map((entry) => path.join(directory, entry));
-    if (entries.length > 0)
-      yield* run("Could not copy the workspace.", "cp", ["-a", "--reflink=auto", ...entries, target]);
-  });
   /** Null if it worked, or else why not. */
   const btrfs = (...args: ReadonlyArray<string>) =>
     runner.run({ command: "btrfs", args: ["subvolume", ...args], timeout: "1 minute" }).pipe(
@@ -276,43 +204,30 @@ const make = Effect.gen(function* () {
         ? Effect.map(btrfs("delete", directory), (problem) => problem === null)
         : Effect.succeed(false),
     );
+  const failed = (detail: string) => (cause: { readonly message: string }) =>
+    new WorkspaceContentsError({ detail: `${detail} ${cause.message}`, cause });
+  const SETUP = "A workspace needs a disk with btrfs, where you may delete subvolumes. See \"A disk with btrfs\" in the guide.";
   const create = Effect.fn("WorkspaceContents.create")(function* (directory: string) {
-    const failed = (cause: { readonly message: string }) =>
-      new WorkspaceContentsError({ detail: `Could not make a folder for the workspace. ${cause.message}`, cause });
-    if (isOnBtrfs(path.dirname(directory)) && (yield* btrfs("create", directory)) === null) {
-      // Deleting a snapshot file by file, after every save, is too much work for the disk.
-      if ((yield* drop(directory)) && (yield* btrfs("create", directory)) === null)
-        return yield* Effect.mapError(fs.chmod(directory, 0o700), failed);
-      yield* Effect.mapError(fs.remove(directory, { recursive: true, force: true }), failed);
-    }
-    yield* Effect.mapError(fs.makeDirectory(directory, { mode: 0o700 }), failed);
+    const problem = isOnBtrfs(path.dirname(directory)) ? yield* btrfs("create", directory) : "This is another disk.";
+    if (problem !== null) return yield* new WorkspaceContentsError({ detail: `${SETUP} ${problem}` });
+    yield* Effect.mapError(fs.chmod(directory, 0o700), failed("Could not make a disk for the workspace."));
+  });
+  const canCreate = Effect.fn("WorkspaceContents.canCreate")(function* (parent: string) {
+    yield* Effect.mapError(fs.makeDirectory(parent, { recursive: true, mode: 0o700 }), failed("Could not make a folder."));
+    const probe = path.join(parent, `.probe-${NodeCrypto.randomUUID()}`);
+    yield* create(probe);
+    if (yield* drop(probe)) return;
+    yield* Effect.ignore(fs.remove(probe, { recursive: true, force: true }));
+    return yield* new WorkspaceContentsError({ detail: `${SETUP} Its mount option user_subvol_rm_allowed is missing.` });
   });
   const protect = (parent: string, open?: "open") =>
     Effect.suspend(() => (isOnBtrfs(parent) ? fs.chmod(parent, open === undefined ? 0o500 : 0o700) : Effect.void)).pipe(
       Effect.mapError((cause) => new WorkspaceContentsError({ detail: `Could not protect ${parent}. ${cause.message}`, cause })),
     );
-  const canSnapshot = (directory: string) => Effect.sync(() => isSubvolume(directory));
   const snapshot = Effect.fn("WorkspaceContents.snapshot")(function* (directory: string, target: string) {
     // Not a read-only one: only root could delete that.
     const problem = yield* btrfs("snapshot", directory, target);
-    if (problem !== null) {
-      yield* Effect.logWarning(`Could not make a snapshot, so this save holds the workspace still for longer. ${problem}`);
-      return false;
-    }
-    return true;
-  });
-  const hasGaps = Effect.fn("WorkspaceContents.hasGaps")(function* (directory: string) {
-    if (!isSubvolume(directory)) return false;
-    const { stdout } = yield* runner
-      .run({
-        command: "find",
-        args: [directory, "-path", `${directory}/cache`, "-prune", "-o", "-type", "d", "-inum", GAP, "-print", "-quit"],
-        timeout: "5 minutes",
-      })
-      .pipe(
-        Effect.mapError((cause) => new WorkspaceContentsError({ detail: "Could not read the workspace.", cause })),
-      );
-    return stdout !== "";
+    if (problem !== null) return yield* new WorkspaceContentsError({ detail: `Could not make a snapshot of the workspace. ${problem}` });
   });
   const sync = (directory: string) =>
     Effect.asVoid(run("Could not write the workspace to disk.", "sync", ["-f", directory]));
@@ -362,14 +277,10 @@ const make = Effect.gen(function* () {
     asking,
     chat,
     check,
-    unreadable,
-    bytes,
-    copy,
     create,
+    canCreate,
     protect,
-    canSnapshot,
     snapshot,
-    hasGaps,
     drop,
     forgetAddresses,
     separateHistory,
