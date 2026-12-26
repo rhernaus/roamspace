@@ -16,5 +16,5 @@ const pick =
   };
 
 export const it = Object.assign(pick(false), { skipIf: (skip: boolean) => pick(skip) });
-/** For a test that disturbs the others. It has a run of its own, after them. */
+/** For a test that disturbs the others. It has a run of its own after them, which vitest.config.ts has only for relay. */
 export const alone = (skip: boolean) => pick(skip, () => PART === "1/1" || PART === "alone");

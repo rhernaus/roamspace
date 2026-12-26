@@ -104,7 +104,7 @@ for secret in $(probe secrets); do
 done
 ok "T3 Code still stores its T3 Connect link under the same names"
 
-wait "$lent" || { cat "$work/lent.log"; fail "a lent container keeps others out of the machine"; }
-grep -E 'Tests .*passed' "$work/lent.log"
+wait "$lent" && grep -E 'Tests .*passed' "$work/lent.log" ||
+  { cat "$work/lent.log"; fail "a lent container keeps others out of the machine"; }
 ok "a lent container keeps others out of the machine, and ends by itself"
 echo "T3 Code $version works."

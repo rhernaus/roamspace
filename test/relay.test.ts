@@ -1259,7 +1259,7 @@ describe.skipIf(process.platform !== "linux")("with the other machine", () => {
   it("does not run a command when the session is over", async () => {
     box.kill();
     await start();
-    const end = now() + 15;
+    const end = now() + 25;
     change({ 1: end });
     openBox(given.link);
     await press("Code: ", given.code);
