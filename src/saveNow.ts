@@ -1,64 +1,92 @@
+import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 
-const Asked = Schema.fromJsonString(Schema.Struct({ at: Schema.Number }));
-/** `startedAt` says which work it has. A save that began before the question can miss some. */
-const Tried = Schema.fromJsonString(
-  Schema.Struct({ startedAt: Schema.Number, problem: Schema.NullOr(Schema.String) }),
+const Answer = Schema.fromJsonString(
+  Schema.Struct({
+    /** The save has the work until then. Only to show: a clock can go back. */
+    until: Schema.Number,
+    /** Why it was not saved. */
+    problem: Schema.NullOr(Schema.String),
+    /** What the save does not have. */
+    without: Schema.NullOr(Schema.String),
+  }),
 );
-export type Tried = typeof Tried.Type;
+export type Answer = typeof Answer.Type;
+
+const KEEP_ANSWERS_MS = 24 * 3_600_000;
 
 /**
- * How `roamspace save --now` asks the service for a save, in the folder of a workspace. Only the service saves, so
- * that no two saves of a workspace meet. Each side writes one file, so neither can remove what the other just wrote.
+ * How `roamspace save --now` asks the service for a save. Only the service saves, so that no two saves of a workspace
+ * meet. Each question is a file of its own. The service answers those that were there when a save began.
  */
 export const makeSaveNow = (root: string) => {
-  const files = (name: string) => ({
-    asked: NodePath.join(root, name, "save-asked.json"),
-    tried: NodePath.join(root, name, "save-tried.json"),
-  });
-  const read = <A>(file: string, schema: Schema.Codec<A, string>): A | undefined => {
+  const folder = (name: string) => NodePath.join(root, name, "save-now");
+  const file = (name: string, id: string, kind: "ask" | "answer") => NodePath.join(folder(name), `${id}.${kind}`);
+  const quietly = (use: () => void) => {
     try {
-      return Schema.decodeUnknownSync(schema)(NodeFS.readFileSync(file, "utf8"));
+      use();
+    } catch {}
+  };
+  const list = (name: string) => {
+    try {
+      return NodeFS.readdirSync(folder(name));
     } catch {
-      return undefined;
+      return [];
     }
   };
-  const write = (file: string, text: string) => {
-    const next = `${file}.${process.pid}.next`;
-    NodeFS.writeFileSync(next, text, { mode: 0o600 });
-    NodeFS.renameSync(next, file);
-  };
-  const open = (name: string): number | undefined => {
-    const asked = read(files(name).asked, Asked)?.at;
-    const tried = read(files(name).tried, Tried)?.startedAt ?? 0;
-    return asked !== undefined && asked > tried ? asked : undefined;
-  };
   return {
-    ask: (name: string, at: number) =>
+    ask: (name: string) =>
       Effect.try({
-        try: () => write(files(name).asked, JSON.stringify({ at })),
-        catch: (cause) => new Error(`Could not ask for a save. ${String(cause)}`),
+        try: () => {
+          const id = NodeCrypto.randomUUID();
+          NodeFS.mkdirSync(folder(name), { recursive: true, mode: 0o700 });
+          // Whoever asked was gone before the answer came.
+          for (const old of list(name).filter((one) => !one.endsWith(".ask")))
+            quietly(() => {
+              const path = NodePath.join(folder(name), old);
+              if (Date.now() - NodeFS.statSync(path).mtimeMs > KEEP_ANSWERS_MS) NodeFS.unlinkSync(path);
+            });
+          NodeFS.writeFileSync(file(name, id, "ask"), "", { mode: 0o600 });
+          return id;
+        },
+        catch: (cause) => new Error(String(cause)),
       }),
-    /** Whether someone waits for a save that is still to begin. */
-    isAsked: (name: string) => Effect.sync(() => open(name) !== undefined),
-    /** Tells how a save went that began at `startedAt`. Nothing happens if nobody waits for it. */
-    tell: (name: string, tried: Tried) =>
+    /** The questions that nobody answered yet. */
+    pending: (name: string) =>
+      Effect.sync(() => list(name).flatMap((one) => (one.endsWith(".ask") ? [one.slice(0, -".ask".length)] : []))),
+    answer: (name: string, ids: ReadonlyArray<string>, answer: Answer) =>
       Effect.sync(() => {
-        const asked = open(name);
-        if (asked === undefined || asked > tried.startedAt) return;
+        for (const id of ids) {
+          quietly(() => {
+            const next = `${file(name, id, "answer")}.next`;
+            NodeFS.writeFileSync(next, JSON.stringify(answer), { mode: 0o600 });
+            NodeFS.renameSync(next, file(name, id, "answer"));
+          });
+          // Also without an answer, such as on a full disk. Otherwise it would lead to one save after another.
+          quietly(() => NodeFS.unlinkSync(file(name, id, "ask")));
+        }
+      }),
+    /** Undefined while there is no answer. */
+    hear: (name: string, id: string) =>
+      Effect.sync((): Answer | undefined => {
+        // In this order: the service writes the answer before it removes the question.
+        const waits =
+          NodeFS.existsSync(file(name, id, "ask")) && NodeFS.existsSync(NodePath.join(root, name, "lease.json"));
         try {
-          write(files(name).tried, JSON.stringify(tried));
-        } catch {}
+          return Schema.decodeUnknownSync(Answer)(NodeFS.readFileSync(file(name, id, "answer"), "utf8"));
+        } catch {
+          return waits
+            ? undefined
+            : { until: 0, without: null, problem: "The workspace is gone, or the service could not answer. See `roamspace list`." };
+        }
       }),
-    /** The answer to a question of `at`, once there is one. */
-    answer: (name: string, at: number) =>
+    forget: (name: string, id: string) =>
       Effect.sync(() => {
-        const tried = read(files(name).tried, Tried);
-        return tried !== undefined && tried.startedAt >= at ? tried : undefined;
+        for (const kind of ["ask", "answer"] as const) quietly(() => NodeFS.unlinkSync(file(name, id, kind)));
       }),
   };
 };

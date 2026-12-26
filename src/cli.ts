@@ -436,23 +436,24 @@ const waitForSave = Effect.fnUntraced(function* (
   machine: WorkspaceMachine.WorkspaceMachine["Service"],
   name: string,
 ) {
-  const { answer } = yield* machine.saveNow(name);
+  const { hear, forget } = yield* machine.saveNow(name);
   yield* Console.log(`Saving ${name}. Ctrl-C stops only this waiting.`);
-  for (let seconds = 0; ; seconds += 1) {
-    const tried = yield* answer;
-    if (tried?.problem === null) {
-      const problem = yield* machine.problem(name);
-      return yield* Console.log(
-        `✓ ${name} is saved, with the work until ${clockTime(tried.startedAt)}.${problem === undefined ? "" : ` ${problem}`}`,
-      );
+  const wait = Effect.gen(function* () {
+    for (let seconds = 0; ; seconds += 1) {
+      const answer = yield* hear;
+      if (answer !== undefined) return answer;
+      if (seconds === 60)
+        yield* Console.log(
+          "Still waiting. A large save can take long. If you just updated roamspace, first run `systemctl --user restart roamspace`.",
+        );
+      yield* Effect.sleep("1 second");
     }
-    if (tried !== undefined) return yield* usage(`${name} was not saved. ${tried.problem}`);
-    if (seconds === 60)
-      yield* Console.log(
-        "Still waiting. A large save can take long. If you just updated roamspace, first run `systemctl --user restart roamspace`.",
-      );
-    yield* Effect.sleep("1 second");
-  }
+  });
+  const { until, problem, without } = yield* Effect.ensuring(wait, forget);
+  if (problem !== null) return yield* usage(`${name} was not saved. ${problem}`);
+  yield* Console.log(
+    `✓ ${name} is saved, with the work until ${clockTime(until)}.${without === null ? "" : ` ${without}`}`,
+  );
 });
 
 const saveCommand = Command.make("save", {
