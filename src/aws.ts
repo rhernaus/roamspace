@@ -23,6 +23,8 @@ import {
 
 /** With CPUs that never cost extra for being busy, unlike AWS's smaller ones. */
 const SIZES = [
+  // The only one here that AWS's free plan allows.
+  { size: "c7i-flex.large", cpus: 2, memoryGb: 4 },
   { size: "c7i.large", cpus: 2, memoryGb: 4 },
   { size: "c7i.xlarge", cpus: 4, memoryGb: 8 },
   { size: "c7i.2xlarge", cpus: 8, memoryGb: 16 },
@@ -318,8 +320,6 @@ const connect = Effect.fn("aws.connect")(function* (key: string, region: string)
 
 export const aws: Provider = {
   region: "a region, such as eu-central-1 or us-east-1",
-  // Null once a real machine there was seen to end by itself.
-  ownerOnly:
-    "Nobody has tried it with a real account yet. A machine there should end by itself on time, but look at AWS's website if this machine was off.",
+  ownerOnly: null,
   connect,
 };

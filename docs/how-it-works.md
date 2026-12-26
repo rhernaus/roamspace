@@ -84,7 +84,7 @@ is not possible, it depends on the provider what ends the machine when its hours
 | Provider | What ends it if your machine at home is off |
 | --- | --- |
 | **Boat, Google Cloud** | The provider deletes it on time |
-| **AWS** | A timer on the machine shuts it down, and AWS then deletes it. The timer is the first thing that the machine sets, and nothing in the container can reach it. Nobody has tried it with a real account yet, so agents cannot rent there |
+| **AWS** | A timer on the machine shuts it down, and AWS then deletes it. The timer is the first thing that the machine sets, and nothing in the container can reach it |
 | **Hetzner, DigitalOcean** | Nothing, until your machine is back. So agents cannot rent there |
 
 Boat's machines have Docker already. The others start as plain Ubuntu 24.04, and install it first.

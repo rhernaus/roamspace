@@ -161,7 +161,7 @@ it.live("agents get no budget and no machine where only the owner rents, and an 
     Effect.gen(function* () {
       const limits = { month: 5_000_000, sizes: ["cpx32"], hours: 2 };
       yield* machine.addCloud("hetzner", "one", "fsn1");
-      for (const cloud of ["hetzner", "digitalocean", "aws"]) {
+      for (const cloud of ["hetzner", "digitalocean"]) {
         const why = `Agents cannot rent from ${cloud}`;
         budgets.set(cloud, { policies: [{ name: "demo", workspace: "w", ...limits }], rentals: [] });
         assert.include((yield* Effect.flip(machine.setBudget(cloud, ["demo"], limits))).message, why);

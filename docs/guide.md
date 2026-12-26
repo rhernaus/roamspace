@@ -274,14 +274,13 @@ roamspace cloud add hetzner --key hetzner.key --region fsn1   # or another one
 | Provider | What is in the key file | `--region` | Who can rent |
 | --- | --- | --- | --- |
 | [Boat](https://boat.dev): `boat` | A key with the preset `ci` | None | You and agents |
-| AWS: `aws` | [An access key](#a-key-for-aws) | Such as `eu-central-1` | Only you |
+| AWS: `aws` | [An access key](#a-key-for-aws) | Such as `eu-central-1` | You and agents |
 | Google Cloud: `google` | [The JSON key of a service account](#a-key-for-google-cloud) | A zone, such as `europe-west4-a` | You and agents |
 | Hetzner: `hetzner` | An API token of a project, with **Read & Write** | Such as `fsn1` | Only you |
 | DigitalOcean: `digitalocean` | A token with the scopes `droplet:create` and `droplet:delete`, and what DigitalOcean adds to those | Such as `fra1` | Only you |
 
 **Why only you?** Hetzner and DigitalOcean do not end a machine by themselves: your machine at home deletes it. If that
-one is off, the rented one costs money until it is back. An agent's budget would then be no limit. At AWS, a machine
-should end by itself, but nobody has tried that with a real account yet.
+one is off, the rented one costs money until it is back. An agent's budget would then be no limit.
 
 **You can rent one for a workspace:**
 
@@ -317,8 +316,8 @@ size gives the same machine, unless they add `--another`. [How that works](how-i
   your own `burst`. At AWS and Google, data that leaves the machine can cost extra. Check the provider's dashboard
   now and then. Agents only rent at Boat while it cannot charge for extra starts. Boat's own tool turns that off:
   `boat billing extra-starts fail`.
-- **If the machine at home is off,** Boat and Google still delete a rented one when its hours are over. At AWS, it should
-  shut itself down, and AWS then deletes it. At Hetzner and DigitalOcean, it stays until your machine is back.
+- **If the machine at home is off,** Boat and Google still delete a rented one when its hours are over. At AWS, it
+  shuts itself down, and AWS then deletes it. At Hetzner and DigitalOcean, it stays until your machine is back.
 - **Did you add more providers?** Then name one: `roamspace burst demo --cloud hetzner --size cpx32`.
 - **A workspace has one provider for its agents.** To change it, first use `--off` for the old one.
 - **To use another key or region,** run `roamspace cloud add` again. While something is rented there, the new key has to
@@ -351,8 +350,10 @@ aws_secret_access_key = ...
 ```
 
 The region needs its default VPC. The first rental makes a security group `roamspace` there, which lets in SSH from
-everywhere. If you make it stricter, it stays like that. Your machine at home still has to get in. A new account may need a higher limit for **Running On-Demand
-Standard instances** under **Service Quotas**.
+everywhere. If you make it stricter, it stays like that, but your machine at home still has to get in.
+
+**A new account** can have limits. The free plan only allows the size `c7i-flex.large`. For larger ones, you may need a
+higher limit for **Running On-Demand Standard instances** under **Service Quotas**.
 
 #### A key for Google Cloud
 
