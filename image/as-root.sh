@@ -17,6 +17,9 @@ new=/state/cache/roamspace
 installed() { dpkg-query -W -f '${Package}\n${Package}:${Architecture}\n' | sort -u; }
 give() { chown "$(cat "$own/user")" "$@"; }
 
+others_use_sudo() { pgrep -ax sudo | grep -qv roamspace/as-root; }
+# The log has only the start of a command. So while one runs, it is not known whether this has all of it.
+finished() { others_use_sudo || mv "$own/keeping" "$own/kept"; }
 keep() {
   [ ! -e /state/clean-system ] || return 0
   exec 8> "$own/lock"
@@ -37,13 +40,13 @@ keep() {
     code=0
     "$own_programs/changes" list "$own/began" "$own/state" "$own/state.kept" > "$own/changed" || code=$?
     # It can be large, so not if nothing is different.
-    if [ "$code" = 3 ]; then mv "$own/keeping" "$own/kept"; return 0; fi
+    if [ "$code" = 3 ]; then finished; return 0; fi
     # 1 is for a file that changed meanwhile. The next time has it.
     if [ "$code" = 0 ] && { tar cSf "$new/system.tar" -C / --no-recursion --null --verbatim-files-from -T "$own/changed" 2> "$own/tar" || [ $? = 1 ]; }; then
       give "$new/system.tar"
       mv "$new/system.tar" "$changes"
       mv "$own/state" "$own/state.kept"
-      mv "$own/keeping" "$own/kept"
+      finished
       return 0
     fi
     # A file can be gone since it was found, so look again. The old copy stays.
@@ -76,16 +79,14 @@ install_again() {
 }
 
 watch() {
-  local waited=0 busy
+  local waited=0
   install_again
   touch "$own/installed"
   [ ! -e /state/startup.sh ] || bash /state/startup.sh || echo "/state/startup.sh failed."
   while sleep 5; do
     # Not halfway through an installation, but do not wait forever for a program that stays.
-    busy=0
-    if pgrep -ax sudo | grep -qv roamspace/as-root; then busy=1 waited=$((waited + 1)); [ "$waited" -ge 12 ] || continue; else unkept || [ "$waited" -gt 0 ] || continue; fi
-    # The log has only the start of a command. So one that still runs is looked at again after its end.
-    waited=$busy
+    if others_use_sudo; then waited=$((waited + 1)); [ "$waited" -ge 12 ] || continue; else unkept || continue; fi
+    waited=0
     nice "$0" keep || { echo "The changes could not be written down."; sleep 60; }
   done
 }

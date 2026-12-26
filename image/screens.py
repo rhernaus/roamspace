@@ -309,7 +309,8 @@ def serve() -> None:
     os.makedirs(DIR, mode=0o700, exist_ok=True)
     # Two X servers that start at the same moment would both make it, and then one of them fails.
     os.makedirs("/tmp/.X11-unix", exist_ok=True)
-    os.chmod("/tmp/.X11-unix", 0o1777)
+    with contextlib.suppress(PermissionError):  # root made it, with the same rights
+        os.chmod("/tmp/.X11-unix", 0o1777)
     screens = Screens()
     # Of a service that ended before this one. Their sessions make new ones.
     left = [int(one) for one in os.listdir(DIR) if one.isdigit()]
