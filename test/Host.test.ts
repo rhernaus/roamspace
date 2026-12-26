@@ -1374,6 +1374,29 @@ it.effect("files older than the latest save never replace it, even with a matchi
   }).pipe(Effect.scoped, provide),
 );
 
+it.effect("files from an older backup never pass for the newest, also after the clock was set back", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const world = yield* makeWorld;
+    const a = world.machine("a");
+    yield* a.start({ create: { image } });
+    yield* a.write("one");
+    yield* TestClock.setTime(Date.parse("2026-12-26T12:00:00Z"));
+    yield* a.save;
+    yield* fs.copy(a.disk, `${a.disk}.backup`);
+    yield* a.write("two");
+    yield* TestClock.setTime(Date.parse("2026-12-26T09:00:00Z"));
+    yield* a.save;
+    world.containers.clear();
+    yield* fs.remove(a.disk, { recursive: true });
+    yield* fs.rename(`${a.disk}.backup`, a.disk);
+    assert.strictEqual(yield* a.supervise, "fenced");
+    assert.lengthOf(yield* a.running, 0);
+    yield* a.start({ continueFromLastSave: true });
+    assert.strictEqual(yield* a.work, "one\ntwo\n");
+  }).pipe(Effect.scoped, provide),
+);
+
 it.effect("storage that went back to an older copy keeps the newest work running, and learns it with the next save", () =>
   atEveryStep((at, when) =>
     Effect.scoped(

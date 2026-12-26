@@ -50,8 +50,8 @@ const Lease = Schema.Struct({
    * machine's disk.
    */
   saved: Schema.Array(Schema.String),
-  /** When the last one of those was published. Missing in a lease of before 0.18.0. */
-  savedAt: Schema.optionalKey(Schema.String),
+  /** The number of the last published one, as in the record. Missing in a lease of before 0.18.0. */
+  saves: Schema.optionalKey(Schema.Int),
   /** Directories with work that no save contains. */
   kept: Schema.Array(Schema.String),
   /** The workspace whose deletion began here. The name can belong to a newer one before it ends. */
@@ -351,13 +351,13 @@ const make = Effect.fn("WorkspaceHost.make")(function* (options: {
   /**
    * The storage is an older copy, as after its machine broke: it has this claim, with a save from before the last one
    * that this machine wrote down. Then the files here are the newest, and the next save repairs it. After a release, the
-   * newest can be elsewhere. With an older disk here, it is this lease that has the older time.
+   * newest can be elsewhere. With an older disk here, it is this lease that has the lower number. Not by time: a clock can
+   * go back.
    */
   const wentBack = ({ record }: WorkspaceRecords.StoredRecord, lease: Lease) =>
     lease.phase === "running" &&
-    lease.savedAt !== undefined &&
-    record.savedAt !== null &&
-    Date.parse(record.savedAt) < Date.parse(lease.savedAt);
+    lease.saves !== undefined &&
+    (record.saves ?? 0) < lease.saves;
 
   /** False if they are gone, such as with a disk that is not mounted or a backup that left them out. */
   const hasFiles = Effect.fn("WorkspaceHost.hasFiles")(function* (
@@ -395,10 +395,10 @@ const make = Effect.fn("WorkspaceHost.make")(function* (options: {
     kept: [],
     deleting: null,
   }));
-  const adopt = ({ savedAt, ...lease }: Lease, won: typeof Claim.Type): Lease => ({
+  const adopt = ({ saves, ...lease }: Lease, won: typeof Claim.Type): Lease => ({
     ...lease,
     // Of the same files. Another copy has its own.
-    ...(savedAt !== undefined && [won.state, won.made].includes(lease.current?.state) ? { savedAt } : {}),
+    ...(saves !== undefined && [won.state, won.made].includes(lease.current?.state) ? { saves } : {}),
     phase: "running",
     current: won,
     pending: [],
@@ -480,7 +480,7 @@ const make = Effect.fn("WorkspaceHost.make")(function* (options: {
     stored: WorkspaceRecords.StoredRecord | undefined,
     base: Pick<
       WorkspaceRecords.WorkspaceRecord,
-      "workspace" | "image" | "docker" | "devices" | "timeZone" | "snapshot" | "savedAt"
+      "workspace" | "image" | "docker" | "devices" | "timeZone" | "snapshot" | "savedAt" | "saves"
     >,
     ready?: string,
   ) {
@@ -516,6 +516,7 @@ const make = Effect.fn("WorkspaceHost.make")(function* (options: {
       ...(base.timeZone === undefined ? {} : { timeZone: base.timeZone }),
       snapshot: base.snapshot,
       savedAt: base.savedAt,
+      ...(base.saves === undefined ? {} : { saves: base.saves }),
     };
     if (!(yield* records.write(name, record, stored?.etag ?? null)))
       return yield* refuse("claimed-first", `Another machine claimed ${name} first.`);
@@ -789,12 +790,14 @@ const make = Effect.fn("WorkspaceHost.make")(function* (options: {
   ) {
     const savedAt = DateTime.formatIso(yield* DateTime.now);
     const { stored, lease } = yield* owned(name);
+    // Higher than both, also if the storage went back.
+    const count = Math.max(stored.record.saves ?? 0, lease.saves ?? 0) + 1;
     const changed = refuse("claimed-first", `${name} changed hands before this save finished.`);
     if (stored.record.claim !== from || stored.record.state !== "active") return yield* changed;
     const noted = yield* keep(name, { ...lease, saved: [...new Set([...lease.saved, snapshot])] });
-    if (!(yield* records.write(name, { ...stored.record, state, snapshot, savedAt }, stored.etag)))
+    if (!(yield* records.write(name, { ...stored.record, state, snapshot, savedAt, saves: count }, stored.etag)))
       return yield* changed;
-    return yield* keep(name, { ...noted, saved: [snapshot], savedAt });
+    return yield* keep(name, { ...noted, saved: [snapshot], saves: count });
   });
 
   const saveable = Effect.fn("WorkspaceHost.saveable")(function* (name: string) {
