@@ -502,7 +502,7 @@ there opens the others. They open for watching only: press F8 to take over, or t
 | **Who can see it** | Whoever has its address, which has a password in it. It is only for that screen. Agents in one workspace are not shielded from each other |
 | **The machine needs** | Podman, or Docker 28 or newer. Without that, the workspace works, but has no screens |
 | **Memory** | About 100 MB for each screen, and what runs on it, up to 6 GB |
-| **With [`--devices`](#gpu-and-virtual-machines)** | They draw with the GPU |
+| **With [`--devices`](#gpu-and-virtual-machines)** | They draw with the GPU of AMD and Intel. With NVIDIA, headless browsers, Vulkan and CUDA use it, but the processor draws OpenGL in windows |
 | **Your own background** | Save it as `~/.config/roamspace/wallpaper.png` in the workspace |
 | **A workspace from before 0.15.0** | Restart it once: `roamspace restart demo` |
 | **You do not want the tools** | For Claude Code: `claude mcp remove --scope user screen`. For Codex, `enabled = false` below `[mcp_servers.screen]` in `/state/codex/config.toml` |
