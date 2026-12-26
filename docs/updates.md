@@ -29,8 +29,9 @@ to update an existing workspace:
 roamspace start demo --t3 0.1.18
 ```
 
-This restarts the workspace. T3 Code's own **Update** skips workspaces, and says "needs a manual update". This command is
-that update.
+Run it on the machine that has the workspace, when no agent is busy. It restarts the workspace, and afterwards you cannot
+go back to an older release. T3 Code's own **Update** skips a workspace, and says "needs a manual update". This is that
+update.
 
 ## Notes for each version
 

@@ -12,7 +12,11 @@ ok() { echo "ok    $1"; }
 fail() { echo "FAIL  $1"; docker logs "$name" 2>&1 | grep -E 'WARN|ERROR' | tail -n 20 || true; exit 1; }
 trap 'docker rm -f "$name" > /dev/null 2>&1 || true; rm -rf "$work"' EXIT
 
-docker build -q --build-arg T3_VERSION="$version" -t "$tag" image > /dev/null || fail "the image builds"
+# The tested release has a known hash, which every new workspace depends on.
+hash=
+[ "$version" != "$(sed -n 's/.*TESTED_T3 = "\(.*\)".*/\1/p' src/t3.ts)" ] ||
+  hash=$(sed -n 's/.*TESTED_T3_SHA256 = "\(.*\)".*/\1/p' src/image.ts)
+docker build -q --build-arg T3_VERSION="$version" --build-arg T3_SHA256="$hash" -t "$tag" image > /dev/null || fail "the image builds"
 ok "the image builds with T3 Code $version"
 
 # An agent's provider that accepts a request and never answers, so a turn stays busy.
