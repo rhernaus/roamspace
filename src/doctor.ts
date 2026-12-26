@@ -15,6 +15,8 @@ export interface Facts {
   /** The major version, of Docker only. */
   readonly docker: number | undefined;
   readonly service: boolean;
+  /** Whether the storage of all workspaces runs. Undefined if this machine does not keep it. */
+  readonly storage?: boolean | undefined;
   readonly watches: number;
   readonly instances: number;
   readonly controllers: string;
@@ -41,6 +43,11 @@ export const judge = (facts: Facts): ReadonlyArray<Finding> => {
     facts.service
       ? ok("the service runs")
       : bad("fail", "the service does not run", "Nothing is saved. See `systemctl --user status roamspace`."),
+    ...(facts.storage === undefined
+      ? []
+      : facts.storage
+        ? [ok("the storage runs")]
+        : [bad("fail", "the storage does not run", "No machine can save or start a workspace. Run `systemctl --user start roamspace-storage`.")]),
     /\bmemory\b/u.test(facts.controllers)
       ? ok("control groups")
       : bad("warn", "control groups", "This user may not divide memory between programs, so agents may have no screens."),
@@ -62,7 +69,7 @@ export const judge = (facts: Facts): ReadonlyArray<Finding> => {
     facts.clock === undefined
       ? bad("warn", "clock", "No server answered, so it is not checked. Is this machine online?")
       : Math.abs(facts.clock) > 60
-        ? bad("fail", `clock: ${Math.round(facts.clock)} seconds off`, "The bucket refuses this machine if it is far off. Run `sudo timedatectl set-ntp true`.")
+        ? bad("fail", `clock: ${Math.round(facts.clock)} seconds off`, "The storage refuses this machine if it is far off. Run `sudo timedatectl set-ntp true`.")
         : ok("clock"),
     facts.btrfs
       ? ok("btrfs, for short saves")

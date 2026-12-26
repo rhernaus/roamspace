@@ -1604,6 +1604,8 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
         ? Number.parseInt(yield* says(engine!, ...prefix, "version", "-f", "{{.Server.Version}}"), 10) || undefined
         : undefined,
       service: yield* succeeds(["systemctl", "--user", "is-active", SERVICE]),
+      storage:
+        (yield* keptHere) === undefined ? undefined : yield* succeeds(["systemctl", "--user", "is-active", STORAGE_SERVICE]),
       watches: numberIn("/proc/sys/fs/inotify/max_user_watches"),
       instances: numberIn("/proc/sys/fs/inotify/max_user_instances"),
       // Docker's own daemon divides them.
