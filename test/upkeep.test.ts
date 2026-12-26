@@ -1,5 +1,5 @@
 /** The update of an agent by image/upkeep.sh, with an npm that only pretends. Whatever goes wrong, the old one still works. */
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
@@ -82,15 +82,17 @@ it("keeps the old one if the new one does not arrive, does not start, or has no 
   assert.deepStrictEqual(fs.readdirSync(at(".local/bin")), ["codex"]);
 });
 
-it("waits while it runs", () => {
-  fs.copyFileSync("/bin/sleep", modules("bin/engine"));
+it("waits while it runs", async () => {
+  // Not a copy of `sleep`: in some systems, all such commands are one program that looks at its own name.
+  fs.copyFileSync("/bin/bash", modules("bin/engine"));
   fs.chmodSync(modules("bin/engine"), 0o755);
-  const script = `"${modules("bin/engine")}" 20 & echo $!`;
-  const pid = Number(spawnSync("bash", ["-c", script.replace("&", "> /dev/null 2>&1 &")], { encoding: "utf8" }).stdout);
-  try {
-    assert.strictEqual(update(), "fine");
-    assert.strictEqual(version(), "1.0.0");
-  } finally {
-    process.kill(pid);
-  }
+  const engine = spawn(modules("bin/engine"), ["-c", "echo here; read -r"], { stdio: ["pipe", "pipe", "ignore"] });
+  await new Promise((resolve) => engine.stdout.once("data", resolve));
+  assert.strictEqual(update(), "fine");
+  assert.strictEqual(version(), "1.0.0");
+  const ended = new Promise((resolve) => engine.once("exit", resolve));
+  engine.stdin.end();
+  await ended;
+  assert.strictEqual(update(), "fine");
+  assert.strictEqual(version(), "2.0.0");
 });
