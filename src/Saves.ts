@@ -303,6 +303,8 @@ const make = Effect.fn("WorkspaceSaves.make")(function* (options: {
         [
           "backup",
           "--json",
+          // Otherwise it also looks at every file for an estimate that nobody sees, while the workspace may wait.
+          "--no-scan",
           "--host",
           input.name,
           "--tag",

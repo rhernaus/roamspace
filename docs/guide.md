@@ -103,8 +103,9 @@ This also works from a Mac. roamspace itself runs on Linux, so your laptop is th
 
 ![roamspace saves a workspace when its agents are done, and about every five minutes. When machine A breaks, you continue from the last save on machine B. Work after that save stays on machine A.](images/saves.svg)
 
-A save usually stops the workspace for less than a second, or for a few seconds above 1 GB. `roamspace save demo` shows
-the last save and any problem. If the bucket cannot be reached, work goes on and saves resume later. Old saves stay in
+A save usually stops the workspace for less than a second, or for a few seconds above 1 GB. With hundreds of thousands of
+files it can take 10 seconds or more, because each one is checked. `roamspace save demo` shows the last save and any
+problem. If the bucket cannot be reached, work goes on and saves resume later. Old saves stay in
 the bucket until you delete the workspace.
 
 **Not saved, and not moved:** what is in `/state/cache`, and Rust's `target` folders. Put other large build output in
