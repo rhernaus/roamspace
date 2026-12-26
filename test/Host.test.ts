@@ -841,7 +841,7 @@ it.effect("storage from before a release does not bring back the files of the ma
   }).pipe(Effect.scoped, provide),
 );
 
-it.effect("after a release and with storage from before it, the newest files stay, also if someone continues from the last save", () =>
+it.effect.each(["a restart", "the restart before it", "an earlier release"])("after a release and with storage from %s, the newest files stay, also if someone continues from the last save", (moment) =>
   atEveryStep((at, when) =>
     Effect.scoped(
       Effect.gen(function* () {
@@ -852,8 +852,13 @@ it.effect("after a release and with storage from before it, the newest files sta
         yield* a.start({ create: { image } });
         yield* a.write("one");
         yield* a.save;
-        yield* a.start({ restart: true });
-        const copy = world.objects.get(NAME)!;
+        let copy = world.objects.get(NAME)!;
+        if (moment === "an earlier release") {
+          yield* a.release;
+          copy = world.objects.get(NAME)!;
+          yield* a.start();
+        } else yield* a.start({ restart: true });
+        if (moment === "a restart") copy = world.objects.get(NAME)!;
         yield* a.write("two");
         const { directory } = (yield* a.running)[0]!;
         yield* a.release;

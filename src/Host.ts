@@ -668,7 +668,9 @@ const make = Effect.fn("WorkspaceHost.make")(function* (options: {
             return { continuedFrom: null };
           }
           // The storage went back to before this machine released it, or lost it. Then nobody can tell which files are the newest.
-          const mine = record.state === "active" && lease.phase !== "running" && lease.current?.claim === record.claim ? lease.current : undefined;
+          // By the number of saves, because each start has a claim of its own.
+          const isOlder = (record.saves ?? 0) < (lease.saves ?? 0) || (record.state === "active" && lease.current?.claim === record.claim);
+          const mine = isOlder && lease.phase !== "running" && lease.current?.workspace === record.workspace ? lease.current : undefined;
           if (mine !== undefined && input.continueFromLastSave !== true)
             return yield* refuse(
               "owned-elsewhere",
