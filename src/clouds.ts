@@ -180,6 +180,7 @@ Description=Ends this rented machine on time
 StartLimitIntervalSec=0
 [Service]
 ExecStart=/usr/local/sbin/roamspace-end
+OOMScoreAdjust=-1000
 Restart=always
 RestartSec=10
 [Install]

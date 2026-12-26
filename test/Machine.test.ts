@@ -150,8 +150,9 @@ it.live("a workspace has one provider for its agents, also if this machine has n
       budgets.set("boat", { policies: [{ name: "demo", workspace: "w", ...limits }], rentals: [] });
       const no = yield* Effect.flip(machine.setBudget("google", ["site", "demo"], limits));
       assert.include(no.message, "Agents in demo may already rent from boat");
-      // This one gets further.
-      assert.include((yield* Effect.flip(machine.setBudget("google", ["site"], limits))).message, "There is no key for google");
+      // These get further.
+      for (const cloud of ["google", "aws"])
+        assert.include((yield* Effect.flip(machine.setBudget(cloud, ["site"], limits))).message, `There is no key for ${cloud}`);
     }),
   ),
 );
@@ -161,7 +162,7 @@ it.live("agents get no budget and no machine where only the owner rents, and an 
     Effect.gen(function* () {
       const limits = { month: 5_000_000, sizes: ["cpx32"], hours: 2 };
       yield* machine.addCloud("hetzner", "one", "fsn1");
-      for (const cloud of ["hetzner", "digitalocean", "aws"]) {
+      for (const cloud of ["hetzner", "digitalocean"]) {
         const why = `Agents cannot rent from ${cloud}`;
         budgets.set(cloud, { policies: [{ name: "demo", workspace: "w", ...limits }], rentals: [] });
         assert.include((yield* Effect.flip(machine.setBudget(cloud, ["demo"], limits))).message, why);

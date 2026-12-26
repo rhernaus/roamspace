@@ -66,4 +66,7 @@ check "the container cannot read the start script from the provider"
 systemctl is-active roamspace-end
 systemctl is-enabled roamspace-end
 bash -n /usr/local/sbin/roamspace-end
-check "the timer runs, also after a restart"
+test "$(there docker exec -i away cat /sys/fs/cgroup/pids.max)" = 16384
+test "$(there docker exec -i away cat /proc/self/oom_score_adj)" = 500
+test "$(cat "/proc/$(systemctl show -P MainPID roamspace-end)/oom_score_adj")" = -1000
+check "the timer runs, also after a restart, and beside anything in the container"

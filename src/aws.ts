@@ -23,7 +23,8 @@ import {
 
 /** With CPUs that never cost extra for being busy, unlike AWS's smaller ones. */
 const SIZES = [
-  { size: "c7i.large", cpus: 2, memoryGb: 4 },
+  // The only one here that AWS's free plan allows.
+  { size: "c7i-flex.large", cpus: 2, memoryGb: 4 },
   { size: "c7i.xlarge", cpus: 4, memoryGb: 8 },
   { size: "c7i.2xlarge", cpus: 8, memoryGb: 16 },
   { size: "c7i.4xlarge", cpus: 16, memoryGb: 32 },
@@ -35,6 +36,8 @@ const GROUP = "roamspace";
 /** Canonical keeps the number of its newest image here. */
 const IMAGE = "resolve:ssm:/aws/service/canonical/ubuntu/server/24.04/stable/current/amd64/hvm/ebs-gp3/ami-id";
 const DAY_MS = 24 * 3_600_000;
+/** Seconds. Shutting down takes a while, and costs money too. */
+const EARLIER = 60;
 /** AWS says these with a status that normally leaves open what happened. */
 const NOT_MADE = ["InsufficientInstanceCapacity", "InsufficientHostCapacity", "InsufficientCapacity"];
 
@@ -205,7 +208,7 @@ const connect = Effect.fn("aws.connect")(function* (key: string, region: string)
       MaxCount: "1",
       // Together with the timer of `firstStart`, this ends the costs.
       InstanceInitiatedShutdownBehavior: "terminate",
-      UserData: Buffer.from(firstStart(boot, seconds)).toString("base64"),
+      UserData: Buffer.from(firstStart(boot, seconds - EARLIER)).toString("base64"),
       "SecurityGroupId.1": group,
       "BlockDeviceMapping.1.DeviceName": "/dev/sda1",
       "BlockDeviceMapping.1.Ebs.VolumeSize": String(DISK_GB),
@@ -318,8 +321,6 @@ const connect = Effect.fn("aws.connect")(function* (key: string, region: string)
 
 export const aws: Provider = {
   region: "a region, such as eu-central-1 or us-east-1",
-  // Null once a real machine there was seen to end by itself.
-  ownerOnly:
-    "Nobody has tried it with a real account yet. A machine there should end by itself on time, but look at AWS's website if this machine was off.",
+  ownerOnly: null,
   connect,
 };
