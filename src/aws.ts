@@ -25,7 +25,6 @@ import {
 const SIZES = [
   // The only one here that AWS's free plan allows.
   { size: "c7i-flex.large", cpus: 2, memoryGb: 4 },
-  { size: "c7i.large", cpus: 2, memoryGb: 4 },
   { size: "c7i.xlarge", cpus: 4, memoryGb: 8 },
   { size: "c7i.2xlarge", cpus: 8, memoryGb: 16 },
   { size: "c7i.4xlarge", cpus: 16, memoryGb: 32 },

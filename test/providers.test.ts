@@ -526,10 +526,10 @@ it.effect("AWS's prices have the disk and address in them, and are unknown where
     const { offers } = yield* cloud;
     const known = yield* offers;
     // 0.2 + 60 × 0.088 / 672 + 0.005
-    assert.deepInclude(known.offers[2], { size: "c7i.xlarge", price: 212_858, unavailable: null });
+    assert.deepInclude(known.offers[1], { size: "c7i.xlarge", price: 212_858, unavailable: null });
     // The one of the free plan.
     assert.deepInclude(known.offers[0], { size: "c7i-flex.large", cpus: 2, memoryGb: 4, price: 102_858 });
-    assert.deepInclude(known.offers[1], { size: "c7i.large", price: null });
+    assert.deepInclude(known.offers[2], { size: "c7i.2xlarge", price: null });
     assert.isTrue(known.withoutTraffic);
     assert.match(sent[0]!.headers.authorization!, /us-east-1\/pricing\/aws4_request/u);
     const before = sent.length;
