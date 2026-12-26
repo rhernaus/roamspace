@@ -95,7 +95,7 @@ export interface StartInput {
   readonly timeZone?: string | undefined;
   /** Also if it runs here already, with nothing to change. */
   readonly restart?: boolean | undefined;
-  /** Also if an agent is busy. T3 Code continues its turn after the start. */
+  /** Also if an agent is busy. T3 Code then tries to continue its turn after the start. */
   readonly interrupt?: boolean | undefined;
   /** The owner's explicit decision after losing the machine that has it. */
   readonly continueFromLastSave?: boolean | undefined;
@@ -481,7 +481,7 @@ const make = Effect.fn("WorkspaceHost.make")(function* (options: {
     if ((yield* contents.asking(stateDir(name, lease.current!.state))) > 0)
       return yield* refuse(
         "busy",
-        `An agent in ${name} waits for your answer, and a restart would lose its question. Answer it first, or stop that turn.`,
+        `An agent in ${name} waits for your answer, and would not continue after a restart. Answer it first, or stop that turn.`,
       );
     yield* containers.stop(lease.id);
   });
@@ -559,7 +559,7 @@ const make = Effect.fn("WorkspaceHost.make")(function* (options: {
               yield* prepare(record.image, record.docker);
               yield* input.interrupt === true
                 ? stopBusy(name, lease)
-                : stopIdle(name, lease, " Or add --interrupt: then T3 Code continues it after the restart.");
+                : stopIdle(name, lease, " Or add --interrupt, if none waits for you: T3 Code then tries to continue it after the restart.");
             }
             yield* claim(name, lease, lease.current!.state, stored, record);
             return { continuedFrom: null };

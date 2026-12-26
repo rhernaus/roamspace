@@ -12,6 +12,8 @@ const START = 4_000_000_000;
 switch (check) {
   case "busy":
     process.exit(T3.countRuns(open(true)).busy > 0 ? 0 : 1);
+  case "delivered":
+    process.exit(open(true).prepare("SELECT 1 FROM orchestration_v2_projection_provider_turns WHERE status = 'running'").get() ? 0 : 1);
   case "asking":
     process.exit(T3.countAsking(open(true)) === 0 ? 0 : 1);
   case "resumed": {

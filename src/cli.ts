@@ -204,7 +204,7 @@ const tellRunning = (host: WorkspaceHost["Service"], name: string) =>
 
 const interruptFlag = Flag.Boolean("interrupt").pipe(
   Flag.withDescription(
-    "Restart it also if an agent is busy. T3 Code continues the turn afterwards, but commands that run are cut off.",
+    "Restart it also if an agent is busy. T3 Code tries to continue the turn afterwards, but commands that run are cut off.",
   ),
   Flag.withDefault(false),
 );

@@ -39,18 +39,29 @@ it("only what the user typed counts as theirs", () => {
   assert.deepStrictEqual(T3.readChat(db, "none", 2), []);
 });
 
-it("counts what waits for the user, and nothing else", () => {
+it("counts what a turn waits for, and nothing else", () => {
   const db = new DatabaseSync(":memory:");
-  db.exec("CREATE TABLE orchestration_v2_projection_runtime_requests (kind TEXT, status TEXT); CREATE TABLE orchestration_v2_projection_turn_items (type TEXT, payload_json TEXT)");
-  const request = db.prepare("INSERT INTO orchestration_v2_projection_runtime_requests VALUES (?, ?)");
-  const item = db.prepare("INSERT INTO orchestration_v2_projection_turn_items VALUES (?, ?)");
-  for (const [kind, status] of [["user_input", "resolved"], ["command", "expired"], ["dynamic_tool_call", "pending"], ["auth_refresh", "pending"]] as const) request.run(kind, status);
-  item.run("secret_request", '{"secretStatus":"saved"}');
-  item.run("command_execution", "{}");
+  const table = (name: string, columns: string) => db.exec(`CREATE TABLE orchestration_v2_projection_${name} (${columns})`);
+  table("runtime_requests", "kind TEXT, status TEXT, payload_json TEXT");
+  table("turn_items", "type TEXT, run_id TEXT, payload_json TEXT");
+  table("runs", "run_id TEXT, status TEXT");
+  db.exec("INSERT INTO orchestration_v2_projection_runs VALUES ('busy', 'running'), ('old', 'completed')");
+  const request = (kind: string, status: string, type: string) =>
+    db.prepare("INSERT INTO orchestration_v2_projection_runtime_requests VALUES (?, ?, ?)").run(kind, status, JSON.stringify({ responseCapability: { type } }));
+  const secret = (run: string, secretStatus: string) =>
+    db.prepare("INSERT INTO orchestration_v2_projection_turn_items VALUES ('secret_request', ?, ?)").run(run, JSON.stringify({ secretStatus }));
+  request("user_input", "resolved", "live");
+  request("command", "expired", "not_resumable");
+  request("dynamic_tool_call", "pending", "live");
+  request("auth_refresh", "pending", "live");
+  // It is still there after a restart.
+  request("user_input", "pending", "message");
+  secret("busy", "saved");
+  secret("old", "pending");
   assert.strictEqual(T3.countAsking(db), 0);
-  request.run("user_input", "pending");
-  request.run("command", "pending");
-  item.run("secret_request", '{"secretStatus":"pending"}');
+  request("user_input", "pending", "live");
+  request("command", "pending", "live");
+  secret("busy", "pending");
   assert.strictEqual(T3.countAsking(db), 3);
 });
 

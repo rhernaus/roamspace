@@ -55,6 +55,9 @@ for _ in $(seq 60); do probe busy && break; sleep 0.5; done
 probe busy || { cat "$work/thread.log"; fail "a running turn counts as busy"; }
 ok "a running turn counts as busy"
 probe asking || fail "questions for the user can be counted"
+for word in secret_request secretStatus responseCapability dynamic_tool_call auth_refresh; do
+  inside sh -c "grep -qaF $word /opt/t3-*/t3 || grep -rqaF $word /opt/t3-*" || fail "T3 Code still calls it $word"
+done
 ok "questions for the user can be counted"
 variable=$(probe thread) || fail "a message of an agent is in its thread, and does not count as the user's"
 ok "a message of an agent is in its thread, and does not count as the user's"
@@ -76,6 +79,7 @@ head=$(shell "$(token)" | node -pe 'JSON.parse(require("fs").readFileSync(0)).sn
 shell "$(token)" "?resumeFrom=$head" | grep -q '"resumable":true' || fail "a current position resumes"
 ok "a device resumes from the server's own position"
 
+for _ in $(seq 60); do probe delivered && break; sleep 0.5; done
 docker stop -t 30 "$name" > /dev/null
 probe continue
 printf 'An older note\n' > "$work/state/codex/.roamspace-agents.md"

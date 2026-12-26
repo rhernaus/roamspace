@@ -35,7 +35,7 @@ export class WorkspaceContents extends Context.Service<
   WorkspaceContents,
   {
     readonly runs: (directory: string) => Effect.Effect<WorkspaceRuns, WorkspaceContentsError>;
-    /** How many questions wait for the user. */
+    /** How many turns wait for an answer of the user. */
     readonly asking: (directory: string) => Effect.Effect<number, WorkspaceContentsError>;
     /** The last messages of a thread. Empty if there is no such thread. */
     readonly chat: (

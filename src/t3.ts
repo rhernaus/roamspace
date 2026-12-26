@@ -99,16 +99,22 @@ export function countRuns(db: DatabaseSync): { readonly busy: number; readonly t
 }
 
 /**
- * What waits for an answer of the user: questions, approvals and secrets. After a restart, T3 Code continues a turn that
- * was cut short, unless its own setting for that is off. But it does not ask these again.
+ * Questions, approvals and secrets that a turn waits for. After a restart, T3 Code continues a turn that was cut short, but
+ * not one of these: approvals and secrets are cancelled. A question that is a message stays, and holds nothing up.
  */
 export function countAsking(db: DatabaseSync): number {
-  const [requests, items] = ["orchestration_v2_projection_runtime_requests", "orchestration_v2_projection_turn_items"];
-  for (const table of [requests, items]) mustBeTable(db, table);
+  const [requests, items, runs] = ["runtime_requests", "turn_items", "runs"].map((name) => `orchestration_v2_projection_${name}`) as [string, string, string];
+  for (const table of [requests, items, runs]) mustBeTable(db, table);
   const count = (sql: string) => Number(db.prepare(sql).get()?.n);
   return (
-    count(`SELECT count(*) AS n FROM ${requests} WHERE status = 'pending' AND kind NOT IN ('dynamic_tool_call', 'auth_refresh')`) +
-    count(`SELECT count(*) AS n FROM ${items} WHERE type = 'secret_request' AND json_extract(payload_json, '$.secretStatus') = 'pending'`)
+    count(
+      `SELECT count(*) AS n FROM ${requests} WHERE status = 'pending' AND kind NOT IN ('dynamic_tool_call', 'auth_refresh')
+       AND json_extract(payload_json, '$.responseCapability.type') IS NOT 'message'`,
+    ) +
+    count(
+      `SELECT count(*) AS n FROM ${items} WHERE type = 'secret_request' AND json_extract(payload_json, '$.secretStatus') = 'pending'
+       AND run_id IN (SELECT run_id FROM ${runs} WHERE status IN (${BUSY.map((one) => `'${one}'`).join(", ")}))`,
+    )
   );
 }
 

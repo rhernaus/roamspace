@@ -43,12 +43,13 @@ update.
 roamspace restart demo --interrupt
 ```
 
-T3 Code then continues the turn by itself, and tells the agent that it was cut short. **Commands that run are cut off**,
-such as a long test, and so are subagents. The agent has to start them again.
+T3 Code then continues the turn by itself, and tells the agent that it was cut short. This was tested with T3 Code 0.1.18.
+**Commands that run are cut off**, such as a long test, and so are subagents. The agent has to start them again.
 
-- **Does an agent wait for your answer or approval?** Then it still refuses, because the question would be lost.
-- **Keep the setting on** in T3 Code: **Settings → Maintenance → Continue threads after restarts**. Without it, the turn
-  stays interrupted.
+- **Does an agent wait for your answer or approval?** Then it still refuses, because that turn would not continue.
+- **What you have to resume yourself:** messages that wait in a queue, and threads that you snoozed or settled. Also a turn
+  that asked for approval in the last moment before the stop: tell the agent to continue.
+- **Keep the setting on** in T3 Code, also for each project: **Settings → Maintenance → Continue threads after restarts**.
 - **Not for a move:** `roamspace release` waits until no agent is busy. On the next machine, an agent first needs your
   sign-in.
 

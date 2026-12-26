@@ -742,6 +742,7 @@ it.effect("a busy workspace restarts only if the user says so, and never if an a
         assert.lengthOf(yield* a.running, 1);
         world.setAsking(0);
         const crashed = yield* world.crashing(at, when, a.start({ restart: true, interrupt: true }));
+        if (!crashed) assert.notStrictEqual(claim(), first);
         yield* a.supervise;
         assert.lengthOf(yield* a.running, 1, `step ${at} ${when}`);
         assert.strictEqual(yield* a.work, "one\n", `step ${at} ${when}`);
