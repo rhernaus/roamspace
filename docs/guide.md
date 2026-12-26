@@ -121,6 +121,9 @@ the bucket until you delete the workspace.
 **Not saved, and not moved:** what is in `/state/cache`, and Rust's `target` folders. Put other large build output in
 `/state/cache` too, because a save cannot finish while gigabytes keep changing.
 
+**After a large copy,** `roamspace save demo --now` saves the workspace at once, and waits until a save that has all of it
+is done.
+
 ## When a machine is lost
 
 ![You continue from the last save on machine B and give the new copy an address. If machine A returns, its service sees that it lost ownership and stops the old copy, keeping its files.](images/lost-machine.svg)
