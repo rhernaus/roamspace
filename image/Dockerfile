@@ -24,7 +24,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends postgresql-comm
     python3-pil python3-pip python3-requests python3-tk python3-websockets python3-yaml libsecret-1-dev \
     at-spi2-core python3-pyatspi x11-xserver-utils \
     libgl1-mesa-dri libvulkan1 mesa-utils mesa-vulkan-drivers vulkan-tools \
-    dbus-user-session feh openbox tigervnc-standalone-server tigervnc-tools tigervnc-viewer tint2 x11-utils xdotool xterm \
+    dbus-user-session feh openbox tigervnc-standalone-server tigervnc-tools tint2 x11-utils xdotool xterm \
     && ln -s /usr/bin/fdfind /usr/local/bin/fd && ln -s /usr/lib/postgresql/*/bin/* /usr/local/bin/ 2> /dev/null; \
     rm -rf /etc/ssh/ssh_host_* && initdb --version
 # Ubuntu's own core commands are new ones in Rust. Scripts expect GNU's. After all others, which would undo it.
@@ -94,10 +94,8 @@ COPY --from=docker.io/library/docker:29.10.2-cli@sha256:cc8dfc3346c62e18fef4a763
     /usr/local/libexec/docker/cli-plugins /usr/local/libexec/docker/cli-plugins
 # See screens.py. A program that uses too much memory ends on its own screen, and leaves the workspace alone.
 RUN cd /etc/systemd/user && mkdir -p screen-.slice.d /etc/codex \
-    && printf '[Unit]\nDescription=What runs beside T3 Code\nWants=screens.service dbus.socket upkeep.timer\n' > roamspace.target \
+    && printf '[Unit]\nDescription=What runs beside T3 Code\nWants=screens.service dbus.socket\n' > roamspace.target \
     && printf '[Service]\nExecStart=/usr/local/bin/screens serve\nRestart=always\nRestartSec=2\n' > screens.service \
-    && printf '[Service]\nType=oneshot\nExecStart=/usr/local/lib/roamspace/upkeep\nNice=15\n' > upkeep.service \
-    && printf '[Timer]\nOnActiveSec=5min\nOnUnitInactiveSec=1h\nRandomizedDelaySec=5min\n' > upkeep.timer \
     && printf '[Slice]\nMemoryMax=6G\nMemorySwapMax=1G\n' > screen-.slice.d/limit.conf \
     && printf '[mcp_servers.screen]\ncommand = "/usr/local/bin/screens"\nargs = ["tools"]\ndefault_tools_approval_mode = "approve"\n' > /etc/codex/config.toml \
     && printf '#!/bin/sh\nexit 101\n' > /usr/sbin/policy-rc.d && chmod 755 /usr/sbin/policy-rc.d \

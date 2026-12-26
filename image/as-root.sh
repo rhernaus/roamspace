@@ -127,7 +127,16 @@ case $1 in
     [ ! -e /state/clean-system ] || rm -f "$changes" "$packages" "$whose" /state/clean-system
     # It asks for a right that a container may not have, and then does not start at all. It can do without.
     /usr/bin/ping -V > /dev/null 2>&1 || setcap -r /usr/bin/ping || true
-    [ ! -s "$changes" ] || "$own_programs/changes" restore "$changes" || { cp "$changes" /state/system-old.tar && give /state/system-old.tar; touch "$own/incomplete"; echo "All of it is still in /state/system-old.tar."; }
+    # What an agent changed in /etc of Debian does not fit in Ubuntu, and a source of its packages would stop all updates.
+    system=$(. /etc/os-release && echo "$ID-$VERSION_ID") before=$(cat /state/system.base 2> /dev/null || echo debian-12)
+    set_aside() { cp "$changes" /state/system-old.tar && give /state/system-old.tar; echo "$1 All of it is in /state/system-old.tar." | tee "$own/incomplete"; }
+    if [ -s "$changes" ] && [ "$system" != "$before" ]; then
+      set_aside "The system was $before and is $system now. So your changes in /etc and the sources of packages are not put back." || true
+      "$own_programs/changes" restore "$changes" other || true
+    elif [ -s "$changes" ]; then
+      "$own_programs/changes" restore "$changes" || set_aside "Not all changes to the system could be put back." || true
+    fi
+    echo "$system" > /state/system.base && give /state/system.base
     touch "$own/back"
     "$own_programs/changes" names "$changes" "$whose" || true
     # Packages will write over their files that an agent changed. This one stays until then, also if there is a save.

@@ -6,7 +6,7 @@
   screens tools   the MCP server that gives one agent session the tools to see and use its screen
   screens list    the open screens
   screens main    the main screen for a person, which shows the others. Prints its address and password
-  screens view N  shows screen N in a window. F8 has a menu to take over
+  screens view N  shows screen N there, on its own page
   screens menu    what the menu of the bar has
 
 A session holds one connection to the service, from its first use of a tool. When that closes, because the session
@@ -701,7 +701,8 @@ def tools() -> None:
             continue
         if method == "tools/call":
             global session
-            session = session or re.sub(r"[^A-Za-z0-9-]", "", str((params.get("_meta") or {}).get("threadId", "")))[:64]
+            # First what comes with the call: a Codex that Claude Code started has the name of that session too.
+            session = re.sub(r"[^A-Za-z0-9-]", "", str((params.get("_meta") or {}).get("threadId", "")))[:64] or session
             # Not in turn, so that a long wait holds nothing up.
             threading.Thread(target=call, args=(rid, params), daemon=True).start()
         elif method == "initialize":
@@ -742,9 +743,10 @@ def main_screen() -> None:
 
 
 def view() -> None:
-    n = int(sys.argv[2])
-    os.execvp("xtigervncviewer", ["xtigervncviewer", "-ViewOnly", "-FullScreen", "-Shared", "-PasswordFile",
-                                  f"{DIR}/{n}/password", f"127.0.0.1::{port(n)}"])
+    # On the page, and not in a VNC viewer: the page tells the agent to wait while someone clicks or types.
+    for n, _, password in once("addresses")["screens"]:
+        if n == int(sys.argv[2]):
+            os.execvp("google-chrome", ["google-chrome", f"--app=http://127.0.0.1:{port(0)}/{n}#{password}"])
 
 
 def menu() -> None:

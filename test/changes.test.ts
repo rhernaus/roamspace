@@ -139,6 +139,17 @@ it("keeps a folder in place of a file of the image", () => {
   assert.strictEqual(read("usr/local/bin/just/inside"), "x");
 });
 
+it("leaves the settings of another system alone, and puts back the rest", () => {
+  for (const name of ["etc/apt/sources.list.d/theirs.list", "etc/app.conf", "opt/mine", "root/notes"]) write(name, "from Debian");
+  pack(list().names);
+  for (const name of ["opt/mine", "root/notes"]) fs.rmSync(at("root", name));
+  fs.rmSync(at("root/etc/apt"), { recursive: true });
+  write("etc/app.conf", "of Ubuntu");
+  assert.deepStrictEqual(run("restore", at("a.tar"), "other"), { status: 0, out: "" });
+  assert.deepStrictEqual(["opt/mine", "root/notes", "etc/app.conf"].map(read), ["from Debian", "from Debian", "of Ubuntu"]);
+  assert.isFalse(fs.existsSync(at("root/etc/apt")));
+});
+
 it("notices an archive with a damaged part, or without its end", () => {
   for (const name of ["etc/one", "etc/two"]) write(name, name);
   pack(["etc/one", "etc/two"]);

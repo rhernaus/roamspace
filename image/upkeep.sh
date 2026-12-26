@@ -1,26 +1,57 @@
 #!/bin/bash
-# Each hour, while the workspace runs: security updates, and the newest Claude Code and Codex. T3 Code's own settings say
-# nothing about this, so /state/no-updates turns it off.
+# While the workspace runs: security updates, and the newest Claude Code, Codex and OpenCode. /state/no-updates turns it
+# off. start.sh starts it, and not the systemd that runs the screens, because not every machine has that.
 set -uo pipefail
-[ ! -e /state/no-updates ] || exit 0
-# Playwright's own browser, which many projects ask for. Not in a save, so again after a move.
-if ! compgen -G "$PLAYWRIGHT_BROWSERS_PATH/chromium*" > /dev/null; then npx -y playwright@latest install chromium > /dev/null 2>&1 || true; fi
-# For news.sh.
-mkdir -p /state/cache/roamspace
-newest=$(curl -fsSI -m 20 https://github.com/rhernaus/roamspace/releases/latest | sed -n 's|^location: .*/tag/v\([0-9.]*\).*|\1|Ip')
-[ -z "$newest" ] || echo "$newest" > /state/cache/roamspace/newest
-last=/state/cache/roamspace/updated
-if [ -z "$(find "$last" -newer /proc/1 -mmin -1200 2> /dev/null)" ]; then
-  # In the system, so again after each start of the workspace. Running programs keep their version.
-  sudo -n apt-get -q -o APT::Update::Error-Mode=any update \
-    && sudo -n apt-get -q -y -o DPkg::Lock::Timeout=600 -o Dpkg::Options::=--force-confold upgrade --with-new-pkgs \
-    && touch "$last"
+here=/state/cache/roamspace
+
+# Whether a program from below this folder runs, however it was started.
+runs() { local exe; for exe in /proc/[0-9]*/exe; do [[ $(readlink "$exe" 2> /dev/null) != "$1"/* ]] || return 0; done; return 1; }
+
+system() {
+  [ -z "$(find "$here/updated" -newer /proc/1 -mmin -1200 2> /dev/null)" ] || return 0
+  sudo -n apt-get -q update
+  # Another source can be gone for good. That must not stop Ubuntu's.
+  compgen -G '/var/lib/apt/lists/*ubuntu.com*Packages*' > /dev/null || return 1
+  # Gone at the next start, so again then. Running programs keep their version.
+  sudo -n apt-get -q -y -o DPkg::Lock::Timeout=600 -o Dpkg::Options::=--force-confold upgrade --with-new-pkgs && touch "$here/updated"
+}
+
+# Only a workspace's own copy, and not while it runs.
+agent() {
+  local name=$1 package=$2 newest at=$HOME/.local/lib/node_modules/$2 next=$here/next
+  [ -d "$at" ] && ! runs "$at" || return 0
+  newest=$(npm view "$package" version 2> /dev/null) || return 1
+  [ "$newest" != "$(jq -r .version "$at/package.json")" ] || return 0
+  # Beside the old one first, because that takes a while and can fail.
+  rm -rf "$next"
+  npm install -g --prefix "$next" --no-audit --no-fund --allow-scripts="$package" "$package@$newest" && "$next/bin/$name" --version || { rm -rf "$next"; return 1; }
+  # As in the Dockerfile.
+  [ "$name" != opencode ] || rm -rf "$next/lib/node_modules/$package/node_modules"
+  if ! runs "$at"; then
+    rm -rf "$at.old" && mv "$at" "$at.old" && mv "$next/lib/node_modules/$package" "$at" && cp -P --remove-destination "$next/bin/$name" "$HOME/.local/bin/$name" || mv "$at.old" "$at"
+  fi
+  rm -rf "$at.old" "$next"
+}
+
+once() {
+  [ ! -e /state/no-updates ] || return 0
+  # Playwright's own browser, which many projects ask for. Not in a save, so again after a move.
+  compgen -G "$PLAYWRIGHT_BROWSERS_PATH/chromium*" > /dev/null || npx -y playwright@latest install chromium || true
+  # For news.sh.
+  local newest
+  newest=$(curl -fsSI -m 20 https://github.com/rhernaus/roamspace/releases/latest | sed -n 's|^location: .*/tag/v\([0-9.]*\).*|\1|Ip')
+  [ -z "$newest" ] || echo "$newest" > "$here/newest"
+  system
+  agent claude @anthropic-ai/claude-code
+  agent codex @openai/codex
+  agent opencode @opencode/cli
+  touch "$here/looked"
+}
+
+mkdir -p "$here"
+if [ "${1:-}" = always ]; then
+  renice -n 15 $$ > /dev/null
+  sleep 300
+  while true; do once > "$here/upkeep.log" 2>&1; sleep 3600; done
 fi
-# Only a workspace's own copy, and not while it works.
-for agent in "claude @anthropic-ai/claude-code" "codex @openai/codex" "opencode @opencode/cli"; do
-  read -r name package <<< "$agent"
-  at=$HOME/.local/lib/node_modules/$package
-  [ -d "$at" ] && ! pgrep -f "($HOME/.local/bin/$name|$at/)" > /dev/null || continue
-  newest=$(npm view "$package" version 2> /dev/null) || continue
-  [ "$newest" = "$(jq -r .version "$at/package.json")" ] || npm install -g --no-audit --no-fund --allow-scripts="$package" "$package@$newest"
-done
+once

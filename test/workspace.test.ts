@@ -259,6 +259,10 @@ describe.skipIf(IMAGE === undefined)("a workspace", () => {
     const shell = (session: string) => inside("env", `CLAUDE_CODE_SESSION_ID=${session}`, "bash", "-c", "echo $DISPLAY").out;
     assert.deepStrictEqual([shell("session-one"), shell("session-two"), shell("session-three"), shell("../x")], [screens[0], screens[1], "", ""]);
     assert.strictEqual(sh("DISPLAY= CLAUDE_CODE_SESSION_ID=session-one CODEX_THREAD_ID=x bash -c 'echo $DISPLAY'"), screens[0]);
+    // An agent that another one started gets its own, or none. What someone chose stays.
+    const nested = (session: string) => sh(`CLAUDE_CODE_SESSION_ID=session-one bash -c 'CLAUDE_CODE_SESSION_ID=${session} bash -c "echo \\$DISPLAY"; true'`);
+    assert.deepStrictEqual([nested("session-two"), nested("session-three")], [screens[1], ""]);
+    assert.strictEqual(sh("DISPLAY=:7 CLAUDE_CODE_SESSION_ID=session-one bash -c 'echo $DISPLAY'"), ":7");
     // Something watches each screen, so that it stays fast.
     assert.isTrue(await until(10, () => sh("ss -Htn state established '( sport = :5911 or sport = :5912 )' | wc -l") === "2"));
     // A person can look at all of them from one place.

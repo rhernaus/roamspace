@@ -195,6 +195,7 @@ export const makeAsks = (root: string) => {
         const folder = at(name, "out");
         try {
           for (const old of NodeFS.readdirSync(folder)) {
+            if (!/\.(?:json|new)$/u.test(old)) continue; // such as `version`
             const file = NodePath.join(folder, old);
             // This leaves the folder with the connection to a rented machine alone.
             if (Date.now() - NodeFS.statSync(file).mtimeMs > KEEP_ANSWERS_MS) discard(file, false);

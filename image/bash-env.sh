@@ -1,12 +1,14 @@
 # Every Bash of an agent reads this, through BASH_ENV. A program that it starts goes to the agent's own screen, if it has
 # one. An agent that another one started has the name of both sessions, so then the parent decides.
-if [ -z "${DISPLAY:-}" ] && [ -d /tmp/roamspace-screens/by-session ]; then
+# ROAMSPACE_DISPLAY is what an earlier shell got from here, which is not this agent's own if that shell started it.
+if [ "${DISPLAY:-}" = "${ROAMSPACE_DISPLAY:-}" ]; then
+  unset DISPLAY ROAMSPACE_DISPLAY
   _session=${CLAUDE_CODE_SESSION_ID:-${CODEX_THREAD_ID:-}}
   if [ -n "${CLAUDE_CODE_SESSION_ID:-}" ] && [ -n "${CODEX_THREAD_ID:-}" ]; then
     read -r _parent < "/proc/$PPID/comm" && [[ $_parent = codex* ]] && _session=$CODEX_THREAD_ID
   fi
-  [[ $_session =~ ^[A-Za-z0-9-]{1,64}$ ]] && [ -r "/tmp/roamspace-screens/by-session/$_session" ] \
-    && read -r DISPLAY < "/tmp/roamspace-screens/by-session/$_session" && export DISPLAY
+  if [[ $_session =~ ^[A-Za-z0-9-]{1,64}$ ]] && [ -r "/tmp/roamspace-screens/by-session/$_session" ] \
+    && read -r DISPLAY < "/tmp/roamspace-screens/by-session/$_session"; then export DISPLAY ROAMSPACE_DISPLAY=$DISPLAY; fi
   unset _session _parent
 fi
 # It also says what to do about a command that is not there.

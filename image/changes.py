@@ -4,7 +4,9 @@
   changes image                         when the image is built: writes down what it has below /opt and /usr/local
   changes list <since> <state> <last>   names what changed since the file <since> was made, with a NUL after each. Writes
                                         to <state> what it saw. Exit code 3 if that is the same as in <last>
-  changes restore <archive>             puts all of it back that it can, and says what it cannot. Then the exit code is 1
+  changes restore <archive> [other]     puts all of it back that it can, and says what it cannot. Then the exit code is 1.
+                                        With `other`, the archive is of another system than this one, such as Debian. Its
+                                        settings and sources of packages do not fit here
   changes names <archive> <file>        remembers in <file> which files are of users that are not there yet
   changes packaged <archive>            once the packages are there: puts back what an agent changed in their files
   changes owners <file> <since>         and gives the files of <file> to the users of the packages
@@ -131,7 +133,7 @@ def changed(since: str, state: str, last: str) -> int:
     return 0
 
 
-def restore(archive: str) -> int:
+def restore(archive: str, system: str = "") -> int:
     failed = []
     try:
         with tarfile.open(archive) as tar:
@@ -139,6 +141,8 @@ def restore(archive: str) -> int:
             tar.extraction_filter = getattr(tarfile, "fully_trusted_filter", None)
             for one in tar:
                 if NEVER.fullmatch(one.name) or OURS.fullmatch(one.name):
+                    continue
+                if system == "other" and re.match(r"(etc|usr/share/keyrings|var/lib/dpkg)(/|$)", one.name):
                     continue
                 path = os.path.join(ROOT, one.name)
                 try:

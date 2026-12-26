@@ -10,16 +10,17 @@ import { install, isNewer, newest } from "../src/update.ts";
 
 const GB = 1024 ** 3;
 const good: Facts = {
-  ...{ engine: "docker", docker: 29, service: true, watches: 524_288, instances: 1024, controllers: "cpu memory pids" },
+  ...{ engine: "Docker", docker: 29, service: true, watches: 524_288, instances: 1024, controllers: "cpu memory pids" },
   ...{ freeDisk: 100 * GB, freeMemory: 20 * GB, memory: 30 * GB, clock: 0.4, btrfs: true },
 };
 const bad = (facts: Partial<Facts>) => judge({ ...good, ...facts }).filter(({ state }) => state !== "ok");
 
 it("finds nothing on a good machine, and each problem on another", () => {
   assert.deepStrictEqual(bad({}), []);
-  assert.deepStrictEqual(bad({ engine: "podman", docker: undefined }), []);
+  assert.deepStrictEqual(bad({ engine: "Podman", docker: undefined }), []);
   const cases: ReadonlyArray<readonly [Partial<Facts>, string, string]> = [
     [{ docker: 27 }, "warn", "screens"],
+    [{ docker: undefined }, "fail", "No workspace can start"],
     [{ service: false }, "fail", "Nothing is saved"],
     [{ controllers: "cpu" }, "warn", "screens"],
     [{ instances: 128 }, "warn", "max_user_instances=1024"],

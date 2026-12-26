@@ -673,6 +673,7 @@ const connectCommand = Command.make("connect", {
           yield* (yield* machine.host).exec(name, ["tailscale", "set", `--ssh=${flags.ssh.value}`]);
           return yield* Console.log(flags.ssh.value ? `✓ ssh t3@${name}   (with \`tmux\`, work goes on when you leave)` : "✓ No SSH anymore.");
         }
+        if (Option.isSome(flags.ssh) && Option.isSome(flags.for)) return yield* usage("--ssh is for a workspace on Tailscale. Use it alone, or with --tailscale.");
         if (Option.isSome(flags.for) === flags.tailscale)
           return yield* usage("Choose one: --for <email> for T3 Connect, or --tailscale.");
         const host = yield* machine.host;
@@ -766,25 +767,41 @@ const updateCommand = Command.make("update", {
           Effect.tryPromise({ try: run, catch: (cause) => cause as Error }).pipe(
             Effect.catch((error) => usage(`Not updated. ${error.message}`)),
           );
+        const peers = Object.entries(yield* machine.peers);
+        const versionOf = (peer: { readonly target: string; readonly command: string }) =>
+          runOn(peer.target, `${peer.command} --version`).pipe(Effect.map((text) => /(\d+\.\d+\.\d+)\s*$/u.exec(text)?.[1] ?? "unknown"));
+        if (flags.all)
+          for (const [name, peer] of peers)
+            yield* versionOf(peer).pipe(
+              Effect.catch((error) => usage(`${name} does not answer, so nothing changed: all machines need the same version. ${error.message.slice(-200)}`)),
+            );
         const wanted = yield* attempt(() => newest());
-        if (isNewer(wanted, version)) {
+        const isOut = isNewer(wanted, version);
+        if (isOut) {
           yield* Console.log(`roamspace ${wanted} is out. Here is ${version}.\nWhat changes, and what to do first: ${NOTES}`);
           if (!flags.yes && !(yield* Prompt.run(Prompt.Confirm({ message: "Update now?", initial: false })))) return;
           yield* attempt(() => install(wanted, executable));
-          if (!(yield* machine.restartService))
-            return yield* usage("The new version is there, but the service did not restart. Run `systemctl --user restart roamspace`.");
-          yield* Console.log(`✓ ${wanted} is on this machine.`);
-        } else yield* Console.log(`✓ ${version} is the newest, and on this machine.`);
-        const peers = Object.entries(yield* machine.peers);
+        }
+        // Also if it is the newest already: an earlier attempt can have stopped here.
+        if (!(yield* machine.restartService))
+          return yield* usage("The new version is there, but the service did not restart. Run `systemctl --user restart roamspace`, and then this again.");
+        const now = isOut ? wanted : version;
+        yield* Console.log(`✓ This machine has ${now}${isOut ? "" : ", the newest"}.`);
         if (!flags.all && peers.length > 0)
-          yield* Console.log(`\nYour other machines need the same version. For ${peers.map(([name]) => name).join(", ")}: roamspace update --all`);
-        if (flags.all)
-          for (const [name, peer] of peers)
-            yield* runOn(peer.target, `${peer.command} update --yes`).pipe(
-              Effect.andThen(Console.log(`✓ ${name}`)),
-              // Before 0.17.0, it does not have this command.
-              Effect.catch((error) => Console.log(`✗ ${name}: ${error.message.slice(-300)}\n  Update it there: ${NOTES}`)),
-            );
+          return yield* Console.log(`\nYour other machines need the same version. For ${peers.map(([name]) => name).join(", ")}: roamspace update --all`);
+        let failed = 0;
+        for (const [name, peer] of peers)
+          // Exactly this program, which also works for a machine that cannot update itself yet.
+          yield* copyTo(peer.target, executable).pipe(
+            Effect.andThen(runOn(peer.target, "systemctl --user restart roamspace")),
+            Effect.andThen(versionOf(peer)),
+            Effect.flatMap((there) => (there === now ? Console.log(`✓ ${name} too.`) : usage(`it still has ${there}, in another place than ~/.local/bin`))),
+            Effect.catch((error) => {
+              failed += 1;
+              return Console.log(`✗ ${name}: ${("userMessage" in error ? String(error.userMessage) : error.message).slice(-300)}`);
+            }),
+          );
+        if (failed > 0) return yield* usage(`${failed} of your machines do not have ${now} yet. Solve that and run this again, before you restart or move a workspace.`);
         yield* Console.log("\nThen restart each workspace once, when its agents are done: roamspace restart <workspace>");
       }),
     ),
