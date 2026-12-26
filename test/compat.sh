@@ -74,6 +74,15 @@ printf 'An older note\nMy own rule\n' > "$work/state/codex/AGENTS.md"
 start
 { cat image/agents.md; echo "My own rule"; } | cmp -s - "$work/state/codex/AGENTS.md" || fail "Codex gets the new note, above the user's own rules"
 ok "Codex gets the new note, above the user's own rules"
+for agent in "claude @anthropic-ai/claude-code" "codex @openai/codex"; do
+  read -r command package <<< "$agent"
+  # What T3 Code runs: npm, in the folder where it finds the agent.
+  inside sh -c 'own() { [ "$(command -v "$1")" = "$HOME/.local/bin/$1" ] && "$1" --version; }
+    own "$1" && at=$(readlink -f "$(command -v "$1")") &&
+    npm install -g --prefix "${at%%/lib/node_modules/*}" "--allow-scripts=$2" "$2@latest" && own "$1"' \
+    sh "$command" "$package" > "$work/update.log" 2>&1 || { cat "$work/update.log"; fail "T3 Code can update $command"; }
+done
+ok "T3 Code can update the agents"
 inside t3 project add /state/workspaces --title Second > /dev/null
 # The lost copy went on past the save, so its devices hold later positions than the save has.
 for position in $((head - 1)) $((head + 50)); do
