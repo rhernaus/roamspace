@@ -21,7 +21,7 @@ keep() {
   flock 8
   touch "$own/keeping"
   mkdir -p "$new"
-  find /state -xdev -path /state/cache -prune -o -uid 0 -exec chown -h "$(cat "$own/user")" {} + 2> /dev/null || true
+  find /state -xdev -uid 0 -exec chown -h "$(cat "$own/user")" {} + 2> /dev/null || true
 
   # Those that could not be installed again were not removed by anybody.
   apt-mark showmanual | sort > "$own/manual"
@@ -35,13 +35,17 @@ keep() {
   # Users come back with their packages, and the engine writes the names of this machine. What a package brought is there
   # again anyway, except for settings.
   sed 's|^/||' /var/lib/dpkg/info/*.list | grep -v '^etc/' | sort -u > "$own/known"
-  { cd / && find etc opt root srv usr/local usr/share/keyrings -xdev ! -type s -cnewer "$own/began" 2> /dev/null || true; } \
+  { cd / && find etc opt root srv usr/local usr/share/keyrings var/lib/dpkg/arch -xdev ! -type s -cnewer "$own/began" 2> /dev/null || true; } \
     | { grep -vE '^(etc/(passwd|group|g?shadow|subuid|subgid)-?|etc/(hosts|hostname|resolv\.conf|mtab|machine-id|ld\.so\.cache|\.pwd\.lock)|root/\.cache(/.*)?)$' || true; } \
     | sort -u | comm -23 - "$own/known" > "$own/changed"
+  # It can be large, so not if nothing is different.
+  (cd / && tr '\n' '\0' < "$own/changed" | xargs -0r stat -c '%n %Z %s' 2> /dev/null || true) > "$own/state"
+  if [ -e "$changes" ] && cmp -s "$own/state" "$own/state.kept"; then mv "$own/keeping" "$own/kept"; return 0; fi
   # 1 is for a file that changed meanwhile. The next time has it.
   tar cSf "$new/system.tar" -C / --no-recursion --ignore-failed-read -T "$own/changed" 2> "$own/tar" || [ $? = 1 ] || { tail -n 2 "$own/tar" >&2; rm -f "$new/system.tar"; return 1; }
   give "$new/system.tar"
   mv "$new/system.tar" "$changes"
+  mv "$own/state" "$own/state.kept"
   mv "$own/keeping" "$own/kept"
 }
 unkept() { [ ! -e "$own/kept" ] || [ /var/log/sudo.log -nt "$own/kept" ]; }
@@ -100,6 +104,8 @@ case $1 in
     chmod 644 /etc/passwd /etc/group
     install -d -m 700 -o "$2" -g "$3" "/run/user/$2"
     touch "$own/began"
+    # It asks for a right that a container may not have, and then does not start at all. It can do without.
+    /usr/bin/ping -V > /dev/null 2>&1 || setcap -r /usr/bin/ping || true
     if [ ! -s "$changes" ] || tar xpf "$changes" -C /; then touch "$own/restored"; else echo "The changes in $changes could not all be put back."; fi
     comm -13 <(dpkg-query -W -f '${Package}\n' | sort -u) <(sort -u "$packages" 2> /dev/null) > "$own/missing"
     divide "$2" "$3" || echo "So there are no screens in this workspace."

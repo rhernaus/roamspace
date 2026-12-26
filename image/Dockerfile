@@ -19,7 +19,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends postgresql-comm
     libcairo2 libcups2 libdrm2 libgtk-3-0 libpango-1.0-0 xauth xvfb \
     fontconfig fonts-dejavu-core fonts-ipafont-gothic fonts-liberation fonts-noto-color-emoji fonts-noto-core \
     fonts-noto-mono fonts-unifont fonts-wqy-zenhei \
-    bsdextrautils cloc gdb inotify-tools iputils-ping lsb-release socat sudo time uuid-runtime xclip xxd \
+    bsdextrautils cloc gdb inotify-tools iputils-ping libcap2-bin lsb-release socat sudo time uuid-runtime xclip xxd \
     python3-pil python3-pip python3-requests python3-tk python3-websockets python3-yaml libsecret-1-dev \
     at-spi2-core python3-pyatspi x11-xserver-utils \
     libgl1-mesa-dri libvulkan1 mesa-utils mesa-va-drivers mesa-vulkan-drivers vulkan-tools \

@@ -158,6 +158,27 @@ const containerName = (id: string) => `roamspace-${id}`;
 const helperName = (id: string) => `${containerName(id)}-docker`;
 /** An image from before 0.15.0 has nothing to keep. See `image/as-root.sh`. */
 const KEEP = '[ ! -e /run/roamspace/began ] || exec sudo -n /usr/local/lib/roamspace/as-root keep "$@"';
+/**
+ * What a container may ask of the kernel: all, for browsers with a sandbox of their own and programs that debug others.
+ * But for two things, the kernel does not look at which container asks:
+ * - Deleting a btrfs subvolume by its number, also one of another workspace. `protect` in Contents.ts does not stop root.
+ * - Keys, such as that of an encrypted disk. Docker's root shares them with the machine. ENOSYS, because then programs
+ *   go on without.
+ */
+const SYSTEM_CALLS = {
+  defaultAction: "SCMP_ACT_ALLOW",
+  architectures: ["SCMP_ARCH_X86_64", "SCMP_ARCH_X86", "SCMP_ARCH_X32"],
+  syscalls: [
+    {
+      names: ["ioctl"],
+      action: "SCMP_ACT_ERRNO",
+      errnoRet: 1,
+      // BTRFS_IOC_SNAP_DESTROY_V2. The kernel only looks at the lower half.
+      args: [{ index: 1, value: 0xffffffff, valueTwo: 0x5000943f, op: "SCMP_CMP_MASKED_EQ" }],
+    },
+    { names: ["add_key", "keyctl", "request_key"], action: "SCMP_ACT_ERRNO", errnoRet: 38 },
+  ],
+};
 const LENT = "-lent";
 const LENT_NETWORK = "roamspace-lent-apart";
 
@@ -312,7 +333,7 @@ const make = Effect.fn("WorkspaceContainers.make")(function* (options: Container
 
   /**
    * How the helper runs. Its Docker makes its own namespaces, which the engine's default filters
-   * forbid. The two capabilities are for mapping users. It is not privileged, and sees nothing of
+   * forbid, so it has the one of `rights`. The two capabilities are for mapping users. It is not privileged, and sees nothing of
    * this machine but the workspace's folder.
    */
   const helperFlags = Effect.gen(function* () {
@@ -329,6 +350,7 @@ const make = Effect.fn("WorkspaceContainers.make")(function* (options: Container
       subgid: others(gid),
     };
     yield* writeFiles("prepare Docker", options.helperDir, files);
+    yield* rights;
     return [
       "--pull=never",
       ...keepUser,
@@ -336,7 +358,7 @@ const make = Effect.fn("WorkspaceContainers.make")(function* (options: Container
       "--cap-drop=ALL",
       "--cap-add=SETUID",
       "--cap-add=SETGID",
-      "--security-opt=seccomp=unconfined",
+      `--security-opt=seccomp=${path.join(options.buildDir, "seccomp.json")}`,
       "--security-opt=apparmor=unconfined",
       "--security-opt=label=disable",
       `--security-opt=${podman ? "unmask=ALL" : "systempaths=unconfined"}`,
@@ -400,7 +422,7 @@ const make = Effect.fn("WorkspaceContainers.make")(function* (options: Container
     Effect.asVoid(call("remove Docker's files", ["volume", "rm", "-f", helperName(id)]));
 
   const erase = (directory: string) =>
-    asRoot("remove files", ["-v", `${directory}:/erase`], "find /erase -mindepth 1 -delete").pipe(
+    Effect.suspend(() => prepareHelper).pipe(Effect.andThen(asRoot("remove files", ["-v", `${directory}:/erase`], "find /erase -mindepth 1 -delete")),
       Effect.andThen(
         Effect.mapError(
           fs.remove(directory, { recursive: true, force: true }),
@@ -417,19 +439,26 @@ const make = Effect.fn("WorkspaceContainers.make")(function* (options: Container
    * link there, and the service then writes to any file of this machine's user. And never run anything from the image
    * with more rights than these: an agent can have changed it.
    */
-  const rights = [
-    ...(podman && !options.user.startsWith("0:")
-      ? ["--cap-add=NET_ADMIN", "--cap-add=NET_RAW", "--cap-add=SYS_PTRACE", "--security-opt=unmask=ALL"]
-      : ["--cap-add=SYS_PTRACE", "--cap-drop=MKNOD"]),
-    // For browsers with a sandbox of their own, and for programs that debug others.
-    "--security-opt=seccomp=unconfined",
-    // Podman stops at 2,048, which several agents with browsers can reach.
-    "--pids-limit=16384",
-  ];
+  const rights = Effect.gen(function* () {
+    const file = path.join(options.buildDir, "seccomp.json");
+    const text = JSON.stringify(SYSTEM_CALLS);
+    // Not each time, because another container can be starting with it.
+    if ((yield* Effect.orElseSucceed(fs.readFileString(file), () => "")) !== text)
+      yield* writeFiles("prepare a container", options.buildDir, { "seccomp.json": text });
+    return [
+      ...(podman && !options.user.startsWith("0:")
+        ? ["--cap-add=NET_ADMIN", "--cap-add=NET_RAW", "--cap-add=SYS_PTRACE"]
+        : // All containers share a network there. With NET_RAW, one can pretend to be another.
+          ["--cap-add=SYS_PTRACE", "--cap-drop=MKNOD", "--cap-drop=NET_RAW"]),
+      `--security-opt=seccomp=${file}`,
+      // Podman stops at 2,048, which several agents with browsers can reach.
+      "--pids-limit=16384",
+    ];
+  });
 
   /** Lets the workspace divide its own control group, for screens. Docker can do that since version 28. */
   const ownGroups = podman
-    ? Effect.succeed(["--cgroupns=private"])
+    ? Effect.succeed(["--cgroupns=private", "--security-opt=unmask=ALL"])
     : Effect.map(call("tell its version", ["version", "-f", "{{.Server.Version}}"]), (version) =>
         Number.parseInt(version, 10) >= 28 ? ["--cgroupns=private", "--security-opt=writable-cgroups=true"] : [],
       );
@@ -494,7 +523,7 @@ const make = Effect.fn("WorkspaceContainers.make")(function* (options: Container
 
   const launch = Effect.fn("WorkspaceContainers.launch")(function* (spec: ContainerSpec) {
     yield* stop(spec.id);
-    const groups = yield* ownGroups;
+    const groups = [...(yield* rights), ...(yield* ownGroups)];
     const extra = spec.devices === true ? yield* devices : undefined;
     // Written again once this start is ready. A crash or a restore leaves an older one.
     const runtime = path.join(spec.directory, ...T3.RUNTIME);
@@ -532,7 +561,6 @@ const make = Effect.fn("WorkspaceContainers.make")(function* (options: Container
           ...options.dns.map((server) => `--dns=${server}`),
           "--user",
           options.user,
-          ...rights,
           ...groups,
           ...given,
           // Browsers and databases need more than the usual 64 MB.
@@ -568,7 +596,12 @@ const make = Effect.fn("WorkspaceContainers.make")(function* (options: Container
             ),
           ),
         );
-    for (let attempt = 0; attempt < 480; attempt += 1) {
+    // First it puts the changes back, which can be large: at least 10 MB in a second.
+    const kept = yield* Effect.orElseSucceed(
+      Effect.map(fs.stat(path.join(spec.directory, "system.tar")), ({ size }) => Number(size)),
+      () => 0,
+    );
+    for (let attempt = 0; attempt < 480 + kept / 2_500_000; attempt += 1) {
       if (yield* fs.exists(runtime).pipe(Effect.orElseSucceed(() => false))) {
         if (spec.docker)
           // The supervisor tries again and reports it. Work goes on without.
@@ -586,7 +619,7 @@ const make = Effect.fn("WorkspaceContainers.make")(function* (options: Container
     }
     return yield* new ContainerError({
       operation: "start the workspace",
-      detail: "T3 Code inside it was not ready after two minutes",
+      detail: "T3 Code inside it was not ready in time",
     });
   });
 
@@ -620,17 +653,16 @@ const make = Effect.fn("WorkspaceContainers.make")(function* (options: Container
     yield* mapUsers(tag);
   });
 
+  const prepareHelper = Effect.gen(function* () {
+    if (yield* isPresent(HELPER_IMAGE)) return;
+    yield* writeFiles("build the Docker helper", options.helperDir, HELPER_RECIPE);
+    yield* call("build the Docker helper", ["build", "-t", HELPER_IMAGE, options.helperDir], "30 minutes");
+    yield* mapUsers(HELPER_IMAGE);
+  });
+
   /** Finds out before a workspace moves here whether this machine allows the helper. */
   const prepareDocker = Effect.gen(function* () {
-    if (!(yield* isPresent(HELPER_IMAGE))) {
-      yield* writeFiles("build the Docker helper", options.helperDir, HELPER_RECIPE);
-      yield* call(
-        "build the Docker helper",
-        ["build", "-t", HELPER_IMAGE, options.helperDir],
-        "30 minutes",
-      );
-      yield* mapUsers(HELPER_IMAGE);
-    }
+    yield* prepareHelper;
     const flags = yield* helperFlags;
     yield* call("run containers in a workspace on this machine", [
       "run", "--rm", "--network=none", ...flags, HELPER_IMAGE, "sh", "-c", `mkdir -p /tmp/run && ${ROOTLESSKIT} true`,
@@ -755,6 +787,7 @@ const make = Effect.fn("WorkspaceContainers.make")(function* (options: Container
   const lend: WorkspaceContainers["Service"]["lend"] = Effect.fn("WorkspaceContainers.lend")(
     function* ({ machine, host, image, address, seconds, idleMinutes, publicKey, memoryBytes }) {
       const operation = "start a container to lend";
+      const allowed = yield* rights;
       yield* endLent(machine);
       // Without this, it could reach the other containers here, also those for other workspaces. With Podman,
       // each is alone already.
@@ -780,9 +813,8 @@ const make = Effect.fn("WorkspaceContainers.make")(function* (options: Container
         ...options.dns.map((server) => `--dns=${server}`),
         "--user",
         options.user,
-        ...rights,
-        // With it, one could pretend to be another container on that network.
-        ...(podman ? [] : [`--network=${LENT_NETWORK}`, "--cap-drop=NET_RAW"]),
+        ...allowed,
+        ...(podman ? [] : [`--network=${LENT_NETWORK}`]),
         // The owner's own work goes first, also when memory runs out.
         "--cpu-shares=128",
         "--oom-score-adj=500",

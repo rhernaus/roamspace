@@ -149,7 +149,7 @@ machine: `relay.sh` looks in the bucket every two seconds.
   than two minutes, and if there is no thread with words of yours, such as for an agent that you started in a terminal.
   The agent hears that at once, so that it can tell you. It does not hear why, because it could look for words that help.
 - **The reviewer runs in the workspace**, because the sign-in is there. It starts from the image's own program, without
-  tools, settings or notes of an agent. An agent that uses root to change that program can change its answers.
+  tools, settings or notes of an agent. An agent that uses root to change that program or its settings can change its answers.
 - **This stops mistakes and agents that were misled, not one that attacks its own workspace.** The chat and the reviewer
   are in the same container as the agent. An agent that changes T3 Code's database can put words in your mouth.
 - **It also trusts the machine at home.** Whoever can log in there as you, can send commands as if you asked for them.
@@ -166,6 +166,8 @@ Agents are root in the container, and nothing on your machine:
 
 - **It cannot mount anything**, because then it could write in the folder where the service puts its answers, and so
   choose where the service writes on your machine.
+- **A filter stops what the kernel does not keep apart itself:** deleting the files of another workspace on btrfs, and
+  reading keys of the machine.
 - **The service never runs a program of the container with more rights** than the container has. An agent can have
   changed it.
 - **What an agent changes in the system** is written to `/state` a few seconds after each `sudo`, and before each save and stop: a
@@ -211,13 +213,13 @@ Agents are root in the container, and nothing on your machine:
   out.
 - **Each container on a machine that lends opens one SSH port**, by default on the Tailscale address, for one key.
   Docker opens that port past `ufw`, so be careful with `--address` on a machine that is reachable from the internet.
-- **Agents are root in their container**, without a filter for system calls. A bug in the kernel is easier to reach from
+- **Agents are root in their container**, and can ask almost anything of the kernel. A bug in the kernel is easier to reach from
   there than from an ordinary container. Rootless Podman is the safer choice, because its root has no rights outside.
-- **The Docker helper is less locked down:** no system call filter, no AppArmor profile, and the two capabilities that
+- **The Docker helper is less locked down:** the same wide filter for system calls, no AppArmor profile, and the two capabilities that
   map users. It is not privileged, and sees only the workspace's folder and network. But a bug in the kernel is easier
   to reach from there.
 - **With `--devices`**, agents reach KVM and the driver of the GPU in the machine's kernel, and so do bugs in those. The
-  device that controls the monitors stays out.
+  device that controls the monitors stays out, unless NVIDIA's description of its GPU includes it.
 - **Browsers use their own sandbox.** On a machine where that does not work, they start without it.
 
 ## Diagrams

@@ -161,6 +161,13 @@ describe.skipIf(IMAGE === undefined)("a workspace", () => {
     ])
       inside("sudo", "sh", "-c", attack);
     assert.deepStrictEqual(fs.readdirSync(asks.folders("demo").out).filter((name) => name === "evil"), []);
+    // By its number, it could delete the files of another workspace. Without the filter, this is another error than EPERM.
+    const call = (code: string) => inside("sudo", "python3", "-c", `import ctypes, os\nc = ctypes.CDLL(None, use_errno=True)\n${code}\nprint(ctypes.get_errno())`).out;
+    for (const number of ["0x5000943F", "0xFFFFFFFF5000943F"])
+      assert.strictEqual(call(`c.syscall(ctypes.c_long(16), ctypes.c_long(os.open("/state", 0)), ctypes.c_ulong(${number}), ctypes.create_string_buffer(4096))`), "1");
+    assert.strictEqual(call("c.syscall(ctypes.c_long(250), ctypes.c_long(0), ctypes.c_long(-4), ctypes.c_long(0))"), "38");
+    if (!engine.includes("podman") && !prefix.includes("podman"))
+      assert.include(inside("sudo", "python3", "-c", "import socket; socket.socket(socket.AF_PACKET, socket.SOCK_RAW)").errors, "PermissionError");
     for (const attack of ["mknod /tmp/disk b 8 0 && head -c1 /tmp/disk", "echo x > /proc/sys/kernel/core_pattern", "echo h > /proc/sysrq-trigger", "echo 1 > /sys/kernel/mm/ksm/run", "dmesg -C"])
       assert.notStrictEqual(inside("sudo", "sh", "-c", attack).status, 0, attack);
   });

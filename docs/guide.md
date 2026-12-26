@@ -500,7 +500,7 @@ packages, change files in `/etc` and start services, as on a computer of their o
 | **Changed files** in `/etc`, `/opt`, `/root`, `/srv` and `/usr/local` | Back |
 | **`/state/startup.sh`**, for all else, such as a service | Runs as root at each start |
 | **The rest of the system**, such as `/var` | As new. So keep databases and large files in `/state` |
-| **Files of the image that were deleted** | Back |
+| **Deleted files of the image**, and users made with `useradd` | The files are back, the users are gone |
 
 - **A command that is not there** says how to get it. About 45 well-known tools, such as `kubectl` and `terraform`, are
   installed at their first use.
