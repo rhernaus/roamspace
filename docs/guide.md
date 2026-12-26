@@ -209,7 +209,7 @@ roamspace cloud add aws --key aws.key --region eu-central-1
 | AWS: `aws` | [An access key](#a-key-for-aws) | Such as `eu-central-1` | You and agents |
 | Google Cloud: `google` | [The JSON key of a service account](#a-key-for-google-cloud) | A zone, such as `europe-west4-a` | You and agents |
 | Hetzner: `hetzner` | An API token of a project, with **Read & Write** | Such as `fsn1` | Only you |
-| DigitalOcean: `digitalocean` | A token that can read, create and delete Droplets, and read sizes | Such as `fra1` | Only you |
+| DigitalOcean: `digitalocean` | A token with the scopes `droplet:create` and `droplet:delete`, and what DigitalOcean adds to those | Such as `fra1` | Only you |
 
 **Why only you?** Hetzner and DigitalOcean do not end a machine by themselves: your machine at home deletes it. If that
 one is off, the rented one costs money until it is back. An agent's budget would then be no limit.
@@ -250,6 +250,7 @@ size gives the same machine, unless they add `--another`. [How that works](how-i
   `boat billing extra-starts fail`.
 - **If the machine at home is off,** a rented one still ends when its hours are over, except at Hetzner and DigitalOcean.
   Boat and Google delete it. At AWS, it shuts itself down, and AWS then deletes it.
+- **A workspace has one provider for its agents.** To change it, first use `--off` for the old one.
 - **To use another key or region,** first end what is rented there, and run `roamspace cloud add` again.
 
 #### A key for AWS
@@ -284,7 +285,7 @@ Standard instances** under **Service Quotas**.
 
 #### A key for Google Cloud
 
-1. Turn on the **Compute Engine API** and the **Cloud Billing API** in the project. It needs its `default` network.
+1. Link a billing account to the project, and turn on the **Compute Engine API** and the **Cloud Billing API** in the project. It needs its `default` network.
 2. Make a service account with the roles **Compute Instance Admin (v1)** and **Compute Security Admin**.
 3. Make a JSON key for it. That file is the key file.
 

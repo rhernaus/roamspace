@@ -43,14 +43,16 @@ const Products = Schema.Struct({ PriceList: Schema.Array(Schema.String) });
 const Product = Schema.fromJsonString(
   Schema.Struct({
     terms: Schema.Struct({
-      OnDemand: Schema.Record(
-        Schema.String,
-        Schema.Struct({
-          priceDimensions: Schema.Record(
-            Schema.String,
-            Schema.Struct({ pricePerUnit: Schema.Struct({ USD: Schema.String }) }),
-          ),
-        }),
+      OnDemand: Schema.optionalKey(
+        Schema.Record(
+          Schema.String,
+          Schema.Struct({
+            priceDimensions: Schema.Record(
+              Schema.String,
+              Schema.Struct({ pricePerUnit: Schema.Struct({ USD: Schema.optionalKey(Schema.String) }) }),
+            ),
+          }),
+        ),
       ),
     }),
   }),
@@ -75,7 +77,7 @@ const connect = Effect.fn("aws.connect")(function* (key: string, region: string)
       detail: "AWS needs a file with the lines `aws_access_key_id = …` and `aws_secret_access_key = …`.",
       refused: true,
     });
-  if (!/^[a-z]{2}(?:-[a-z]+)+-\d$/u.test(region))
+  if (!/^(?!cn-|us-gov-)[a-z]{2}(?:-[a-z]+)+-\d+$/u.test(region))
     return yield* new CloudError({ detail: `${region} is no region, such as eu-central-1.`, refused: true });
 
   const post = Effect.fnUntraced(function* (input: {
@@ -123,38 +125,42 @@ const connect = Effect.fn("aws.connect")(function* (key: string, region: string)
     });
   });
 
-  const find = (name: string) =>
-    ec2("DescribeInstances", {
-      "Filter.1.Name": "tag:Name",
-      "Filter.1.Value.1": name,
-      // One that is shutting down costs nothing anymore, and cannot come back.
-      "Filter.2.Name": "instance-state-name",
-      "Filter.2.Value.1": "pending",
-      "Filter.2.Value.2": "running",
-      "Filter.2.Value.3": "stopping",
-      "Filter.2.Value.4": "stopped",
-    }).pipe(
-      Effect.map((xml) => field(xml!, "instanceId")),
-      provide,
-    );
+  const find = Effect.fnUntraced(function* (name: string) {
+    let page: string | undefined;
+    do {
+      const xml: string = (yield* ec2("DescribeInstances", {
+        "Filter.1.Name": "tag:Name",
+        "Filter.1.Value.1": name,
+        // One that is shutting down costs nothing anymore, and cannot come back.
+        "Filter.2.Name": "instance-state-name",
+        "Filter.2.Value.1": "pending",
+        "Filter.2.Value.2": "running",
+        "Filter.2.Value.3": "stopping",
+        "Filter.2.Value.4": "stopped",
+        ...(page === undefined ? {} : { NextToken: page }),
+      }))!;
+      const id = field(xml, "instanceId");
+      if (id !== undefined) return id;
+      // A page can be empty while the next one is not.
+      page = field(xml, "nextToken") || undefined;
+    } while (page !== undefined);
+    return undefined;
+  }, provide);
   /** The group that lets SSH in. The owner can make it stricter afterwards. */
   const letIn = Effect.gen(function* () {
     const look = Effect.map(
       ec2("DescribeSecurityGroups", { "Filter.1.Name": "group-name", "Filter.1.Value.1": GROUP }),
-      (xml) => ({ id: field(xml!, "groupId"), open: field(xml!, "fromPort") !== undefined }),
+      (xml) => ({ id: field(xml!, "groupId"), open: /<ipPermissions>\s*<item>/u.test(xml!) }),
     );
     let group = yield* look;
     if (group.id === undefined) {
-      yield* ec2(
+      const made = yield* ec2(
         "CreateSecurityGroup",
         { GroupName: GROUP, GroupDescription: "SSH to machines that roamspace rents" },
         // Someone else can have made it meanwhile.
         ["InvalidGroup.Duplicate"],
       );
-      for (let attempt = 0; group.id === undefined && attempt < 10; attempt += 1) {
-        yield* Effect.sleep("1 second");
-        group = yield* look;
-      }
+      group = made === undefined ? yield* look : { id: field(made, "groupId"), open: false };
     }
     if (group.id === undefined)
       return yield* new CloudError({ detail: `AWS does not show the security group ${GROUP}.` });
@@ -214,7 +220,7 @@ const connect = Effect.fn("aws.connect")(function* (key: string, region: string)
       body: JSON.stringify({
         ServiceCode: "AmazonEC2",
         FormatVersion: "aws_v1",
-        Filters: Object.entries({ ...filters, regionCode: region }).map(([Field, Value]) => ({
+        Filters: Object.entries({ ...filters, regionCode: region, locationType: "AWS Region" }).map(([Field, Value]) => ({
           ...{ Type: "TERM_MATCH", Field, Value },
         })),
       }),
@@ -227,7 +233,7 @@ const connect = Effect.fn("aws.connect")(function* (key: string, region: string)
     const { PriceList } = yield* Schema.decodeEffect(Schema.fromJsonString(Products))(text).pipe(unreadable);
     const products = yield* Effect.forEach(PriceList, (one) => Schema.decodeEffect(Product)(one)).pipe(unreadable);
     const found = products
-      .flatMap(({ terms }) => Object.values(terms.OnDemand))
+      .flatMap(({ terms }) => Object.values(terms.OnDemand ?? {}))
       .flatMap(({ priceDimensions }) => Object.values(priceDimensions))
       .map(({ pricePerUnit }) => Number(pricePerUnit.USD))
       .filter((price) => price > 0);
@@ -254,7 +260,7 @@ const connect = Effect.fn("aws.connect")(function* (key: string, region: string)
             : millionths(price + (DISK_GB * disk) / MONTH_HOURS + ADDRESS_PRICE),
       ),
     );
-    priceLists.set(region, { prices: all, until: now + DAY_MS });
+    if (disk !== null) priceLists.set(region, { prices: all, until: now + DAY_MS });
     return all;
   });
 

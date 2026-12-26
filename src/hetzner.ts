@@ -21,6 +21,7 @@ const Price = Schema.Struct({
   price_hourly: Schema.Struct({ gross: Schema.String }),
 });
 const Types = Schema.Struct({
+  meta: Schema.Struct({ pagination: Schema.Struct({ next_page: Schema.NullOr(Schema.Int) }) }),
   server_types: Schema.Array(
     Schema.Struct({
       name: Schema.String,
@@ -76,7 +77,12 @@ const connect = Effect.fn("hetzner.connect")(function* (key: string, location: s
         provide,
       ),
     offers: Effect.gen(function* () {
-      const { server_types } = (yield* call("GET", "/server_types?per_page=50", Types))!;
+      const server_types: Array<(typeof Types.Type)["server_types"][number]> = [];
+      for (let page: number | null = 1; page !== null; ) {
+        const reply: typeof Types.Type = (yield* call("GET", `/server_types?per_page=50&page=${page}`, Types))!;
+        server_types.push(...reply.server_types);
+        page = reply.meta.pagination.next_page;
+      }
       const { pricing } = (yield* call("GET", "/pricing", Pricing))!;
       const address = priceHere(pricing.primary_ips.find(({ type }) => type === "ipv4")?.prices ?? []);
       return {

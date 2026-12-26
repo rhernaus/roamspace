@@ -137,8 +137,9 @@ it.effect("Hetzner's prices have the address and VAT in them, and only fit this 
           }
         : {
             body: {
-              server_types: [
-                type("cpx32"),
+              // The rest is on the next page.
+              meta: { pagination: { next_page: url.endsWith("page=1") ? 2 : null } },
+              server_types: url.endsWith("page=1") ? [type("cpx32")] : [
                 type("full", { locations: [{ name: "fsn1", available: false }] }),
                 type("arm", { architecture: "arm" }),
                 type("elsewhere", { locations: [{ name: "hel1", available: true }] }),
@@ -254,7 +255,7 @@ it.effect("Google deletes the machine on time, and it has no account of the owne
   Effect.gen(function* () {
     let looks = 0;
     const { sent, cloud } = google("a@example.com", "europe-west4-a", ({ method, url }) => {
-      if (url.includes("/firewalls")) return method === "GET" ? { status: 404, body: {} } : { body: {} };
+      if (url.includes("/firewalls")) return method === "GET" ? { status: 404, body: {} } : { body: { name: "rule", status: "DONE" } };
       if (url.includes("/operations/")) return { body: { name: "op", status: (looks += 1) < 3 ? "RUNNING" : "DONE" } };
       return { body: { name: "op", status: "RUNNING" } };
     });
@@ -295,6 +296,17 @@ it.effect("Google's refusal can come later, and the owner's own rule for SSH sta
   }),
 );
 
+it.effect("Google made the machine, also if it does not say how that goes", () =>
+  Effect.gen(function* () {
+    const { cloud } = google("f@example.com", "europe-west4-a", ({ method, url }) => {
+      if (url.includes("/firewalls")) return { body: {} };
+      if (url.includes("/operations/")) return { status: 403, body: { error: { message: "No." } } };
+      return { body: { name: method === "POST" ? "op" : NAME, status: "RUNNING" } };
+    });
+    assert.deepStrictEqual(yield* patiently((yield* cloud).create(request)), { id: NAME, seconds: 7200 });
+  }),
+);
+
 it.effect("Google's prices have the disk and address in them, and are unknown if a part is missing", () =>
   Effect.gen(function* () {
     const sku = (description: string, nanos: number, change: object = {}) => ({
@@ -316,6 +328,7 @@ it.effect("Google's prices have the disk and address in them, and are unknown if
     const second = [
       sku("E2 Instance Ram running in Netherlands", 3_000_000),
       sku("Regional Balanced PD Capacity in Netherlands", 900_000_000),
+      { description: "Something without a price", serviceRegions: ["europe-west4"] },
     ];
     const disk = sku("Balanced PD Capacity in Netherlands", 112_000_000);
     const list = (last: ReadonlyArray<object>, region: string) => ({ url }: Sent): Reply =>
@@ -375,7 +388,6 @@ it.effect("a machine at AWS ends itself, and what runs there cannot read its sta
     assert.deepStrictEqual(sent.map(actionOf), [
       "DescribeSecurityGroups",
       "CreateSecurityGroup",
-      "DescribeSecurityGroups",
       "AuthorizeSecurityGroupIngress",
       "RunInstances",
     ]);
@@ -410,6 +422,25 @@ it.effect("AWS without room made nothing, and the owner's own rule for SSH stays
     code = "InternalError";
     assert.isFalse((yield* patiently(Effect.flip(create(request)))).refused);
     assert.isUndefined(yield* find(NAME));
+  }),
+);
+
+it.effect("AWS keeps the owner's rule for all ports, and finds a machine after an empty page", () =>
+  Effect.gen(function* () {
+    const { sent, cloud } = play("aws", AWS_KEY, "eu-central-1", (one) => {
+      if (actionOf(one) === "DescribeSecurityGroups")
+        return {
+          body: "<r><groupId>sg-1</groupId><ipPermissions>\n<item><ipProtocol>-1</ipProtocol></item></ipPermissions></r>",
+        };
+      if (actionOf(one) === "RunInstances") return { status: 500, body: awsError("InternalError") };
+      return {
+        body: new URLSearchParams(one.body).get("NextToken") === "2=="
+          ? "<r><instanceId>i-2</instanceId></r>"
+          : "<r><reservationSet/><nextToken>2==</nextToken></r>",
+      };
+    });
+    assert.strictEqual((yield* patiently((yield* cloud).create(request))).id, "i-2");
+    assert.isFalse(sent.some((one) => actionOf(one) === "AuthorizeSecurityGroupIngress"));
   }),
 );
 
@@ -477,10 +508,10 @@ it.effect("a key or region that cannot be right is refused before anything is as
 it("the first start sets the timer first, and runs what it was given", () => {
   const folder = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "roamspace-first-"));
   try {
-    for (const one of ["bin", "etc/systemd/system", "etc/sudoers.d", "usr/local/sbin", "home/roamspace"])
+    for (const one of ["bin", "etc/systemd/system", "etc/sudoers.d", "etc/ssh/sshd_config.d", "usr/local/sbin", "home/roamspace"])
       NodeFS.mkdirSync(NodePath.join(folder, one), { recursive: true });
     // They only tell that they were called.
-    for (const one of ["systemctl", "useradd", "usermod", "apt-get", "chown", "sudo", "sleep"])
+    for (const one of ["systemctl", "useradd", "usermod", "passwd", "iptables", "apt-get", "chown", "sudo", "sleep"])
       NodeFS.writeFileSync(
         NodePath.join(folder, "bin", one),
         `#!/bin/bash\necho "${one} $*" >> ${folder}/calls\n`,
@@ -495,11 +526,14 @@ it("the first start sets the timer first, and runs what it was given", () => {
       env: { PATH: `${folder}/bin:${process.env.PATH}` },
     });
     const calls = NodeFS.readFileSync(`${folder}/calls`, "utf8").trim().split("\n");
-    assert.deepStrictEqual(calls.slice(0, 3), [
+    assert.deepStrictEqual(calls.slice(0, 5), [
       "systemctl daemon-reload",
       "systemctl enable --now roamspace-end.service",
+      "passwd -l root",
+      "systemctl try-restart ssh",
       "useradd -m -s /bin/bash roamspace",
     ]);
+    assert.match(NodeFS.readFileSync(`${folder}/etc/ssh/sshd_config.d/00-first.conf`, "utf8"), /^PasswordAuthentication no$/mu);
     assert.match(calls.at(-1)!, /^sudo -iu roamspace bash .*\/boot$/u);
     assert.strictEqual(NodeFS.readFileSync(`${folder}/home/roamspace/boot`, "utf8"), "echo 'hi' $HOME\n");
     const end = NodeFS.readFileSync(`${folder}/usr/local/sbin/roamspace-end`, "utf8");
@@ -509,6 +543,30 @@ it("the first start sets the timer first, and runs what it was given", () => {
     NodeFS.rmSync(folder, { recursive: true, force: true });
   }
   assert.notInclude(firstStart("true"), "poweroff");
+});
+
+it("the key of a rental runs commands in the container, and nothing else", () => {
+  const folder = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "roamspace-enter-"));
+  try {
+    const boot = bootScript({
+      ...{ image: "i", tag: "t", program: { url: "u", sha256: "s" }, reportLink: "r", invite: "{}" },
+      publicKey: "ssh-ed25519 AAAA roamspace",
+    });
+    const enter = /enter-away" <<'END'\n(.*?)\nEND\n/su.exec(boot)![1]!;
+    // Runs in here what it would run in the container.
+    NodeFS.writeFileSync(`${folder}/docker`, `#!/bin/bash\n[ "$1 $2 $3" = "exec -i away" ] || exit 9\nshift 3\nexec "$@"\n`, { mode: 0o755 });
+    const run = (command: string) =>
+      execFileSync("bash", ["-c", enter], {
+        env: { PATH: `${folder}:${process.env.PATH}`, SSH_ORIGINAL_COMMAND: command },
+        stdio: ["ignore", "pipe", "ignore"],
+      }).toString();
+    assert.strictEqual(run("docker exec -i away printf '%s|' 'a  b' c"), "a  b|c|");
+    for (const command of ["", "true", "sudo true", "docker ps", "docker exec -i other true"])
+      assert.throws(() => run(command), undefined, undefined, command);
+    assert.include(boot, 'restrict,command=\\"$HOME/.local/bin/enter-away\\"');
+  } finally {
+    NodeFS.rmSync(folder, { recursive: true, force: true });
+  }
 });
 
 it("the start script fits in what each provider takes", () => {

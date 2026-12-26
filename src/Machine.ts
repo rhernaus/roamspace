@@ -706,6 +706,15 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
       return yield* refuse(
         `Agents cannot rent from ${name}. It does not end a machine by itself, so if this machine is off, the costs could go over a budget. You can rent there yourself, with \`roamspace burst\`.`,
       );
+    // `away` rents a size without naming the provider.
+    for (const other of Object.keys((yield* load(files.clouds, Clouds)) ?? {})) {
+      if (other === name) continue;
+      const both = (yield* budgets.read(other)).policies.find((one) => names?.includes(one.name));
+      if (both !== undefined)
+        return yield* refuse(
+          `Agents in ${both.name} may already rent from ${other}, and a workspace has one provider for that. End it first with \`roamspace cloud budget ${other} --off --for ${both.name}\`.`,
+        );
+    }
     const { offers } = yield* (yield* cloudOf(name)).offers;
     for (const size of limits.sizes)
       if (!offers.some((one) => one.size === size && one.price !== null))

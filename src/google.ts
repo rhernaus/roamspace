@@ -41,27 +41,31 @@ const Operation = Schema.Struct({
     Schema.Struct({ errors: Schema.Array(Schema.Struct({ message: Schema.optionalKey(Schema.String) })) }),
   ),
 });
+const Rate = Schema.Struct({
+  unitPrice: Schema.optionalKey(
+    Schema.Struct({
+      units: Schema.optionalKey(Schema.String),
+      nanos: Schema.optionalKey(Schema.Finite),
+    }),
+  ),
+});
+/** Thousands of products. Google leaves out what is empty. */
 const Skus = Schema.Struct({
   nextPageToken: Schema.optionalKey(Schema.String),
   skus: Schema.optionalKey(
     Schema.Array(
       Schema.Struct({
         description: Schema.String,
-        category: Schema.Struct({ usageType: Schema.optionalKey(Schema.String) }),
+        category: Schema.optionalKey(Schema.Struct({ usageType: Schema.optionalKey(Schema.String) })),
         serviceRegions: Schema.optionalKey(Schema.Array(Schema.String)),
-        pricingInfo: Schema.Array(
-          Schema.Struct({
-            pricingExpression: Schema.Struct({
-              tieredRates: Schema.Array(
-                Schema.Struct({
-                  unitPrice: Schema.Struct({
-                    units: Schema.optionalKey(Schema.String),
-                    nanos: Schema.optionalKey(Schema.Finite),
-                  }),
-                }),
+        pricingInfo: Schema.optionalKey(
+          Schema.Array(
+            Schema.Struct({
+              pricingExpression: Schema.optionalKey(
+                Schema.Struct({ tieredRates: Schema.optionalKey(Schema.Array(Rate)) }),
               ),
             }),
-          }),
+          ),
         ),
       }),
     ),
@@ -156,11 +160,27 @@ const connect = Effect.fn("google.connect")(function* (key: string, zone: string
       Effect.map((reply) => reply?.name),
       provide,
     );
+  /** Only this says that the zone is full, or that the owner may not have more. */
+  const finished = Effect.fnUntraced(function* (first: typeof Operation.Type, where: string) {
+    let operation = first;
+    for (let attempt = 0; operation.status !== "DONE" && attempt < 40; attempt += 1) {
+      yield* Effect.sleep("2 seconds");
+      operation = (yield* compute("GET", `${where}/operations/${encodeURIComponent(operation.name)}`, Operation).pipe(
+        // It is under way, so this is no answer about what was asked.
+        Effect.mapError(({ detail }) => new CloudError({ detail, refused: false })),
+      ))!;
+    }
+    if (operation.error !== undefined)
+      return yield* new CloudError({
+        detail: `Google answered: ${operation.error.errors.map(({ message }) => message).join(" ")}`,
+        refused: true,
+      });
+  });
   /** Lets SSH in, but only to machines from here. The owner can make it stricter afterwards. */
   const letIn = Effect.gen(function* () {
     const known = yield* compute("GET", `/global/firewalls/${SSH_RULE}`, Schema.Struct({}), { accept: [404] });
     if (known !== undefined) return;
-    yield* compute("POST", "/global/firewalls", Schema.Struct({}), {
+    const asked = yield* compute("POST", "/global/firewalls", Operation, {
       // Someone else can have made it meanwhile.
       accept: [409],
       body: {
@@ -172,13 +192,14 @@ const connect = Effect.fn("google.connect")(function* (key: string, zone: string
         targetTags: [USER],
       },
     });
+    if (asked !== undefined) yield* finished(asked, "/global");
   }).pipe(
     // There is no machine yet, whatever went wrong.
     Effect.mapError(({ detail }) => new CloudError({ detail, refused: true })),
   );
   const make = Effect.fnUntraced(function* (input: Parameters<Cloud["create"]>[0]) {
     const { name, size, seconds, boot } = input;
-    let operation = (yield* compute("POST", `/zones/${zone}/instances`, Operation, {
+    const asked = (yield* compute("POST", `/zones/${zone}/instances`, Operation, {
       body: {
         name,
         machineType: `zones/${zone}/machineTypes/${size}`,
@@ -216,16 +237,7 @@ const connect = Effect.fn("google.connect")(function* (key: string, zone: string
         },
       },
     }))!;
-    // Only this says that the zone is full, or that the owner may not have more.
-    for (let attempt = 0; operation.status !== "DONE" && attempt < 40; attempt += 1) {
-      yield* Effect.sleep("2 seconds");
-      operation = (yield* compute("GET", `/zones/${zone}/operations/${operation.name}`, Operation))!;
-    }
-    if (operation.error !== undefined)
-      return yield* new CloudError({
-        detail: `Google answered: ${operation.error.errors.map(({ message }) => message).join(" ")}`,
-        refused: true,
-      });
+    yield* finished(asked, `/zones/${zone}`);
     return name;
   });
   /** Dollars per hour for a CPU and a GB of memory, and per month for a GB of disk. */
@@ -243,10 +255,10 @@ const connect = Effect.fn("google.connect")(function* (key: string, zone: string
       ))!;
       for (const { description, category, serviceRegions, pricingInfo } of reply.skus ?? []) {
         const what = /^(E2 Instance Core|E2 Instance Ram|Balanced PD Capacity)\b/u.exec(description)?.[1];
-        if (what === undefined || category.usageType !== "OnDemand" || !serviceRegions?.includes(region)) continue;
-        const rates = pricingInfo.flatMap(({ pricingExpression }) => pricingExpression.tieredRates);
+        if (what === undefined || category?.usageType !== "OnDemand" || !serviceRegions?.includes(region)) continue;
+        const rates = (pricingInfo ?? []).flatMap(({ pricingExpression }) => pricingExpression?.tieredRates ?? []);
         for (const { unitPrice } of rates) {
-          const price = Number(unitPrice.units ?? 0) + (unitPrice.nanos ?? 0) / 1e9;
+          const price = Number(unitPrice?.units ?? 0) + (unitPrice?.nanos ?? 0) / 1e9;
           // The highest, so that a budget is never too low.
           if (price > (found.get(what) ?? 0)) found.set(what, price);
         }
@@ -258,7 +270,8 @@ const connect = Effect.fn("google.connect")(function* (key: string, zone: string
       memory: found.get("E2 Instance Ram"),
       disk: found.get("Balanced PD Capacity"),
     };
-    priceLists.set(region, { prices: result, until: now + DAY_MS });
+    if (Object.values(result).every((price) => price !== undefined))
+      priceLists.set(region, { prices: result, until: now + DAY_MS });
     return result;
   });
 

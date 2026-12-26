@@ -73,7 +73,7 @@ again.
 
 | Key | What it can do |
 | --- | --- |
-| **Rental key**, made at home for this rental | Open the rented machine. The start script only has its public part |
+| **Rental key**, made at home for this rental | Run commands in the container on the rented machine, and nothing outside it. The start script only has its public part |
 | **The machine's own key** | Show `away` that nothing else on the network pretends to be that machine. It is no protection against the provider, which can read the start script |
 | **A link for the report** | Write this one report in the bucket, for an hour |
 | **A bucket key**, on Cloudflare R2 only | Read the workspace images, for an hour. On another bucket, the machine builds the image itself |

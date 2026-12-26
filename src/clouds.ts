@@ -169,16 +169,22 @@ END
 systemctl daemon-reload
 systemctl enable --now roamspace-end.service || shutdown -P +${Math.ceil(seconds / 60)}
 `
-}export DEBIAN_FRONTEND=noninteractive
+}# Some providers set a password for root, and send it by email.
+passwd -l root
+printf 'PasswordAuthentication no\\nKbdInteractiveAuthentication no\\nPermitRootLogin no\\n' > /etc/ssh/sshd_config.d/00-first.conf
+systemctl try-restart ssh
+export DEBIAN_FRONTEND=noninteractive
 useradd -m -s /bin/bash ${USER}
 echo '${USER} ALL=(ALL) NOPASSWD:ALL' > /etc/sudoers.d/90-${USER}
 chmod 440 /etc/sudoers.d/90-${USER}
 for _ in 1 2 3 4 5; do
   apt-get -o DPkg::Lock::Timeout=300 update -q &&
-    apt-get -o DPkg::Lock::Timeout=300 install -qy docker.io docker-buildx curl && break
+    apt-get -o DPkg::Lock::Timeout=300 install -qy docker.io docker-buildx curl libatomic1 && break
   sleep 10
 done
 usermod -aG docker ${USER}
+# The provider shows this script there, to anyone on the machine. Port 53 has to stay open for Google's DNS.
+iptables -I DOCKER-USER -d 169.254.169.254 -p tcp --dport 80 -j REJECT
 base64 -d > /home/${USER}/boot <<< ${Buffer.from(boot).toString("base64")}
 chown ${USER}: /home/${USER}/boot
 chmod 600 /home/${USER}/boot

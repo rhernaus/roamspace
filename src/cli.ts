@@ -591,7 +591,7 @@ const cloudAddCommand = Command.make("add", {
           Option.getOrNull(flags.region),
         );
         yield* Console.log(
-          `✓ This machine can rent from ${flags.cloud}.\n\nRent one for a workspace's heavy commands with:\n  roamspace burst <name> --size <size>${CLOUDS[flags.cloud]?.endsItself === false ? `\n\n${staysOn(flags.cloud)} So agents cannot rent there by themselves.` : ""}`,
+          `✓ This machine can rent from ${flags.cloud}.\n\nRent one for a workspace's heavy commands with:\n  roamspace burst <name> --cloud ${flags.cloud} --size <size>${CLOUDS[flags.cloud]?.endsItself === false ? `\n\n${staysOn(flags.cloud)} So agents cannot rent there by themselves.` : ""}`,
         );
       }),
     ),
@@ -673,8 +673,10 @@ const cloudBudgetCommand = Command.make("budget", {
         const { policies, rentals, currency, left, offers } = yield* machine.budget(cloud);
         const now = Date.now();
         yield* Console.log(
-          policies.length === 0
-            ? `Agents may not rent from ${cloud}. Let them with:\n  roamspace cloud budget ${cloud} --month 5 --sizes small,default --hours 2 --for <workspace>`
+          CLOUDS[cloud]?.endsItself === false
+            ? `Agents cannot rent from ${cloud}. ${staysOn(cloud)}`
+            : policies.length === 0
+            ? `Agents may not rent from ${cloud}. Let them with:\n  roamspace cloud budget ${cloud} --month 5 --sizes ${offers.filter(({ price }) => price !== null).slice(0, 2).map(({ size }) => size).join(",")} --hours 2 --for <workspace>`
             : [
                 `Agents may rent from ${cloud} in:`,
                 ...policies.map(
@@ -821,6 +823,8 @@ const burstCommand = Command.make("burst", {
         if (Option.getOrUndefined(flags.cloud) === OWN)
           return yield* usage("Name one of your own machines with --on.");
         const size = Option.getOrUndefined(flags.size);
+        // Before every provider is asked for its prices.
+        if (own === undefined) yield* machine.cloudNamed(Option.getOrNull(flags.cloud));
         const providers = (own === undefined ? yield* machine.offers : []).filter(
           ({ cloud }) => cloud !== OWN && Option.getOrElse(flags.cloud, () => cloud) === cloud,
         );

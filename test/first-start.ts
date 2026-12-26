@@ -1,17 +1,28 @@
-/** Prints the first start of a rented Ubuntu machine, for a real one to run. See .github/workflows/ci.yml. */
+/**
+ * Prints what a rented Ubuntu machine runs first, for a real one to run. See test/first-start.sh. Only
+ * roamspace itself is a stand-in, because a real one needs a release and a bucket.
+ */
+import * as NodeCrypto from "node:crypto";
+import * as NodeFS from "node:fs";
+
 import { firstStart } from "../src/clouds.ts";
+import { bootScript } from "../src/rented.ts";
+
+const [program, reportLink, publicKey] = process.argv.slice(2) as [string, string, string];
 
 console.log(
   firstStart(
-    `set -eu
-for _ in $(seq 120); do
-  if docker info > /dev/null 2>&1; then break; fi
-  sleep 1
-done
-docker run --rm hello-world > /dev/null
-docker buildx version > /dev/null
-echo "$(id -un) $HOME" > "$HOME/result"
-`,
+    bootScript({
+      image: "test",
+      tag: "test",
+      program: {
+        url: `file://${program}`,
+        sha256: NodeCrypto.createHash("sha256").update(NodeFS.readFileSync(program)).digest("hex"),
+      },
+      reportLink,
+      invite: "{}",
+      publicKey: NodeFS.readFileSync(publicKey, "utf8").trim(),
+    }),
     7200,
   ),
 );
