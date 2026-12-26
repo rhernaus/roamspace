@@ -75,7 +75,9 @@ install_again() {
   mv "$own/missing.next" "$own/missing"
   [ ! -s "$own/missing" ] || echo "These packages could not be installed again: $(paste -sd' ' "$own/missing")"
   # Now the users of these packages are there, who own some of the files.
-  [ ! -s "$changes" ] || "$own_programs/changes" owners "$changes" "$own/back" || true
+  [ ! -e "$new/first.tar" ] || "$own_programs/changes" owners "$new/first.tar" "$own/back" || true
+  # And the archive gets their names again.
+  rm -f "$new/first.tar" "$own/state.kept" "$own/kept"
 }
 
 watch() {
@@ -122,6 +124,8 @@ case $1 in
     /usr/bin/ping -V > /dev/null 2>&1 || setcap -r /usr/bin/ping || true
     [ ! -s "$changes" ] || "$own_programs/changes" restore "$changes" || { cp "$changes" /state/system-old.tar && give /state/system-old.tar; echo "All of it is still in /state/system-old.tar."; }
     touch "$own/back"
+    # A save before the packages are back writes numbers instead of the names of their users. This one has the names.
+    mkdir -p "$new" && rm -f "$new/first.tar" && { [ ! -s "$changes" ] || ln "$changes" "$new/first.tar" || cp "$changes" "$new/first.tar"; }
     comm -13 <(installed) <(sort -u "$packages" 2> /dev/null) > "$own/missing"
     divide "$2" "$3" || echo "So there are no screens in this workspace."
     setsid "$0" watch > /var/log/roamspace.log 2>&1 < /dev/null &

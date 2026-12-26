@@ -88,6 +88,22 @@ it("puts all of it back in a new image, also a link in place of a folder", () =>
   assert.strictEqual(run("restore", at("a.tar")).status, 0);
 });
 
+it("notices an archive with a damaged part, or without its end", () => {
+  for (const name of ["etc/one", "etc/two"]) write(name, name);
+  pack(["etc/one", "etc/two"]);
+  const good = fs.readFileSync(at("a.tar"));
+  const damaged = Buffer.from(good);
+  damaged.fill(0x41, 1024, 1536); // the header of the second file
+  for (const [bytes, says] of [[damaged, "damaged"], [good.subarray(0, 2048), "end is missing"], [good.subarray(0, 1100), "cut off"]] as const) {
+    fs.writeFileSync(at("a.tar"), bytes);
+    const { status, out } = run("restore", at("a.tar"));
+    assert.strictEqual(status, 1, says);
+    assert.strictEqual(read("etc/one"), "etc/one");
+  }
+  fs.writeFileSync(at("a.tar"), good);
+  assert.strictEqual(run("restore", at("a.tar")).status, 0);
+});
+
 it("puts back what it can from an archive that is cut off, and says so", () => {
   write("etc/one", "1");
   write("opt/two", "2".repeat(50_000));

@@ -181,15 +181,17 @@ describe.skipIf(IMAGE === undefined)("a workspace", () => {
       printf '#!/bin/sh\\necho mine\\n' > /usr/local/bin/mine; chmod 755 /usr/local/bin/mine
       echo '# mine' >> /usr/local/lib/node_modules/npm/README.md; echo '# old' >> /usr/local/bin/away; chown -R t3 /usr/local/bin /opt; rm -r /usr/local/go/test; ln -s /tmp /usr/local/go/test; install -d -m 700 /opt/private
       echo secret > /state/workspaces/of-root; chmod 600 /state/workspaces/of-root
-      apt-get install -y figlet`;
+      apt-get install -y figlet dnsmasq-base && echo x > /etc/of-dnsmasq && chown dnsmasq /etc/of-dnsmasq`;
     assert.strictEqual(inside("sudo", "bash", "-c", change).status, 0);
     sh("echo 'touch /run/started' > /state/startup.sh");
     // Without waiting for it: a stop writes it down.
     await launch();
-    assert.strictEqual(sh("cat /etc/my-setting; stat -c '%a %U' /opt/mine/program; mine; ls /run/started"), "setting\n751 root\nmine\n/run/started");
+    assert.strictEqual(sh("cat /etc/my-setting; stat -c '%a %U' /opt/mine/program; mine; ls /run/started"), "setting\n751 t3\nmine\n/run/started");
     assert.strictEqual(sh("tail -1 /usr/local/lib/node_modules/npm/README.md; stat -c %a /opt/private; tail -1 /usr/local/bin/away | grep -c old; readlink /usr/local/go/test"), "# mine\n700\n0\n/tmp");
     assert.strictEqual(sh("command -v figlet; ls /usr/games/sl"), "/usr/bin/figlet\n/usr/games/sl");
     assert.include(sh("cat /state/packages"), "figlet");
+    // Users of packages come back with them, and so do their files, also after a save in between.
+    assert.strictEqual(sh("stat -c %U /etc/of-dnsmasq"), "dnsmasq");
     // A save reads the files as the workspace's user.
     assert.strictEqual(fs.readFileSync(path.join(state, "workspaces/of-root"), "utf8"), "secret\n");
     // Only what an agent changed is in there.

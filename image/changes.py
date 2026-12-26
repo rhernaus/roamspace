@@ -121,6 +121,16 @@ def restore(archive: str) -> int:
                     failed.append(f"{one.name}: {error}")
                     if one.isfile() and os.path.lexists(path) and not os.path.isdir(path):
                         os.remove(path)  # half of it
+            # Python stops at a damaged part without a word. After the last file, there are only zeros.
+            with open(archive, "rb") as file:
+                file.seek(tar.offset)
+                size = 0
+                while part := file.read(1 << 20):
+                    size += len(part)
+                    if any(part):
+                        raise tarfile.ReadError("a part of it is damaged")
+                if size < 1024:
+                    raise tarfile.ReadError("its end is missing")
     except (OSError, EOFError, tarfile.TarError) as error:
         failed.append(f"{archive}: {error}")
     for one in failed[:20]:
