@@ -43,6 +43,10 @@ const withMachine = <A, E>(
       const reply = (status: number, body: unknown) =>
         HttpClientResponse.fromWeb(asked, new Response(JSON.stringify(body), { status, headers: { etag: '"1"' } }));
       const budget = /\/budgets\/(\w+)\.json/u.exec(asked.url)?.[1];
+      if (budget !== undefined && asked.method === "PUT") {
+        budgets.set(budget, JSON.parse(new TextDecoder().decode(asked.body._tag === "Uint8Array" ? asked.body.body : undefined)));
+        return reply(200, {});
+      }
       if (budget !== undefined) return budgets.has(budget) ? reply(200, budgets.get(budget)) : reply(404, {});
       const key = asked.headers.authorization?.slice("Bearer ".length) ?? "";
       if (!keys.has(key)) return reply(401, { message: "No." });
@@ -152,21 +156,26 @@ it.live("a workspace has one provider for its agents, also if this machine has n
   ),
 );
 
-it.live("agents get no budget and no machine where only the owner can end one", () =>
-  withMachine(({ machine }) =>
+it.live("agents get no budget and no machine where only the owner rents, and an old budget can end", () =>
+  withMachine(({ machine, budgets }) =>
     Effect.gen(function* () {
-      yield* machine.addCloud("hetzner", "one", "fsn1");
       const limits = { month: 5_000_000, sizes: ["cpx32"], hours: 2 };
-      const budget = yield* Effect.flip(machine.setBudget("hetzner", ["demo"], limits));
-      assert.include(budget.message, "Agents cannot rent from hetzner");
-      assert.include((yield* Effect.flip(machine.setBudget("aws", ["demo"], limits))).message, "Agents cannot rent from aws");
-      const rented = yield* Effect.flip(
-        machine.burst({
-          ...{ name: "demo", cloud: "hetzner", size: "cpx32", hours: 1, idleMinutes: 15, tell: () => Effect.void },
-          agent: { size: "cpx32", price: 1 },
-        }),
-      );
-      assert.include(rented.message, "Agents cannot rent from hetzner");
+      yield* machine.addCloud("hetzner", "one", "fsn1");
+      for (const cloud of ["hetzner", "digitalocean", "aws"]) {
+        const why = `Agents cannot rent from ${cloud}`;
+        budgets.set(cloud, { policies: [{ name: "demo", workspace: "w", ...limits }], rentals: [] });
+        assert.include((yield* Effect.flip(machine.setBudget(cloud, ["demo"], limits))).message, why);
+        const rented = yield* Effect.flip(
+          machine.burst({
+            ...{ name: "demo", cloud, size: "cpx32", hours: 1, idleMinutes: 15, tell: () => Effect.void },
+            agent: { size: "cpx32", price: 1 },
+          }),
+        );
+        assert.include(rented.message, why);
+        // That needs no key.
+        yield* machine.setBudget(cloud, null, null);
+        assert.deepStrictEqual(budgets.get(cloud), { policies: [], rentals: [] });
+      }
     }),
   ),
 );

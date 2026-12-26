@@ -79,7 +79,7 @@ again.
 | **A bucket key**, on Cloudflare R2 only | Read the workspace images, for an hour. On another bucket, the machine builds the image itself |
 
 If the machine is not ready within 30 minutes, the service at home deletes it, and tries again until it is gone. If that
-is not possible, the machine still ends when its hours are over:
+is not possible, it depends on the provider what ends the machine when its hours are over:
 
 | Provider | What ends it if your machine at home is off |
 | --- | --- |

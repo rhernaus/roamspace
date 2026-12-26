@@ -265,8 +265,8 @@ size gives the same machine, unless they add `--another`. [How that works](how-i
   your own `burst`. At AWS and Google, it also does not count data that leaves the machine. Check the provider's dashboard
   now and then. Agents only rent at Boat while it cannot charge for extra starts. Boat's own tool turns that off:
   `boat billing extra-starts fail`.
-- **If the machine at home is off,** a rented one still ends when its hours are over, except at Hetzner and DigitalOcean.
-  Boat and Google delete it. At AWS, it should shut itself down, and AWS then deletes it.
+- **If the machine at home is off,** Boat and Google still delete a rented one when its hours are over. At AWS, it should
+  shut itself down, and AWS then deletes it. At Hetzner and DigitalOcean, it stays until your machine is back.
 - **Did you add more providers?** Then name one: `roamspace burst demo --cloud hetzner --size cpx32`.
 - **A workspace has one provider for its agents.** To change it, first use `--off` for the old one.
 - **To use another key or region,** run `roamspace cloud add` again. While something is rented there, the new key has to
