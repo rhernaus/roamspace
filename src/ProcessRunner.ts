@@ -1,5 +1,6 @@
 import { spawn, type StdioOptions } from "node:child_process";
 import { createReadStream } from "node:fs";
+import { constants } from "node:os";
 
 import * as Context from "effect/Context";
 import * as Duration from "effect/Duration";
@@ -24,8 +25,6 @@ export interface ProcessInput {
   /** Replaces the inherited environment when given. */
   readonly env?: Readonly<Record<string, string>>;
   readonly timeout?: Duration.Input;
-  /** Errors that `show` leaves out. */
-  readonly hide?: RegExp;
   /** `caller`: what this program itself gets as input. */
   readonly stdin?: string | { readonly file: string } | { readonly caller: true };
 }
@@ -40,8 +39,8 @@ export class ProcessRunner extends Context.Service<
   ProcessRunner,
   {
     readonly run: (input: ProcessInput) => Effect.Effect<ProcessOutput, ProcessError>;
-    /** Shows the command's output as it comes. The result has only what it wrote as errors. */
-    readonly show: (input: ProcessInput) => Effect.Effect<ProcessOutput, ProcessError>;
+    /** Shows the command's output as it comes, and returns its exit code. */
+    readonly show: (input: ProcessInput) => Effect.Effect<number, ProcessError>;
   }
 >()("roamspace/ProcessRunner") {}
 
@@ -53,7 +52,7 @@ const launch = (input: ProcessInput, output: "collect" | "show") =>
     const shown = output === "show" ? "inherit" : "pipe";
     const own = typeof input.stdin === "object" && "caller" in input.stdin;
     const stdin = input.stdin === undefined ? "ignore" : own ? "inherit" : "pipe";
-    const stdio: StdioOptions = [stdin, shown, "pipe"];
+    const stdio: StdioOptions = [stdin, shown, shown];
     const child = spawn(input.command, [...input.args], {
       stdio,
       ...(input.cwd === undefined ? {} : { cwd: input.cwd }),
@@ -67,17 +66,20 @@ const launch = (input: ProcessInput, output: "collect" | "show") =>
       return () => text;
     };
     const [stdout, stderr] = [collect(child.stdout), collect(child.stderr)];
-    if (output === "show")
-      child.stderr?.on("data", (chunk: string) => {
-        if (input.hide?.test(chunk) !== true) process.stderr.write(chunk);
-      });
     const failed = (detail: string) =>
       resume(Effect.fail(new ProcessError({ command: input.command, detail })));
     child.on("error", (error) => failed(`did not start: ${error.message}`));
     child.on("close", (code, signal) =>
-      code === null
+      code === null && output === "collect"
         ? failed(`was stopped by ${signal}`)
-        : resume(Effect.succeed({ code, stdout: stdout(), stderr: stderr() })),
+        : resume(
+            Effect.succeed({
+              // As a shell tells it, such as after `| head`.
+              code: code ?? 128 + constants.signals[signal!],
+              stdout: stdout(),
+              stderr: stderr(),
+            }),
+          ),
     );
     if (child.stdin !== null) {
       // A command that ends early closes its input. Its exit code tells.
@@ -101,7 +103,11 @@ const launch = (input: ProcessInput, output: "collect" | "show") =>
             clearTimeout(force);
             resolve();
           });
-          child.kill("SIGTERM");
+          // Nobody can stop what runs as another user, such as with sudo. Then this does not wait for it.
+          if (!child.kill("SIGTERM")) {
+            clearTimeout(force);
+            resolve();
+          }
         }),
     );
   }).pipe(
@@ -118,5 +124,5 @@ const launch = (input: ProcessInput, output: "collect" | "show") =>
 
 export const layer = Layer.succeed(ProcessRunner, {
   run: (input) => launch(input, "collect"),
-  show: (input) => launch(input, "show"),
+  show: (input) => Effect.map(launch(input, "show"), ({ code }) => code),
 });

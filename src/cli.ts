@@ -577,7 +577,7 @@ const execCommand = Command.make("exec", {
       Effect.fnUntraced(function* (machine) {
         yield* checkName(flags.name);
         const terminal = process.stdin.isTTY === true && process.stdout.isTTY === true;
-        const code = yield* (yield* machine.host).enter(flags.name, flags.command, { terminal });
+        const code = yield* (yield* machine.host).enter(flags.name, flags.command, terminal);
         // The command said what was wrong itself.
         process.exitCode = code;
       }),

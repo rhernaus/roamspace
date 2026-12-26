@@ -39,6 +39,8 @@ const makeWorld = Effect.gen(function* () {
   let holdWrites = false;
   const held: Array<() => boolean> = [];
   let busy = 0;
+  const entered: string[] = [];
+  let copyTakes = 0;
   const missingImages = new Set<string>();
   const offline = new Set<string>();
   const engineDown = new Set<string>();
@@ -154,7 +156,11 @@ const makeWorld = Effect.gen(function* () {
         erase: () => Effect.void,
         stop: (id) => engine(Effect.sync(() => void containers.delete(id))),
         exec: () => Effect.succeed(""),
-        enter: () => Effect.succeed(0),
+        enter: (id) =>
+          Effect.sync(() => {
+            entered.push(containers.get(id)?.status ?? "absent");
+            return 3;
+          }),
         extract: () => Effect.void,
         lend: () => Effect.succeed({ port: 1, hostKey: "" }),
         lent: Effect.succeed([]),
@@ -208,7 +214,12 @@ const makeWorld = Effect.gen(function* () {
         unreadable: () => Effect.sync(() => unreadable),
         bytes: () => Effect.sync(() => size),
         copy: (source, target) =>
-          external(Effect.orDie(fs.copy(source, target, { overwrite: true }))),
+          external(
+            Effect.andThen(
+              copyTakes === 0 ? Effect.void : Effect.sleep(copyTakes),
+              Effect.orDie(fs.copy(source, target, { overwrite: true })),
+            ),
+          ),
         forgetAddresses: (state) =>
           Effect.orDie(fs.writeFileString(path.join(state, "unlinked"), "")),
         separateHistory: (state, epoch) =>
@@ -246,6 +257,7 @@ const makeWorld = Effect.gen(function* () {
         use((host) => host.start({ name: NAME, ...input })),
       release: use((host) => host.release(NAME)),
       save: use((host) => host.save(NAME)),
+      enter: use((host) => host.enter(NAME, ["true"], false)),
       plan: (force = false) => use((host) => host.planRemoval({ name: NAME, force })),
       remove: (force = false) =>
         use((host) =>
@@ -280,9 +292,13 @@ const makeWorld = Effect.gen(function* () {
     engineDown,
     snapshots,
     containers,
+    entered,
     docker,
     makeUnreadable: (files: ReadonlyArray<string>) => {
       unreadable = files;
+    },
+    slowCopy: (ms: number) => {
+      copyTakes = ms;
     },
     grow: (bytes: number) => {
       size = bytes;
@@ -950,6 +966,27 @@ it.effect("a container that starts after its workspace moved away is stopped", (
     yield* a.supervise;
     assert.lengthOf(yield* a.running, 0);
     assert.lengthOf(yield* b.running, 1);
+  }).pipe(Effect.scoped, provide),
+);
+
+it.live("a command from outside starts once, and never while a save holds the workspace still", () =>
+  Effect.gen(function* () {
+    const world = yield* makeWorld;
+    const a = world.machine("a");
+    yield* a.start({ create: { image } });
+    const fs = yield* FileSystem.FileSystem;
+    yield* fs.makeDirectory(`${(yield* a.running)[0]!.directory}/cache`);
+    world.slowCopy(300);
+    const during = Effect.delay(a.enter, "100 millis");
+    const [, code] = yield* Effect.all([a.save, during], { concurrency: 2 });
+    assert.strictEqual(code, 3);
+    assert.deepEqual(world.entered, ["running"]);
+    // Such as after a service that died during a save.
+    for (const container of world.containers.values()) container.status = "paused";
+    yield* a.enter;
+    world.containers.clear();
+    assert.include((yield* Effect.flip(a.enter)).message, "does not run here");
+    assert.deepEqual(world.entered, ["running", "running"]);
   }).pipe(Effect.scoped, provide),
 );
 

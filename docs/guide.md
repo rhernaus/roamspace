@@ -101,7 +101,8 @@ This also works from a Mac. roamspace itself runs on Linux, so your laptop is th
 
 **A command from outside:** on the machine that runs the workspace, `roamspace exec demo -- <command>` runs it inside,
 with your input and output. A save can hold the workspace still for a moment, and then `docker exec` and `podman exec`
-fail. This waits instead. Over SSH, name the program in full, because `~/.local/bin` is often not in the `PATH` there:
+fail. This waits instead. If you stop it halfway, the command inside can go on. Over SSH, name the program in full,
+because `~/.local/bin` is often not in the `PATH` there:
 
 ```bash
 tar -c notes | ssh my-server '~/.local/bin/roamspace exec demo -- tar -x -C /state/workspaces'

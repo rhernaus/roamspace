@@ -49,7 +49,7 @@ const makeSaves = (repositories: Map<string, Set<string>>, rented = false) =>
       cacheDir: `${directory}/cache`,
       binary: `${directory}/restic`,
     }).pipe(
-      Layer.provide(Layer.succeed(ProcessRunner.ProcessRunner, { run, show: run })),
+      Layer.provide(Layer.succeed(ProcessRunner.ProcessRunner, { run, show: () => Effect.succeed(0) })),
       Layer.provide(
         Layer.succeed(
           WorkspaceContainers.WorkspaceContainers,

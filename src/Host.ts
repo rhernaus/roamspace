@@ -2,6 +2,7 @@ import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
@@ -190,7 +191,7 @@ export class WorkspaceHost extends Context.Service<
     readonly enter: (
       name: string,
       args: ReadonlyArray<string>,
-      options: { readonly terminal: boolean },
+      terminal: boolean,
     ) => Effect.Effect<number, WorkspaceHostError>;
     /** Workspaces with anything on this machine. */
     readonly local: Effect.Effect<ReadonlyArray<string>>;
@@ -910,8 +911,31 @@ const make = Effect.fn("WorkspaceHost.make")(function* (options: {
   });
 
   const enter: WorkspaceHost["Service"]["enter"] = Effect.fn("WorkspaceHost.enter")(
-    function* (name, args, options) {
-      return yield* containers.enter((yield* requireLocal(name)).id, args, options);
+    function* (name, args, terminal) {
+      const start = Effect.gen(function* () {
+        const { id, current } = yield* requireLocal(name);
+        const status = yield* containers.status(id);
+        // An interrupted save left it so.
+        if (status === "paused") yield* containers.unpause(id);
+        else if (status !== "running")
+          return yield* refuse(
+            "missing",
+            `${name} does not run here. Start it with \`roamspace start ${name}\`.`,
+          );
+        // The command removes this file when it starts. The engine does not tell.
+        const waiting = path.join("cache", `.starts-${yield* uuid}`);
+        const file = path.join(stateDir(name, current.state), waiting);
+        yield* local(fs.writeFileString(file, ""));
+        const command = yield* containers
+          .enter(id, ["sh", "-c", 'rm -f "$1"; shift; exec "$@"', "sh", `/state/${waiting}`, ...args], terminal)
+          .pipe(Effect.ensuring(Effect.ignore(fs.remove(file, { force: true }))), Effect.forkScoped);
+        for (let attempt = 0; attempt < 400 && (yield* local(fs.exists(file))); attempt += 1)
+          yield* Effect.sleep("50 millis");
+        return command;
+      });
+      // The engine refuses to start a command while a save holds the workspace still. So it starts under the lock.
+      // Once it runs, a save may go on: the command then stands still for a moment too.
+      return yield* Effect.scoped(Effect.flatMap(exclusively(name, start), Fiber.join));
     },
   );
 
