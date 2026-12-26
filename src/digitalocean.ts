@@ -4,15 +4,14 @@ import * as Schema from "effect/Schema";
 import { HttpClient } from "effect/http";
 
 import {
-  Address,
+  addressOf,
   api,
   type Cloud,
-  CloudError,
   firstStart,
+  LEAST_DISK_GB,
   makeOnce,
   millionths,
   type Provider,
-  USER,
 } from "./clouds.ts";
 
 /** Shared and dedicated CPUs. The other hundred sizes are variants of these, or have a GPU. */
@@ -65,6 +64,7 @@ const connect = Effect.fn("digitalocean.connect")(function* (key: string, region
             slug: Schema.String,
             vcpus: Schema.Finite,
             memory: Schema.Finite,
+            disk: Schema.Finite,
             price_hourly: Schema.Finite,
             regions: Schema.Array(Schema.String),
             available: Schema.Boolean,
@@ -75,7 +75,8 @@ const connect = Effect.fn("digitalocean.connect")(function* (key: string, region
       Effect.map((reply) => ({
         currency: "$",
         offers: reply!.sizes
-          .filter((one) => SIZES.test(one.slug) && one.regions.includes(region) && one.memory >= 4096)
+          .filter((one) => SIZES.test(one.slug) && one.regions.includes(region))
+          .filter(({ memory, disk }) => memory >= 4096 && disk >= LEAST_DISK_GB)
           .map(({ slug, vcpus, memory, price_hourly, available }) => ({
             size: slug,
             cpus: vcpus,
@@ -100,16 +101,7 @@ const connect = Effect.fn("digitalocean.connect")(function* (key: string, region
         }),
       ).pipe(
         Effect.flatMap((reply) =>
-          Schema.decodeUnknownEffect(Address)({
-            host: reply!.droplet.networks.v4.find(({ type }) => type === "public")?.ip_address,
-            port: 22,
-            user: USER,
-          }),
-        ),
-        Effect.mapError((cause) =>
-          cause instanceof CloudError
-            ? cause
-            : new CloudError({ detail: "DigitalOcean did not say where the machine is.", cause }),
+          addressOf("DigitalOcean", reply!.droplet.networks.v4.find(({ type }) => type === "public")?.ip_address),
         ),
         provide,
       ),

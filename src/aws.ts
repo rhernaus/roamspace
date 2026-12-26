@@ -9,7 +9,7 @@ import * as Schema from "effect/Schema";
 import { HttpClient, HttpClientRequest } from "effect/http";
 
 import {
-  Address,
+  addressOf,
   type Cloud,
   CloudError,
   DISK_GB,
@@ -19,7 +19,6 @@ import {
   MONTH_HOURS,
   type Provider,
   send,
-  USER,
 } from "./clouds.ts";
 
 /** With CPUs that never cost extra for being busy, unlike AWS's smaller ones. */
@@ -42,6 +41,9 @@ const NOT_MADE = ["InsufficientInstanceCapacity", "InsufficientHostCapacity", "I
 const Products = Schema.Struct({ PriceList: Schema.Array(Schema.String) });
 const Product = Schema.fromJsonString(
   Schema.Struct({
+    product: Schema.Struct({
+      attributes: Schema.Struct({ usagetype: Schema.optionalKey(Schema.String) }),
+    }),
     terms: Schema.Struct({
       OnDemand: Schema.optionalKey(
         Schema.Record(
@@ -236,6 +238,8 @@ const connect = Effect.fn("aws.connect")(function* (key: string, region: string)
     const { PriceList } = yield* Schema.decodeEffect(Schema.fromJsonString(Products))(text).pipe(unreadable);
     const products = yield* Effect.forEach(PriceList, (one) => Schema.decodeEffect(Product)(one)).pipe(unreadable);
     const found = products
+      // A disk that is kept in two places, for twice the price.
+      .filter(({ product }) => !product.attributes.usagetype?.includes("MULTI_AZ"))
       .flatMap(({ terms }) => Object.values(terms.OnDemand ?? {}))
       .flatMap(({ priceDimensions }) => Object.values(priceDimensions))
       .map(({ pricePerUnit }) => Number(pricePerUnit.USD))
@@ -286,12 +290,7 @@ const connect = Effect.fn("aws.connect")(function* (key: string, region: string)
     address: (id) =>
       ec2("DescribeInstances", { "InstanceId.1": id }).pipe(
         Effect.flatMap((xml) =>
-          Schema.decodeUnknownEffect(Address)({ host: field(xml!, "ipAddress"), port: 22, user: USER }),
-        ),
-        Effect.mapError((cause) =>
-          cause instanceof CloudError
-            ? cause
-            : new CloudError({ detail: "AWS did not say where the machine is.", cause }),
+          addressOf("AWS", field(xml!, "ipAddress")),
         ),
         provide,
       ),

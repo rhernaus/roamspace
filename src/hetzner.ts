@@ -4,15 +4,14 @@ import * as Schema from "effect/Schema";
 import { HttpClient } from "effect/http";
 
 import {
-  Address,
+  addressOf,
   api,
   type Cloud,
-  CloudError,
   firstStart,
+  LEAST_DISK_GB,
   makeOnce,
   millionths,
   type Provider,
-  USER,
 } from "./clouds.ts";
 
 /** With VAT, if the owner pays that. */
@@ -27,6 +26,7 @@ const Types = Schema.Struct({
       name: Schema.String,
       cores: Schema.Finite,
       memory: Schema.Finite,
+      disk: Schema.Finite,
       architecture: Schema.String,
       prices: Schema.Array(Price),
       locations: Schema.Array(Schema.Struct({ name: Schema.String, available: Schema.Boolean })),
@@ -87,9 +87,9 @@ const connect = Effect.fn("hetzner.connect")(function* (key: string, location: s
       const address = priceHere(pricing.primary_ips.find(({ type }) => type === "ipv4")?.prices ?? []);
       return {
         currency: { EUR: "€", USD: "$" }[pricing.currency] ?? `${pricing.currency} `,
-        offers: server_types.flatMap(({ name, cores, memory, architecture, prices, locations }) => {
+        offers: server_types.flatMap(({ name, cores, memory, disk, architecture, prices, locations }) => {
           const here = locations.find((one) => one.name === location);
-          if (architecture !== "x86" || here === undefined || memory < 4) return [];
+          if (architecture !== "x86" || here === undefined || memory < 4 || disk < LEAST_DISK_GB) return [];
           const price = priceHere(prices);
           return [
             {
@@ -115,16 +115,7 @@ const connect = Effect.fn("hetzner.connect")(function* (key: string, location: s
         }),
       ).pipe(
         Effect.flatMap((reply) =>
-          Schema.decodeUnknownEffect(Address)({
-            host: reply!.server.public_net.ipv4?.ip,
-            port: 22,
-            user: USER,
-          }),
-        ),
-        Effect.mapError((cause) =>
-          cause instanceof CloudError
-            ? cause
-            : new CloudError({ detail: "Hetzner did not say where the machine is.", cause }),
+          addressOf("Hetzner", reply!.server.public_net.ipv4?.ip),
         ),
         provide,
       ),

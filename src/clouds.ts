@@ -142,7 +142,18 @@ export const makeOnce = Effect.fn("clouds.makeOnce")(function* <R, S>(
 
 /** Who runs `boot` on a machine that had only root. */
 export const USER = "roamspace";
+/** For providers where it is not part of the size. */
 export const DISK_GB = 60;
+/** For the others. The workspace image and a project have to fit. */
+export const LEAST_DISK_GB = 40;
+
+/** Where a machine answers that started with `firstStart`. */
+export const addressOf = (provider: string, host: string | undefined) =>
+  Schema.decodeUnknownEffect(Address)({ host, port: 22, user: USER }).pipe(
+    Effect.mapError(
+      (cause) => new CloudError({ detail: `${provider} did not say where the machine is.`, cause }),
+    ),
+  );
 
 /**
  * The first start of a plain Ubuntu machine, as root: makes it what `Cloud.create` promises, and runs
@@ -190,7 +201,8 @@ iptables -I DOCKER-USER -d 169.254.169.254 -p tcp --dport 80 -j REJECT
 base64 -d > /home/${USER}/boot <<< ${Buffer.from(boot).toString("base64")}
 chown ${USER}: /home/${USER}/boot
 chmod 600 /home/${USER}/boot
-exec sudo -iu ${USER} bash /home/${USER}/boot
+# Not with sudo: that refuses while the password that a provider gave root has to be changed.
+exec runuser -l ${USER} -c "bash /home/${USER}/boot"
 `;
 
 /** Sends and reads JSON. An answer that is not 2xx is an error, except those in `accept`. */

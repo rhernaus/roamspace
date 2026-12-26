@@ -7,7 +7,7 @@ import * as Schema from "effect/Schema";
 import { HttpClient, HttpClientRequest } from "effect/http";
 
 import {
-  Address,
+  addressOf,
   api,
   type Cloud,
   CloudError,
@@ -316,16 +316,7 @@ const connect = Effect.fn("google.connect")(function* (key: string, zone: string
         }),
       ).pipe(
         Effect.flatMap((reply) =>
-          Schema.decodeUnknownEffect(Address)({
-            host: reply!.networkInterfaces[0]?.accessConfigs?.[0]?.natIP,
-            port: 22,
-            user: USER,
-          }),
-        ),
-        Effect.mapError((cause) =>
-          cause instanceof CloudError
-            ? cause
-            : new CloudError({ detail: "Google did not say where the machine is.", cause }),
+          addressOf("Google", reply!.networkInterfaces[0]?.accessConfigs?.[0]?.natIP),
         ),
         provide,
       ),

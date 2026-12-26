@@ -31,8 +31,10 @@ node -e '
     asked.pipe(require("node:fs").createWriteStream(process.argv[1])).on("finish", () => answer.end());
   }).listen(8099, "127.0.0.1")' "$work/report" &
 trap 'kill $! || true' EXIT
+# Hetzner and DigitalOcean give root a password that has to be changed first.
+sudo chage -d 0 root
 node test/first-start.ts "$work/program" http://127.0.0.1:8099/ "$work/id.pub" > "$work/first"
-sudo env -i PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin bash "$work/first"
+sudo env -i PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin setsid -w bash "$work/first" < /dev/null
 
 cat "$work/report"
 key=$(sed -n 's/^ready //p' "$work/report")

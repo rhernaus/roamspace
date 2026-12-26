@@ -252,7 +252,8 @@ size gives the same machine, unless they add `--another`. [How that works](how-i
   Boat and Google delete it. At AWS, it shuts itself down, and AWS then deletes it.
 - **Did you add more providers?** Then name one: `roamspace burst demo --cloud aws --size c7i.xlarge`.
 - **A workspace has one provider for its agents.** To change it, first use `--off` for the old one.
-- **To use another key or region,** first end what is rented there, and run `roamspace cloud add` again.
+- **To use another key or region,** first end what is rented there, and run `roamspace cloud add` again. If the old
+  key does not work anymore, you can replace it at once.
 
 #### A key for AWS
 
@@ -286,9 +287,10 @@ Standard instances** under **Service Quotas**.
 
 #### A key for Google Cloud
 
-1. Link a billing account to the project, and turn on the **Compute Engine API** and the **Cloud Billing API** in the project. It needs its `default` network.
+1. Make a project only for this, because machines in one project can reach each other. Link a billing account, and turn on the **Compute Engine API** and the **Cloud Billing API** in the project. It needs its `default` network.
 2. Make a service account with the roles **Compute Instance Admin (v1)** and **Compute Security Admin**.
-3. Make a JSON key for it. That file is the key file.
+3. Make a JSON key for it. That file is the key file. Some organizations do not allow such keys. Then an administrator
+   has to allow them for this project.
 
 The first rental makes a firewall rule `roamspace-ssh`, which lets in SSH from everywhere, but only to rented machines.
 If you make it stricter, it stays like that. Google's own rule `default-allow-ssh` may then still let everyone in.

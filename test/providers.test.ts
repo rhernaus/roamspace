@@ -121,7 +121,7 @@ it.effect("Hetzner's prices have the address and VAT in them, and only fit this 
       price_hourly: { net: "0", gross },
     });
     const type = (name: string, change: object = {}) => ({
-      ...{ name, cores: 4, memory: 8, architecture: "x86", prices: [price("9", "hel1"), price("0.0119000000000000")] },
+      ...{ name, cores: 4, memory: 8, disk: 80, architecture: "x86", prices: [price("9", "hel1"), price("0.0119000000000000")] },
       locations: [{ name: "fsn1", available: true }],
       ...change,
     });
@@ -144,6 +144,7 @@ it.effect("Hetzner's prices have the address and VAT in them, and only fit this 
                 type("arm", { architecture: "arm" }),
                 type("elsewhere", { locations: [{ name: "hel1", available: true }] }),
                 type("tiny", { memory: 2 }),
+                type("full-soon", { disk: 25 }),
                 type("free", { prices: [] }),
               ],
             },
@@ -196,9 +197,10 @@ it.effect("DigitalOcean makes one machine, with a name that others can have too"
               ["c-8", 8, 16384, 0.25, ["fra1"], false],
               ["s-1vcpu-1gb", 1, 1024, 0.009, ["fra1"], true],
               ["c-4", 4, 8192, 0.125, ["nyc3"], true],
+              ["c-2", 2, 4096, 0.0625, ["fra1"], true],
               ["gpu-h100x1-80gb", 20, 245760, 3.39, ["fra1"], true],
             ].map(([slug, vcpus, memory, price_hourly, regions, available]) => ({
-              ...{ slug, vcpus, memory, price_hourly, regions, available },
+              ...{ slug, vcpus, memory, price_hourly, regions, available, disk: slug === "c-2" ? 25 : 80 },
             })),
           },
         };
@@ -464,13 +466,13 @@ it.effect("AWS keeps the owner's rule for all ports, and finds a machine after a
 
 it.effect("AWS's prices have the disk and address in them, and are unknown where it has none", () =>
   Effect.gen(function* () {
-    const product = (USD: string) =>
-      JSON.stringify({ terms: { OnDemand: { a: { priceDimensions: { b: { pricePerUnit: { USD } } } } } } });
+    const product = (USD: string, usagetype = "EU-EBS:VolumeUsage.gp3") =>
+      JSON.stringify({ product: { attributes: { usagetype } }, terms: { OnDemand: { a: { priceDimensions: { b: { pricePerUnit: { USD } } } } } } });
     const { sent, cloud } = play("aws", AWS_KEY, "eu-west-1", ({ body }) => {
       const wanted = Object.fromEntries(
         (JSON.parse(body).Filters as ReadonlyArray<{ Field: string; Value: string }>).map(({ Field, Value }) => [Field, Value]),
       );
-      if (wanted.volumeApiName === "gp3") return { body: { PriceList: [product("0.0880000000")] } };
+      if (wanted.volumeApiName === "gp3") return { body: { PriceList: [product("0.1760000000", "EU-EBS:VolumeUsage.MULTI_AZ_1.gp3"), product("0.0880000000")] } };
       return {
         body: {
           PriceList: wanted.instanceType === "c7i.xlarge" ? [product("0.0000000000"), product("0.2000000000")] : [],
@@ -529,7 +531,7 @@ it("the first start sets the timer first, and runs what it was given", () => {
     for (const one of ["bin", "etc/systemd/system", "etc/sudoers.d", "etc/ssh/sshd_config.d", "usr/local/sbin", "home/roamspace"])
       NodeFS.mkdirSync(NodePath.join(folder, one), { recursive: true });
     // They only tell that they were called.
-    for (const one of ["systemctl", "useradd", "usermod", "passwd", "iptables", "apt-get", "chown", "sudo", "sleep"])
+    for (const one of ["systemctl", "useradd", "usermod", "passwd", "iptables", "apt-get", "chown", "runuser", "sleep"])
       NodeFS.writeFileSync(
         NodePath.join(folder, "bin", one),
         `#!/bin/bash\necho "${one} $*" >> ${folder}/calls\n`,
@@ -552,12 +554,16 @@ it("the first start sets the timer first, and runs what it was given", () => {
       "useradd -m -s /bin/bash roamspace",
     ]);
     assert.match(NodeFS.readFileSync(`${folder}/etc/ssh/sshd_config.d/00-first.conf`, "utf8"), /^PasswordAuthentication no$/mu);
-    assert.match(calls.at(-1)!, /^sudo -iu roamspace bash .*\/boot$/u);
+    assert.match(calls.at(-1)!, /^runuser -l roamspace -c bash .*\/boot$/u);
     assert.strictEqual(NodeFS.readFileSync(`${folder}/home/roamspace/boot`, "utf8"), "echo 'hi' $HOME\n");
     const end = NodeFS.readFileSync(`${folder}/usr/local/sbin/roamspace-end`, "utf8");
     const at = Number(/^while \[ "\$\(date \+%s\)" -lt (\d+) \]/mu.exec(end)?.[1]);
     // From when the machine started, because that is when it starts to cost money.
     assert.closeTo(at, Date.now() / 1000 - NodeOS.uptime() + 7200, 30);
+    // When its time has come.
+    NodeFS.writeFileSync(`${folder}/end`, end.replace(String(at), "1"));
+    execFileSync("bash", [`${folder}/end`], { env: { PATH: `${folder}/bin:${process.env.PATH}` } });
+    assert.match(NodeFS.readFileSync(`${folder}/calls`, "utf8"), /\nsystemctl poweroff\n$/u);
   } finally {
     NodeFS.rmSync(folder, { recursive: true, force: true });
   }

@@ -579,11 +579,16 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
       );
     const added = (yield* load(files.clouds, Clouds)) ?? {};
     const before = added[name];
-    // With another key or region, a machine that is still there would look like it is gone.
+    // With another key or region, a machine that is still there would look like it is gone. But one whose
+    // key does not work anymore can only be deleted with a new one.
     if (
       before !== undefined &&
-      (before.key !== key || (before.region ?? null) !== region) &&
-      (yield* rentalFiles.all).some((one) => one.cloud === name)
+      (yield* rentalFiles.all).some((one) => one.cloud === name) &&
+      ((before.region ?? null) !== region ||
+        (before.key !== key &&
+          (yield* Effect.isSuccess(
+            Effect.flatMap(cloudOf(name), (old) => old.find("roamspace-key-check")),
+          ))))
     )
       return yield* refuse(
         `This machine still rents from ${name}. End that first. \`roamspace list\` shows what there is.`,
