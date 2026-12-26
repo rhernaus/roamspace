@@ -53,12 +53,22 @@ const checkName = (name: string) =>
     ? Effect.void
     : usage("Use 1 to 40 lowercase letters, digits and dashes for the name.");
 
-const checkTimeZone = (zone: string | undefined) => {
+/** With the right capitals, which files in the workspace have too. Undefined if there is none. */
+const findTimeZone = (zone: string): string | undefined => {
   try {
-    // It also takes offsets such as +01:00, which mean something else in TZ.
-    if (zone === undefined || (/^[A-Za-z]/u.test(zone) && new Intl.DateTimeFormat("en", { timeZone: zone }))) return Effect.void;
-  } catch {}
-  return usage(`${zone} is not a time zone. Use a name such as Europe/Amsterdam.`);
+    const found = new Intl.DateTimeFormat("en", { timeZone: zone }).resolvedOptions().timeZone;
+    // Also offsets such as +01:00 are found, but mean something else in TZ.
+    return /^[A-Za-z]/u.test(zone) && /^[A-Za-z]/u.test(found) && found !== "Etc/Unknown" ? found : undefined;
+  } catch {
+    return undefined;
+  }
+};
+const timeZoneIn = (flag: Option.Option<string>) => {
+  if (Option.isNone(flag)) return Effect.succeed(undefined);
+  const zone = findTimeZone(flag.value);
+  return zone === undefined
+    ? usage(`${flag.value} is not a time zone. Use a name such as Europe/Amsterdam.`)
+    : Effect.succeed(zone);
 };
 
 const withMachine = Effect.fn("cli.withMachine")(function* <A, E extends Error, R>(
@@ -172,14 +182,12 @@ const createCommand = Command.make("create", {
       flags,
       Effect.fnUntraced(function* (machine) {
         yield* checkName(flags.name);
-        const timeZone = Option.getOrElse(flags.timeZone, () => Intl.DateTimeFormat().resolvedOptions().timeZone);
-        // A machine without one gives a name that nothing else knows.
-        const isKnown = Option.isSome(flags.timeZone) || timeZone !== "Etc/Unknown";
-        if (isKnown) yield* checkTimeZone(timeZone);
+        const timeZone =
+          (yield* timeZoneIn(flags.timeZone)) ?? findTimeZone(Intl.DateTimeFormat().resolvedOptions().timeZone);
         yield* machine.ensureService;
         const host = yield* machine.host;
         const image = Option.getOrElse(flags.image, () => imageForT3(flags.t3));
-        yield* host.start({ name: flags.name, create: { image, docker: flags.docker, ...(isKnown ? { timeZone } : {}) } });
+        yield* host.start({ name: flags.name, create: { image, docker: flags.docker, ...(timeZone === undefined ? {} : { timeZone }) } });
         yield* Console.log(
           `✓ ${flags.name} is running here, with ${describeImage(image)}.\n\nReach it from your devices with:\n  roamspace connect ${flags.name} --for you@example.com   (T3 Connect)\n  roamspace connect ${flags.name} --tailscale             (your tailnet)`,
         );
@@ -225,7 +233,7 @@ const startCommand = Command.make("start", {
       flags,
       Effect.fnUntraced(function* (machine) {
         yield* checkName(flags.name);
-        yield* checkTimeZone(Option.getOrUndefined(flags.timeZone));
+        const timeZone = yield* timeZoneIn(flags.timeZone);
         yield* machine.ensureService;
         const host = yield* machine.host;
         const before = yield* host.status(flags.name);
@@ -242,7 +250,7 @@ const startCommand = Command.make("start", {
             Option.orElse(flags.image, () => Option.map(flags.t3, imageForT3)),
           ),
           docker: Option.getOrUndefined(flags.docker),
-          timeZone: Option.getOrUndefined(flags.timeZone),
+          timeZone,
         });
         yield* tellRunning(host, flags.name);
         if (started.continuedFrom !== null)
