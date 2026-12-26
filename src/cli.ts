@@ -19,10 +19,11 @@ import packageJson from "../package.json" with { type: "json" };
 import relayScript from "../relay.sh" with { type: "text" };
 import { money } from "./agents.ts";
 import { spentIn } from "./budget.ts";
-import { CLOUDS, type Offer } from "./clouds.ts";
+import type { Offer } from "./clouds.ts";
 import type { WorkspaceHost, WorkspaceStatus } from "./Host.ts";
 import { describeImage, imageForT3 } from "./image.ts";
 import { OWN } from "./pool.ts";
+import { CLOUDS } from "./providers.ts";
 import { labelOf, type Rental } from "./Rentals.ts";
 import * as ProcessRunner from "./ProcessRunner.ts";
 import * as WorkspaceMachine from "./Machine.ts";
@@ -560,6 +561,10 @@ const connectCommand = Command.make("connect", {
   ),
 );
 
+/** For a provider without a time limit of its own. */
+const staysOn = (cloud: string) =>
+  `${cloud} does not end a machine by itself: this machine deletes it. If this one is off then, the rented one costs money until it is back.`;
+
 const cloudAddCommand = Command.make("add", {
   ...homeFlag,
   cloud: Argument.String("cloud").pipe(
@@ -568,15 +573,25 @@ const cloudAddCommand = Command.make("add", {
   key: Flag.String("key").pipe(
     Flag.withDescription("File with an API key that may create, list and delete machines."),
   ),
+  region: Flag.String("region").pipe(
+    Flag.withDescription(
+      `Where to rent. ${Object.entries(CLOUDS).flatMap(([name, { region }]) => (region === null ? [] : [`For ${name}: ${region}.`])).join(" ")}`,
+    ),
+    Flag.optional,
+  ),
 }).pipe(
   Command.withDescription("Let this machine rent others from a cloud provider."),
   Command.withHandler((flags) =>
     withMachine(
       flags,
       Effect.fnUntraced(function* (machine) {
-        yield* machine.addCloud(flags.cloud, (yield* readFile(flags.key)).trim());
+        yield* machine.addCloud(
+          flags.cloud,
+          (yield* readFile(flags.key)).trim(),
+          Option.getOrNull(flags.region),
+        );
         yield* Console.log(
-          `✓ This machine can rent from ${flags.cloud}.\n\nRent one for a workspace's heavy commands with:\n  roamspace burst <name> --size <size>`,
+          `✓ This machine can rent from ${flags.cloud}.\n\nRent one for a workspace's heavy commands with:\n  roamspace burst <name> --size <size>${CLOUDS[flags.cloud]?.endsItself === false ? `\n\n${staysOn(flags.cloud)} So agents cannot rent there by themselves.` : ""}`,
         );
       }),
     ),
@@ -750,7 +765,7 @@ const burstCommand = Command.make("burst", {
     Flag.optional,
   ),
   hours: Flag.Int("hours").pipe(
-    Flag.withDescription("It ends after this long, whatever happens. 1 to 72, or 4 if you do not say."),
+    Flag.withDescription("It ends after this long, also during a command. 1 to 72, or 4 if you do not say."),
     Flag.optional,
   ),
   idle: Flag.Int("idle").pipe(
@@ -827,7 +842,7 @@ const burstCommand = Command.make("burst", {
           tell: Console.log,
         });
         yield* Console.log(
-          `✓ ${name} can use ${labelOf(rental)}, ${own !== undefined ? "your own machine" : `rented from ${rental.cloud}${price}`}.\n\nAgents run heavy commands there with \`away <command>\`, or \`away --on ${labelOf(rental)} <command>\` if there are more machines. The rest stays here.\n${own === undefined ? "The machine" : "The container there"} is deleted after ${idleMinutes} min without such a command, and at ${clockTime(rental.until)} at the latest. End it earlier with:\n  roamspace burst ${name} --stop --on ${labelOf(rental)}`,
+          `✓ ${name} can use ${labelOf(rental)}, ${own !== undefined ? "your own machine" : `rented from ${rental.cloud}${price}`}.\n\nAgents run heavy commands there with \`away <command>\`, or \`away --on ${labelOf(rental)} <command>\` if there are more machines. The rest stays here.\n${own === undefined ? "The machine" : "The container there"} is deleted after ${idleMinutes} min without such a command, and at ${clockTime(rental.until)} at the latest. End it earlier with:\n  roamspace burst ${name} --stop --on ${labelOf(rental)}${CLOUDS[rental.cloud]?.endsItself === false ? `\n\n${staysOn(rental.cloud)}` : ""}`,
         );
       }),
     ),

@@ -7,7 +7,7 @@ import * as Schema from "effect/Schema";
 import * as TestClock from "effect/testing/TestClock";
 import { HttpClient, HttpClientResponse } from "effect/http";
 
-import { CLOUDS } from "../src/clouds.ts";
+import { CLOUDS } from "../src/providers.ts";
 import { WorkspaceRecord } from "../src/Records.ts";
 import { Access, imagesOnly, sshFiles } from "../src/rented.ts";
 
@@ -28,7 +28,7 @@ const boat = (answers: Array<{ readonly status: number; readonly body: unknown }
       return HttpClientResponse.fromWeb(asked, new Response(JSON.stringify(body), { status }));
     }),
   );
-  return { sent, cloud: Effect.provideService(CLOUDS.boat!("key"), HttpClient.HttpClient, http) };
+  return { sent, cloud: Effect.provideService(CLOUDS.boat!.connect("key", ""), HttpClient.HttpClient, http) };
 };
 
 it.effect("asking Boat again after no answer names the same machine", () =>

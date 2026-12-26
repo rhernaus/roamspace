@@ -16,7 +16,7 @@ import * as Schema from "effect/Schema";
 import { HttpClient } from "effect/http";
 
 import packageJson from "../package.json" with { type: "json" };
-import { type CloudError, CLOUDS, type Offers } from "./clouds.ts";
+import type { CloudError, Offers } from "./clouds.ts";
 import * as ProcessRunner from "./ProcessRunner.ts";
 import { makeRelay, REVIEWER, startOf } from "./relay.ts";
 import * as WorkspaceContainers from "./Containers.ts";
@@ -32,6 +32,7 @@ import { type Budget, type BudgetError, type Limits, makeBudgets, type Policy } 
 import { localImage } from "./image.ts";
 import { type Lending, makeLender } from "./lending.ts";
 import { ASKED_WITHIN_MS, type Heard, type Lender, makeOwn, makePool, OWN } from "./pool.ts";
+import { CLOUDS } from "./providers.ts";
 import { type Access, bootScript, enter, imagesOnly, sshFiles } from "./rented.ts";
 import * as WorkspaceSaves from "./Saves.ts";
 
@@ -42,7 +43,14 @@ const Machine = Schema.Struct({
   /** It only gets the workspace image. */
   rented: Schema.optionalKey(Schema.Boolean),
 });
-const Clouds = Schema.Record(Schema.String, Schema.Struct({ key: Schema.NonEmptyString }));
+const Clouds = Schema.Record(
+  Schema.String,
+  Schema.Struct({
+    key: Schema.NonEmptyString,
+    /** Where its machines are, for a provider that lets the owner choose. */
+    region: Schema.optionalKey(Schema.NonEmptyString),
+  }),
+);
 const Peers = Schema.Record(
   Schema.String,
   Schema.Struct({ target: Schema.NonEmptyString, command: Schema.NonEmptyString }),
@@ -146,6 +154,7 @@ export class WorkspaceMachine extends Context.Service<
     readonly addCloud: (
       cloud: string,
       key: string,
+      region: string | null,
     ) => Effect.Effect<void, WorkspaceSetupError | CloudError>;
     /** The only provider that was added here, unless one is named. */
     readonly cloudNamed: (cloud: string | null) => Effect.Effect<string, WorkspaceSetupError>;
@@ -527,13 +536,13 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
   });
 
   const cloudOf = Effect.fn("WorkspaceMachine.cloudOf")(function* (name: string) {
-    const key = (yield* load(files.clouds, Clouds))?.[name]?.key;
-    const connect = CLOUDS[name];
-    if (key === undefined || connect === undefined)
+    const known = (yield* load(files.clouds, Clouds))?.[name];
+    const provider = CLOUDS[name];
+    if (known === undefined || provider === undefined)
       return yield* new WorkspaceSetupError({
-        detail: `There is no key for ${name} here. Add it with \`roamspace cloud add ${name} --key <file>\`.`,
+        detail: `There is no key for ${name} here. Add it with \`roamspace cloud add ${name} --key <file>${provider?.region ? " --region <region>" : ""}\`.`,
       });
-    return yield* connect(key).pipe(Effect.provideContext(context));
+    return yield* provider.connect(known.key, known.region ?? "").pipe(Effect.provideContext(context));
   });
   const cloudNamed = Effect.fn("WorkspaceMachine.cloudNamed")(function* (name: string | null) {
     if (name !== null) return name;
@@ -547,18 +556,44 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
           : `Name one of your cloud providers: ${added.join(", ")}.`,
     });
   });
-  const addCloud = Effect.fn("WorkspaceMachine.addCloud")(function* (name: string, key: string) {
-    const connect = CLOUDS[name];
-    if (connect === undefined)
-      return yield* new WorkspaceSetupError({
-        detail: `roamspace cannot rent from ${name}. Known: ${Object.keys(CLOUDS).join(", ")}.`,
-      });
-    const cloud = yield* connect(key).pipe(Effect.provideContext(context));
+  const rentalFiles = Rentals.makeFiles(fs, files.rentals);
+  const addCloud = Effect.fn("WorkspaceMachine.addCloud")(function* (
+    name: string,
+    key: string,
+    region: string | null,
+  ) {
+    const refuse = (detail: string) => new WorkspaceSetupError({ detail });
+    const provider = CLOUDS[name];
+    if (provider === undefined)
+      return yield* refuse(`roamspace cannot rent from ${name}. Known: ${Object.keys(CLOUDS).join(", ")}.`);
+    if (provider.region === null && region !== null)
+      return yield* refuse(`${name} has no regions to choose from. Leave out --region.`);
+    if (provider.region !== null && region === null)
+      return yield* refuse(`Say where to rent, with --region. For ${name}, that is ${provider.region}.`);
+    const cloud = yield* provider.connect(key, region ?? "").pipe(Effect.provideContext(context));
     yield* cloud.find("roamspace-key-check");
-    yield* store(files.clouds, Clouds, { ...(yield* load(files.clouds, Clouds)), [name]: { key } });
+    const { offers } = yield* cloud.offers;
+    if (region !== null && offers.every(({ price }) => price === null))
+      return yield* refuse(
+        `${name} has nothing to rent in ${region}, or does not tell its prices there. It needs ${provider.region}.`,
+      );
+    const added = (yield* load(files.clouds, Clouds)) ?? {};
+    const before = added[name];
+    // With another key or region, a machine that is still there would look like it is gone.
+    if (
+      before !== undefined &&
+      (before.key !== key || (before.region ?? null) !== region) &&
+      (yield* rentalFiles.all).some((one) => one.cloud === name)
+    )
+      return yield* refuse(
+        `This machine still rents from ${name}. End that first. \`roamspace list\` shows what there is.`,
+      );
+    yield* store(files.clouds, Clouds, {
+      ...added,
+      [name]: { key, ...(region === null ? {} : { region }) },
+    });
   });
 
-  const rentalFiles = Rentals.makeFiles(fs, files.rentals);
   /** Connects to a rented machine from here, with the files in a folder of their own. */
   const answers = (access: Access) =>
     Effect.gen(function* () {
@@ -667,6 +702,10 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
     const budgets = budgetsOf(ports);
     const now = yield* Clock.currentTimeMillis;
     if (limits === null) return yield* forbid(budgets, rentalFiles, name, names);
+    if (CLOUDS[name]?.endsItself !== true)
+      return yield* refuse(
+        `Agents cannot rent from ${name}. It does not end a machine by itself, so if this machine is off, the costs could go over a budget. You can rent there yourself, with \`roamspace burst\`.`,
+      );
     const { offers } = yield* (yield* cloudOf(name)).offers;
     for (const size of limits.sizes)
       if (!offers.some((one) => one.size === size && one.price !== null))
@@ -764,6 +803,8 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
       const ports = yield* built;
       const workspaces = Context.get(ports, WorkspaceHost.WorkspaceHost);
       const cloudName = yield* cloudNamed(input.cloud);
+      if (input.agent !== undefined && cloudName !== OWN && CLOUDS[cloudName]?.endsItself !== true)
+        return yield* refuse(`Agents cannot rent from ${cloudName}.`);
       const { record, owned } = yield* workspaces.status(name);
       if (record === undefined) return yield* refuse("The bucket cannot be reached.");
       if (record?.state !== "active" || !owned)
@@ -1082,7 +1123,7 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
       rentals: rentalFiles.all,
       clouds: Effect.map(
         Effect.orElseSucceed(load(files.clouds, Clouds), () => undefined),
-        (added) => Object.keys(added ?? {}),
+        (added) => Object.keys(added ?? {}).filter((name) => CLOUDS[name]?.endsItself === true),
       ),
       offers: (name) => Cache.get(offersOf, name),
       own: ownOf(ports).offers,

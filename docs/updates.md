@@ -37,6 +37,7 @@ update.
 
 | From | What changes |
 | --- | --- |
+| **0.13.0** | `roamspace burst` can also rent from AWS, Google Cloud, Hetzner and DigitalOcean, after `roamspace cloud add`. [Agents can rent](guide.md#rent-a-machine) from AWS and Google Cloud within a budget. Nothing changes if you use only Boat |
 | **0.12.3** | Two commands at the same time in one project: `away` could stop the second one with `ENOENT` |
 | **0.12.2** | T3 Code can update Claude Code and Codex in a workspace, after a restart. Before, that failed with `EACCES`. They are now in `/state/home/.local`, which makes saves about 320 MB larger. From then on, update them in T3 Code: a new roamspace version no longer does |
 | **0.12.1** | New workspaces start with T3 Code 0.1.18. An existing one keeps its release until you [update it](#t3-code-in-a-workspace) |
