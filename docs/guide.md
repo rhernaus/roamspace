@@ -353,8 +353,8 @@ aws_secret_access_key = ...
 The region needs its default VPC. The first rental makes a security group `roamspace` there, which lets in SSH from
 everywhere. If you make it stricter, it stays like that, but your machine at home still has to get in.
 
-**A new account** can have limits. The free plan only allows the size `c7i-flex.large`. For larger ones, you may need a
-higher limit for **Running On-Demand Standard instances** under **Service Quotas**.
+**A new account** can have limits. The free plan only allows the size `c7i-flex.large`. Others need a paid plan, and maybe
+a higher limit for **Running On-Demand Standard instances** under **Service Quotas**.
 
 #### A key for Google Cloud
 
