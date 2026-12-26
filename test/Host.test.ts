@@ -35,6 +35,8 @@ const makeWorld = Effect.gen(function* () {
   let size = 1;
   let unreadable: ReadonlyArray<string> = [];
   const docker = new Set<string>();
+  /** What Docker in a workspace keeps, for each container. No save has it. */
+  const volumes = new Set<string>();
   // Writes that left this machine without an answer and may still arrive.
   let holdWrites = false;
   const held: Array<() => boolean> = [];
@@ -132,6 +134,7 @@ const makeWorld = Effect.gen(function* () {
           engine(
             Effect.sync(() => {
               containers.set(spec.id, { directory: spec.directory, status: "running" });
+              if (spec.docker) volumes.add(spec.id);
             }),
           ),
         pause: (id) =>
@@ -152,7 +155,7 @@ const makeWorld = Effect.gen(function* () {
               docker.add(spec.id);
             }),
           ),
-        forgetDocker: () => Effect.void,
+        forgetDocker: (id) => engine(Effect.sync(() => void volumes.delete(id))),
         erase: () => Effect.void,
         stop: (id) => engine(Effect.sync(() => void containers.delete(id))),
         exec: () => Effect.succeed(""),
@@ -294,6 +297,7 @@ const makeWorld = Effect.gen(function* () {
     containers,
     entered,
     docker,
+    volumes,
     makeUnreadable: (files: ReadonlyArray<string>) => {
       unreadable = files;
     },
@@ -565,11 +569,13 @@ it.effect("an interrupted deletion can be finished, and nothing old returns unde
         const world = yield* makeWorld;
         const [a, b] = [world.machine("a"), world.machine("b")];
         world.snapshots.set("other", { workspace: "other", work: "" });
-        yield* b.start({ create: { image } });
+        yield* b.start({ create: { image, docker: true } });
         yield* b.write("one");
         yield* b.release;
+        world.volumes.clear();
         yield* a.start();
         yield* a.save;
+        assert.isFalse(yield* fs.exists(path.join(a.disk, NAME, "stage")), "the copy for a save does not stay");
         const label = `step ${at} ${when}`;
         assert.isTrue(Exit.isFailure(yield* Effect.exit(b.plan())), label);
 
@@ -579,6 +585,7 @@ it.effect("an interrupted deletion can be finished, and nothing old returns unde
         const { state } = world.objects.get(NAME)!.record;
         assert.strictEqual(yield* a.work, state === "active" ? "one\n" : undefined, label);
         if (state === "active") assert.strictEqual(world.snapshots.size, 3, label);
+        if (state === "active") assert.strictEqual(world.volumes.size, 1, label);
         // An unfinished one stays listed, and the name stays taken.
         if (state === "deleting") {
           assert.isTrue(yield* fs.exists(path.join(a.disk, NAME, "lease.json")), label);
@@ -589,6 +596,7 @@ it.effect("an interrupted deletion can be finished, and nothing old returns unde
         assert.deepEqual([...world.snapshots.keys()], ["other"], label);
         assert.strictEqual(world.objects.get(NAME)!.record.state, "deleted", label);
         assert.lengthOf(yield* a.running, 0, label);
+        assert.strictEqual(world.volumes.size, 0, label);
         const states = fs.readDirectory(path.join(a.disk, NAME, "states"));
         assert.lengthOf(yield* Effect.orElseSucceed(states, () => []), 0, label);
         for (const start of [a.start(), b.start(), b.start({ continueFromLastSave: true })])
@@ -601,6 +609,67 @@ it.effect("an interrupted deletion can be finished, and nothing old returns unde
       }),
     ),
   ).pipe(provide),
+);
+
+it.effect("a new workspace gets nothing of the Docker of a deleted one with its name", () =>
+  Effect.gen(function* () {
+    const world = yield* makeWorld;
+    const [a, b] = [world.machine("a"), world.machine("b")];
+    yield* a.start({ create: { image, docker: true } });
+    yield* a.release;
+    const [old] = world.volumes;
+    // It stays, for when the workspace comes back.
+    assert.isDefined(old);
+    yield* b.start();
+    yield* b.remove();
+    // One that cannot start changes nothing.
+    world.missingImages.add("image:none");
+    yield* Effect.flip(a.start({ create: { image: "image:none" } }));
+    assert.isTrue(world.volumes.has(old!));
+    yield* a.start({ create: { image } });
+    assert.isFalse(world.volumes.has(old!));
+
+    // Also if it was made on another machine, and moves here.
+    yield* a.start({ docker: true });
+    const [second] = world.volumes;
+    yield* a.release;
+    yield* b.start();
+    yield* b.remove();
+    yield* b.start({ create: { image } });
+    yield* b.release;
+    assert.isTrue(world.volumes.has(second!));
+    yield* a.start();
+    assert.isFalse(world.volumes.has(second!));
+
+    // The same workspace finds its own when it comes back.
+    yield* a.start({ docker: true });
+    const [third] = world.volumes;
+    yield* a.release;
+    yield* b.start();
+    yield* b.release;
+    yield* a.start();
+    assert.isTrue(world.volumes.has(third!));
+  }).pipe(Effect.scoped, provide),
+);
+
+it.effect("creating a workspace again is only fine if it is the same one, and with a real image", () =>
+  Effect.gen(function* () {
+    const world = yield* makeWorld;
+    const a = world.machine("a");
+    const refused = (create: { image: string; docker?: boolean }) =>
+      Effect.map(Effect.flip(a.start({ create })), (error) => error._tag === "WorkspaceRefusedError" && error.reason);
+    for (const wrong of ["--help", "", "an image", "localhost/x:0.1 foo", "t3code:", "t3code:--help", "t3code:../x", "a::b"]) assert.strictEqual(yield* refused({ image: wrong }), "image");
+    assert.strictEqual(world.objects.size, 0);
+    yield* a.start({ create: { image } });
+    yield* a.start({ create: { image } });
+    yield* a.start({ create: { image, docker: false } });
+    for (const fine of ["localhost:5000/a/b:1.2-c", "ghcr.io/a/b@sha256:0a1b"]) assert.isTrue(WorkspaceRecords.isImage(fine));
+    assert.strictEqual(yield* refused({ image: "image:2" }), "exists");
+    assert.strictEqual(yield* refused({ image, docker: true }), "exists");
+    assert.strictEqual(world.objects.get(NAME)!.record.epoch, 1);
+    yield* a.release;
+    assert.strictEqual(yield* refused({ image }), "exists");
+  }).pipe(Effect.scoped, provide),
 );
 
 it.effect("deleting old files never touches a newer workspace with the same name", () =>

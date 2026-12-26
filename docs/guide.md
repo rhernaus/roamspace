@@ -168,8 +168,8 @@ This is what happens with one command:
   none, run the install with `away`. Do that again when packages change.
 - **Each machine has its own copy**, with what was installed there. So a project stays on one machine, unless `--on`
   says otherwise.
-- **Every command starts with your files as they are at home.** Commands in one project wait for each other only if
-  files changed in between, or with `--back` or `--send`.
+- **Every command starts with your files as they are at home.** Commands in one project can wait for each other if
+  files or the branch changed in between, or with `--back` or `--send`.
 - **A file that also changed at home stays as it is**, and nothing at home is ever removed.
 - **When a machine ends, its copies are deleted**, with everything that you did not get with `--back`.
 - **`away` looks at names, not at contents.** It keeps new files such as `.env` or `*.pem` at home. A password in any
@@ -323,7 +323,12 @@ Command:    truncate -s 0 /var/log/shop/debug.log
 Claude Code and Codex are in the image. A workspace gets its own copy of both, which T3 Code can update. Enable T3
 Code's other providers under **Settings → Providers**, and [install
 them](https://github.com/pingdotgg/t3code/blob/main/docs/user/install.md#providers) in a T3 Code terminal if T3 Code
-does not do that itself. roamspace's own tests only cover Claude Code.
+does not do that itself. roamspace's own tests only start threads with Claude Code.
+
+- **OpenCode:** install it with `npm install -g @opencode/cli`. T3 Code does not find it after
+  OpenCode's own install script.
+- **Grok Build:** with Docker, it only works with **Full access** in T3 Code, because its sandbox cannot start. With
+  Podman, the sandbox can work too.
 
 | Sign-in | In the saves, and moves along |
 | --- | --- |
@@ -355,8 +360,8 @@ Docker](https://docs.docker.com/engine/security/rootless/) of their own, in a se
 of your machine. Published ports are on the workspace's `localhost`.
 
 **Images, containers and volumes do not move, and are not saved.** So do not keep a database in one that you care about.
-The Postgres in the image does move along. Files in your project that a container wrote as another user, and that you
-cannot read, are not saved either. `roamspace list` warns you about them.
+The Postgres in the image does move along. Files that you cannot read, such as those that a
+container wrote in your project as another user, are not saved either. `roamspace list` warns you about them.
 
 It needs `/dev/net/tun` and unprivileged user namespaces, which roamspace checks. The second container is [less locked
 down](how-it-works.md#security) than the workspace, so turn it on only where you need it.

@@ -71,7 +71,11 @@ describe.skipIf(IMAGE === undefined)("a lent container", () => {
     return ["-F", path.join(place, "ssh_config"), "-o", "ControlMaster=no", "-o", "ControlPath=none"];
   };
   const ssh = (to: string[], ...what: string[]) => spawnSync("ssh", [...to, "there", ...what], { encoding: "utf8" });
-  const isRunning = async () => (await use((containers) => containers.lent)).some((one) => one.running);
+  /** Gives the exit code, and does not hold up another test. */
+  const stay = (to: string[], what: string) =>
+    new Promise<number | null>((resolve) => spawn("ssh", [...to, "there", what], { stdio: "ignore" }).on("close", resolve));
+  const isRunning = async (machine: string) =>
+    (await use((containers) => containers.lent)).some((one) => one.machine === machine && one.running);
   const until = async (seconds: number, done: () => Promise<boolean>) => {
     for (const end = Date.now() + seconds * 1000; Date.now() < end; ) {
       if (await done()) return true;
@@ -138,22 +142,21 @@ describe.skipIf(IMAGE === undefined)("a lent container", () => {
     await use((containers) => containers.endLent(SECOND));
   });
 
-  it("ends by itself when nobody is in it, and not before", { timeout: 120_000 }, async () => {
+  // These two mostly wait, so they run at the same time.
+  it.concurrent("ends by itself when nobody is in it, and not before", { timeout: 120_000 }, async () => {
     const to = await lend(600, 0.25);
     // Scripts do this, and it is none of their business what else runs there.
     ssh(to, "pkill sleep; pkill node");
-    const inside = spawn("ssh", [...to, "there", "timeout 40 tail -f /dev/null; true"], { stdio: "ignore" });
-    const left = new Promise((resolve) => inside.on("close", resolve));
-    assert.strictEqual(await left, 0);
-    assert.isTrue(await isRunning());
-    assert.isTrue(await until(40, async () => !(await isRunning())));
+    assert.strictEqual(await stay(to, "timeout 30 tail -f /dev/null; true"), 0);
+    assert.isTrue(await isRunning(MACHINE));
+    assert.isTrue(await until(40, async () => !(await isRunning(MACHINE))));
   });
 
-  it("ends by itself after its time, also during a command", { timeout: 120_000 }, async () => {
-    const to = await lend(15, 60);
+  it.concurrent("ends by itself after its time, also during a command", { timeout: 120_000 }, async () => {
+    const to = await lend(15, 60, SECOND);
     const began = Date.now();
-    assert.notStrictEqual(ssh(to, "sleep 100").status, 0);
+    assert.notStrictEqual(await stay(to, "sleep 100"), 0);
     assert.isBelow(Date.now() - began, 40_000);
-    assert.isTrue(await until(20, async () => !(await isRunning())));
+    assert.isTrue(await until(20, async () => !(await isRunning(SECOND))));
   });
 });

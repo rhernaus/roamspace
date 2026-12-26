@@ -25,6 +25,8 @@ export interface ProcessInput {
   /** Replaces the inherited environment when given. */
   readonly env?: Readonly<Record<string, string>>;
   readonly timeout?: Duration.Input;
+  /** Also stops what the command started. It then has no terminal, so not for one that can ask something. */
+  readonly group?: boolean;
   /** `caller`: what this program itself gets as input. */
   readonly stdin?: string | { readonly file: string } | { readonly caller: true };
 }
@@ -57,7 +59,16 @@ const launch = (input: ProcessInput, output: "collect" | "show") =>
       stdio,
       ...(input.cwd === undefined ? {} : { cwd: input.cwd }),
       ...(input.env === undefined ? {} : { env: { ...input.env } }),
+      ...(input.group === true ? { detached: true } : {}),
     });
+    /** False if it cannot be stopped. */
+    const stop = (signal: "SIGTERM" | "SIGKILL"): boolean => {
+      if (input.group !== true) return child.kill(signal);
+      try {
+        process.kill(-child.pid!, signal);
+      } catch {} // Nothing is left.
+      return true;
+    };
     const collect = (stream: NodeJS.ReadableStream | null) => {
       let text = "";
       stream?.setEncoding("utf8");
@@ -88,7 +99,7 @@ const launch = (input: ProcessInput, output: "collect" | "show") =>
       else if (input.stdin !== undefined && "file" in input.stdin)
         createReadStream(input.stdin.file)
           .on("error", (error) => {
-            child.kill();
+            stop("SIGTERM");
             failed(`got no input: ${error.message}`);
           })
           .pipe(child.stdin);
@@ -96,15 +107,19 @@ const launch = (input: ProcessInput, output: "collect" | "show") =>
     return Effect.promise(
       () =>
         new Promise<void>((resolve) => {
-          if (child.pid === undefined || child.exitCode !== null || child.signalCode !== null)
+          if (child.pid === undefined || child.exitCode !== null || child.signalCode !== null) {
+            // What it started can still hold its output.
+            if (child.pid !== undefined && input.group === true) stop("SIGKILL");
             return resolve();
-          const force = setTimeout(() => child.kill("SIGKILL"), KILL_AFTER_MS);
+          }
+          const force = setTimeout(() => stop("SIGKILL"), KILL_AFTER_MS);
           child.once("exit", () => {
             clearTimeout(force);
+            if (input.group === true) stop("SIGKILL");
             resolve();
           });
           // Nobody can stop what runs as another user, such as with sudo. Then this does not wait for it.
-          if (!child.kill("SIGTERM")) {
+          if (!stop("SIGTERM")) {
             clearTimeout(force);
             resolve();
           }

@@ -280,11 +280,20 @@ const make = Effect.fn("WorkspaceSaves.make")(function* (options: {
   });
   const backup: WorkspaceSaves["Service"]["backup"] = Effect.fn("WorkspaceSaves.backup")(
     function* (input) {
-      const without = path.join(options.cacheDir, `without-${input.name}`);
-      // Restic reads patterns and variables here. A question mark stands for any one character.
-      const patterns = (input.without ?? []).map((file) => file.replace(/[\\*?[$\n]|\s$/gu, "?"));
+      // Its own: the service and a command can save at the same time.
+      const without = path.join(options.cacheDir, `without-${input.name}-${NodeCrypto.randomUUID()}`);
+      return yield* Effect.ensuring(backupWithout(input, without), Effect.ignore(fs.remove(without, { force: true })));
+    },
+  );
+  const backupWithout = Effect.fn("WorkspaceSaves.backupWithout")(
+    function* (input: Parameters<WorkspaceSaves["Service"]["backup"]>[0], without: string) {
+      // Restic reads patterns. Where a name is not UTF-8, it is damaged here, so there anything has to match.
+      const patterns = (input.without ?? []).map((file) => file.replace(/[\\*?[]/gu, "\\$&").replace(/\ufffd+/gu, "*"));
+      const [several, lines] = [true, false].map((has) => patterns.filter((one) => one.includes("\n") === has)) as [string[], string[]];
+      // In the file, it also reads variables, and drops a space at the end.
+      const listed = lines.map((one) => one.replaceAll("$", "$$$$").replace(/[\s\u0085]$/u, "[$&]"));
       yield* fs.makeDirectory(options.cacheDir, { recursive: true, mode: 0o700 }).pipe(
-        Effect.andThen(fs.writeFileString(without, patterns.join("\n"), { mode: 0o600 })),
+        Effect.andThen(fs.writeFileString(without, listed.join("\n"), { mode: 0o600 })),
         Effect.mapError(
           (cause) => new SaveError({ operation: "save", detail: cause.message, cause }),
         ),
@@ -311,6 +320,7 @@ const make = Effect.fn("WorkspaceSaves.make")(function* (options: {
           ...EXCLUDED.map((entry) => `--exclude=${input.directory}/${entry}`),
           `--exclude-if-present=CACHEDIR.TAG:${CARGO_CACHE}`,
           `--exclude-file=${without}`,
+          ...several.map((one) => `--exclude=${one}`),
           ".",
         ],
         {
@@ -370,6 +380,7 @@ const make = Effect.fn("WorkspaceSaves.make")(function* (options: {
         args: ["-o", "pipefail", "-c", script, "bash", options.binary, id, ...load],
         env: withOwn(yield* access("images")),
         timeout: "1 hour",
+        group: true,
       })
       .pipe(
         Effect.mapError(

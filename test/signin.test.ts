@@ -50,6 +50,28 @@ it.live("the copy that a save is made from never holds an agent's sign-in", () =
   }).pipe(Effect.scoped, Effect.provide(WorkspaceContents.layer.pipe(Layer.provideMerge(platform)))),
 );
 
+it.live("setup never replaces a save key that it cannot read", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const home = yield* fs.makeTempDirectoryScoped();
+    const file = `${home}/save.key`;
+    yield* fs.writeFileString(file, "the only one");
+    yield* fs.chmod(file, 0o000);
+    const engine = Layer.succeed(ProcessRunner.ProcessRunner, {
+      run: () => Effect.succeed({ code: 0, stdout: "", stderr: "" }),
+      show: () => Effect.die("not used"),
+    });
+    const error = yield* WorkspaceMachine.WorkspaceMachine.pipe(
+      Effect.flatMap((machine) => machine.setup({ storage: STORAGE, saveKey: null, login: "", dns: [], taken: [] })),
+      Effect.flip,
+      Effect.provide(WorkspaceMachine.layer({ home }).pipe(Layer.provide(engine))),
+    );
+    assert.include(error.message, "which opens your saves");
+    yield* fs.chmod(file, 0o600);
+    assert.strictEqual(yield* fs.readFileString(file), "the only one");
+  }).pipe(Effect.scoped, Effect.provide(platform)),
+);
+
 it.live("setup refuses the token of a Claude subscription", () =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
