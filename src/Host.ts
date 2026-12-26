@@ -95,6 +95,8 @@ export interface StartInput {
   readonly timeZone?: string | undefined;
   /** Also if it runs here already, with nothing to change. */
   readonly restart?: boolean | undefined;
+  /** Also if an agent is busy. T3 Code then tries to continue its turn after the start. */
+  readonly interrupt?: boolean | undefined;
   /** The owner's explicit decision after losing the machine that has it. */
   readonly continueFromLastSave?: boolean | undefined;
 }
@@ -457,13 +459,13 @@ const make = Effect.fn("WorkspaceHost.make")(function* (options: {
       }
     });
 
-  const stopIdle = Effect.fn("WorkspaceHost.stopIdle")(function* (name: string, lease: Lease) {
+  const stopIdle = Effect.fn("WorkspaceHost.stopIdle")(function* (name: string, lease: Lease, hint = "") {
     const directory = stateDir(name, lease.current!.state);
     const before = yield* contents.runs(directory);
     if (before.busy > 0)
       return yield* refuse(
         "busy",
-        `A turn in ${name} is running or waiting for you. Finish or stop it first.`,
+        `A turn in ${name} is running or waiting for you. Finish or stop it first.${hint}`,
       );
     yield* containers.stop(lease.id);
     const after = yield* contents.runs(directory);
@@ -472,6 +474,16 @@ const make = Effect.fn("WorkspaceHost.make")(function* (options: {
         "busy",
         `A message reached ${name} while it was stopping, so it stays here.`,
       );
+  });
+
+  /** Only for a start right after it, with the same files: elsewhere, an agent has no sign-in to continue with. */
+  const stopBusy = Effect.fn("WorkspaceHost.stopBusy")(function* (name: string, lease: Lease) {
+    if ((yield* contents.asking(stateDir(name, lease.current!.state))) > 0)
+      return yield* refuse(
+        "busy",
+        `An agent in ${name} waits for your answer, and would not continue after a restart. Answer it first, or stop that turn.`,
+      );
+    yield* containers.stop(lease.id);
   });
 
   const start: WorkspaceHost["Service"]["start"] = Effect.fn("WorkspaceHost.start")(
@@ -545,7 +557,9 @@ const make = Effect.fn("WorkspaceHost.make")(function* (options: {
               )
                 return { continuedFrom: null };
               yield* prepare(record.image, record.docker);
-              yield* stopIdle(name, lease);
+              yield* input.interrupt === true
+                ? stopBusy(name, lease)
+                : stopIdle(name, lease, " Or add --interrupt, if none waits for you: T3 Code then tries to continue it after the restart.");
             }
             yield* claim(name, lease, lease.current!.state, stored, record);
             return { continuedFrom: null };

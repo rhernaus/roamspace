@@ -54,6 +54,11 @@ inside timeout 60 t3 thread start /state/workspaces/demo "Hello" --provider clau
 for _ in $(seq 60); do probe busy && break; sleep 0.5; done
 probe busy || { cat "$work/thread.log"; fail "a running turn counts as busy"; }
 ok "a running turn counts as busy"
+probe asking || fail "questions for the user can be counted"
+for word in secret_request secretStatus responseCapability dynamic_tool_call auth_refresh; do
+  inside sh -c "grep -qaF $word /opt/t3-*/t3 || grep -rqaF $word /opt/t3-*" || fail "T3 Code still calls it $word"
+done
+ok "questions for the user can be counted"
 variable=$(probe thread) || fail "a message of an agent is in its thread, and does not count as the user's"
 ok "a message of an agent is in its thread, and does not count as the user's"
 knows() { inside sh -c "cat /proc/[0-9]*/environ 2> /dev/null | tr '\\0' '\\n' | grep -qxF '$variable'"; }
@@ -74,6 +79,7 @@ head=$(shell "$(token)" | node -pe 'JSON.parse(require("fs").readFileSync(0)).sn
 shell "$(token)" "?resumeFrom=$head" | grep -q '"resumable":true' || fail "a current position resumes"
 ok "a device resumes from the server's own position"
 
+for _ in $(seq 60); do probe delivered && break; sleep 0.5; done
 docker stop -t 30 "$name" > /dev/null
 probe continue
 printf 'An older note\n' > "$work/state/codex/.roamspace-agents.md"
@@ -81,6 +87,9 @@ printf 'An older note\nMy own rule\n' > "$work/state/codex/AGENTS.md"
 start
 { cat image/agents.md; echo "My own rule"; } | cmp -s - "$work/state/codex/AGENTS.md" || fail "Codex gets the new note, above the user's own rules"
 ok "Codex gets the new note, above the user's own rules"
+for _ in $(seq 60); do probe resumed && break; sleep 0.5; done
+probe resumed || fail "T3 Code continues a turn that a stop cut short"
+ok "T3 Code continues a turn that a stop cut short"
 for agent in "claude @anthropic-ai/claude-code" "codex @openai/codex"; do
   read -r command package <<< "$agent"
   # What T3 Code runs: npm, in the folder where it finds the agent.

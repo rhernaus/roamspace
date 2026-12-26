@@ -12,6 +12,14 @@ const START = 4_000_000_000;
 switch (check) {
   case "busy":
     process.exit(T3.countRuns(open(true)).busy > 0 ? 0 : 1);
+  case "delivered":
+    process.exit(open(true).prepare("SELECT 1 FROM orchestration_v2_projection_provider_turns WHERE status = 'running'").get() ? 0 : 1);
+  case "asking":
+    process.exit(T3.countAsking(open(true)) === 0 ? 0 : 1);
+  case "resumed": {
+    const runs = open(true).prepare("SELECT payload_json AS payload FROM orchestration_v2_projection_runs").all();
+    process.exit(runs.some(({ payload }) => JSON.parse(String(payload)).restartContinuationOfRunId !== undefined) ? 0 : 1);
+  }
   case "continue":
     T3.startHistoryAt(open(false), START, new Date().toISOString());
     break;

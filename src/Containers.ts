@@ -277,7 +277,10 @@ const make = Effect.fn("WorkspaceContainers.make")(function* (options: Container
   });
   const stop = Effect.fn("WorkspaceContainers.stop")(function* (id: string) {
     const { workspace, helper } = yield* both(id);
-    // It uses the workspace's network, so it goes first.
+    // The agents first, so that none asks something while the helper stops. That can take half a minute.
+    if (helper !== "absent" && workspace === "running")
+      yield* Effect.ignore(call("stop the workspace", ["stop", "-t", "30", containerName(id)]));
+    // It uses the workspace's network, so it is removed first.
     if (helper !== "absent") yield* removeOne(id, "helper");
     if (workspace !== "absent") yield* removeOne(id, "workspace");
   });

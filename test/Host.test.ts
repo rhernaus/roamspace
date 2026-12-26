@@ -53,6 +53,7 @@ const makeWorld = Effect.gen(function* () {
   let holdWrites = false;
   const held: Array<() => boolean> = [];
   let busy = 0;
+  let asking = 0;
   const entered: string[] = [];
   let copyTakes = 0;
   const missingImages = new Set<string>();
@@ -244,6 +245,7 @@ const makeWorld = Effect.gen(function* () {
             }
             return { busy, total: (yield* readWork(state)).split("\n").length };
           }),
+        asking: () => Effect.sync(() => asking),
         chat: () => Effect.succeed([]),
         check: () => Effect.void,
         unreadable: (directory) => Effect.sync(() => unreadable.map((one) => path.resolve(directory, one))),
@@ -387,6 +389,9 @@ const makeWorld = Effect.gen(function* () {
     missingImages,
     setBusy: (runs: number) => {
       busy = runs;
+    },
+    setAsking: (questions: number) => {
+      asking = questions;
     },
     messageDuringStop: () => {
       messageDuringStop = true;
@@ -710,6 +715,41 @@ it.effect("an interrupted restart keeps the work, and the service brings the wor
         const crashed = yield* world.crashing(at, when, a.start({ restart: true }));
         yield* a.supervise;
         assert.strictEqual(yield* a.work, "one\n", `step ${at} ${when}`);
+        return crashed;
+      }),
+    ),
+  ).pipe(provide),
+);
+
+it.effect("a busy workspace restarts only if the user says so, and never if an agent waits for them", () =>
+  atEveryStep((at, when) =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const world = yield* makeWorld;
+        const a = world.machine("a");
+        yield* a.start({ create: { image } });
+        yield* a.write("one");
+        const claim = () => world.objects.get(NAME)!.record.claim;
+        const first = claim();
+        world.setBusy(1);
+        assert.include((yield* Effect.flip(a.start({ restart: true }))).message, "--interrupt");
+        // Nowhere else, because there it could not go on.
+        assert.notInclude((yield* Effect.flip(a.release)).message, "--interrupt");
+        world.setAsking(1);
+        for (const change of [{ restart: true }, { image: "image:2" }])
+          assert.include((yield* Effect.flip(a.start({ ...change, interrupt: true }))).message, "waits for your answer");
+        assert.strictEqual(claim(), first);
+        assert.lengthOf(yield* a.running, 1);
+        world.setAsking(0);
+        const crashed = yield* world.crashing(at, when, a.start({ restart: true, interrupt: true }));
+        if (!crashed) assert.notStrictEqual(claim(), first);
+        yield* a.supervise;
+        assert.lengthOf(yield* a.running, 1, `step ${at} ${when}`);
+        assert.strictEqual(yield* a.work, "one\n", `step ${at} ${when}`);
+        const before = claim();
+        yield* a.start({ image: "image:2", interrupt: true });
+        assert.notStrictEqual(claim(), before);
+        assert.strictEqual(world.objects.get(NAME)!.record.image, "image:2");
         return crashed;
       }),
     ),
