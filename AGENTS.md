@@ -7,6 +7,8 @@
 - `src/Containers.ts` (`lend`) and `image/lent.sh` keep others out of a machine that lends. A change there needs a
   check in `test/lent.test.ts`, which `test/compat.sh` runs with a real container.
 - Run `pnpm check`, `pnpm test`, and `test/compat.sh <T3 Code version>` (needs Docker).
+- `test/relay.test.ts` and `test/away.test.ts` run in parts at the same time (`test/part.ts`). So a test there uses
+  nothing outside its own folder, or it is `alone`.
 - roamspace is unofficial. Use the names T3 Code and T3 Connect only to say what it works with, and never
   their logos.
 - When a T3 Code update breaks the check: find what changed in pingdotgg/t3code, support the old and the

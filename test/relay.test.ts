@@ -22,6 +22,10 @@ import { alone, it } from "./part.ts";
 const RELAY_SH = path.resolve("relay.sh");
 const AWAY = path.resolve("image/away.mjs");
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+const until = async (ready: () => boolean, what: () => string) => {
+  for (let i = 0; i < 200 && !ready(); i += 1) await sleep(50);
+  assert.isTrue(ready(), what());
+};
 const now = () => Math.floor(Date.now() / 1000);
 
 const base = fs.mkdtempSync(path.join(os.tmpdir(), "relay-"));
@@ -639,8 +643,7 @@ it("whoever waits hears about their own command, and an old one never comes back
   // The first to know asks for the next one, while the other still sleeps.
   const [early] = [await Promise.race(first)];
   const second = answer({ command: "echo 2", why: "x" });
-  for (let i = 0; i < 80 && !objects.get(`relay/${keys.id}/in`)!.startsWith("2 "); i += 1) await sleep(100);
-  assert.isTrue(objects.get(`relay/${keys.id}/in`)!.startsWith("2 "));
+  await until(() => objects.get(`relay/${keys.id}/in`)!.startsWith("2 "), () => "the second command was not sent");
   put(2, "refused\n");
   for (const one of [early, ...(await Promise.all(first))])
     assert.deepStrictEqual(one.relay, { command: "echo 1", code: 0, output: base64("one") });
@@ -928,6 +931,8 @@ describe.skipIf(process.platform !== "linux")("with the other machine", () => {
   const YES = [["[q] stop > ", "yes\r"], ["Exit code", "s\r"]] as const;
   const messageIn = () => [...objects.keys()].find((key) => key.endsWith("/in"))!;
   const log = () => fs.readFileSync(path.join(home, "relay.log"), "utf8");
+  /** Some of it is written just after the screen or the agent has it. */
+  const logs = (text: RegExp) => until(() => text.test(log()), () => `no ${text} in:\n${log()}`);
   /** What someone could send who has the secret of the session. */
   const forge = async (lines: ReadonlyArray<string | number>) => {
     await tidy();
@@ -984,6 +989,7 @@ describe.skipIf(process.platform !== "linux")("with the other machine", () => {
     assert.deepStrictEqual([code, out], [3, "a  b\nproblem\n"]);
     // An agent that knows the score can look for words that make it lower.
     assert.isFalse(/risk|reads only/iu.test(said), said);
+    await logs(/#1 you sent the output/u);
     const lines = log().split("\n").map((line) => line.replace(/^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d /u, ""));
     assert.match(lines.shift()!, /^Session started, as \S+ on \S+\. You asked: find out why the disk is full$/u);
     assert.deepStrictEqual(lines, [
@@ -1007,8 +1013,8 @@ describe.skipIf(process.platform !== "linux")("with the other machine", () => {
     const kept = await ask("echo password", [["[q] stop > ", "y\r"], ["Exit code", "x\r"]]);
     assert.deepStrictEqual([kept.code, kept.out], [75, ""]);
     assert.match(kept.said, /keeps the output/u);
-    assert.match(log(), /#1 .* You refused it:\n {4}\| rm -r \/tmp\/x\n/u);
-    assert.match(log(), /#2 you kept the output\.\n$/u);
+    await logs(/#1 .* You refused it:\n {4}\| rm -r \/tmp\/x\n/u);
+    await logs(/#2 you kept the output\.\n$/u);
     // The reviewer hears what was asked and decided, and not the output, which can try to mislead it.
     let heard = "";
     review = (input) => Effect.sync(() => ((heard = input), LOW));
@@ -1066,6 +1072,7 @@ describe.skipIf(process.platform !== "linux")("with the other machine", () => {
       await sleep(300);
       assert.isFalse(fs.existsSync(made));
     }
+    await logs(/Session ended[^\n]*\n$/u);
     assert.strictEqual(log().split("Stopped at a message that roamspace does not make.").length, bad.length + 1);
     assert.strictEqual(log().split("Session ended. This message is not from roamspace itself.").length, bad.length + 1);
   });
@@ -1078,7 +1085,7 @@ describe.skipIf(process.platform !== "linux")("with the other machine", () => {
       if (i > 0) await shows("This needs your approval, because it is from");
       await press("[y] run", "y");
       await shows("It did not run: this is from");
-      assert.match(log(), /Not run, because it was too old:\n {4}\| echo never/u);
+      await logs(/Not run, because it was too old:\n {4}\| echo never/u);
       assert.isFalse(screen.includes("Exit code"));
     }
   });
@@ -1095,7 +1102,7 @@ describe.skipIf(process.platform !== "linux")("with the other machine", () => {
     box.kill("SIGKILL");
     await sleep(3000);
     assert.isFalse(fs.existsSync(made));
-    assert.match(log(), /You allowed it:\n {4}\| sleep 2.*\n.* Session ended\. The terminal is gone/u);
+    await logs(/You allowed it:\n {4}\| sleep 2.*\n.* Session ended\. The terminal is gone/u);
     // So an approved command cannot come back.
     openBox(link);
     await shows("This line was used before");
@@ -1387,8 +1394,8 @@ describe.skipIf(process.platform !== "linux")("with the other machine", () => {
       await press("or press Enter", "", from);
       assert.match((await waiting).said, /The user refused this/u);
     }
-    assert.match(log(), /#1 risk=low fits=yes Reads only\. Runs by itself:\n {4}\| echo one; exit 4\n.*#1 ended with exit code 4 after \d seconds\.\n.*#1 output went to the agent by itself, 4 bytes\.\n/u);
-    assert.match(log(), /#3 risk=high fits=no This is not what you asked for\. Makes a file\. You refused it:\n/u);
+    await logs(/#1 risk=low fits=yes Reads only\. Runs by itself:\n {4}\| echo one; exit 4\n.*#1 ended with exit code 4 after \d seconds\.\n.*#1 output went to the agent by itself, 4 bytes\.\n/u);
+    await logs(/#3 risk=high fits=no This is not what you asked for\. Makes a file\. You refused it:\n/u);
     const steps = (await Effect.runPromise(relay.history("demo")))!.steps;
     assert.deepStrictEqual(steps.map(({ decision, isAuto }) => [decision, isAuto]), [["ran", true], ["ran", true], ["refused", undefined], ["refused", undefined], ["refused", undefined]]);
   });
@@ -1434,7 +1441,7 @@ describe.skipIf(process.platform !== "linux")("with the other machine", () => {
     assert.match(shown, /\n {8}64 {2}echo "line 60"\n\nAgent says: because\nRisk: {7}low\. Reads only\.\n\[y\] run/u);
     // The part of a line that did not fit has no number, so it does not look like a command of its own.
     assert.match(shown, /\n {9}6 {2}echo "line 2" # y{50}\n {12}y{50}\n {9}7 {2}echo "line 3"\n/u);
-    assert.match(log(), /\n {4}\| cat <<'E'\n {4}\| {3}two {2}spaces\n {4}\| \n {4}\| E\n/u);
+    await logs(/\n {4}\| cat <<'E'\n {4}\| {3}two {2}spaces\n {4}\| \n {4}\| E\n/u);
     const refused = await ask(script, [["20 of 71 lines", "n\r"], ["or press Enter", "too much\r"]]);
     assert.match(refused.said, /They say: "too much"/u);
     await again(80, "aa");
