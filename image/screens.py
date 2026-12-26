@@ -226,7 +226,8 @@ class Screens:
             with open(BROWSER_LOCK) as file:
                 shown, pid = file.read().split()
             with open(f"/proc/{pid}/cmdline") as file:
-                is_browser = "--user-data-dir=/state/browser\0" in file.read()
+                # Chrome can write its own command again, with spaces.
+                is_browser = re.search(r"--user-data-dir=/state/browser[\0 ]", file.read())
             if shown == display(n) and is_browser:
                 os.kill(int(pid), signal.SIGTERM)
                 subprocess.run(["flock", "-w", "5", BROWSER_LOCK, "true"], capture_output=True)
