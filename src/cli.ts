@@ -432,11 +432,38 @@ const problemOf = Effect.fnUntraced(function* (
   );
 });
 
+const waitForSave = Effect.fnUntraced(function* (
+  machine: WorkspaceMachine.WorkspaceMachine["Service"],
+  name: string,
+) {
+  const { answer } = yield* machine.saveNow(name);
+  yield* Console.log(`Saving ${name}. Ctrl-C stops only this waiting.`);
+  for (let seconds = 0; ; seconds += 1) {
+    const tried = yield* answer;
+    if (tried?.problem === null) {
+      const problem = yield* machine.problem(name);
+      return yield* Console.log(
+        `✓ ${name} is saved, with the work until ${clockTime(tried.startedAt)}.${problem === undefined ? "" : ` ${problem}`}`,
+      );
+    }
+    if (tried !== undefined) return yield* usage(`${name} was not saved. ${tried.problem}`);
+    if (seconds === 60)
+      yield* Console.log(
+        "Still waiting. A large save can take long. If you just updated roamspace, first run `systemctl --user restart roamspace`.",
+      );
+    yield* Effect.sleep("1 second");
+  }
+});
+
 const saveCommand = Command.make("save", {
   ...homeFlag,
   name: nameArgument,
+  now: Flag.Boolean("now").pipe(
+    Flag.withDescription("Save it now, and wait until that save is done. It has all work from before this command."),
+    Flag.withDefault(false),
+  ),
 }).pipe(
-  Command.withDescription("Show when a workspace was last saved. Saving itself needs no command."),
+  Command.withDescription("Show when a workspace was last saved. It is saved by itself, or at once with --now."),
   Command.withHandler((flags) =>
     withMachine(
       flags,
@@ -448,6 +475,10 @@ const saveCommand = Command.make("save", {
         if (record === undefined) return yield* usage("The bucket does not answer, so the last save is unknown.");
         if (isGone(record))
           return yield* usage(`There is no workspace named ${name}.`);
+        if (flags.now && record.state !== "saved") {
+          if (!owned) return yield* usage(`${name} is on ${record.machine}. Run this there.`);
+          return yield* waitForSave(machine, name);
+        }
         const problem = yield* problemOf(machine, status);
         yield* Console.log(
           [
@@ -455,8 +486,8 @@ const saveCommand = Command.make("save", {
             ...(record.state === "saved"
               ? ["It has not run since."]
               : [
-                  "roamspace saves it by itself: when its agents are done, and about every five minutes. This command saves nothing.",
-                  `To save it now and stop it, run \`roamspace release ${name}\`${owned ? "" : ` on ${record.machine}, where it runs`}.`,
+                  `roamspace saves it by itself: when its agents are done, and about every five minutes. To save it now, use --now${owned ? "" : ` on ${record.machine}, where it runs`}.`,
+                  `To save it and stop it, run \`roamspace release ${name}\`${owned ? "" : ` on ${record.machine}, where it runs`}.`,
                 ]),
             "You can only continue from the last save. For a point to go back to, commit your work in Git.",
           ].join("\n"),
@@ -690,7 +721,11 @@ const cloudCommand = Command.make("cloud").pipe(
 );
 
 const clockTime = (at: number) =>
-  new Date(at).toLocaleString("en-GB", { dateStyle: "medium", timeStyle: "short" });
+  // With the time zone: a server is often in another one than whoever reads this.
+  new Date(at).toLocaleString("en-GB", {
+    ...{ day: "numeric", month: "short", year: "numeric" },
+    ...{ hour: "2-digit", minute: "2-digit", timeZoneName: "short" },
+  });
 
 const lineOf = (rental: Rental) => {
   const { machine, cloud, name, until, access, stop, ending, problem, agent } = rental;

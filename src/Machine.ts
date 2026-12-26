@@ -33,6 +33,7 @@ import { localImage } from "./image.ts";
 import { type Lending, makeLender } from "./lending.ts";
 import { ASKED_WITHIN_MS, type Heard, type Lender, makeOwn, makePool, OWN } from "./pool.ts";
 import { type Access, bootScript, enter, imagesOnly, sshFiles } from "./rented.ts";
+import { makeSaveNow, type Tried } from "./saveNow.ts";
 import * as WorkspaceSaves from "./Saves.ts";
 
 const Machine = Schema.Struct({
@@ -142,6 +143,10 @@ export class WorkspaceMachine extends Context.Service<
     /** Keeps this machine's workspaces running and saved. Never returns. */
     readonly run: Effect.Effect<never, WorkspaceSetupError>;
     readonly problem: (name: string) => Effect.Effect<string | undefined>;
+    /** Asks the service for a save. The answer is there once a save that began after this is over. */
+    readonly saveNow: (
+      name: string,
+    ) => Effect.Effect<{ readonly answer: Effect.Effect<Tried | undefined> }, WorkspaceSetupError>;
     /** Checks a provider's key and keeps it on this machine. */
     readonly addCloud: (
       cloud: string,
@@ -268,6 +273,7 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
     lending: path.join(root, "lending.json"),
   };
   const asks = makeAsks(files.asks);
+  const saveAsks = makeSaveNow(files.workspaces);
   const program = isSea()
     ? [process.execPath]
     : [process.execPath, path.resolve(process.argv[1] ?? "")];
@@ -919,6 +925,13 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
       Effect.orElseSucceed(() => undefined),
     );
 
+  const saveNow = Effect.fn("WorkspaceMachine.saveNow")(function* (name: string) {
+    yield* ensureService;
+    const at = yield* Clock.currentTimeMillis;
+    yield* saveAsks.ask(name, at).pipe(Effect.mapError(failed("The service did not get the question.")));
+    return { answer: saveAsks.answer(name, at) };
+  });
+
   const run = Effect.gen(function* () {
     const ports = yield* built;
     const workspaces = Context.get(ports, WorkspaceHost.WorkspaceHost);
@@ -961,11 +974,12 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
           result.failure._tag === "WorkspaceRefusedError" &&
           result.failure.reason !== "local-state"
         )
-          return;
+          return result.failure.message;
         state.failures += 1;
         // Every attempt freezes the workspace for a moment.
         state.retryAt = now + Math.min(SAVE_RETRY_MAX_MS, 10_000 * 2 ** state.failures);
-        return yield* report(name, state, result.failure.message);
+        yield* report(name, state, result.failure.message);
+        return result.failure.message;
       }
       Object.assign(state, { savedAt: now, failures: 0, retryAt: 0 });
       // A turn that was running is saved again when it ends.
@@ -977,28 +991,29 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
           ? null
           : `Containers made files that you cannot read, so they are in no save and do not move: ${first}${result.success.without.length > 1 ? ` and ${result.success.without.length - 1} more` : ""}.`;
       yield* report(name, state, trouble(state));
+      return null;
     });
 
     const step = Effect.fn("WorkspaceMachine.step")(function* (name: string, state: Progress) {
       const now = yield* Clock.currentTimeMillis;
       const supervised = yield* workspaces.supervise(name);
+      /** It cannot be saved now. Whoever waits for a save hears why. */
+      const cannot = (detail: string) =>
+        Effect.andThen(saveAsks.tell(name, { startedAt: now, problem: detail }), report(name, state, detail));
       if (supervised === "offline")
-        return yield* report(
-          name,
-          state,
+        return yield* cannot(
           "The bucket cannot be reached. Work continues, but nothing is saved.",
         );
       if (supervised === "storage-refused")
-        return yield* report(
-          name,
-          state,
+        return yield* cannot(
           "The bucket refuses this machine's credentials. Work continues, but nothing is saved. Run `roamspace setup` with new ones.",
         );
       if (supervised === "record-missing")
-        return yield* report(name, state, "Its ownership record is gone from the bucket.");
+        return yield* cannot("Its ownership record is gone from the bucket.");
       if (supervised === "fenced" || supervised === "released" || supervised === "not-here") {
         state.savedAt = 0;
         state.savedRuns = -1;
+        yield* saveAsks.tell(name, { startedAt: now, problem: "It does not run here anymore." });
         return yield* report(name, state, null);
       }
       if (supervised === "started") yield* Effect.logInfo("Workspace started", { name });
@@ -1013,12 +1028,14 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
           yield* report(name, state, "A save has been uploading for more than 15 minutes.");
         return;
       }
-      if (now < state.retryAt) return;
+      const isAsked = yield* saveAsks.isAsked(name);
+      if (now < state.retryAt && !isAsked) return;
       const runs = yield* workspaces.runs(name);
-      if (!isSaveDue(state, runs, now)) return;
+      if (!isAsked && !isSaveDue(state, runs, now)) return;
       state.savingSince = now;
       yield* Effect.forkDetach(
         save(name, state, runs).pipe(
+          Effect.flatMap((problem) => saveAsks.tell(name, { startedAt: now, problem })),
           Effect.ensuring(
             Effect.sync(() => {
               state.savingSince = null;
@@ -1165,7 +1182,13 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
         // One workspace's trouble must not hold up the others.
         yield* Effect.forkDetach(
           step(name, state).pipe(
-            Effect.catch((error) => report(name, state, error.message)),
+            Effect.catch((error) =>
+              Effect.gen(function* () {
+                yield* report(name, state, error.message);
+                const startedAt = yield* Clock.currentTimeMillis;
+                yield* saveAsks.tell(name, { startedAt, problem: error.message });
+              }),
+            ),
             Effect.ensuring(
               Effect.sync(() => {
                 state.stepping = false;
@@ -1190,6 +1213,7 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
     ensureService,
     run,
     problem,
+    saveNow,
     addCloud,
     cloudNamed,
     budget,
