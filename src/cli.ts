@@ -748,6 +748,8 @@ const doctorCommand = Command.make("doctor", homeFlag).pipe(
   ),
 );
 
+const reasonOf = (error: { readonly message: string }) => ("userMessage" in error ? String(error.userMessage) : error.message);
+
 const updateCommand = Command.make("update", {
   ...homeFlag,
   all: Flag.Boolean("all").pipe(
@@ -773,7 +775,7 @@ const updateCommand = Command.make("update", {
         if (flags.all)
           for (const [name, peer] of peers)
             yield* versionOf(peer).pipe(
-              Effect.catch((error) => usage(`${name} does not answer, so nothing changed: all machines need the same version. ${error.message.slice(-200)}`)),
+              Effect.catch((error) => usage(`${name} does not answer, so nothing changed: all machines need the same version. ${reasonOf(error).slice(-200)}`)),
             );
         const wanted = yield* attempt(() => newest());
         const isOut = isNewer(wanted, version);
@@ -794,12 +796,12 @@ const updateCommand = Command.make("update", {
         for (const [name, peer] of peers)
           // Exactly this program, which also works for a machine that cannot update itself yet.
           yield* copyTo(peer.target, executable).pipe(
-            Effect.andThen(runOn(peer.target, "systemctl --user restart roamspace")),
+            Effect.andThen(runOn(peer.target, "if systemctl --user is-enabled -q roamspace; then systemctl --user restart roamspace; fi")),
             Effect.andThen(versionOf(peer)),
             Effect.flatMap((there) => (there === now ? Console.log(`✓ ${name} too.`) : usage(`it still has ${there}, in another place than ~/.local/bin`))),
             Effect.catch((error) => {
               failed += 1;
-              return Console.log(`✗ ${name}: ${("userMessage" in error ? String(error.userMessage) : error.message).slice(-300)}`);
+              return Console.log(`✗ ${name}: ${reasonOf(error).slice(-300)}`);
             }),
           );
         if (failed > 0) return yield* usage(`${failed} of your machines do not have ${now} yet. Solve that and run this again, before you restart or move a workspace.`);

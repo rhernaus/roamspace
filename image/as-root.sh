@@ -152,7 +152,7 @@ case $1 in
     touch "$own/back"
     "$own_programs/changes" names "$changes" "$whose" || true
     # Packages will write over their files that an agent changed. This one stays until then, also if there is a save.
-    mkdir -p "$new" && rm -f "$new/first.tar" && { [ ! -s "$changes" ] || ln "$changes" "$new/first.tar" || cp "$changes" "$new/first.tar"; } || rm -f "$new/first.tar"
+    mkdir -p "$new" && rm -f "$new/first.tar" && { [ ! -s "$changes" ] || [ "$system" != "$before" ] || ln "$changes" "$new/first.tar" || cp "$changes" "$new/first.tar"; } || rm -f "$new/first.tar"
     comm -13 <(installed) <(sort -u "$packages" 2> /dev/null) > "$own/missing"
     divide "$2" "$3" || echo "So there are no screens in this workspace."
     setsid "$0" watch > /var/log/roamspace.log 2>&1 < /dev/null &

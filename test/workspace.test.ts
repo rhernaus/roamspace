@@ -134,6 +134,8 @@ describe.skipIf(IMAGE === undefined)("a workspace", () => {
     // What people type on Ubuntu, and what a large file needs.
     works("magick -size 9x9 xc:red /tmp/red.png && identify /tmp/red.png && stat --version | grep -q GNU && [ $(stat -f -c %T /tmp) != tmpfs ]");
     works("d=$(mktemp -d) && cd $d && npm init -y > /dev/null && pnpm add -g cowsay && cowsay hi && go version && bun --version");
+    // A command over SSH starts with nothing of the workspace. This is how Tailscale starts one.
+    assert.strictEqual(works("env -i HOME=/state/home USER=t3 SSH_CLIENT='100.1.1.1 1 22' SHELL=/bin/bash bash -c 'echo $CLAUDE_CONFIG_DIR; command -v away; echo $PATH | cut -d: -f1'"), "/state/claude\n/usr/local/bin/away\n/state/home/.local/bin");
     works("workspace-doctor");
   });
 

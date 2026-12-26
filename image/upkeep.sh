@@ -9,13 +9,17 @@ runs() { local exe; for exe in /proc/[0-9]*/exe; do [[ $(readlink "$exe" 2> /dev
 
 system() {
   [ -z "$(find "$here/updated" -newer /proc/1 -mmin -1200 2> /dev/null)" ] || return 0
-  sudo -n apt-get -q update
+  local fresh=1
+  sudo -n apt-get -q -o APT::Update::Error-Mode=any update || fresh=''
   # Another source can be gone for good. That must not stop Ubuntu's.
   compgen -G '/var/lib/apt/lists/*ubuntu.com*Packages*' > /dev/null || return 1
   # Chrome loads parts of itself later, which must be of the same version.
   if runs /opt/google/chrome; then sudo -n apt-mark -q hold google-chrome-stable; else sudo -n apt-mark -q unhold google-chrome-stable; fi
   # Gone at the next start, so again then. Other running programs keep their version.
-  sudo -n apt-get -q -y -o DPkg::Lock::Timeout=600 -o Dpkg::Options::=--force-confold upgrade --with-new-pkgs && touch "$here/updated"
+  sudo -n apt-get -q -y -o DPkg::Lock::Timeout=600 -o Dpkg::Options::=--force-confold upgrade --with-new-pkgs || return 1
+  # Offline, the lists are old ones. Then it tries again in an hour.
+  [ -n "$fresh" ] || curl -fsSI -m 20 -o /dev/null http://archive.ubuntu.com/ubuntu/dists/resolute/InRelease || return 1
+  touch "$here/updated"
 }
 
 # Only a workspace's own copy, and not while it runs.
@@ -27,10 +31,12 @@ agent() {
   # Beside the old one first, because that takes a while and can fail.
   rm -rf "$next"
   timeout 20m npm install -g --prefix "$next" --no-audit --no-fund --allow-scripts="$package" "$package@$newest" && "$next/bin/$name" --version || { rm -rf "$next"; return 1; }
-  # As in the Dockerfile.
-  [ "$name" != opencode ] || rm -rf "$next/lib/node_modules/$package/node_modules"
+  # As in the Dockerfile: one of its four programs, which works on each machine that this workspace moves to.
+  if [ "$name" = opencode ]; then
+    (cd "$next/lib/node_modules/$package" && mv -f node_modules/@opencode/cli-linux-x64-baseline/bin/opencode bin/opencode.exe && rm -r node_modules) && "$next/bin/$name" --version || { rm -rf "$next"; return 1; }
+  fi
   if ! runs "$at"; then
-    rm -rf "$at.old" && mv "$at" "$at.old" && mv "$next/lib/node_modules/$package" "$at" && cp -P --remove-destination "$next/bin/$name" "$HOME/.local/bin/$name" || mv "$at.old" "$at"
+    rm -rf "$at.old" && mv "$at" "$at.old" && mv "$next/lib/node_modules/$package" "$at" && cp -P --remove-destination "$next/bin/$name" "$HOME/.local/bin/$name" || { rm -rf "$at"; mv "$at.old" "$at"; }
   fi
   rm -rf "$at.old" "$next"
 }

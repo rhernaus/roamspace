@@ -1351,7 +1351,7 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
     const { machine } = yield* configured;
     const says = (command: string, ...args: ReadonlyArray<string>) =>
       runner.run({ command, args, timeout: "20 seconds" }).pipe(
-        Effect.map(({ stdout }) => stdout.trim()),
+        Effect.map(({ code, stdout }) => (code === 0 ? stdout.trim() : "")),
         Effect.orElseSucceed(() => ""),
       );
     const [engine, ...prefix] = machine.engine;
