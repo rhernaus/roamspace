@@ -116,6 +116,8 @@ onDisk("does not pass a snapshot where it may not look", (contents, state, stage
     yield* contents.snapshot(state, stage);
     NodeFS.chmodSync(`${stage}/closed`, 0);
     assert.include((yield* Effect.flip(contents.mustBeWhole(stage))).message, "Could not read all of the workspace");
+    // As the root of this user's containers, it may.
+    if (spawnSync("podman", ["unshare", "true"]).status === 0) yield* contents.mustBeWhole(stage, ["podman", "unshare"]);
     assert.isTrue(yield* contents.drop(stage));
   }),
 );

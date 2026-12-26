@@ -878,6 +878,44 @@ it.effect.each(["a restart", "the restart before it", "an earlier release"])("af
   ).pipe(provide),
 );
 
+it.effect("the newest files stay if another machine went on from the older storage, also after an interrupted release", () =>
+  atEveryStep((at, when) =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const world = yield* makeWorld;
+        const [a, b] = [world.machine("a"), world.machine("b")];
+        const label = `step ${at} ${when}`;
+        yield* a.start({ create: { image } });
+        yield* a.write("one");
+        yield* a.release;
+        const copy = world.objects.get(NAME)!;
+        yield* a.start();
+        yield* a.write("two");
+        const { directory } = (yield* a.running)[0]!;
+        const crashed = yield* world.crashing(at, when, a.release);
+        yield* a.supervise;
+        // Or the service put it back in service.
+        if ((yield* a.running).length > 0) yield* a.release;
+        world.objects.set(NAME, copy);
+        assert.include((yield* Effect.flip(a.start())).message, "The storage has an older state", label);
+        yield* b.start();
+        yield* b.write("other");
+        yield* b.release;
+        assert.strictEqual(world.objects.get(NAME)!.record.saves, 2, label);
+        assert.include((yield* Effect.flip(a.start())).message, "The storage has an older state", label);
+        yield* a.start({ continueFromLastSave: true });
+        assert.strictEqual(yield* a.work, "one\nother\n", label);
+        // Devices saw later events of the files that stay here.
+        assert.isTrue(yield* fs.exists(`${(yield* a.running)[0]!.directory}/state/separated`), label);
+        yield* a.save;
+        assert.strictEqual(yield* fs.readFileString(`${directory}/state/work.txt`), "one\ntwo\n", label);
+        return crashed;
+      }),
+    ),
+  ).pipe(provide),
+);
+
 it.effect.each(["old", "new"])("an %s workspace that died during a turn can be released, also where it cannot start again", (kind) =>
   Effect.gen(function* () {
     const world = yield* makeWorld;

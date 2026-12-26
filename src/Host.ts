@@ -417,6 +417,14 @@ const make = Effect.fn("WorkspaceHost.make")(function* (options: {
     ).filter((state) => state !== won.state && state !== won.made),
   });
 
+  /** After an interrupted release, this machine does not know yet which save that was. */
+  const releasedAs = (lease: Lease, { snapshot, saves }: WorkspaceRecords.WorkspaceRecord): Lease => ({
+    ...lease,
+    phase: "released",
+    ...(snapshot === null ? {} : { saved: [snapshot] }),
+    ...(saves === undefined ? {} : { saves }),
+  });
+
   const specOf = (name: string, lease: Lease, record: WorkspaceRecords.WorkspaceRecord) => ({
     id: lease.id,
     name,
@@ -671,6 +679,8 @@ const make = Effect.fn("WorkspaceHost.make")(function* (options: {
           // number of saves, because each start has a claim of its own. One from before 0.18.0 has no number.
           const isOlder =
             (record.saves ?? 0) < (lease.saves ?? 0) ||
+            // Another machine went on from the older one.
+            (record.saves !== undefined && record.saves === lease.saves && !lease.saved.includes(record.snapshot ?? "")) ||
             (record.state === "active" && lease.phase === "released" && lease.current?.claim === record.claim);
           const mine = isOlder && lease.phase !== "running" && lease.current?.workspace === record.workspace ? lease.current : undefined;
           if (mine !== undefined && input.continueFromLastSave !== true)
@@ -704,10 +714,8 @@ const make = Effect.fn("WorkspaceHost.make")(function* (options: {
             from = { state, disk: yield* saves.restore(record.workspace, record.snapshot, target) };
             const home = homeDir(name, from);
             yield* contents.check(home);
-            if (record.state === "active") {
-              yield* contents.forgetAddresses(home);
-              yield* contents.separateHistory(home, record.epoch + 1);
-            }
+            if (record.state === "active") yield* contents.forgetAddresses(home);
+            if (record.state === "active" || mine !== undefined) yield* contents.separateHistory(home, record.epoch + 1);
             yield* contents.sync(target);
           }
           yield* claim(name, lease, from, stored, record);
@@ -756,7 +764,7 @@ const make = Effect.fn("WorkspaceHost.make")(function* (options: {
           }
           if (stored.record.state === "saved") {
             yield* containers.stop(lease.id);
-            yield* keep(name, { ...lease, phase: "released" });
+            yield* keep(name, releasedAs(lease, stored.record));
             return "released" as const;
           }
           if ((yield* containers.status(lease.id)) === "running") {
@@ -839,7 +847,7 @@ const make = Effect.fn("WorkspaceHost.make")(function* (options: {
         yield* local(discard(stage));
         yield* contents.snapshot(directory, stage).pipe(
           // Only before 0.18.0 could an agent make one.
-          Effect.andThen(whole ? Effect.void : contents.mustBeWhole(stage)),
+          Effect.andThen(whole ? Effect.void : contents.mustBeWhole(stage, containers.asRoot)),
           Effect.onError(() => Effect.ignore(discard(stage))),
           Effect.mapError((error) =>
             whole ? error : refuse("local-state", `Since the update, it cannot be saved while it runs. Restart it once with \`roamspace restart ${name}\`, or, if that says that it needs something, save it with \`roamspace release ${name}\`. ${error.message}`),
@@ -995,7 +1003,7 @@ const make = Effect.fn("WorkspaceHost.make")(function* (options: {
       const { stored, lease } = yield* owned(name);
       if (stored.record.state === "saved") {
         yield* containers.stop(lease.id);
-        yield* keep(name, { ...lease, phase: "released" });
+        yield* keep(name, releasedAs(lease, stored.record));
         return;
       }
       // Old saves can be on their way out for minutes. The workspace goes on meanwhile.
