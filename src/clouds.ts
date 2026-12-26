@@ -173,9 +173,11 @@ chmod 755 /usr/local/sbin/roamspace-end
 cat > /etc/systemd/system/roamspace-end.service <<'END'
 [Unit]
 Description=Ends this rented machine on time
+StartLimitIntervalSec=0
 [Service]
 ExecStart=/usr/local/sbin/roamspace-end
 Restart=always
+RestartSec=10
 [Install]
 WantedBy=multi-user.target
 END

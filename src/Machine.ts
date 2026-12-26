@@ -32,7 +32,7 @@ import { type Budget, type BudgetError, type Limits, makeBudgets, type Policy } 
 import { localImage } from "./image.ts";
 import { type Lending, makeLender } from "./lending.ts";
 import { ASKED_WITHIN_MS, type Heard, type Lender, makeOwn, makePool, OWN } from "./pool.ts";
-import { CLOUDS } from "./providers.ts";
+import { CLOUDS, forAgents } from "./providers.ts";
 import { type Access, bootScript, enter, imagesOnly, sshFiles } from "./rented.ts";
 import * as WorkspaceSaves from "./Saves.ts";
 
@@ -155,6 +155,8 @@ export class WorkspaceMachine extends Context.Service<
       cloud: string,
       key: string,
       region: string | null,
+      /** What is rented with an earlier key is gone, or the owner ends it. */
+      forget?: boolean,
     ) => Effect.Effect<void, WorkspaceSetupError | CloudError>;
     /** The only provider that was added here, unless one is named. */
     readonly cloudNamed: (cloud: string | null) => Effect.Effect<string, WorkspaceSetupError>;
@@ -561,6 +563,7 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
     name: string,
     key: string,
     region: string | null,
+    forget = false,
   ) {
     const refuse = (detail: string) => new WorkspaceSetupError({ detail });
     const provider = CLOUDS[name];
@@ -579,20 +582,13 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
       );
     const added = (yield* load(files.clouds, Clouds)) ?? {};
     const before = added[name];
-    // With another key or region, a machine that is still there would look like it is gone. But one whose
-    // key does not work anymore can only be deleted with a new one.
-    if (
-      before !== undefined &&
-      (yield* rentalFiles.all).some((one) => one.cloud === name) &&
-      ((before.region ?? null) !== region ||
-        (before.key !== key &&
-          (yield* Effect.isSuccess(
-            Effect.flatMap(cloudOf(name), (old) => old.find("roamspace-key-check")),
-          ))))
-    )
-      return yield* refuse(
-        `This machine still rents from ${name}. End that first. \`roamspace list\` shows what there is.`,
-      );
+    // Whoever cannot see a machine takes it for gone, and it would cost money without anyone who ends it.
+    if (!forget && before !== undefined && (before.key !== key || (before.region ?? null) !== region))
+      for (const { cloud: from, machine } of yield* rentalFiles.all)
+        if (from === name && (yield* cloud.find(machine)) === undefined)
+          return yield* refuse(
+            `${machine} is still rented from ${name}, and this key does not find it${region === null ? "" : ` in ${region}`}. End it first, or use a key of the same project or account. If you deleted it at ${name} yourself, add --forget.`,
+          );
     yield* store(files.clouds, Clouds, {
       ...added,
       [name]: { key, ...(region === null ? {} : { region }) },
@@ -712,7 +708,8 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
         `Agents cannot rent from ${name}. It does not end a machine by itself, so if this machine is off, the costs could go over a budget. You can rent there yourself, with \`roamspace burst\`.`,
       );
     // `away` rents a size without naming the provider.
-    for (const other of Object.keys((yield* load(files.clouds, Clouds)) ?? {})) {
+    // Another machine can have a key for the other one.
+    for (const other of Object.keys(CLOUDS)) {
       if (other === name) continue;
       const both = (yield* budgets.read(other)).policies.find((one) => names?.includes(one.name));
       if (both !== undefined)
@@ -1127,7 +1124,8 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
       capacity: 10,
       // Agents can ask every second.
       timeToLive: "1 minute",
-      lookup: (name: string) => Effect.flatMap(cloudOf(name), (cloud) => cloud.offers),
+      // The region is only in the key, because prices differ between them.
+      lookup: (key: string) => Effect.flatMap(cloudOf(key.split(" ")[0]!), (cloud) => cloud.offers),
     });
     const relay = relayOf(ports);
     const agentPorts: AgentPorts = {
@@ -1137,9 +1135,12 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
       rentals: rentalFiles.all,
       clouds: Effect.map(
         Effect.orElseSucceed(load(files.clouds, Clouds), () => undefined),
-        (added) => Object.keys(added ?? {}).filter((name) => CLOUDS[name]?.endsItself === true),
+        (added) => forAgents(Object.keys(added ?? {})),
       ),
-      offers: (name) => Cache.get(offersOf, name),
+      offers: (name) =>
+        Effect.flatMap(load(files.clouds, Clouds), (added) =>
+          Cache.get(offersOf, `${name} ${added?.[name]?.region ?? ""}`),
+        ),
       own: ownOf(ports).offers,
       getting: new Set(),
       stops: new Map(),

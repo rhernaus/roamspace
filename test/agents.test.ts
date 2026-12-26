@@ -265,6 +265,18 @@ const pass = Effect.fnUntraced(function* (world: World, service: Service, ms: nu
 });
 const last = (world: World) => world.answers.at(-1)!;
 
+it.effect("an agent hears that data can cost extra, where that is not in the price", () =>
+  Effect.gen(function* () {
+    yield* TestClock.setTime(START);
+    const world = makeWorld();
+    world.offers = { ...world.offers, withoutTraffic: true };
+    const service = world.start();
+    yield* Effect.forkDetach(service.ask(RENT));
+    yield* pass(world, service, MINUTE, true);
+    assert.include(last(world).text, "$0.036 at most, and data that it sends out can cost extra.");
+  }),
+);
+
 it.effect("an agent rents, uses and ends a machine, and pays for the time", () =>
   Effect.gen(function* () {
     yield* TestClock.setTime(START);

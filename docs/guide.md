@@ -200,7 +200,7 @@ This needs a key of a cloud provider. The key stays on this machine, so run this
 
 ```sh
 roamspace cloud add boat --key boat.key
-roamspace cloud add aws --key aws.key --region eu-central-1
+roamspace cloud add aws --key aws.key --region eu-central-1   # or another one
 ```
 
 | Provider | What is in the key file | `--region` | Who can rent |
@@ -252,8 +252,8 @@ size gives the same machine, unless they add `--another`. [How that works](how-i
   Boat and Google delete it. At AWS, it shuts itself down, and AWS then deletes it.
 - **Did you add more providers?** Then name one: `roamspace burst demo --cloud aws --size c7i.xlarge`.
 - **A workspace has one provider for its agents.** To change it, first use `--off` for the old one.
-- **To use another key or region,** first end what is rented there, and run `roamspace cloud add` again. If the old
-  key does not work anymore, you can replace it at once.
+- **To use another key or region,** run `roamspace cloud add` again. While something is rented there, the new key has to
+  be of the same project or account, or nothing would end that machine.
 
 #### A key for AWS
 

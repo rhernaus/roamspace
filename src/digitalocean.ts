@@ -19,6 +19,24 @@ const SIZES = /^(?:s-\d+vcpu-\d+gb|c-\d+)$/u;
 
 const Droplet = Schema.Struct({ id: Schema.Int, name: Schema.String });
 
+const Size = Schema.Struct({
+  slug: Schema.String,
+  vcpus: Schema.Finite,
+  memory: Schema.Finite,
+  disk: Schema.Finite,
+  price_hourly: Schema.Finite,
+  regions: Schema.Array(Schema.String),
+  available: Schema.Boolean,
+});
+const Sizes = Schema.Struct({
+  sizes: Schema.Array(Size),
+  links: Schema.optionalKey(
+    Schema.Struct({
+      pages: Schema.optionalKey(Schema.Struct({ next: Schema.optionalKey(Schema.String) })),
+    }),
+  ),
+});
+
 const connect = Effect.fn("digitalocean.connect")(function* (key: string, region: string) {
   const http = yield* HttpClient.HttpClient;
   const provide = Effect.provideService(HttpClient.HttpClient, http);
@@ -55,26 +73,16 @@ const connect = Effect.fn("digitalocean.connect")(function* (key: string, region
         Effect.map((id) => ({ id, seconds })),
         provide,
       ),
-    offers: call(
-      "GET",
-      "/sizes?per_page=200",
-      Schema.Struct({
-        sizes: Schema.Array(
-          Schema.Struct({
-            slug: Schema.String,
-            vcpus: Schema.Finite,
-            memory: Schema.Finite,
-            disk: Schema.Finite,
-            price_hourly: Schema.Finite,
-            regions: Schema.Array(Schema.String),
-            available: Schema.Boolean,
-          }),
-        ),
-      }),
-    ).pipe(
-      Effect.map((reply) => ({
+    offers: Effect.gen(function* () {
+      const sizes: Array<typeof Size.Type> = [];
+      for (let page = 1, more = true; more; page += 1) {
+        const reply = (yield* call("GET", `/sizes?per_page=200&page=${page}`, Sizes))!;
+        sizes.push(...reply.sizes);
+        more = reply.links?.pages?.next !== undefined;
+      }
+      return {
         currency: "$",
-        offers: reply!.sizes
+        offers: sizes
           .filter((one) => SIZES.test(one.slug) && one.regions.includes(region))
           .filter(({ memory, disk }) => memory >= 4096 && disk >= LEAST_DISK_GB)
           .map(({ slug, vcpus, memory, price_hourly, available }) => ({
@@ -85,9 +93,8 @@ const connect = Effect.fn("digitalocean.connect")(function* (key: string, region
             unavailable: available ? null : "DigitalOcean does not offer it now.",
           })),
         left: null,
-      })),
-      provide,
-    ),
+      };
+    }).pipe(provide),
     address: (id) =>
       call(
         "GET",

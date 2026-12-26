@@ -22,6 +22,8 @@ const withMachine = <A, E>(
   use: (world: {
     readonly machine: WorkspaceMachine.WorkspaceMachine["Service"];
     readonly keys: Set<string>;
+    readonly servers: Map<string, ReadonlyArray<{ readonly id: number }>>;
+    readonly budgets: Map<string, unknown>;
     readonly added: () => unknown;
     readonly rents: (cloud: string) => void;
   }) => Effect.Effect<A, E>,
@@ -34,17 +36,24 @@ const withMachine = <A, E>(
     ...{ accessKeyId: "id", secretAccessKey: "secret" },
   });
   const keys = new Set(["one", "two"]);
+  const servers = new Map<string, ReadonlyArray<{ readonly id: number }>>();
+  const budgets = new Map<string, unknown>();
   const http = HttpClient.make((asked) =>
     Effect.sync(() => {
       const reply = (status: number, body: unknown) =>
-        HttpClientResponse.fromWeb(asked, new Response(JSON.stringify(body), { status }));
-      if (!keys.has(asked.headers.authorization?.slice("Bearer ".length) ?? "")) return reply(401, { message: "No." });
-      if (asked.url.includes("/servers")) return reply(200, { servers: [] });
+        HttpClientResponse.fromWeb(asked, new Response(JSON.stringify(body), { status, headers: { etag: '"1"' } }));
+      const budget = /\/budgets\/(\w+)\.json/u.exec(asked.url)?.[1];
+      if (budget !== undefined) return budgets.has(budget) ? reply(200, budgets.get(budget)) : reply(404, {});
+      const key = asked.headers.authorization?.slice("Bearer ".length) ?? "";
+      if (!keys.has(key)) return reply(401, { message: "No." });
+      if (asked.url.includes("/servers")) return reply(200, { servers: servers.get(key) ?? [] });
       if (asked.url.includes("/pricing"))
         return reply(200, {
           pricing: {
             currency: "EUR",
-            primary_ips: [{ type: "ipv4", prices: [{ location: "fsn1", price_hourly: { gross: "0.001" } }] }],
+            primary_ips: [
+              { type: "ipv4", prices: ["fsn1", "hel1"].map((location) => ({ location, price_hourly: { gross: "0.001" } })) },
+            ],
           },
         });
       return reply(200, {
@@ -52,8 +61,8 @@ const withMachine = <A, E>(
         server_types: [
           {
             ...{ name: "cpx32", cores: 4, memory: 8, disk: 160, architecture: "x86" },
-            prices: [{ location: "fsn1", price_hourly: { gross: "0.01" } }],
-            locations: [{ name: "fsn1", available: true }],
+            prices: ["fsn1", "hel1"].map((location) => ({ location, price_hourly: { gross: "0.01" } })),
+            locations: ["fsn1", "hel1"].map((name) => ({ name, available: true })),
           },
         ],
       });
@@ -63,7 +72,7 @@ const withMachine = <A, E>(
     const machine = yield* WorkspaceMachine.WorkspaceMachine;
     return yield* use({
       machine,
-      keys,
+      ...{ keys, servers, budgets },
       added: () => {
         const file = NodePath.join(home, "clouds.json");
         return NodeFS.existsSync(file) ? JSON.parse(NodeFS.readFileSync(file, "utf8")) : {};
@@ -103,8 +112,8 @@ it.live("a provider is only added with a key and a place that work", () =>
   ),
 );
 
-it.live("a key stays while a machine is rented with it, unless it does not work anymore", () =>
-  withMachine(({ machine, added, keys, rents }) =>
+it.live("another key or region has to find what is rented, or nothing would end that", () =>
+  withMachine(({ machine, added, keys, servers, rents }) =>
     Effect.gen(function* () {
       yield* machine.addCloud("hetzner", "one", "fsn1");
       rents("digitalocean");
@@ -112,12 +121,33 @@ it.live("a key stays while a machine is rented with it, unless it does not work 
       yield* machine.addCloud("hetzner", "one", "fsn1");
       rents("hetzner");
       assert.lengthOf(yield* machine.rentals, 1);
-      const no = yield* Effect.flip(machine.addCloud("hetzner", "two", "fsn1"));
-      assert.include(no.message, "End that first");
-      yield* machine.addCloud("hetzner", "one", "fsn1");
-      keys.delete("one");
+      // Of another project, whether the old one still works or not.
+      for (const gone of [undefined, "one"]) {
+        if (gone !== undefined) keys.delete(gone);
+        const no = yield* Effect.flip(machine.addCloud("hetzner", "two", "fsn1"));
+        assert.include(no.message, "roamspace-1a2b3c4d is still rented from hetzner");
+      }
+      assert.deepStrictEqual(added(), { hetzner: { key: "one", region: "fsn1" } });
+      servers.set("two", [{ id: 1 }]);
       yield* machine.addCloud("hetzner", "two", "fsn1");
       assert.deepStrictEqual(added(), { hetzner: { key: "two", region: "fsn1" } });
+      servers.clear();
+      assert.include((yield* Effect.flip(machine.addCloud("hetzner", "two", "hel1"))).message, "in hel1");
+      yield* machine.addCloud("hetzner", "two", "hel1", true);
+      assert.deepStrictEqual(added(), { hetzner: { key: "two", region: "hel1" } });
+    }),
+  ),
+);
+
+it.live("a workspace has one provider for its agents, also if this machine has no key for the other", () =>
+  withMachine(({ machine, budgets }) =>
+    Effect.gen(function* () {
+      const limits = { month: 5_000_000, sizes: ["small"], hours: 2 };
+      budgets.set("boat", { policies: [{ name: "demo", workspace: "w", ...limits }], rentals: [] });
+      const no = yield* Effect.flip(machine.setBudget("aws", ["site", "demo"], limits));
+      assert.include(no.message, "Agents in demo may already rent from boat");
+      // This one gets further.
+      assert.include((yield* Effect.flip(machine.setBudget("aws", ["site"], limits))).message, "There is no key for aws");
     }),
   ),
 );

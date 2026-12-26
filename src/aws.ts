@@ -164,15 +164,24 @@ const connect = Effect.fn("aws.connect")(function* (key: string, region: string)
         ["InvalidGroup.Duplicate"],
       );
       const id = made === undefined ? undefined : field(made, "groupId");
-      if (id !== undefined)
-        yield* ec2("AuthorizeSecurityGroupIngress", {
+      for (let attempt = 0; id !== undefined && !group.open; attempt += 1) {
+        const rule = {
           GroupId: id,
           "IpPermissions.1.IpProtocol": "tcp",
           "IpPermissions.1.FromPort": "22",
           "IpPermissions.1.ToPort": "22",
           "IpPermissions.1.IpRanges.1.CidrIp": "0.0.0.0/0",
-        });
-      group = id === undefined ? yield* look : { id, open: true };
+        };
+        // AWS can still say this about a new group for a while.
+        const done = yield* ec2("AuthorizeSecurityGroupIngress", rule, attempt < 24 ? ["InvalidGroup.NotFound"] : []);
+        if (done === undefined) yield* Effect.sleep("5 seconds");
+        else group = { id, open: true };
+      }
+    }
+    // Another rental can have made it just now.
+    for (let attempt = 0; !group.open && attempt < 6; attempt += 1) {
+      yield* Effect.sleep("5 seconds");
+      group = yield* look;
     }
     if (group.id === undefined)
       return yield* new CloudError({ detail: `AWS does not show the security group ${GROUP}.` });
@@ -298,7 +307,7 @@ const connect = Effect.fn("aws.connect")(function* (key: string, region: string)
     remove: (id) =>
       Effect.gen(function* () {
         // AWS can also say this about one that it has only just made.
-        for (let attempt = 0; attempt < 12; attempt += 1) {
+        for (let attempt = 0; attempt < 60; attempt += 1) {
           const ended = yield* ec2("TerminateInstances", { "InstanceId.1": id }, ["InvalidInstanceID.NotFound"]);
           if (ended !== undefined) return;
           yield* Effect.sleep("5 seconds");

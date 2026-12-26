@@ -11,7 +11,7 @@ import * as TestClock from "effect/testing/TestClock";
 import { HttpClient, HttpClientResponse } from "effect/http";
 
 import { firstStart } from "../src/clouds.ts";
-import { CLOUDS } from "../src/providers.ts";
+import { CLOUDS, forAgents } from "../src/providers.ts";
 import { bootScript } from "../src/rented.ts";
 
 const NAME = "roamspace-1a2b3c4d";
@@ -72,6 +72,7 @@ it("agents can rent only where a machine ends without anyone at home", () => {
       ["digitalocean", false],
     ],
   );
+  assert.deepStrictEqual(forAgents(["hetzner", "aws", "digitalocean", "unknown", "boat"]), ["aws", "boat"]);
 });
 
 const hetzner = (answer: (sent: Sent) => Reply) => play("hetzner", "token", "fsn1", answer);
@@ -192,14 +193,15 @@ it.effect("DigitalOcean makes one machine, with a name that others can have too"
       if (url.includes("/sizes"))
         return {
           body: {
-            sizes: [
+            links: url.endsWith("&page=1") ? { pages: { next: "https://api.digitalocean.com/v2/sizes?page=2" } } : {},
+            sizes: (url.endsWith("&page=1") ? [["s-8vcpu-16gb", 8, 16384, 0.14286, ["fra1"], true]] : [
               ["s-4vcpu-8gb", 4, 8192, 0.07143, ["fra1"], true],
               ["c-8", 8, 16384, 0.25, ["fra1"], false],
               ["s-1vcpu-1gb", 1, 1024, 0.009, ["fra1"], true],
               ["c-4", 4, 8192, 0.125, ["nyc3"], true],
               ["c-2", 2, 4096, 0.0625, ["fra1"], true],
               ["gpu-h100x1-80gb", 20, 245760, 3.39, ["fra1"], true],
-            ].map(([slug, vcpus, memory, price_hourly, regions, available]) => ({
+            ]).map(([slug, vcpus, memory, price_hourly, regions, available]) => ({
               ...{ slug, vcpus, memory, price_hourly, regions, available, disk: slug === "c-2" ? 25 : 80 },
             })),
           },
@@ -230,6 +232,7 @@ it.effect("DigitalOcean makes one machine, with a name that others can have too"
     assert.deepStrictEqual(
       (yield* offers).offers.map(({ size, memoryGb, price, unavailable }) => [size, memoryGb, price, unavailable]),
       [
+        ["s-8vcpu-16gb", 16, 142_860, null],
         ["s-4vcpu-8gb", 8, 71_430, null],
         ["c-8", 16, 250_000, "DigitalOcean does not offer it now."],
       ],
@@ -257,7 +260,8 @@ it.effect("Google deletes the machine on time, and it has no account of the owne
   Effect.gen(function* () {
     let looks = 0;
     const { sent, cloud } = google("a@example.com", "europe-west4-a", ({ method, url }) => {
-      if (url.includes("/firewalls")) return method === "GET" ? { status: 404, body: {} } : { body: { name: "rule", status: "DONE" } };
+      if (url.includes("/firewalls")) return method === "GET" ? { status: 404, body: {} } : { body: { name: "rule", status: "RUNNING" } };
+      if (url.endsWith("/global/operations/rule")) return { body: { name: "rule", status: "DONE" } };
       if (url.includes("/operations/")) return { body: { name: "op", status: (looks += 1) < 3 ? "RUNNING" : "DONE" } };
       return { body: { name: "op", status: "RUNNING" } };
     });
@@ -270,6 +274,7 @@ it.effect("Google deletes the machine on time, and it has no account of the owne
     );
     const rule = sent.find(({ method, url }) => method === "POST" && url.endsWith("/firewalls"))!;
     assert.deepInclude(JSON.parse(rule.body), { targetTags: ["roamspace"] });
+    assert.isTrue(sent.some(({ url }) => url.endsWith("/global/operations/rule")));
     const made = sent.find(({ method, url }) => method === "POST" && url.endsWith("/instances"))!;
     assert.strictEqual(made.headers.authorization, "Bearer ya29");
     const body = JSON.parse(made.body);
@@ -306,6 +311,19 @@ it.effect("Google made the machine, also if it does not say how that goes", () =
       return { body: { name: method === "POST" ? "op" : NAME, status: "RUNNING" } };
     });
     assert.deepStrictEqual(yield* patiently((yield* cloud).create(request)), { id: NAME, seconds: 7200 });
+  }),
+);
+
+it.effect("Google has not made a machine while it is still busy, so that one is looked for", () =>
+  Effect.gen(function* () {
+    let looked = 0;
+    const { cloud } = google("g@example.com", "europe-west4-a", ({ method, url }) => {
+      if (url.includes("/firewalls")) return { body: {} };
+      if (url.endsWith(`/instances/${NAME}`)) return (looked += 1) < 3 ? { status: 404, body: {} } : { body: { name: NAME } };
+      return { body: { name: "op", status: "RUNNING", method } };
+    });
+    assert.strictEqual((yield* patiently((yield* cloud).create(request))).id, NAME);
+    assert.strictEqual(looked, 3);
   }),
 );
 
@@ -438,10 +456,29 @@ it.effect("AWS deletes a machine that it did not know at first, and a closed gro
     const { create, remove } = yield* cloud;
     yield* patiently(remove("i-1"));
     assert.strictEqual(asked, 3);
-    const no = yield* Effect.flip(create(request));
+    const no = yield* patiently(Effect.flip(create(request)));
     assert.isTrue(no.refused);
     assert.include(no.message, "lets nobody in");
     assert.strictEqual(actionOf(sent.at(-1)!), "DescribeSecurityGroups");
+  }),
+);
+
+it.effect("AWS gets the rule for a new group, also if it does not know that group at first", () =>
+  Effect.gen(function* () {
+    let tries = 0;
+    const { sent, cloud } = play("aws", AWS_KEY, "eu-central-1", (one) => {
+      const action = actionOf(one);
+      if (action === "DescribeSecurityGroups") return { body: "<r><securityGroupInfo/></r>" };
+      if (action === "CreateSecurityGroup") return { body: "<r><groupId>sg-1</groupId></r>" };
+      if (action === "AuthorizeSecurityGroupIngress" && (tries += 1) < 3)
+        return { status: 400, body: awsError("InvalidGroup.NotFound") };
+      return { body: "<r><instanceId>i-3</instanceId></r>" };
+    });
+    const { create, find } = yield* cloud;
+    assert.strictEqual((yield* patiently(create(request))).id, "i-3");
+    assert.strictEqual(tries, 3);
+    yield* find(NAME);
+    assert.strictEqual(new URLSearchParams(sent.at(-1)!.body).get("Filter.1.Name"), "client-token");
   }),
 );
 
@@ -484,6 +521,7 @@ it.effect("AWS's prices have the disk and address in them, and are unknown where
     // 0.2 + 60 × 0.088 / 672 + 0.005
     assert.deepInclude(known.offers[1], { size: "c7i.xlarge", price: 212_858, unavailable: null });
     assert.deepInclude(known.offers[0], { size: "c7i.large", price: null });
+    assert.isTrue(known.withoutTraffic);
     assert.match(sent[0]!.headers.authorization!, /us-east-1\/pricing\/aws4_request/u);
     const before = sent.length;
     yield* offers;

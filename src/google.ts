@@ -175,6 +175,8 @@ const connect = Effect.fn("google.connect")(function* (key: string, zone: string
         detail: `Google answered: ${operation.error.errors.map(({ message }) => message).join(" ")}`,
         refused: true,
       });
+    if (operation.status !== "DONE")
+      return yield* new CloudError({ detail: "Google takes too long.", refused: false });
   });
   /** Lets SSH in, but only to machines from here. The owner can make it stricter afterwards. */
   const letIn = Effect.gen(function* () {

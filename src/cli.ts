@@ -579,6 +579,10 @@ const cloudAddCommand = Command.make("add", {
     ),
     Flag.optional,
   ),
+  forget: Flag.Boolean("forget").pipe(
+    Flag.withDescription("Also if the new key does not find what is rented there now. Only if you deleted that at the provider yourself."),
+    Flag.withDefault(false),
+  ),
 }).pipe(
   Command.withDescription("Let this machine rent others from a cloud provider."),
   Command.withHandler((flags) =>
@@ -589,6 +593,7 @@ const cloudAddCommand = Command.make("add", {
           flags.cloud,
           (yield* readFile(flags.key)).trim(),
           Option.getOrNull(flags.region),
+          flags.forget,
         );
         yield* Console.log(
           `✓ This machine can rent from ${flags.cloud}.\n\nRent one for a workspace's heavy commands with:\n  roamspace burst <name> --cloud ${flags.cloud} --size <size>${CLOUDS[flags.cloud]?.endsItself === false ? `\n\n${staysOn(flags.cloud)} So agents cannot rent there by themselves.` : ""}`,
@@ -837,6 +842,8 @@ const burstCommand = Command.make("burst", {
         const price = providers.length === 1 && offer ? `, for ${priceOf(offer, provider!.currency)}` : "";
         // It watches the rented machine and deletes it.
         yield* machine.ensureService;
+        const from = own === undefined ? yield* machine.cloudNamed(Option.getOrNull(flags.cloud)) : OWN;
+        if (CLOUDS[from]?.endsItself === false) yield* Console.log(staysOn(from));
         const rental = yield* machine.burst({
           name,
           cloud: own === undefined ? Option.getOrNull(flags.cloud) : OWN,
@@ -846,7 +853,7 @@ const burstCommand = Command.make("burst", {
           tell: Console.log,
         });
         yield* Console.log(
-          `✓ ${name} can use ${labelOf(rental)}, ${own !== undefined ? "your own machine" : `rented from ${rental.cloud}${price}`}.\n\nAgents run heavy commands there with \`away <command>\`, or \`away --on ${labelOf(rental)} <command>\` if there are more machines. The rest stays here.\n${own === undefined ? "The machine" : "The container there"} is deleted after ${idleMinutes} min without such a command, and at ${clockTime(rental.until)} at the latest. End it earlier with:\n  roamspace burst ${name} --stop --on ${labelOf(rental)}${CLOUDS[rental.cloud]?.endsItself === false ? `\n\n${staysOn(rental.cloud)}` : ""}`,
+          `✓ ${name} can use ${labelOf(rental)}, ${own !== undefined ? "your own machine" : `rented from ${rental.cloud}${price}`}.\n\nAgents run heavy commands there with \`away <command>\`, or \`away --on ${labelOf(rental)} <command>\` if there are more machines. The rest stays here.\n${own === undefined ? "The machine" : "The container there"} is deleted after ${idleMinutes} min without such a command, and at ${clockTime(rental.until)} at the latest. End it earlier with:\n  roamspace burst ${name} --stop --on ${labelOf(rental)}`,
         );
       }),
     ),
