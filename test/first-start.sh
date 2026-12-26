@@ -33,7 +33,9 @@ node -e '
 trap 'kill $! || true' EXIT
 # Hetzner and DigitalOcean give root a password that has to be changed first.
 sudo chage -d 0 root
-node test/first-start.ts "$work/program" http://127.0.0.1:8099/ "$work/id.pub" > "$work/first"
+# Node itself does not load the text files that the code imports.
+npx esbuild test/first-start.ts --bundle --platform=node --log-level=warning --outfile="$work/first-start.cjs"
+node "$work/first-start.cjs" "$work/program" http://127.0.0.1:8099/ "$work/id.pub" > "$work/first"
 sudo env -i PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin setsid -w bash "$work/first" < /dev/null
 
 cat "$work/report"
