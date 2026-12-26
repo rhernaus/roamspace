@@ -39,6 +39,21 @@ it("only what the user typed counts as theirs", () => {
   assert.deepStrictEqual(T3.readChat(db, "none", 2), []);
 });
 
+it("counts what waits for the user, and nothing else", () => {
+  const db = new DatabaseSync(":memory:");
+  db.exec("CREATE TABLE orchestration_v2_projection_runtime_requests (kind TEXT, status TEXT); CREATE TABLE orchestration_v2_projection_turn_items (type TEXT, payload_json TEXT)");
+  const request = db.prepare("INSERT INTO orchestration_v2_projection_runtime_requests VALUES (?, ?)");
+  const item = db.prepare("INSERT INTO orchestration_v2_projection_turn_items VALUES (?, ?)");
+  for (const [kind, status] of [["user_input", "resolved"], ["command", "expired"], ["dynamic_tool_call", "pending"], ["auth_refresh", "pending"]] as const) request.run(kind, status);
+  item.run("secret_request", '{"secretStatus":"saved"}');
+  item.run("command_execution", "{}");
+  assert.strictEqual(T3.countAsking(db), 0);
+  request.run("user_input", "pending");
+  request.run("command", "pending");
+  item.run("secret_request", '{"secretStatus":"pending"}');
+  assert.strictEqual(T3.countAsking(db), 3);
+});
+
 it("away asks for the thread that T3 Code names", () => {
   assert.include(fs.readFileSync("image/away.mjs", "utf8"), `process.env.${T3.THREAD}`);
 });

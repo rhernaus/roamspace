@@ -99,6 +99,20 @@ export function countRuns(db: DatabaseSync): { readonly busy: number; readonly t
 }
 
 /**
+ * What waits for an answer of the user: questions, approvals and secrets. After a restart, T3 Code continues a turn that
+ * was cut short, unless its own setting for that is off. But it does not ask these again.
+ */
+export function countAsking(db: DatabaseSync): number {
+  const [requests, items] = ["orchestration_v2_projection_runtime_requests", "orchestration_v2_projection_turn_items"];
+  for (const table of [requests, items]) mustBeTable(db, table);
+  const count = (sql: string) => Number(db.prepare(sql).get()?.n);
+  return (
+    count(`SELECT count(*) AS n FROM ${requests} WHERE status = 'pending' AND kind NOT IN ('dynamic_tool_call', 'auth_refresh')`) +
+    count(`SELECT count(*) AS n FROM ${items} WHERE type = 'secret_request' AND json_extract(payload_json, '$.secretStatus') = 'pending'`)
+  );
+}
+
+/**
  * Continues the event numbers from `next` and marks every earlier one as pruned. T3 Code cannot
  * tell that a device's position comes from another copy (pingdotgg/t3code#63536), but it answers
  * a pruned position with a full snapshot.

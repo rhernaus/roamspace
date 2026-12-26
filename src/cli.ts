@@ -202,6 +202,13 @@ const tellRunning = (host: WorkspaceHost["Service"], name: string) =>
     Console.log(`✓ ${name} is running here${record ? `, with ${describeImage(record.image)}` : ""}.`),
   );
 
+const interruptFlag = Flag.Boolean("interrupt").pipe(
+  Flag.withDescription(
+    "Restart it also if an agent is busy. T3 Code continues the turn afterwards, but commands that run are cut off.",
+  ),
+  Flag.withDefault(false),
+);
+
 const startCommand = Command.make("start", {
   ...homeFlag,
   name: nameArgument,
@@ -227,6 +234,7 @@ const startCommand = Command.make("start", {
     Flag.withDescription("Change its time zone, such as Europe/Amsterdam, also for scheduled tasks."),
     Flag.optional,
   ),
+  interrupt: interruptFlag,
 }).pipe(
   Command.withDescription("Run a saved workspace on this machine. Or change the T3 Code version, image, Docker or time zone of one that runs here."),
   Command.withHandler((flags) =>
@@ -252,6 +260,7 @@ const startCommand = Command.make("start", {
           ),
           docker: Option.getOrUndefined(flags.docker),
           timeZone,
+          interrupt: flags.interrupt,
         });
         yield* tellRunning(host, flags.name);
         if (started.continuedFrom !== null)
@@ -302,6 +311,7 @@ const releaseCommand = Command.make("release", {
 const restartCommand = Command.make("restart", {
   ...homeFlag,
   name: nameArgument,
+  interrupt: interruptFlag,
 }).pipe(
   Command.withDescription(
     "Stop a workspace and start it again here, on the image of this roamspace version. To change T3 Code, use `start --t3`.",
@@ -316,7 +326,7 @@ const restartCommand = Command.make("restart", {
         const host = yield* machine.host;
         if ((yield* host.status(name)).record?.state === "saved")
           return yield* usage(`${name} is not running. Start it with \`roamspace start ${name}\`.`);
-        yield* host.start({ name, restart: true });
+        yield* host.start({ name, restart: true, interrupt: flags.interrupt });
         yield* tellRunning(host, name);
       }),
     ),

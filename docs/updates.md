@@ -15,7 +15,8 @@ Do this on all machines at the same time. They all need the same version.
    systemctl --user restart roamspace
    ```
 
-4. Restart each workspace once: `roamspace restart demo`. That gives it the new image, with the newest `away`.
+4. Restart each workspace once: `roamspace restart demo`. That gives it the new image, with the newest `away`. Is an agent
+   busy? Then wait, or [interrupt it](#restart-while-an-agent-is-busy).
 
 A workspace with [your own image](guide.md#your-own-image) keeps that one. Build it again from the new version's image,
 push it under a new tag, and start the workspace with `--image`.
@@ -29,9 +30,27 @@ to update an existing workspace:
 roamspace start demo --t3 0.1.18
 ```
 
-Run it on the machine that has the workspace, when no agent is busy. It restarts the workspace, and afterwards you cannot
+Run it on the machine that has the workspace, when no agent is busy, or [with
+`--interrupt`](#restart-while-an-agent-is-busy). It restarts the workspace, and afterwards you cannot
 go back to an older release. T3 Code's own **Update** skips a workspace, and says "needs a manual update". This is that
 update.
+
+## Restart while an agent is busy
+
+`roamspace restart demo` refuses while an agent is busy. To restart anyway:
+
+```sh
+roamspace restart demo --interrupt
+```
+
+T3 Code then continues the turn by itself, and tells the agent that it was cut short. **Commands that run are cut off**,
+such as a long test, and so are subagents. The agent has to start them again.
+
+- **Does an agent wait for your answer or approval?** Then it still refuses, because the question would be lost.
+- **Keep the setting on** in T3 Code: **Settings → Maintenance → Continue threads after restarts**. Without it, the turn
+  stays interrupted.
+- **Not for a move:** `roamspace release` waits until no agent is busy. On the next machine, an agent first needs your
+  sign-in.
 
 ## Notes for each version
 
