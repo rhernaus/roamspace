@@ -18,6 +18,8 @@ jobs:
       - uses: actions/setup-node@v7
         with: { node-version: 26, cache: pnpm }
       - run: pnpm install --frozen-lockfile
+      # Docker's new way to store images compresses these first, which takes longer than the checks.
+      - run: echo '{"features":{"containerd-snapshotter":false}}' | sudo tee /etc/docker/daemon.json && sudo systemctl restart docker
       - name: Find the newest T3 Code versions
         id: t3
         run: |
