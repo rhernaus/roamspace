@@ -396,7 +396,7 @@ export const answerAsk = Effect.fn("agents.answerAsk")(function* (
     const over = whyNot(budget, wish) ?? whyNotTotal(total, wish);
     if (over !== undefined) {
       if (thread === undefined)
-        return yield* refuse(`${over} The user can approve more, but only for an agent in a thread of T3 Code.`);
+        return yield* refuse(`${over} The user can approve more, but only for an agent in a thread of T3 Code. If you are in one, this workspace has to be restarted once.`);
       const approval = ports.approvals.ask(wanted!, decidedAt);
       if (!isApproved(chat, approval))
         return yield* refuse(
@@ -429,7 +429,11 @@ export const answerAsk = Effect.fn("agents.answerAsk")(function* (
       Effect.catch((error) =>
         // The rest can hold what the machine printed at its start.
         error instanceof BudgetError || mine !== undefined
-          ? Effect.andThen(Effect.logInfo(error.message, { name }), refuse(error.message))
+          ? Effect.andThen(
+              Effect.logInfo(error.message, { name }),
+              // Another rental was faster. The next time, it says what the user can do.
+              refuse(error instanceof BudgetError ? `${error.message} If you still need it, run the same command once more.` : error.message),
+            )
           : Effect.andThen(
               Effect.logWarning(error.message, { name }),
               reply({ state: "failed", text: "That did not work. If there is a machine, it is being deleted. The owner's log says why." }),

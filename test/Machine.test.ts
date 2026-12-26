@@ -5,11 +5,13 @@ import * as NodePath from "node:path";
 
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { assert, it } from "@effect/vitest";
+import { assert, it, vi } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import { Command } from "effect/cli";
 import { HttpClient, HttpClientResponse } from "effect/http";
 
+import { command } from "../src/cli.ts";
 import * as WorkspaceMachine from "../src/Machine.ts";
 import * as ProcessRunner from "../src/ProcessRunner.ts";
 
@@ -18,6 +20,14 @@ const rental = (cloud: string) => ({
   ...{ idleMs: 1, access: null, ending: false, stop: false, seenAt: 0, problem: null },
 });
 
+const GOOGLE_KEY = JSON.stringify({
+  ...{ project_id: "p", client_email: "machine-test@example.com" },
+  private_key: NodeCryptoCore.generateKeyPairSync("rsa", { modulusLength: 2048 }).privateKey.export({ type: "pkcs8", format: "pem" }),
+});
+const sku = (description: string) => ({
+  ...{ description, category: { usageType: "OnDemand" }, serviceRegions: ["europe-west4"] },
+  pricingInfo: [{ pricingExpression: { tieredRates: [{ unitPrice: { nanos: 1_000_000 } }] } }],
+});
 /** A machine that is set up, with a Hetzner and a DigitalOcean where only `keys` work. */
 const withMachine = <A, E>(
   use: (world: {
@@ -29,6 +39,8 @@ const withMachine = <A, E>(
     readonly record: (name: string) => void;
     readonly added: () => unknown;
     readonly rents: (cloud: string) => void;
+    /** Runs `roamspace cloud budget` with these options. Gives what it printed, or why not. */
+    readonly budget: (...args: ReadonlyArray<string>) => Effect.Effect<string>;
   }) => Effect.Effect<A, E>,
 ) => {
   const home = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "roamspace-machine-"));
@@ -54,6 +66,10 @@ const withMachine = <A, E>(
       if (budget !== undefined) return budgets.has(budget) ? reply(200, budgets.get(budget)) : reply(404, {});
       const name = /\/(?:workspaces|records)\/([\w-]+)\.json/u.exec(asked.url)?.[1];
       if (name !== undefined) return records.has(name) ? reply(200, records.get(name)) : reply(404, {});
+      if (asked.url.includes("oauth2.googleapis")) return reply(200, { access_token: "t", expires_in: 3600 });
+      if (asked.url.includes("/skus"))
+        return reply(200, { skus: ["E2 Instance Core in", "E2 Instance Ram in", "Balanced PD Capacity in"].map(sku) });
+      if (asked.url.includes("compute.googleapis")) return reply(asked.url.includes("/instances/") ? 404 : 200, {});
       const key = asked.headers.authorization?.slice("Bearer ".length) ?? "";
       if (!keys.has(key)) return reply(401, { message: "No." });
       if (asked.url.includes("/servers")) return reply(200, { servers: servers.get(key) ?? [] });
@@ -78,11 +94,22 @@ const withMachine = <A, E>(
       });
     }),
   );
+  const platform = Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, Layer.succeed(HttpClient.HttpClient, http));
+  const budget = (...args: ReadonlyArray<string>) =>
+    Effect.gen(function* () {
+      const lines: string[] = [];
+      const log = vi.spyOn(console, "log").mockImplementation((line) => void lines.push(String(line)));
+      const done = yield* Effect.result(
+        Command.runWith(command, { version: "test" })(["cloud", "budget", "--home", home, ...args]),
+      );
+      log.mockRestore();
+      return done._tag === "Success" ? lines.join("\n") : `error: ${(done.failure as Error).message}`;
+    }).pipe(Effect.provide(platform)) as Effect.Effect<string>;
   return Effect.gen(function* () {
     const machine = yield* WorkspaceMachine.WorkspaceMachine;
     return yield* use({
       machine,
-      ...{ keys, servers, budgets },
+      ...{ keys, servers, budgets, budget },
       record: (name) =>
         records.set(name, {
           ...{ version: 1, workspace: NodeCryptoCore.randomUUID(), epoch: 1, claim: "c", machine: "home", image: "i" },
@@ -169,6 +196,63 @@ it.live("agents can get a budget at each provider, and a maximum for all togethe
       assert.deepInclude(total, { name: "demo", month: 7_000_000, spent: 0 });
       yield* machine.setTotal(null, null);
       assert.deepStrictEqual(yield* machine.totals, []);
+    }),
+  ),
+);
+
+it.live("a command that is wrong changes nothing, and each one does one thing", () =>
+  withMachine(({ budgets, record, budget }) =>
+    Effect.gen(function* () {
+      const limits = { month: 5_000_000, sizes: ["small"], hours: 2 };
+      record("demo");
+      assert.include(yield* budget(), "Add a cloud provider first");
+      budgets.set("boat", { policies: [{ name: "demo", workspace: "w", ...limits }], rentals: [] });
+      assert.include(yield* budget("--total", "8", "--for", "demo"), "demo: $8.00 per month, of which $0.00 is used.");
+      const before = JSON.stringify([...budgets]);
+      for (const [args, why] of [
+        [["boat", "--total", "9", "--for", "demo"], "Leave out boat"],
+        [["--total", "none"], "with --for"],
+        [["--total", "0", "--for", "demo"], "0.01 to 10000"],
+        [["--total", "lots", "--for", "demo"], "0.01 to 10000"],
+        [["--total", "9", "--for", "nobody"], "no workspace nobody"],
+        [["boat", "--month", "1", "--sizes", "small", "--for", "demo", "--total", "none"], "one at a time"],
+        [["--off", "--total", "none", "--for", "demo"], "one at a time"],
+        [["--off", "--hours", "2"], "one at a time"],
+        [["boat", "--month", "0", "--sizes", "small", "--for", "demo"], "0.01 to 10000"],
+        [["boat", "--month", "1", "--for", "demo"], "--month, --sizes and --for together"],
+        [["--for", "demo"], "Use --for together with"],
+        [["google"], "no key and no budget for google"],
+      ] as const)
+        assert.include(yield* budget(...args), why, args.join(" "));
+      assert.strictEqual(JSON.stringify([...budgets]), before);
+      // This machine has no key for it, and still shows what there is.
+      const shown = yield* budget();
+      assert.include(shown, "Agents may rent from boat in:\n  demo: $5.00 per month");
+      assert.include(shown, "There is no key for boat here");
+      // A name with a mistake in it ends nothing, and this says so.
+      assert.include(yield* budget("--off", "--for", "dmeo"), "These still may: demo at boat.");
+      assert.include(yield* budget("--off", "--for", "demo"), "Nobody else may.");
+      assert.deepStrictEqual(budgets.get("boat"), { policies: [], rentals: [] });
+      yield* budget("--total", "none", "--for", "demo");
+      assert.deepStrictEqual(budgets.get("total"), { caps: [] });
+    }),
+  ),
+);
+
+it.live("a maximum of an earlier workspace with the same name does not go unnoticed", () =>
+  withMachine(({ machine, budgets, record }) =>
+    Effect.gen(function* () {
+      record("demo");
+      yield* machine.setTotal(["demo"], 1_000_000);
+      // It was deleted and made again.
+      record("demo");
+      assert.isFalse(JSON.stringify(budgets.get("total")).includes("undefined"));
+      yield* machine.addCloud("google", GOOGLE_KEY, "europe-west4-a");
+      const limits = { month: 5_000_000, sizes: ["e2-standard-2"], hours: 2 };
+      assert.include((yield* Effect.flip(machine.setBudget("google", ["demo"], limits))).message, "from an earlier workspace with that name");
+      yield* machine.setTotal(["demo"], 1_000_000);
+      yield* machine.setBudget("google", ["demo"], limits);
+      assert.lengthOf((yield* machine.totals), 1);
     }),
   ),
 );

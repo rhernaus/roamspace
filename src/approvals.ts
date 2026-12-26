@@ -25,7 +25,7 @@ export interface Approval extends Wanted {
 
 /** The user can be away from their phone for a while. */
 const KEEP_MS = 12 * 3_600_000;
-/** An agent can ask for every size and number of hours. */
+/** For each workspace. An agent can ask for every size and number of hours. */
 const MOST = 50;
 /** None that look or sound like another one. */
 const LETTERS = "ACDEFHJKLMNPQRTUVWXY34679";
@@ -64,7 +64,9 @@ export const makeApprovals = () => {
       do code = Array.from({ length: 4 }, () => LETTERS[NodeCrypto.randomInt(LETTERS.length)]).join("");
       while (open.some((one) => one.code === code));
       const approval = { ...wanted, code, at: now };
-      open = [...open.slice(1 - MOST), approval];
+      const mine = open.filter(({ workspace }) => workspace === wanted.workspace);
+      const old = mine.length < MOST ? undefined : mine[0];
+      open = [...open.filter((one) => one !== old), approval];
       return approval;
     },
     /** Whoever rents this uses up the approval for it, also if there turned out to be enough money. */

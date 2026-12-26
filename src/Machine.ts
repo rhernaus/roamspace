@@ -785,6 +785,14 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
           `${name} has no size ${size} with a known price. Choose from: ${offers.flatMap((one) => (one.price === null ? [] : [one.size])).join(", ")}.`,
         );
     const whose = yield* whoseAre(ports, names ?? []);
+    // A new workspace with an old name is another one, and nobody would notice that its maximum is gone.
+    const old = (yield* budgets.caps).find((cap) =>
+      whose.some((one) => one.name === cap.name && one.workspace !== cap.workspace),
+    );
+    if (old !== undefined)
+      return yield* refuse(
+        `The maximum of ${old.name} is from an earlier workspace with that name. Set it again with \`roamspace cloud budget --total <amount> --for ${old.name}\`, or end it with \`--total none\`.`,
+      );
     yield* budgets.allow(name, now, whose.map((one): Policy => ({ ...one, ...limits })));
   });
   const setTotal: WorkspaceMachine["Service"]["setTotal"] = Effect.fn("WorkspaceMachine.setTotal")(
@@ -1237,7 +1245,7 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
       stops: new Map(),
       budgets: budgetsOf(ports),
       approvals: makeApprovals(),
-      chat: (name, thread) => workspaces.chat(name, thread, 50),
+      chat: (name, thread) => workspaces.chat(name, thread, 1000),
       burst,
       isOpen: Rentals.makeDoor(fs, asks.folders).isOpen,
       stop: (rental) =>

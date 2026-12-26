@@ -777,12 +777,16 @@ const cloudBudgetCommand = Command.make("budget", {
           return yield* usage("Use --for together with --month, --total or --off.");
         if (off) {
           // At the same time, so that trouble with one does not hold up the others.
-          const ended = yield* Effect.forEach(
+          const troubles = yield* Effect.forEach(
             named === null ? Object.keys(CLOUDS) : [named],
-            (cloud) => Effect.exit(machine.setBudget(cloud, names, null)),
+            (cloud) =>
+              Effect.match(machine.setBudget(cloud, names, null), {
+                onSuccess: () => [],
+                onFailure: ({ message }) => [`${cloud}: ${message}`],
+              }),
             { concurrency: "unbounded" },
           );
-          for (const one of ended) yield* one;
+          if (troubles.flat().length > 0) return yield* usage(troubles.flat().join("\n"));
           yield* Console.log(
             `✓ Agents${names === null ? "" : ` in ${names.join(", ")}`} may not rent${named === null ? "" : ` from ${named}`} anymore. The machine that rented one for them deletes it, normally within a minute. See \`roamspace list\` there.`,
           );
