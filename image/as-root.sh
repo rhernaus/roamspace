@@ -1,7 +1,7 @@
 #!/bin/bash
 # The only thing that runs as root in a workspace. Nobody in it can start this with any rights: the service on the
 # owner's machine does, from outside. An agent decides nothing here but the names of Debian packages.
-#   session <uid> <gid>            once, after each start
+#   session <uid> <gid>            after each start. The second time, it does nothing
 #   install <package>...
 set -euo pipefail
 export PATH=/usr/sbin:/usr/bin:/sbin:/bin HOME=/root LC_ALL=C.UTF-8
@@ -11,6 +11,7 @@ own=/run/roamspace
 case $1 in
   session)
     uid=$2 gid=$3
+    [ ! -e "$own/ready" ] || exit 0
     # Until now, the workspace's user could write these. An install script that trusts them could be led to a program of
     # an agent. New files, because someone can still have the old ones open.
     for file in passwd group; do
@@ -35,6 +36,7 @@ case $1 in
     # Without this folder, systemd thinks that it cannot work here.
     mkdir -p /run/systemd/system /run/user
     install -d -m 700 -o "$uid" -g "$gid" "/run/user/$uid"
+    touch "$own/ready"
     ;;
   install)
     shift

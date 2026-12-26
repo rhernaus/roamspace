@@ -82,8 +82,12 @@ describe.skipIf(IMAGE === undefined)("a workspace", () => {
     return { ask, use, end: () => child.stdin.end(), child };
   };
 
-  const launch = () =>
-    use((containers) => containers.launch({ id: ID, name: "demo", image: IMAGE!, directory: state, docker: false }));
+  const launch = async () => {
+    await use((containers) => containers.launch({ id: ID, name: "demo", image: IMAGE!, directory: state, docker: false }));
+    // The service does this at its next look, and again if it was interrupted.
+    await use((containers) => containers.equip(ID));
+    await use((containers) => containers.equip(ID));
+  };
 
   beforeAll(async () => {
     fs.mkdirSync(state);
@@ -119,10 +123,16 @@ describe.skipIf(IMAGE === undefined)("a workspace", () => {
     // It would remove something else.
     assert.include(await fails("systemd-standalone-sysusers", "opensysusers"), "E:");
     assert.strictEqual(sh("command -v systemd-run xxd | wc -l"), "2");
+    // Two at the same time are both remembered.
+    await use((containers) => Effect.all([containers.install(ID, ["sl"]), containers.install(ID, ["cowsay"])], { concurrency: 2 }));
+    assert.strictEqual(sh("cat /state/packages"), "cowsay\ngraphviz\nsl\nxxd");
+    // What only looks does no more than that.
+    assert.include(sh("apt-get -s install bsdgames 2>&1"), "Inst bsdgames");
+    assert.strictEqual(sh("sudo -n true 2>&1; ls /usr/games"), "sudo: there is no root in this workspace. Only `apt-get install <package>` works.\ncowsay\ncowthink\nsl");
+    sh("rm /state/packages");
   });
 
   it("installs what an agent asks for, and again after a start", { timeout: 240_000 }, async () => {
-    const status = () => Effect.succeed({ record: { workspace: ID }, owned: true } as never);
     /** As the service does. */
     const serve = async (done: () => boolean) => {
       const seen: Array<Ask["packages"]> = [];
@@ -131,7 +141,7 @@ describe.skipIf(IMAGE === undefined)("a workspace", () => {
           seen.push(ask!.packages);
           const install = (_: string, names: ReadonlyArray<string>) =>
             Effect.promise(() => use((containers) => containers.install(ID, names)));
-          void Effect.runPromise(answerInstall({ workspaces: { status }, containers: { install } }, "demo", ask!, (answer) => asks.answer("demo", id, answer)));
+          void Effect.runPromise(answerInstall({ install }, "demo", ask!, (answer) => asks.answer("demo", id, answer)));
         }
         return done();
       }));
@@ -195,19 +205,25 @@ describe.skipIf(IMAGE === undefined)("a workspace", () => {
     const cap = "cat /sys/fs/cgroup/session/screen.slice/screen-1.slice/memory.max";
     assert.strictEqual(sh(cap), String(6 * 1024 ** 3));
 
-    // Killed, so that it cannot clean up. Also what it started from its own shell goes.
-    sh(`DISPLAY=${screens[0]} setsid sleep 1234 > /dev/null 2>&1 &`);
-    assert.strictEqual(sh("pgrep -fc 'sleep 1234$'"), "1");
-    const pid = sh(`for p in $(pgrep -f 'screens tools'); do echo $p; done | head -1`);
-    assert.match(pid, /^\d+$/u);
+    // What an agent started from its own shell also loses its screen, and nothing else is touched.
+    sh(`DISPLAY=${screens[0]} setsid xterm -T shell > /dev/null 2>&1 & DISPLAY=${screens[0]} setsid sleep 1234 > /dev/null 2>&1 &`);
+    assert.isTrue(await until(10, () => sh("pgrep -fc 'xterm -T shell$'") === "1"));
     one.end();
     assert.isTrue(await until(20, () => sh("screens list | wc -l") === "1"), sh("screens list"));
-    assert.strictEqual(sh("pgrep -fc 'sleep 1234$'"), "0");
+    assert.isTrue(await until(10, () => sh("pgrep -fc 'xterm -T shell$'; pgrep -fc 'sleep 1234$'") === "0\n1"));
     assert.strictEqual(sh("pgrep -c chromium"), "0");
     assert.include((await two.use("windows")).text, "mine1");
     two.child.kill("SIGKILL");
     sh("pkill -KILL -f 'screens tools'");
     assert.isTrue(await until(20, () => sh("screens list | wc -l; pgrep -c Xtigervnc") === "0\n0"), sh("screens list; ps -eo args"));
+  });
+
+  it("still has an apt-get for an image that is made from it", { timeout: 120_000 }, () => {
+    const tag = "localhost/roamspace-own-image-test:1";
+    const input = `FROM ${IMAGE}\nRUN apt-get update && apt-get install -y sl && test -x /usr/games/sl\n`;
+    const built = spawnSync(engine, [...prefix, "build", "-t", tag, "-"], { input, encoding: "utf8" });
+    assert.strictEqual(built.status, 0, built.stderr.slice(-500));
+    spawnSync(engine, [...prefix, "rmi", tag]);
   });
 
   it("has the tools for Claude Code and Codex", () => {

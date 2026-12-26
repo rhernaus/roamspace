@@ -21,7 +21,6 @@ import os
 import re
 import secrets
 import shutil
-import signal
 import socket
 import socketserver
 import subprocess
@@ -66,16 +65,12 @@ def start_on(n: int, *argv: str, cwd: str = "/state/workspaces", log: str = "/de
         check=True, capture_output=True, text=True, timeout=20)
 
 
-def started_with(n: int) -> list[int]:
-    """What an agent started on this screen from its own shell. That is not in the slice."""
-    found = []
-    for pid in map(int, filter(str.isdigit, os.listdir("/proc"))):
-        with contextlib.suppress(OSError):
-            with open(f"/proc/{pid}/environ", "rb") as file:
-                given = file.read().split(b"\0")
-            if pid != os.getpid() and f"DISPLAY={display(n)}".encode() in given:
-                found.append(pid)
-    return found
+def served() -> dict:
+    """What Tailscale passes on, by port. It says `null` if that is nothing."""
+    try:
+        return (json.loads(tailscale("serve", "status", "--json") or "null") or {}).get("TCP") or {}
+    except (ValueError, AttributeError):
+        return {}
 
 
 def answers(n: int) -> bool:
@@ -96,15 +91,20 @@ def listens(n: int) -> bool:
 class Screens:
     def __init__(self) -> None:
         self.live: dict[int, str] = {}
+        self.last = 0
+        self.shared: set[int] = set()
         self.lock = threading.Lock()
         self.sharing = threading.Lock()  # two changes at once would undo each other
 
     def create(self, label: str) -> dict:
         with self.lock:
-            n = next((n for n in range(1, MOST + 1) if n not in self.live and not answers(n) and not listens(n)), None)
+            # Not the number that was free last: a program from an agent's own shell may still look for its old screen.
+            order = [(self.last + i) % MOST + 1 for i in range(MOST)]
+            n = next((n for n in order if n not in self.live and not answers(n) and not listens(n)), None)
             if n is None:
                 raise RuntimeError(f"All {MOST} screens are in use.")
             self.live[n] = label
+            self.last = n
         try:
             return self.start(n)
         except Exception:
@@ -128,40 +128,37 @@ class Screens:
                 break
             time.sleep(0.1)
         else:
-            raise RuntimeError(f"The screen did not start. See {folder}/x.log.")
+            with open(f"{folder}/x.log", errors="replace") as file:
+                raise RuntimeError(f"The screen did not start. {file.read()[-1500:]}")
         start_on(n, "openbox", log=f"{folder}/openbox.log")
-        return {"n": n, "display": display(n), "port": port(n), "password": password, "watch": self.share(n)}
+        return {"n": n, "display": display(n), "password": password}
 
     def share(self, n: int) -> str:
-        """The address for a VNC viewer on the owner's tailnet, or nothing."""
+        """The address for a VNC viewer on the owner's tailnet, or nothing. Only when someone asks for it."""
         with self.sharing:
-            address = f"tcp://localhost:{port(n)}"
-            name = tailscale("status", "--json") and json.loads(tailscale("status", "--json"))["Self"]["DNSName"]
-            if not name:
+            try:
+                name = json.loads(tailscale("status", "--json"))["Self"]["DNSName"].rstrip(".")
+            except (ValueError, KeyError, TypeError):
                 return ""
-            tailscale("serve", "--bg", "--tcp", str(port(n)), address)
-            known = json.loads(tailscale("serve", "status", "--json") or "{}").get("TCP") or {}
-            return f"vnc://{name.rstrip('.')}:{port(n)}" if str(port(n)) in known else ""
+            self.shared.add(n)
+            tailscale("serve", "--bg", "--tcp", str(port(n)), f"tcp://localhost:{port(n)}")
+            is_on = served().get(str(port(n)), {}).get("TCPForward") == f"localhost:{port(n)}"
+            return f"vnc://{name}:{port(n)}" if name and is_on else ""
 
     def unshare(self, numbers: list[int]) -> None:
         with self.sharing:
-            known = json.loads(tailscale("serve", "status", "--json") or "{}").get("TCP") or {}
+            known = served()
             for n in numbers:
                 if known.get(str(port(n)), {}).get("TCPForward") == f"localhost:{port(n)}":
                     tailscale("serve", f"--tcp={port(n)}", "off")
 
     def remove(self, n: int) -> None:
-        """The number is free only when nothing of this screen is left."""
-        self.unshare([n])
+        """Programs from an agent's own shell are not in the slice. They lose their screen, and end by that."""
+        # Without Tailscale, asking it takes seconds.
+        if n in self.shared:
+            self.unshare([n])
+            self.shared.discard(n)
         subprocess.run(["systemctl", "--user", "stop", f"screen-{n}.slice"], capture_output=True)
-        for sent in (signal.SIGTERM, signal.SIGKILL):
-            for pid in started_with(n):
-                with contextlib.suppress(OSError):
-                    os.kill(pid, sent)
-            for _ in range(20):
-                if not started_with(n):
-                    break
-                time.sleep(0.1)
         for folder in (f"{DIR}/{n}", f"{PROFILES}/{n}"):
             shutil.rmtree(folder, ignore_errors=True)
         for file in (f"/tmp/.X11-unix/X{100 + n}", f"/tmp/.X{100 + n}-lock"):
@@ -186,6 +183,8 @@ class Session(socketserver.StreamRequestHandler):
                         log = f"{DIR}/{n}/{uuid.uuid4().hex[:8]}.log"
                         start_on(n, *asked["argv"], cwd=asked["cwd"], log=log)
                         reply = {"log": log}
+                    elif asked["op"] == "watch" and n is not None:
+                        reply = {"watch": screens.share(n)}
                     elif asked["op"] == "list":
                         reply = {"screens": sorted(screens.live.items())}
                     else:
@@ -208,6 +207,9 @@ class Server(socketserver.ThreadingMixIn, socketserver.UnixStreamServer):
 
 def serve() -> None:
     os.makedirs(DIR, mode=0o700, exist_ok=True)
+    # Two X servers that start at the same moment would both make it, and then one of them fails.
+    os.makedirs("/tmp/.X11-unix", exist_ok=True)
+    os.chmod("/tmp/.X11-unix", 0o1777)
     screens = Screens()
     # Of a service that ended before this one. Their sessions make new ones.
     left = [int(os.path.basename(one)) for one in glob.glob(f"{DIR}/[0-9]*")]
@@ -320,8 +322,10 @@ def screen_info() -> str:
     """Get your screen: its DISPLAY for programs that you start from a shell, and how the user can watch it and take over.
     Give the user the address and the password only if they want to watch or have to sign in somewhere."""
     s = screen()
-    watch = (f"The user can watch and take over with a VNC viewer on their tailnet: {s['watch']}, password {s['password']}. "
-             "On a Mac: Finder, Go, Connect to Server." if s["watch"] else
+    with lock:
+        address = ask({"op": "watch"})["watch"]
+    watch = (f"The user can watch and take over with a VNC viewer on their tailnet: {address}, password {s['password']}. "
+             "On a Mac: Finder, Go, Connect to Server." if address else
              "The user cannot watch it: this workspace is not on Tailscale. Show them screenshots.")
     return f"Your screen is {SIZE}. For a program that you start from a shell, set DISPLAY={s['display']}. {watch}"
 

@@ -187,7 +187,8 @@ const parseRelay = ([flag, ...rest]) => {
 
 /** Debian packages. With a - at the end, apt would remove one. */
 const PACKAGE = /^[a-z0-9][a-z0-9+.-]{0,98}[a-z0-9+]$/u;
-/** One name per line. start.sh asks for them again after each start, because only what is in /state stays. */
+class Slow extends Failure {}
+/** One name per line, written by the service. start.sh asks for them again after each start, because only what is in /state stays. */
 const PACKAGES = process.env.AWAY_PACKAGES ?? "/state/packages";
 const packagesHere = () => {
   try {
@@ -196,28 +197,34 @@ const packagesHere = () => {
     return [];
   }
 };
-const install = async (names, patience = READY_MS) => {
+const install = async (names) => {
   if (names.length === 0) throw new Failure(USAGE);
   const wrong = names.find((name) => !PACKAGE.test(name));
   if (wrong !== undefined) throw new Failure(`${wrong} is no name of a Debian package. Only names work here, without a version or a file.`);
-  const end = Date.now() + patience;
+  if (!fs.existsSync(ASKS)) throw new Failure("Debian packages can only be installed in the workspace itself, and not on another machine.");
+  const end = Date.now() + READY_MS;
   const read = await ask({ ask: "install", packages: names });
   while (read()?.state === "working") {
-    if (Date.now() > end) throw new Failure("this takes long, and goes on. Run the same command again to wait for it.");
+    if (Date.now() > end) throw new Slow("this takes long, and goes on. Run the same command again to wait for it.");
     await sleep(200);
   }
   const { state, text } = read() ?? {};
   if (state !== "done") throw new Failure(`nothing is installed. ${text ?? "The service could not answer."}`);
-  const next = `${PACKAGES}.${randomUUID()}`;
-  fs.writeFileSync(next, `${[...new Set([...packagesHere(), ...names])].sort().join("\n")}\n`);
-  fs.renameSync(next, PACKAGES);
 };
 /** After a start. The service may not be ready for it yet, and one package can be gone from Debian. */
 const installAgain = async () => {
   const names = packagesHere();
   const attempt = async (some) => {
     try {
-      await install(some, 30 * 60_000);
+      // The service can restart meanwhile. Asking again is safe, because each waits for the one before.
+      for (let slow = true; slow; )
+        slow = await install(some).then(
+          () => false,
+          (error) => {
+            if (error instanceof Slow) return true;
+            throw error;
+          },
+        );
       return true;
     } catch (error) {
       if (!(error instanceof Failure)) throw error;

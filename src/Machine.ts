@@ -923,7 +923,6 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
   const run = Effect.gen(function* () {
     const ports = yield* built;
     const workspaces = Context.get(ports, WorkspaceHost.WorkspaceHost);
-    const containers = Context.get(ports, WorkspaceContainers.WorkspaceContainers);
     interface Progress extends SaveProgress {
       stepping: boolean;
       savingSince: number | null;
@@ -1121,7 +1120,7 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
               ask?.ask === "relay"
                 ? relay.answer(name, ask, reply)
                 : ask?.ask === "install"
-                  ? answerInstall({ workspaces, containers }, name, ask, reply)
+                  ? answerInstall(workspaces, name, ask, reply)
                   : answerAsk(agentPorts, name, ask, reply),
               Effect.sync(() => count(name, -1)),
             ),

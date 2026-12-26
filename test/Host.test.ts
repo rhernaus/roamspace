@@ -35,6 +35,8 @@ const makeWorld = Effect.gen(function* () {
   let size = 1;
   let unreadable: ReadonlyArray<string> = [];
   const docker = new Set<string>();
+  const equipped = new Set<string>();
+  const installed: string[] = [];
   // Writes that left this machine without an answer and may still arrive.
   let holdWrites = false;
   const held: Array<() => boolean> = [];
@@ -144,7 +146,18 @@ const makeWorld = Effect.gen(function* () {
               containers.get(id)!.status = "running";
             }),
           ),
-        install: () => Effect.void,
+        equip: (id) =>
+          engine(
+            Effect.sync(() => {
+              if (containers.has(id)) equipped.add(id);
+            }),
+          ),
+        install: (id, packages) =>
+          engine(
+            Effect.sync(() => {
+              installed.push(...(containers.has(id) ? packages : ["in no container"]));
+            }),
+          ),
         attachDocker: (spec) =>
           engine(
             Effect.sync(() => {
@@ -255,6 +268,7 @@ const makeWorld = Effect.gen(function* () {
         ),
       removePlanned: (planned: WorkspaceHost.Removal, force = false) =>
         use((host) => host.remove({ name: NAME, force, planned })),
+      install: (packages: ReadonlyArray<string>) => use((host) => host.install(NAME, packages)),
       supervise: use((host) => host.supervise(NAME)),
       status: use((host) => host.status(NAME)),
       all: use((host) => host.all),
@@ -281,6 +295,8 @@ const makeWorld = Effect.gen(function* () {
     snapshots,
     containers,
     docker,
+    equipped,
+    installed,
     makeUnreadable: (files: ReadonlyArray<string>) => {
       unreadable = files;
     },
@@ -974,6 +990,19 @@ it("saves when a turn ends, although a save during that turn already counted it"
   assert.isFalse(isSaveDue(saved, { busy: 0, total: 3 }, 2000));
   assert.isTrue(isSaveDue(saved, { busy: 1, total: 4 }, 1000 + 5 * 60_000));
 });
+
+it.effect("agents get what a start leaves to the supervisor, also after a crash, and packages in the right container", () =>
+  Effect.gen(function* () {
+    const world = yield* makeWorld;
+    const a = world.machine("a");
+    yield* a.start({ create: { image } });
+    assert.strictEqual(world.equipped.size, 0);
+    assert.strictEqual(yield* a.supervise, "running");
+    assert.deepStrictEqual([...world.equipped], [...world.containers.keys()]);
+    yield* a.install(["xxd"]);
+    assert.deepStrictEqual(world.installed, ["xxd"]);
+  }).pipe(Effect.scoped, provide),
+);
 
 it.effect("Docker moves along and can be switched, which restarts the workspace once", () =>
   Effect.gen(function* () {

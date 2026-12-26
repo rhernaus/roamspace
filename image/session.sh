@@ -4,5 +4,8 @@
 set -euo pipefail
 XDG_RUNTIME_DIR=/run/user/$(id -u)
 export XDG_RUNTIME_DIR
+# Only one, for as long as it runs.
+exec 9> "$XDG_RUNTIME_DIR/lock"
+flock -n 9 || exit 0
 echo $$ > /sys/fs/cgroup/session/cgroup.procs
 exec /usr/lib/systemd/systemd --user --unit=roamspace.target > /tmp/session.log 2>&1

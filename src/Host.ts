@@ -186,6 +186,11 @@ export class WorkspaceHost extends Context.Service<
       args: ReadonlyArray<string>,
       options?: { readonly stdin?: string; readonly show?: boolean },
     ) => Effect.Effect<string, WorkspaceHostError>;
+    /** Debian packages, for an agent. */
+    readonly install: (
+      name: string,
+      packages: ReadonlyArray<string>,
+    ) => Effect.Effect<void, WorkspaceHostError>;
     /** Workspaces with anything on this machine. */
     readonly local: Effect.Effect<ReadonlyArray<string>>;
     /** Those, and all others in the bucket. `missing` says why the others are not there. */
@@ -569,6 +574,10 @@ const make = Effect.fn("WorkspaceHost.make")(function* (options: {
             return "released" as const;
           }
           if ((yield* containers.status(lease.id)) === "running") {
+            // Work goes on without screens and packages.
+            yield* Effect.catch(containers.equip(lease.id), (error) =>
+              Effect.logWarning(`Agents have no screens in it. ${error.message}`, { name }),
+            );
             if (stored.record.docker !== true) return "running" as const;
             const attached = yield* Effect.result(
               containers.attachDocker(specOf(name, lease, stored.record)),
@@ -902,6 +911,9 @@ const make = Effect.fn("WorkspaceHost.make")(function* (options: {
   ) {
     return yield* containers.exec((yield* requireLocal(name)).id, args, options);
   });
+  const install = Effect.fn("WorkspaceHost.install")(function* (name: string, packages: ReadonlyArray<string>) {
+    yield* containers.install((yield* requireLocal(name)).id, packages);
+  });
 
   const status = Effect.fn("WorkspaceHost.status")(function* (name: string) {
     const found = yield* readLease(name);
@@ -962,6 +974,7 @@ const make = Effect.fn("WorkspaceHost.make")(function* (options: {
     chat,
     status,
     exec,
+    install,
     local: localNames,
     all,
   });

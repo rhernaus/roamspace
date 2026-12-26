@@ -1,26 +1,28 @@
 #!/bin/bash
-# What agents and scripts type for a Debian package. There is no root here, so the service on the owner's machine installs it.
-# It is called apt, apt-get and sudo.
+# What agents and scripts type for a Debian package. There is no root here, so the service on the owner's machine
+# installs it. This is called apt, apt-get and sudo.
 set -euo pipefail
 name=${0##*/}
+# While an image is built from this one, there is a root.
+if [ "$(id -u)" = 0 ]; then
+  [ "$name" != sudo ] || exec env "$@"
+  exec "/usr/bin/$name" "$@"
+fi
 if [ "$name" = sudo ]; then
-  # Runs it as the same user. That is enough for `sudo apt-get install`, and the rest fails as it would without sudo.
-  while [ $# -gt 0 ]; do
-    case $1 in
-      --) shift; break ;;
-      -u | -g | -h | -p | -C | -D | -R | -T) shift 2 ;;
-      -*) shift ;;
-      *) break ;;
-    esac
-  done
-  [ $# -gt 0 ] || { echo "sudo: there is no root in this workspace. Only apt-get install works with it." >&2; exit 1; }
-  exec env "$@"
+  while [[ ${1:-} == -[nEHS] || ${1:-} == -- || ${1:-} == [A-Za-z_]*=* ]]; do shift; done
+  case ${1:-} in
+    apt | apt-get) exec "$@" ;;
+  esac
+  echo "sudo: there is no root in this workspace. Only \`apt-get install <package>\` works." >&2
+  exit 1
 fi
 words=() verb=
 for ((i = 1; i <= $#; i++)); do
   case ${!i} in
-    -o | -c | -t | --option | --config-file | --target-release) i=$((i + 1)) ;;
-    -*) ;;
+    -o | --option) i=$((i + 1)) ;;
+    -y | --yes | --assume-yes | -q | -qq | -q=* | --quiet | --no-install-recommends | --no-install-suggests | -f | --fix-broken | -o?* | --option=*) ;;
+    # Such as --simulate or --download-only.
+    -*) exec "/usr/bin/$name" "$@" ;;
     *) if [ -z "$verb" ]; then verb=${!i}; else words+=("${!i}"); fi ;;
   esac
 done

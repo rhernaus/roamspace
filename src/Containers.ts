@@ -85,7 +85,15 @@ export class WorkspaceContainers extends Context.Service<
       args: ReadonlyArray<string>,
       options?: { readonly stdin?: string; readonly show?: boolean },
     ) => Effect.Effect<string, ContainerError>;
-    /** Installs Debian packages in a running workspace, until it stops. The only thing that agents get done as root. */
+    /**
+     * Prepares a running workspace for `install` and for the screens of agents. Does nothing the next time, and can
+     * be repeated after an interruption.
+     */
+    readonly equip: (id: string) => Effect.Effect<void, ContainerError>;
+    /**
+     * Installs Debian packages in a running workspace, and writes them down in it for its next start. The only thing
+     * that agents get done as root.
+     */
     readonly install: (id: string, packages: ReadonlyArray<string>) => Effect.Effect<void, ContainerError>;
     /**
      * Starts an empty container that only the owner of `publicKey` can enter, over SSH. It gets
@@ -134,6 +142,8 @@ const helperName = (id: string) => `${containerName(id)}-docker`;
 /** In the image. See `image/as-root.sh` and `image/session.sh`. */
 const AS_ROOT = ["/usr/bin/env", "-i", "/usr/local/lib/roamspace/as-root"];
 const SESSION = "/usr/local/lib/roamspace/session";
+/** `image/away.mjs` reads it after a start. */
+const REMEMBER = `cd /state && touch packages && printf '%s\\n' "$@" | sort -u - packages > packages.next && mv packages.next packages`;
 const LENT = "-lent";
 const LENT_NETWORK = "roamspace-lent-apart";
 
@@ -378,8 +388,11 @@ const make = Effect.fn("WorkspaceContainers.make")(function* (options: Container
     : Effect.map(call("tell its version", ["version", "-f", "{{.Server.Version}}"]), (version) =>
         Number.parseInt(version, 10) >= 28 ? ["--security-opt=writable-cgroups=true"] : [],
       );
-  /** The systemd of the workspace's user, for the screens of agents. */
-  const startSession = Effect.fn("WorkspaceContainers.startSession")(function* (id: string) {
+  const equipped = new Set<string>();
+  const equip = Effect.fn("WorkspaceContainers.equip")(function* (id: string) {
+    if (equipped.has(id)) return;
+    // Once for each start, also if it fails: this machine or its own image may not have what it takes.
+    equipped.add(id);
     yield* execute(id, ["--privileged", "--user=0:0"], [...AS_ROOT, "session", ...options.user.split(":")]);
     // Not from the step before: what root starts from outside has no system call filter.
     yield* execute(id, ["-d"], [SESSION]);
@@ -387,6 +400,7 @@ const make = Effect.fn("WorkspaceContainers.make")(function* (options: Container
 
   const launch = Effect.fn("WorkspaceContainers.launch")(function* (spec: ContainerSpec) {
     yield* stop(spec.id);
+    equipped.delete(spec.id);
     const groups = yield* ownGroups;
     // Written again once this start is ready. A crash or a restore leaves an older one.
     const runtime = path.join(spec.directory, ...T3.RUNTIME);
@@ -443,12 +457,6 @@ const make = Effect.fn("WorkspaceContainers.make")(function* (options: Container
     yield* call("start the workspace", ["start", containerName(spec.id)]);
     for (let attempt = 0; attempt < 480; attempt += 1) {
       if (yield* fs.exists(runtime).pipe(Effect.orElseSucceed(() => false))) {
-        // Work goes on without screens and packages.
-        yield* startSession(spec.id).pipe(
-          Effect.catch((error) =>
-            Effect.logWarning(`Agents have no screens in it. ${error.message}`, { name: spec.name }),
-          ),
-        );
         if (spec.docker)
           // The supervisor tries again and reports it. Work goes on without.
           yield* attachDocker(spec).pipe(
@@ -538,8 +546,11 @@ const make = Effect.fn("WorkspaceContainers.make")(function* (options: Container
   });
 
   const exec: WorkspaceContainers["Service"]["exec"] = (id, args, options) => execute(id, [], args, options);
-  const install = (id: string, packages: ReadonlyArray<string>) =>
-    Effect.asVoid(execute(id, ["--privileged", "--user=0:0"], [...AS_ROOT, "install", ...packages], { timeout: "30 minutes" }));
+  const install = Effect.fn("WorkspaceContainers.install")(function* (id: string, packages: ReadonlyArray<string>) {
+    yield* execute(id, ["--privileged", "--user=0:0"], [...AS_ROOT, "install", ...packages], { timeout: "30 minutes" });
+    // Not by whoever asked, because they can be gone by now.
+    yield* exec(id, ["flock", "/tmp/packages.lock", "sh", "-c", REMEMBER, "sh", ...packages]);
+  });
   const execute = Effect.fn("WorkspaceContainers.exec")(
     function* (
       id: string,
@@ -711,6 +722,7 @@ const make = Effect.fn("WorkspaceContainers.make")(function* (options: Container
     unpause,
     stop,
     exec,
+    equip,
     install,
     lend,
     lent,
