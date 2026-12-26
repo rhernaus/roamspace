@@ -33,7 +33,7 @@ start() {
   docker rm -f "$name" > /dev/null 2>&1 || true
   rm -f "$work/state/t3/userdata/server-runtime.json"
   docker run -d --name "$name" --user "$(id -u):$(id -g)" --cap-add=SYS_PTRACE --cap-drop=MKNOD --security-opt=seccomp=unconfined \
-    --tmpfs /tmp:rw,exec,mode=1777 --env-file "$work/login.env" -v "$work/state:/state" "$tag" > /dev/null
+    --env-file "$work/login.env" -v "$work/state:/state" "$tag" > /dev/null
   for _ in $(seq 240); do
     [ -e "$work/state/t3/userdata/server-runtime.json" ] && return
     sleep 0.5

@@ -5,6 +5,7 @@ import agents from "../image/agents.md" with { type: "text" };
 import apt from "../image/apt.sh" with { type: "text" };
 import asRoot from "../image/as-root.sh" with { type: "text" };
 import bashEnv from "../image/bash-env.sh" with { type: "text" };
+import browser from "../image/browser.sh" with { type: "text" };
 import chromium from "../image/chromium.sh" with { type: "text" };
 import dockerfile from "../image/Dockerfile" with { type: "text" };
 import gitconfig from "../image/gitconfig" with { type: "text" };
@@ -19,6 +20,8 @@ import sudoers from "../image/sudoers" with { type: "text" };
 import systemctl from "../image/systemctl.sh" with { type: "text" };
 import tailscale from "../image/tailscale.sh" with { type: "text" };
 import tint2rc from "../image/tint2rc" with { type: "text" };
+import upkeep from "../image/upkeep.sh" with { type: "text" };
+import xterm from "../image/xterm" with { type: "text" };
 import { TESTED_T3 } from "./t3.ts";
 
 export const RECIPE: Readonly<Record<string, string>> = {
@@ -28,6 +31,7 @@ export const RECIPE: Readonly<Record<string, string>> = {
   "as-root.sh": asRoot,
   "away.mjs": away,
   "bash-env.sh": bashEnv,
+  "browser.sh": browser,
   "chromium.sh": chromium,
   gitconfig,
   known_hosts: knownHosts,
@@ -41,6 +45,8 @@ export const RECIPE: Readonly<Record<string, string>> = {
   "systemctl.sh": systemctl,
   "tailscale.sh": tailscale,
   tint2rc,
+  "upkeep.sh": upkeep,
+  xterm,
 };
 
 const TESTED_T3_SHA256 = "f0e117ca1fd9319a6161db432f99db7f51ef26d59e1efdb5dd3001eab97f75b2";

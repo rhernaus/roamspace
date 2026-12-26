@@ -140,7 +140,7 @@ base64 -d <<< ${Buffer.from(input.invite).toString("base64")} | "$program" join 
 "$program" prepare ${quote(input.image)}
 # As a workspace runs at home, but without anything of the owner. Whatever runs in it leaves room for the timer.
 docker run -d --name away --restart=unless-stopped --user "$(id -u):$(id -g)" --cap-add=SYS_PTRACE \\
-  --cap-drop=MKNOD --security-opt=seccomp=unconfined --pids-limit=16384 --oom-score-adj=500 --shm-size=1g --tmpfs /tmp:rw,exec,mode=1777 -v "$HOME/away:/state" \\
+  --cap-drop=MKNOD --security-opt=seccomp=unconfined --pids-limit=16384 --oom-score-adj=500 --shm-size=1g -v "$HOME/away:/state" \\
   --entrypoint /usr/bin/tini ${quote(input.tag)} -- sleep infinity
 docker exec away sh -c 'echo "t3:*:$(id -u):$(id -g)::$HOME:/bin/bash" >> /etc/passwd; mkdir -p "$HOME/.local/bin" "$XDG_CACHE_HOME"'
 report "ready $(cut -d' ' -f1,2 /etc/ssh/ssh_host_ed25519_key.pub)"

@@ -564,10 +564,8 @@ const make = Effect.fn("WorkspaceContainers.make")(function* (options: Container
           options.user,
           ...groups,
           ...given,
-          // Browsers and databases need more than the usual 64 MB.
+          // /tmp is on the disk, because agents put large files there. Browsers and databases need more than the usual 64 MB.
           "--shm-size=1g",
-          "--tmpfs",
-          "/tmp:rw,exec,mode=1777",
           "--env-file",
           options.loginFile,
           ...(spec.timeZone === undefined ? [] : ["-e", `TZ=${spec.timeZone}`]),
@@ -825,8 +823,6 @@ const make = Effect.fn("WorkspaceContainers.make")(function* (options: Container
         `--log-driver=${podman ? "k8s-file" : "json-file"}`,
         "--log-opt=max-size=10m",
         "--shm-size=1g",
-        "--tmpfs",
-        "/tmp:rw,exec,mode=1777",
         "-e",
         `LENT_TO=${publicKey}`,
         "-e",

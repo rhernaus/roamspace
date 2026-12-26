@@ -1,0 +1,6 @@
+! A terminal on the screens of agents.
+XTerm*background: #1b1b1f
+XTerm*foreground: #ececf1
+XTerm*faceName: Liberation Mono
+XTerm*faceSize: 11
+XTerm*saveLines: 10000

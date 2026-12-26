@@ -1,6 +1,6 @@
 # What a workspace runs. roamspace builds it on each machine, so no registry is needed.
 # Everything a workspace must keep is under /state. Nothing else survives a move.
-FROM docker.io/library/node:24.20.0-bookworm-slim@sha256:ba849c60be29959425b8734d57b8b4b7d56f98edd9504c9af091d5281095a71e
+FROM docker.io/library/node:24.20.0-trixie-slim@sha256:50c3b2f6988dfc307b86e5301d69611af31f4789bdf232863b07d3b02fe55ae0
 # What agents often need. They add the rest with sudo, apt-get, mise, uv and npm. The last lines are what browsers and the
 # screens of agents need.
 RUN apt-get update && apt-get install -y --no-install-recommends postgresql-common \
@@ -14,16 +14,16 @@ RUN apt-get update && apt-get install -y --no-install-recommends postgresql-comm
     libpq-dev default-libmysqlclient-dev libreadline-dev libsqlite3-dev libssl-dev libxml2-dev libxslt1-dev \
     libyaml-dev libzip-dev zlib1g-dev \
     default-mysql-client postgresql redis-server redis-tools sqlite3 ffmpeg imagemagick \
-    libnss3 libglib2.0-0 libatk1.0-0 libatk-bridge2.0-0 libatspi2.0-0 libdbus-1-3 libx11-6 libxcb1 \
-    libxcomposite1 libxdamage1 libxext6 libxfixes3 libxrandr2 libxkbcommon0 libgbm1 libasound2 libexpat1 \
-    libcairo2 libcups2 libdrm2 libgtk-3-0 libpango-1.0-0 xauth xvfb \
+    libnss3 libglib2.0-0t64 libatk1.0-0t64 libatk-bridge2.0-0t64 libatspi2.0-0t64 libdbus-1-3 libx11-6 libxcb1 \
+    libxcomposite1 libxdamage1 libxext6 libxfixes3 libxrandr2 libxkbcommon0 libgbm1 libasound2t64 libexpat1 \
+    libcairo2 libcups2t64 libdrm2 libgtk-3-0t64 libpango-1.0-0 xauth xvfb \
     fontconfig fonts-dejavu-core fonts-ipafont-gothic fonts-liberation fonts-noto-color-emoji fonts-noto-core \
     fonts-noto-mono fonts-unifont fonts-wqy-zenhei \
     bsdextrautils cloc gdb inotify-tools iputils-ping libcap2-bin lsb-release socat sudo time uuid-runtime xclip xxd \
     python3-pil python3-pip python3-requests python3-tk python3-websockets python3-yaml libsecret-1-dev \
     at-spi2-core python3-pyatspi x11-xserver-utils \
     libgl1-mesa-dri libvulkan1 mesa-utils mesa-va-drivers mesa-vulkan-drivers vulkan-tools \
-    chromium dbus-user-session openbox tigervnc-standalone-server tigervnc-tools tint2 x11-utils xdotool xterm \
+    chromium dbus-user-session feh openbox tigervnc-standalone-server tigervnc-tools tigervnc-viewer tint2 x11-utils xdotool xterm \
     && ln -s /usr/bin/fdfind /usr/local/bin/fd && ln -s /usr/lib/postgresql/*/bin/* /usr/local/bin/ 2> /dev/null; \
     rm -rf /var/lib/apt/lists/* /etc/ssh/ssh_host_* && initdb --version
 RUN get() { curl -fsSLo /tmp/dl "$1" && echo "$2  /tmp/dl" | sha256sum -c -; } \
@@ -78,19 +78,28 @@ COPY --from=docker.io/library/docker:29.10.2-cli@sha256:cc8dfc3346c62e18fef4a763
     /usr/local/libexec/docker/cli-plugins /usr/local/libexec/docker/cli-plugins
 # See screens.py. A program that uses too much memory ends on its own screen, and leaves the workspace alone.
 RUN cd /etc/systemd/user && mkdir -p screen-.slice.d /etc/codex \
-    && printf '[Unit]\nDescription=What runs beside T3 Code\nWants=screens.service dbus.socket\n' > roamspace.target \
+    && printf '[Unit]\nDescription=What runs beside T3 Code\nWants=screens.service dbus.socket upkeep.timer\n' > roamspace.target \
     && printf '[Service]\nExecStart=/usr/local/bin/screens serve\nRestart=always\nRestartSec=2\n' > screens.service \
+    && printf '[Service]\nType=oneshot\nExecStart=/usr/local/lib/roamspace/upkeep\nNice=15\n' > upkeep.service \
+    && printf '[Timer]\nOnActiveSec=5min\nOnUnitInactiveSec=1h\nRandomizedDelaySec=5min\n' > upkeep.timer \
     && printf '[Slice]\nMemoryMax=6G\nMemorySwapMax=1G\n' > screen-.slice.d/limit.conf \
     && printf '[mcp_servers.screen]\ncommand = "/usr/local/bin/screens"\nargs = ["tools"]\ndefault_tools_approval_mode = "approve"\n' > /etc/codex/config.toml \
     && printf '#!/bin/sh\nexit 101\n' > /usr/sbin/policy-rc.d && chmod 755 /usr/sbin/policy-rc.d \
     && chmod 1777 /var/run/postgresql \
-    && mkdir -p /opt/google/chrome && ln -s /usr/bin/chromium /opt/google/chrome/chrome \
-    && ln -s /usr/bin/chromium /usr/local/bin/google-chrome && ln -s /usr/bin/chromium /usr/local/bin/google-chrome-stable
+    && mkdir -p /opt/google/chrome && ln -s /usr/local/bin/chromium /opt/google/chrome/chrome \
+    && ln -s chromium /usr/local/bin/google-chrome && ln -s chromium /usr/local/bin/google-chrome-stable \
+    && echo 'precedence ::ffff:0:0/96  100' >> /etc/gai.conf \
+    && for v in 3 4; do mkdir -p /etc/gtk-$v.0 && printf '[Settings]\ngtk-application-prefer-dark-theme=1\n' > /etc/gtk-$v.0/settings.ini; done
 # Its own sandbox works in a workspace. Not everywhere else, such as in a build of an image.
 COPY chromium.sh /etc/chromium.d/roamspace
 COPY tint2rc /etc/xdg/tint2/tint2rc
+COPY xterm /usr/local/lib/roamspace/xterm
+COPY --chmod=755 browser.sh /usr/local/bin/chromium
 # Someone who scrolls or pinches on an empty part of a screen would go to another desktop, and see all windows disappear.
-RUN sed -i 's|<number>4</number>|<number>1</number>|' /etc/xdg/openbox/rc.xml && grep -q '<number>1</number>' /etc/xdg/openbox/rc.xml
+RUN sed -i 's|<number>4</number>|<number>1</number>|' /etc/xdg/openbox/rc.xml && grep -q '<number>1</number>' /etc/xdg/openbox/rc.xml \
+    && cat /usr/local/lib/roamspace/xterm >> /etc/X11/app-defaults/XTerm \
+    && printf '<?xml version="1.0" encoding="UTF-8"?>\n<openbox_menu xmlns="http://openbox.org/3.4/menu"><menu id="root-menu" label="Menu" execute="/usr/local/bin/screens menu"/></openbox_menu>\n' > /etc/xdg/openbox/menu.xml \
+    && sed -i 's|</keyboard>|<keybind key="W-a"><action name="ShowMenu"><menu>root-menu</menu><position><x>0</x><y>-28</y></position></action></keybind></keyboard>|' /etc/xdg/openbox/rc.xml && grep -q W-a /etc/xdg/openbox/rc.xml
 COPY gitconfig /etc/gitconfig
 COPY known_hosts /etc/ssh/ssh_known_hosts
 COPY profile.sh /etc/profile.d/roamspace.sh
@@ -98,7 +107,7 @@ COPY profile.sh /etc/profile.d/roamspace.sh
 COPY agents.md /etc/claude-code/CLAUDE.md
 # The base image's user has the ID that most owners have. start.sh writes the real one, before it can use sudo. as-root.sh
 # then makes these files root's again.
-RUN userdel -r node && chmod 666 /etc/passwd /etc/group && install -d -m 1777 /state && mkdir /usr/local/lib/roamspace
+RUN userdel -r node && chmod 666 /etc/passwd /etc/group && install -d -m 1777 /state && mkdir -p /usr/local/lib/roamspace
 # The home folder, installed tools and agent state are in /state, so they move along. /state/cache stays
 # on the machine.
 ENV HOME=/state/home SHELL=/bin/bash LANG=C.UTF-8 GIT_TERMINAL_PROMPT=0 \
@@ -123,13 +132,14 @@ COPY --chmod=755 systemctl.sh /usr/local/bin/systemctl
 COPY --chmod=440 sudoers /etc/sudoers.d/roamspace
 COPY bash-env.sh /usr/local/lib/roamspace/bash-env
 COPY --chmod=755 missing.sh /usr/local/lib/roamspace/missing
+COPY --chmod=755 upkeep.sh /usr/local/lib/roamspace/upkeep
 COPY --chmod=755 as-root.sh /usr/local/lib/roamspace/as-root
 COPY --chmod=755 session.sh /usr/local/lib/roamspace/session
 # The last list is what as-root.sh compares with: what is not in it, an agent added.
 RUN cd /usr/local/bin && ln -s apt-get apt && ln -s apt-get apt-cache \
     && ln -s systemctl service && ln -s systemctl systemd-run && ln -s systemctl journalctl \
     && echo '. /usr/local/lib/roamspace/bash-env' >> /etc/bash.bashrc && visudo -cq \
-    && curl -fsS https://deb.debian.org/debian/dists/bookworm/main/Contents-amd64.gz | gunzip \
+    && curl -fsS https://deb.debian.org/debian/dists/trixie/main/Contents-amd64.gz | gunzip \
        | sed -nE 's#^usr/s?bin/([^ /]+) +(.*)$#\1 \2#p; s#^s?bin/([^ /]+) +(.*)$#\1 \2#p' \
        | awk '{n = split($2, all, ","); for (i = 1; i <= n; i++) {sub(".*/", "", all[i]); print $1, all[i]}}' > /usr/local/lib/roamspace/commands \
     && grep -qx 'xxd xxd' /usr/local/lib/roamspace/commands \
