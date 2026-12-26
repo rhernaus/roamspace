@@ -1,4 +1,5 @@
 import { readFileSync } from "node:fs";
+import { availableParallelism } from "node:os";
 import { defineConfig } from "vitest/config";
 
 /** These take minutes, so each runs in this many parts at once. See test/part.ts. */
@@ -24,8 +25,8 @@ export default defineConfig({
   test: {
     // Some tests repeat a scenario with a crash at each step, and they are slower beside others.
     testTimeout: 120_000,
-    // More than most machines have CPUs, because the long ones mostly wait.
-    maxWorkers: 16,
+    // More than there are CPUs, because the long ones mostly wait.
+    maxWorkers: Math.min(16, 4 * availableParallelism()),
     projects: [
       {
         extends: true,

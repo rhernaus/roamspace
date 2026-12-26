@@ -12,7 +12,7 @@ ok() { echo "ok    $1"; }
 fail() { echo "FAIL  $1"; docker logs "$name" 2>&1 | grep -E 'WARN|ERROR' | tail -n 20 || true; exit 1; }
 lent=
 # The lent containers are removed by the test that made them, so it has to end first.
-trap '[ -z "$lent" ] || wait "$lent" || true; docker rm -f "$name" > /dev/null 2>&1 || true; rm -rf "$work"' EXIT
+trap '[ -z "$lent" ] || wait "$lent" || cat "$work/lent.log"; docker rm -f "$name" > /dev/null 2>&1 || true; rm -rf "$work"' EXIT
 
 # The tested release has a known hash, which every new workspace depends on.
 hash=

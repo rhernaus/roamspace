@@ -147,7 +147,7 @@ describe.skipIf(IMAGE === undefined)("a lent container", () => {
     const to = await lend(600, 0.25);
     // Scripts do this, and it is none of their business what else runs there.
     ssh(to, "pkill sleep; pkill node");
-    assert.strictEqual(await stay(to, "timeout 40 tail -f /dev/null; true"), 0);
+    assert.strictEqual(await stay(to, "timeout 30 tail -f /dev/null; true"), 0);
     assert.isTrue(await isRunning(MACHINE));
     assert.isTrue(await until(40, async () => !(await isRunning(MACHINE))));
   });
