@@ -6,7 +6,7 @@
 | Work faster | [Commands on other machines](#run-commands-on-other-machines) · [Lend](#lend-your-own-machines) · [Rent](#rent-a-machine) |
 | Change machines | [Move](#add-a-machine-move-a-workspace) · [Bring projects and threads](#bring-projects-and-threads-along) · [After a breakdown](#when-a-machine-is-lost) |
 | Work elsewhere | [Commands where only you can log in](#run-commands-where-only-you-can-log-in) |
-| Change a workspace | [Agents](#other-agents-and-accounts) · [Docker](#docker-in-a-workspace) · [Your own image](#your-own-image) |
+| Change a workspace | [Agents](#other-agents-and-accounts) · [Screens](#screens-for-agents) · [Debian packages](#debian-packages) · [Docker](#docker-in-a-workspace) · [Your own image](#your-own-image) |
 | Look after it | [Update](updates.md) · [Delete](#delete) · [Remove roamspace](#remove-roamspace) |
 
 ## Set up the first machine
@@ -340,6 +340,32 @@ Agents install languages and tools without root, with [mise](https://mise.jdx.de
 echo fs.inotify.max_user_watches=524288 | sudo tee /etc/sysctl.d/60-watches.conf && sudo sysctl --system
 ```
 
+## Screens for agents
+
+![Two agents in the workspace demo each use a screen of their own. You watch the second screen from your laptop, and can take over.](images/feature-screens.svg)
+
+Claude Code and Codex have tools to look at a screen, click and type. Each session gets a screen of its own at its first
+use, with a browser. It goes away with all programs on it when the session ends, and so do its sign-ins.
+
+**To watch, or to sign in somewhere yourself:** ask the agent for the address and the password of its screen. Open the
+address in a VNC viewer. On a Mac, that is **Finder → Go → Connect to Server**. This needs a workspace [on
+Tailscale](#reach-a-workspace). The password is only for that screen.
+
+| | |
+| --- | --- |
+| **The machine needs** | Podman, or Docker 28 or newer. Without that, the workspace works, but has no screens |
+| **Memory** | About 100 MB for each screen, and what runs on it, up to 6 GB |
+| **A workspace from before 0.13.0** | Restart it once: `roamspace restart demo` |
+| **You do not want the tools** | For Claude Code: `claude mcp remove --scope user screen`. For Codex, `enabled = false` below `[mcp_servers.screen]` in `/state/codex/config.toml` |
+
+## Debian packages
+
+Agents install them as anywhere else, with `apt-get install`. There is still no root in the workspace: roamspace on your
+machine installs them from outside, and only from Debian's own sources.
+
+- **They come back** after a restart or a move, some moments after the start. The list is in `/state/packages`.
+- **Other machines do not have them.** A command with `away` that needs one fails there.
+
 ## Docker in a workspace
 
 ```sh
@@ -359,7 +385,7 @@ down](how-it-works.md#security) than the workspace, so turn it on only where you
 
 ## Your own image
 
-To add a system library, start from the image that roamspace built (`docker images localhost/roamspace`):
+For what is not in Debian, or if commands on other machines need it too, start from the image that roamspace built (`docker images localhost/roamspace`):
 
 ```dockerfile
 FROM localhost/roamspace:<tag>

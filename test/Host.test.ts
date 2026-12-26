@@ -144,6 +144,7 @@ const makeWorld = Effect.gen(function* () {
               containers.get(id)!.status = "running";
             }),
           ),
+        install: () => Effect.void,
         attachDocker: (spec) =>
           engine(
             Effect.sync(() => {

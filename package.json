@@ -1,6 +1,6 @@
 {
   "name": "roamspace",
-  "version": "0.12.2",
+  "version": "0.13.0",
   "description": "Let T3 Code agents use the free compute on your other machines, and move whole workspaces between them. Unofficial.",
   "license": "MIT",
   "private": true,

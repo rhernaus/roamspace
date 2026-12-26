@@ -1,0 +1,222 @@
+/**
+ * What agents get in a real workspace container: a screen of their own, and Debian packages, without any rights.
+ * test/compat.sh runs this with the image it built. Without one, there is nothing to test.
+ */
+import { spawn, spawnSync } from "node:child_process";
+import * as fs from "node:fs";
+import * as os from "node:os";
+import * as path from "node:path";
+import * as readline from "node:readline";
+
+import * as NodeServices from "@effect/platform-node/NodeServices";
+import { afterAll, assert, beforeAll, describe, it } from "@effect/vitest";
+import * as Context from "effect/Context";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+
+import { type Ask, makeAsks } from "../src/asks.ts";
+import * as WorkspaceContainers from "../src/Containers.ts";
+import { answerInstall } from "../src/packages.ts";
+import * as ProcessRunner from "../src/ProcessRunner.ts";
+
+const IMAGE = process.env.LENT_IMAGE;
+const [engine = "docker", ...prefix] = (process.env.LENT_ENGINE ?? "docker").split(" ");
+const ID = "0e57ed00-0000-4000-8000-000000000001";
+const NAME = `roamspace-${ID}`;
+const user = `${process.getuid!()}:${process.getgid!()}`;
+
+describe.skipIf(IMAGE === undefined)("a workspace", () => {
+  const folder = fs.mkdtempSync(path.join(os.tmpdir(), "workspace-"));
+  const state = path.join(folder, "state");
+  const asks = makeAsks(path.join(folder, "asks"));
+  const use = <A, E>(what: (containers: WorkspaceContainers.WorkspaceContainers["Service"]) => Effect.Effect<A, E>) =>
+    Effect.runPromise(
+      Effect.scoped(
+        Effect.gen(function* () {
+          const built = yield* Layer.build(
+            WorkspaceContainers.layer({
+              engine: [engine, ...prefix],
+              dns: [],
+              loginFile: path.join(folder, "login.env"),
+              asks,
+              buildDir: folder,
+              helperDir: folder,
+              user,
+            }),
+          );
+          return yield* what(Context.get(built, WorkspaceContainers.WorkspaceContainers));
+        }),
+      ).pipe(Effect.provide(Layer.provideMerge(ProcessRunner.layer, NodeServices.layer))),
+    );
+  const inside = (...args: string[]) => {
+    const { stdout, stderr, status } = spawnSync(engine, [...prefix, "exec", NAME, ...args], { encoding: "utf8" });
+    return { out: stdout.trim(), errors: stderr.trim(), status };
+  };
+  const sh = (script: string) => inside("bash", "-c", script).out;
+  const until = async (seconds: number, done: () => boolean) => {
+    for (const end = Date.now() + seconds * 1000; Date.now() < end; ) {
+      if (done()) return true;
+      await new Promise((resolve) => setTimeout(resolve, 250));
+    }
+    return false;
+  };
+  /** What Claude Code and Codex do. */
+  const agent = () => {
+    const child = spawn(engine, [...prefix, "exec", "-i", NAME, "screens", "tools"], { stdio: ["pipe", "pipe", "inherit"] });
+    const waiting = new Map<number, (answer: any) => void>();
+    readline.createInterface(child.stdout).on("line", (line) => {
+      const answer = JSON.parse(line);
+      waiting.get(answer.id)!(answer.result);
+    });
+    let last = 0;
+    const ask = (method: string, params: object = {}) =>
+      new Promise<any>((resolve) => {
+        waiting.set((last += 1), resolve);
+        child.stdin.write(`${JSON.stringify({ jsonrpc: "2.0", id: last, method, params })}\n`);
+      });
+    const use = async (name: string, given: object = {}) => {
+      const { content, isError } = await ask("tools/call", { name, arguments: given });
+      assert.isUndefined(isError, JSON.stringify(content));
+      return content[0] as { type: string; text: string; data: string };
+    };
+    return { ask, use, end: () => child.stdin.end(), child };
+  };
+
+  const launch = () =>
+    use((containers) => containers.launch({ id: ID, name: "demo", image: IMAGE!, directory: state, docker: false }));
+
+  beforeAll(async () => {
+    fs.mkdirSync(state);
+    fs.writeFileSync(path.join(folder, "login.env"), "");
+    await launch();
+  }, 180_000);
+  afterAll(async () => {
+    await use((containers) => containers.stop(ID));
+    fs.rmSync(folder, { recursive: true, force: true });
+  }, 60_000);
+
+  it("gives nobody in it any rights", () => {
+    assert.match(sh("grep -E '^(CapEff|CapBnd|NoNewPrivs|Seccomp):' /proc/self/status | tr -d '\\t\\n'"), /^CapBnd:0+CapEff:0+NoNewPrivs:1Seccomp:2$|^CapEff:0+CapBnd:0+NoNewPrivs:1Seccomp:2$/u);
+    // Install scripts trust these.
+    assert.strictEqual(sh("stat -c '%U %a' /etc/passwd /etc/group | sort -u"), "root 644");
+    assert.strictEqual(sh("id -un; echo x 2>/dev/null >> /etc/passwd; tail -1 /etc/passwd | cut -d: -f1"), "t3\nt3");
+    // Nothing that the workspace's own systemd starts has more.
+    const run = "XDG_RUNTIME_DIR=/run/user/$(id -u) systemd-run --user --quiet --collect --pipe --wait";
+    assert.match(sh(`${run} grep -E '^(CapEff|NoNewPrivs|Seccomp):' /proc/self/status | tr -d '\\t\\n'`), /^CapEff:0+NoNewPrivs:1Seccomp:2$/u);
+    // T3 Code manages its agents in another way if it knows about it.
+    assert.strictEqual(sh("cat /proc/[0-9]*/environ 2> /dev/null | tr '\\0' '\\n' | grep -c '^T3CODE_HOME='") === "0", false);
+    assert.strictEqual(sh("for p in $(pgrep -f 't3 serve'); do tr '\\0' '\\n' < /proc/$p/environ | grep ^XDG_RUNTIME_DIR; done"), "");
+  });
+
+  it("installs Debian packages, and nothing else", { timeout: 240_000 }, async () => {
+    assert.strictEqual(sh("command -v xxd"), "");
+    await use((containers) => containers.install(ID, ["xxd", "graphviz"]));
+    assert.strictEqual(sh("echo hi | xxd -p; echo 'digraph{a->b}' | dot -Tsvg | grep -c '</svg>'"), "68690a\n1");
+    const fails = async (...names: string[]) =>
+      String(await use((containers) => Effect.flip(containers.install(ID, names))));
+    assert.include(await fails("no-such-package"), "Debian has no package no-such-package");
+    for (const name of ["xxd-", "./a.deb", "-o=x", "xxd=1", "a;id", "$(id)"]) assert.include(await fails(name), "no name of a package");
+    // It would remove something else.
+    assert.include(await fails("systemd-standalone-sysusers", "opensysusers"), "E:");
+    assert.strictEqual(sh("command -v systemd-run xxd | wc -l"), "2");
+  });
+
+  it("installs what an agent asks for, and again after a start", { timeout: 240_000 }, async () => {
+    const status = () => Effect.succeed({ record: { workspace: ID }, owned: true } as never);
+    /** As the service does. */
+    const serve = async (done: () => boolean) => {
+      const seen: Array<Ask["packages"]> = [];
+      assert.isTrue(await until(60, () => {
+        for (const { id, ask } of Effect.runSync(asks.take("demo", Date.now()))) {
+          seen.push(ask!.packages);
+          const install = (_: string, names: ReadonlyArray<string>) =>
+            Effect.promise(() => use((containers) => containers.install(ID, names)));
+          void Effect.runPromise(answerInstall({ workspaces: { status }, containers: { install } }, "demo", ask!, (answer) => asks.answer("demo", id, answer)));
+        }
+        return done();
+      }));
+      return seen;
+    };
+    let code: number | null | undefined;
+    spawn(engine, [...prefix, "exec", NAME, "sh", "-c", "sudo apt-get update && sudo apt-get install -y sl"]).on("close", (one) => (code = one));
+    assert.deepStrictEqual(await serve(() => code !== undefined), [["sl"]]);
+    assert.strictEqual(code, 0);
+    assert.strictEqual(sh("ls /usr/games/sl; cat /state/packages"), "/usr/games/sl\nsl");
+
+    await launch();
+    assert.strictEqual(sh("ls /usr/games/sl"), "");
+    assert.deepStrictEqual(await serve(() => sh("ls /usr/games/sl") !== ""), [["sl"]]);
+  });
+
+  it("gives each agent a screen of its own, for as long as it is there", { timeout: 120_000 }, async () => {
+    assert.isTrue(await until(20, () => inside("screens", "list").status === 0), sh("cat /tmp/session.log"));
+    const [one, two] = [agent(), agent()];
+    const { tools } = await one.ask("tools/list");
+    assert.includeMembers(tools.map((tool: { name: string }) => tool.name), ["screenshot", "click", "type_text", "open_url"]);
+    const screens = await Promise.all([one, two].map(async (each) => /DISPLAY=(:\d+)/u.exec((await each.use("screen_info")).text)![1]!));
+    assert.deepStrictEqual([...screens].sort(), [":101", ":102"]);
+
+    await Promise.all(
+      [one, two].map(async (each, i) => {
+        await each.use("launch", { command: `xterm -T mine${i} -e 'read -r x; echo "$x" > /tmp/typed${i}; sleep 1000'` });
+        for (let tries = 0; !(await each.use("windows")).text.includes(`mine${i}`); tries += 1) {
+          assert.isBelow(tries, 40);
+          await each.use("wait", { seconds: 0.25 });
+        }
+        await each.use("wait", { seconds: 1 });
+        await each.use("click", { x: 720, y: 450 });
+        await each.use("type_text", { text: `agent ${i}, zoë\n` });
+      }),
+    );
+    await until(10, () => sh("cat /tmp/typed0 /tmp/typed1").split("\n").length === 2);
+    assert.strictEqual(sh("cat /tmp/typed0 /tmp/typed1"), "agent 0, zoë\nagent 1, zoë");
+    // Neither sees the other's.
+    assert.notInclude((await one.use("windows")).text, "mine1");
+    // A save freezes the workspace for a moment.
+    await use((containers) => containers.pause(ID));
+    await use((containers) => containers.unpause(ID));
+    const image = Buffer.from((await one.use("screenshot")).data, "base64");
+    assert.deepStrictEqual([image.subarray(1, 4).toString(), image.readUInt32BE(16), image.readUInt32BE(20)], ["PNG", 1440, 900]);
+
+    await one.use("open_url", { url: "data:text/html,<title>A page</title><h1>Hello" });
+    let title = "";
+    for (let tries = 0; tries < 60 && !title.includes("A page"); tries += 1) {
+      await one.use("wait", { seconds: 0.5 });
+      title = (await one.use("windows")).text;
+    }
+    assert.include(title, "A page");
+
+    // Whoever watches needs the password: the only way in is number 2, which asks for it.
+    const vnc = "import socket; s = socket.create_connection(('127.0.0.1', 5911)); s.recv(12); s.send(b'RFB 003.008\\n'); print(list(s.recv(9)))";
+    assert.strictEqual(inside("python3", "-c", vnc).out, "[1, 2]");
+    assert.strictEqual(sh("ss -Hltn 'sport >= 5900 and sport < 5960' | awk '{print $4}' | grep -vE '^(127.0.0.1|\\[::1\\]):'"), "");
+
+    // A program that uses too much memory ends alone.
+    const cap = "cat /sys/fs/cgroup/session/screen.slice/screen-1.slice/memory.max";
+    assert.strictEqual(sh(cap), String(6 * 1024 ** 3));
+
+    // Killed, so that it cannot clean up. Also what it started from its own shell goes.
+    sh(`DISPLAY=${screens[0]} setsid sleep 1234 > /dev/null 2>&1 &`);
+    assert.strictEqual(sh("pgrep -fc 'sleep 1234$'"), "1");
+    const pid = sh(`for p in $(pgrep -f 'screens tools'); do echo $p; done | head -1`);
+    assert.match(pid, /^\d+$/u);
+    one.end();
+    assert.isTrue(await until(20, () => sh("screens list | wc -l") === "1"), sh("screens list"));
+    assert.strictEqual(sh("pgrep -fc 'sleep 1234$'"), "0");
+    assert.strictEqual(sh("pgrep -c chromium"), "0");
+    assert.include((await two.use("windows")).text, "mine1");
+    two.child.kill("SIGKILL");
+    sh("pkill -KILL -f 'screens tools'");
+    assert.isTrue(await until(20, () => sh("screens list | wc -l; pgrep -c Xtigervnc") === "0\n0"), sh("screens list; ps -eo args"));
+  });
+
+  it("has the tools for Claude Code and Codex", () => {
+    assert.include(sh("claude mcp list 2>&1"), "/usr/local/bin/screens tools");
+    // A session says what it is connected to before it asks the model something. There is no model here.
+    const [first] = sh("ANTHROPIC_API_KEY=none ANTHROPIC_BASE_URL=http://127.0.0.1:9 timeout 20 claude -p hi --output-format stream-json --verbose 2> /dev/null | grep -m1 '\"subtype\":\"init\"'").split("\n");
+    const { mcp_servers: servers, tools } = JSON.parse(first!);
+    assert.deepInclude(servers.map(({ name, status }: { name: string; status: string }) => ({ name, status })), { name: "screen", status: "connected" });
+    assert.include(tools, "mcp__screen__screenshot");
+    assert.match(sh("codex mcp list 2>&1"), /screen .*screens .*enabled/u);
+  });
+});

@@ -101,4 +101,6 @@ ok "T3 Code still stores its T3 Connect link under the same names"
 
 LENT_IMAGE=$tag npx vitest run test/lent.test.ts || fail "a lent container keeps others out of the machine"
 ok "a lent container keeps others out of the machine, and ends by itself"
+LENT_IMAGE=$tag npx vitest run test/workspace.test.ts || fail "agents get screens and packages in a workspace"
+ok "agents get screens and packages in a workspace"
 echo "T3 Code $version works."

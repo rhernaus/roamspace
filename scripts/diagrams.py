@@ -213,6 +213,21 @@ def feature_rent():
     f.save()
 
 
+def feature_screens():
+    f = Fig("feature-screens", 317, "Give each agent its own screen",
+            "Two agents in the workspace demo each use a screen of their own, with a mouse, a keyboard and a browser. One tests a desktop app, and the other fills in a form on a website. You watch the second screen from your laptop, and can take over.")
+    f.host("Workspace demo", 16.5, 16.5, 482.5, 300.5, "space")
+    for i, (agent, does, title, note) in enumerate([("Agent 1", "clicks", "Screen 1", "A desktop app"), ("Agent 2", "types", "Screen 2", "A browser")]):
+        y = 56.5 + 122 * i
+        f.card(agent, "In its own thread", 32.5, y, 190.5, y + 106)
+        f.card(title, note, 288.5, y, 466.5, y + 106, "next")
+        f.text("note", 302, y + 82, "Own mouse and keyboard")
+        f.line((191.5, y + 53), (287.5, y + 53)); f.word(does, 239.5, y + 53)
+    f.card("Your laptop", "Watch, or take over", 545.5, 178.5, 703.5, 284.5)
+    f.line((544.5, 231.5), (467.5, 231.5)); f.word("watches", 513.5, 231.5)
+    f.save()
+
+
 def feature_relay():
     f = Fig("feature-relay", 209, "Run commands where only you can log in",
             "The workspace demo cannot connect to a machine where only you can log in, such as a server behind a jump host. Its agent asks for a command, which waits encrypted in your S3 bucket. relay.sh, which you started on that machine, fetches it. It runs if you asked for it in the chat, or if you allow it.")
@@ -527,6 +542,6 @@ def relay():
     f.save()
 
 
-overview(); feature_move(); feature_restore(); feature_several(); feature_lend(); feature_rent(); feature_relay()
+overview(); feature_move(); feature_restore(); feature_several(); feature_lend(); feature_rent(); feature_screens(); feature_relay()
 setup(); moving(); saves(); machines(); files()
 parts(); owner(); move(); lost(); command(); agents(); rented(); relay()

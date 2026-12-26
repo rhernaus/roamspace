@@ -3,7 +3,7 @@
 This is what happens inside. To use roamspace, you only need the [guide](guide.md).
 
 [Parts](#the-parts) · [Ownership](#one-owner-at-a-time) · [Moving](#moving) · [Extra machines](#extra-machines) ·
-[Relay](#commands-where-only-you-can-log-in) · [Limits](#limits) · [Security](#security)
+[Relay](#commands-where-only-you-can-log-in) · [Screens and packages](#screens-and-packages) · [Limits](#limits) · [Security](#security)
 
 ## The parts
 
@@ -140,6 +140,22 @@ machine: `relay.sh` looks in the bucket every two seconds.
 - **It also trusts the machine at home.** Whoever can log in there as you, can send commands as if you asked for them.
   So if a workspace has an SSH key for the machine that runs it, choose to be asked each time.
 
+## Screens and packages
+
+Nothing in a workspace can become root. Two things need it, so the service on your machine does them from outside, with
+one [short script](../image/as-root.sh) from the image:
+
+| When | What it does as root |
+| --- | --- |
+| **After each start** | Gives the workspace's user a part of the container's control group, and makes `/etc/passwd` root's own |
+| **An agent wants a Debian package** | Checks that it is a name that Debian has, and runs `apt-get install`. Its install script gets the rights to change files and users in the container, and no others |
+
+- **With its own control group**, the user can run a small `systemd` beside T3 Code. Each screen is a group in it, so
+  that all of it can be stopped at once, and that a program that uses too much memory ends alone.
+- **T3 Code does not know about that `systemd`**, so it manages its agents as before.
+- **A screen** is an X server that only listens in the workspace. Tailscale passes the port on to your tailnet.
+- **An agent's session holds a connection** to the service that made its screen. When that closes, the screen goes.
+
 ## Limits
 
 - **The last moments before a crash.** A message sent then can be missing or, after a takeover, run twice. What an agent
@@ -157,7 +173,7 @@ machine: `relay.sh` looks in the bucket every two seconds.
 | **A container on a machine that lends** | Run any command, and use that machine's network | See that machine's own files, or reach other containers directly |
 | **A rented machine and its provider** | See the projects sent there, with their Git history, and what commands print | Open your saves, or get your sign-ins |
 | **An agent, with `roamspace relay`** | Ask for commands on the machine where you started it. They have all the rights of your account there. [What you asked for can run by itself](#commands-where-only-you-can-log-in), if you chose that | Run anything else without your approval, or see output that you keep |
-| **A device on your tailnet** | Open the workspace's address | Use it before you pair it in T3 Code |
+| **A device on your tailnet** | Open the workspace's address, and those of open screens | Use it before you pair it in T3 Code, or see a screen without its password |
 
 **Keep in mind:**
 
@@ -176,6 +192,8 @@ machine: `relay.sh` looks in the bucket every two seconds.
 - **Each container on a machine that lends opens one SSH port**, by default on the Tailscale address, for one key.
   Docker opens that port past `ufw`, so be careful with `--address` on a machine that is reachable from the internet.
 - **Containers run as your user**, without extra privileges.
+- **Agents choose which Debian packages** are installed. With Docker that is not rootless, their install scripts run as
+  the machine's root user, but in the container and with few rights.
 - **The Docker helper is less locked down:** no system call filter, no AppArmor profile, and the two capabilities that
   map users. It is not privileged, and sees only the workspace's folder and network. But a bug in the kernel is easier
   to reach from there.

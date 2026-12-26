@@ -1471,3 +1471,52 @@ it("says that this machine is overloaded, but not every time", () => {
   fs.writeFileSync(env.AWAY_PRESSURE!, "some avg10=0 avg60=3.00 avg300=0 total=0\n");
   assert.notInclude(away(["true"]).said, "overloaded");
 });
+
+it("asks for Debian packages, and remembers them for the next start", async () => {
+  env.AWAY_PACKAGES = path.join(env.HOME!, "packages");
+  env.AWAY_AGAIN_MS = "10";
+  const known = () => fs.readFileSync(env.AWAY_PACKAGES!, "utf8");
+  // What agents type, with what comes before and after it.
+  for (const name of ["apt-get", "sudo"]) fs.copyFileSync(path.resolve(import.meta.dirname, "../image/apt.sh"), path.join(bin, name));
+  const type = (line: string) =>
+    new Promise<{ code: number | null; said: string }>((resolve) => {
+      const child = spawn("bash", ["-c", line], { cwd: home, env });
+      let said = "";
+      for (const from of [child.stdout, child.stderr]) from.on("data", (data) => (said += data));
+      child.on("close", (code) => resolve({ code, said }));
+    });
+  const service = serve([
+    [{ state: "working" }, { state: "done" }],
+    { state: "done" },
+    { state: "failed", text: "Debian has no package nope." },
+  ]);
+  assert.strictEqual((await type("sudo apt-get update && sudo -E DEBIAN_FRONTEND=noninteractive apt-get -o A=b install -y --no-install-recommends xxd g++")).code, 0);
+  assert.strictEqual((await type("sudo -- sh -c 'apt-get install -y graphviz xxd'")).code, 0);
+  assert.strictEqual(known(), "g++\ngraphviz\nxxd\n");
+  const nope = await type("apt-get install nope");
+  assert.include(nope.said, "Debian has no package nope.");
+  assert.notStrictEqual(nope.code, 0);
+  assert.deepStrictEqual(service.asked.map(({ ask, packages }) => [ask, packages]), [["install", ["xxd", "g++"]], ["install", ["graphviz", "xxd"]], ["install", ["nope"]]]);
+  // These would do something else than install.
+  for (const name of ["xxd-", "xxd=1", "./a.deb", "'a b'"]) assert.include((await type(`apt-get install ${name}`)).said, "is no name of a Debian package");
+  assert.strictEqual(service.asked.length, 3);
+  assert.strictEqual(known(), "g++\ngraphviz\nxxd\n");
+  service.stop();
+
+  // One that takes long goes on without whoever asked.
+  const slow = serve([{ state: "working" }]);
+  assert.include((await type("apt-get install slow")).said, "Run the same command again");
+  slow.stop();
+
+  // After a start: all of them, and if that keeps failing, each alone.
+  const starting = serve([{ state: "failed" }, { state: "done" }]);
+  assert.strictEqual((await later(["--install", "--again"])).code, 0);
+  assert.deepStrictEqual(starting.asked.map(({ packages }) => packages), [["g++", "graphviz", "xxd"], ["g++", "graphviz", "xxd"]]);
+  starting.stop();
+  const failing = serve([...Array.from({ length: 6 }, () => ({ state: "failed" })), { state: "done" }, { state: "failed", text: "It is gone." }, { state: "done" }]);
+  const again = await later(["--install", "--again"]);
+  failing.stop();
+  assert.strictEqual(again.code, 1);
+  assert.include(again.said, "graphviz: nothing is installed. It is gone.");
+  assert.strictEqual(known(), "g++\ngraphviz\nxxd\n");
+});

@@ -2,7 +2,8 @@
 # Everything a workspace must keep is under /state. Nothing else survives a move.
 FROM docker.io/library/node:24.20.0-bookworm-slim@sha256:ba849c60be29959425b8734d57b8b4b7d56f98edd9504c9af091d5281095a71e
 # Agents are not root here and cannot use apt, so system libraries, headers and servers have to be in
-# the image. mise, uv and npm add the rest. The last lines are what browsers need.
+# the image. mise, uv and npm add the rest. The last lines are what browsers and the
+# screens of agents need.
 RUN apt-get update && apt-get install -y --no-install-recommends postgresql-common \
     && sed -i 's/^#\?create_main_cluster.*/create_main_cluster = false/' /etc/postgresql-common/createcluster.conf \
     && apt-get install -y --no-install-recommends \
@@ -18,6 +19,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends postgresql-comm
     libxcomposite1 libxdamage1 libxext6 libxfixes3 libxrandr2 libxkbcommon0 libgbm1 libasound2 libexpat1 \
     libcairo2 libcups2 libdrm2 libgtk-3-0 libpango-1.0-0 xauth xvfb \
     fontconfig fonts-liberation fonts-noto-color-emoji fonts-wqy-zenhei \
+    chromium dbus-user-session openbox tigervnc-standalone-server tigervnc-tools x11-utils xdotool xterm \
     && ln -s /usr/bin/fdfind /usr/local/bin/fd && ln -s /usr/lib/postgresql/*/bin/* /usr/local/bin/ 2> /dev/null; \
     rm -rf /var/lib/apt/lists/* /etc/ssh/ssh_host_* && initdb --version
 RUN get() { curl -fsSLo /tmp/dl "$1" && echo "$2  /tmp/dl" | sha256sum -c -; } \
@@ -54,6 +56,13 @@ COPY --from=docker.io/library/docker:29.10.2-cli@sha256:cc8dfc3346c62e18fef4a763
     /usr/local/bin/docker /usr/local/bin/docker
 COPY --from=docker.io/library/docker:29.10.2-cli@sha256:cc8dfc3346c62e18fef4a763004e6a4a09edbe23c2796b5a531bc416fea27439 \
     /usr/local/libexec/docker/cli-plugins /usr/local/libexec/docker/cli-plugins
+# See screens.py. A program that uses too much memory ends on its own screen, and leaves the workspace alone.
+RUN cd /etc/systemd/user && mkdir -p screen-.slice.d /etc/codex \
+    && printf '[Unit]\nDescription=What runs beside T3 Code\nWants=screens.service dbus.socket\n' > roamspace.target \
+    && printf '[Service]\nExecStart=/usr/local/bin/screens serve\nRestart=always\nRestartSec=2\n' > screens.service \
+    && printf '[Slice]\nMemoryMax=6G\nMemorySwapMax=1G\n' > screen-.slice.d/limit.conf \
+    && printf '[mcp_servers.screen]\ncommand = "/usr/local/bin/screens"\nargs = ["tools"]\ndefault_tools_approval_mode = "approve"\n' > /etc/codex/config.toml \
+    && printf '#!/bin/sh\nexit 101\n' > /usr/sbin/policy-rc.d && chmod 755 /usr/sbin/policy-rc.d
 COPY gitconfig /etc/gitconfig
 COPY known_hosts /etc/ssh/ssh_known_hosts
 COPY profile.sh /etc/profile.d/roamspace.sh
@@ -61,7 +70,9 @@ COPY profile.sh /etc/profile.d/roamspace.sh
 COPY agents.md /etc/claude-code/CLAUDE.md
 # The base image's user has the ID that most owners have. start.sh writes the real one, which is safe:
 # there is one user, and nothing here can gain privileges.
-RUN userdel -r node && chmod 666 /etc/passwd /etc/group && install -d -m 1777 /state
+# as-root.sh, which the service runs right after a start, makes these two files root's again.
+RUN userdel -r node && mkdir /usr/local/lib/roamspace && cp /etc/passwd /etc/group /usr/local/lib/roamspace/ \
+    && chmod 666 /etc/passwd /etc/group && install -d -m 1777 /state
 # The home folder, installed tools and agent state are in /state, so they move along. /state/cache stays
 # on the machine. Chrome's own sandbox needs privileges that this container does not have.
 ENV HOME=/state/home SHELL=/bin/bash LANG=C.UTF-8 GIT_TERMINAL_PROMPT=0 \
@@ -77,4 +88,9 @@ COPY --chmod=755 start.sh /usr/local/bin/start-workspace
 COPY --chmod=755 lent.sh /usr/local/bin/start-lent
 COPY --chmod=755 tailscale.sh /usr/local/bin/tailscale
 COPY --chmod=755 away.mjs /usr/local/bin/away
+COPY --chmod=755 screens.py /usr/local/bin/screens
+COPY --chmod=755 apt.sh /usr/local/bin/apt-get
+RUN ln -s apt-get /usr/local/bin/apt && ln -s apt-get /usr/local/bin/sudo
+COPY --chmod=755 as-root.sh /usr/local/lib/roamspace/as-root
+COPY --chmod=755 session.sh /usr/local/lib/roamspace/session
 ENTRYPOINT ["/usr/bin/tini", "--", "/usr/local/bin/start-workspace"]

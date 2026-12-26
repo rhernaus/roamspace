@@ -141,3 +141,12 @@ it("answers in a file that is complete, and tidies up old ones", () => {
   // Nobody is there anymore.
   Effect.runSync(asks.answer("gone", `${ID}1`, { state: "done" }));
 });
+
+it("takes only names of Debian packages", () => {
+  put(1, { at: Date.now(), ask: "install", packages: ["g++", "libfoo-dev", "python3.11"] });
+  assert.deepStrictEqual(take()[0]!.ask!.packages, ["g++", "libfoo-dev", "python3.11"]);
+  for (const packages of [[], ["xxd-"], ["-y"], ["a b"], ["a=1"], ["./a"], ["A"], ["a\n"], "xxd", Array.from({ length: 201 }, () => "xxd")]) {
+    put(1, { at: Date.now(), ask: "install", packages });
+    assert.deepStrictEqual(take().map(({ ask }) => ask), [null], JSON.stringify(packages));
+  }
+});

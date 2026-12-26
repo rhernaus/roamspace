@@ -17,6 +17,7 @@ const THREAD = process.env.T3CODE_THREAD_ID;
 const USAGE = `Usage: away [--on <machine>] [--send <path>]... [--back <path>]... <command>
        away --status | --stop [<machine>] | --rent <size> [--hours <n>] [--another]
        away --relay [--minutes <n>] --why <reason> <command> | --relay [--minutes <n>] --wait
+       away --install <Debian package>...
 
 Runs a command on an extra machine of this workspace, or here if there is none. It gets a copy of this Git project.
 Without --on, a project stays on the machine that it used last, because what commands installed or made is there.
@@ -55,7 +56,10 @@ If there is none, or packages change, install them there with: away <install com
   --minutes <n>  wait so long for the answer, from 1 to 60, if your own tool lets a command run that long. Without it,
                  this waits for a minute and a half
   --wait         wait on for the answer to the last one, or see it again. The exit code is that of the command, or
-                 75 if there is no answer`;
+                 75 if there is no answer
+
+  --install      install Debian packages in this workspace. \`apt-get install\` does the same. They come back after a
+                 restart or a move, but other machines do not have them`;
 
 /** Where the service on the owner's machine answers questions. */
 const ASKS = process.env.AWAY_ASKS ?? "/run/away";
@@ -179,6 +183,55 @@ const parseRelay = ([flag, ...rest]) => {
   if (!/^(?=\s*\S)[\n\x20-\x7e]+$/u.test(command) || command.length > LONGEST)
     throw new Failure(`use at most ${LONGEST} plain characters: no tabs, accents or other signs, because the user has to see exactly what runs.`);
   return { patience, question: { why: why.slice(0, 500), command, ...(/^[\w:.-]{1,200}$/u.test(THREAD ?? "") && { thread: THREAD }) } };
+};
+
+/** Debian packages. With a - at the end, apt would remove one. */
+const PACKAGE = /^[a-z0-9][a-z0-9+.-]{0,98}[a-z0-9+]$/u;
+/** One name per line. start.sh asks for them again after each start, because only what is in /state stays. */
+const PACKAGES = process.env.AWAY_PACKAGES ?? "/state/packages";
+const packagesHere = () => {
+  try {
+    return fs.readFileSync(PACKAGES, "utf8").split("\n").filter((name) => PACKAGE.test(name));
+  } catch {
+    return [];
+  }
+};
+const install = async (names, patience = READY_MS) => {
+  if (names.length === 0) throw new Failure(USAGE);
+  const wrong = names.find((name) => !PACKAGE.test(name));
+  if (wrong !== undefined) throw new Failure(`${wrong} is no name of a Debian package. Only names work here, without a version or a file.`);
+  const end = Date.now() + patience;
+  const read = await ask({ ask: "install", packages: names });
+  while (read()?.state === "working") {
+    if (Date.now() > end) throw new Failure("this takes long, and goes on. Run the same command again to wait for it.");
+    await sleep(200);
+  }
+  const { state, text } = read() ?? {};
+  if (state !== "done") throw new Failure(`nothing is installed. ${text ?? "The service could not answer."}`);
+  const next = `${PACKAGES}.${randomUUID()}`;
+  fs.writeFileSync(next, `${[...new Set([...packagesHere(), ...names])].sort().join("\n")}\n`);
+  fs.renameSync(next, PACKAGES);
+};
+/** After a start. The service may not be ready for it yet, and one package can be gone from Debian. */
+const installAgain = async () => {
+  const names = packagesHere();
+  const attempt = async (some) => {
+    try {
+      await install(some, 30 * 60_000);
+      return true;
+    } catch (error) {
+      if (!(error instanceof Failure)) throw error;
+      say(`${some.join(" ")}: ${error.message}`);
+      return false;
+    }
+  };
+  for (let tries = 0; tries < 6; tries += 1) {
+    if (names.length === 0 || (await attempt(names))) return 0;
+    await sleep(Number(process.env.AWAY_AGAIN_MS ?? 10_000));
+  }
+  let code = 0;
+  for (const name of names) if (!(await attempt([name]))) code = 1;
+  return code;
 };
 
 /** The options that run no command. */
@@ -1038,6 +1091,12 @@ const bringBack = async (project, snapshot, wanted, extra, states, id) => {
 const main = async (args) => {
   if (["--help", "-h", "help"].includes(args[0])) {
     console.log(USAGE);
+    return 0;
+  }
+  if (args[0] === "--install") {
+    if (args.length === 2 && args[1] === "--again") return installAgain();
+    await install(args.slice(1));
+    say(`installed ${args.slice(1).join(" ")}. Commands on other machines do not have ${args.length > 2 ? "them" : "it"}.`);
     return 0;
   }
   const relayed = parseRelay(args);

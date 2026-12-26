@@ -85,6 +85,8 @@ export class WorkspaceContainers extends Context.Service<
       args: ReadonlyArray<string>,
       options?: { readonly stdin?: string; readonly show?: boolean },
     ) => Effect.Effect<string, ContainerError>;
+    /** Installs Debian packages in a running workspace, until it stops. The only thing that agents get done as root. */
+    readonly install: (id: string, packages: ReadonlyArray<string>) => Effect.Effect<void, ContainerError>;
     /**
      * Starts an empty container that only the owner of `publicKey` can enter, over SSH. It gets
      * nothing of this machine. Gives its port on `address`, and the key of its SSH server.
@@ -129,6 +131,9 @@ export interface ContainerOptions {
 
 const containerName = (id: string) => `roamspace-${id}`;
 const helperName = (id: string) => `${containerName(id)}-docker`;
+/** In the image. See `image/as-root.sh` and `image/session.sh`. */
+const AS_ROOT = ["/usr/bin/env", "-i", "/usr/local/lib/roamspace/as-root"];
+const SESSION = "/usr/local/lib/roamspace/session";
 const LENT = "-lent";
 const LENT_NETWORK = "roamspace-lent-apart";
 
@@ -367,8 +372,22 @@ const make = Effect.fn("WorkspaceContainers.make")(function* (options: Container
       ),
     );
 
+  /** Lets the workspace divide its own control group, for `startSession`. Docker can do that since version 28. */
+  const ownGroups = podman
+    ? Effect.succeed(["--security-opt=unmask=/sys/fs/cgroup"])
+    : Effect.map(call("tell its version", ["version", "-f", "{{.Server.Version}}"]), (version) =>
+        Number.parseInt(version, 10) >= 28 ? ["--security-opt=writable-cgroups=true"] : [],
+      );
+  /** The systemd of the workspace's user, for the screens of agents. */
+  const startSession = Effect.fn("WorkspaceContainers.startSession")(function* (id: string) {
+    yield* execute(id, ["--privileged", "--user=0:0"], [...AS_ROOT, "session", ...options.user.split(":")]);
+    // Not from the step before: what root starts from outside has no system call filter.
+    yield* execute(id, ["-d"], [SESSION]);
+  });
+
   const launch = Effect.fn("WorkspaceContainers.launch")(function* (spec: ContainerSpec) {
     yield* stop(spec.id);
+    const groups = yield* ownGroups;
     // Written again once this start is ready. A crash or a restore leaves an older one.
     const runtime = path.join(spec.directory, ...T3.RUNTIME);
     yield* fs
@@ -401,6 +420,7 @@ const make = Effect.fn("WorkspaceContainers.make")(function* (options: Container
         options.user,
         "--cap-drop=ALL",
         "--security-opt=no-new-privileges",
+        ...groups,
         // Browsers and databases need more than the usual 64 MB.
         "--shm-size=1g",
         "--tmpfs",
@@ -423,6 +443,12 @@ const make = Effect.fn("WorkspaceContainers.make")(function* (options: Container
     yield* call("start the workspace", ["start", containerName(spec.id)]);
     for (let attempt = 0; attempt < 480; attempt += 1) {
       if (yield* fs.exists(runtime).pipe(Effect.orElseSucceed(() => false))) {
+        // Work goes on without screens and packages.
+        yield* startSession(spec.id).pipe(
+          Effect.catch((error) =>
+            Effect.logWarning(`Agents have no screens in it. ${error.message}`, { name: spec.name }),
+          ),
+        );
         if (spec.docker)
           // The supervisor tries again and reports it. Work goes on without.
           yield* attachDocker(spec).pipe(
@@ -511,8 +537,20 @@ const make = Effect.fn("WorkspaceContainers.make")(function* (options: Container
     yield* mapUsers(tag);
   });
 
-  const exec: WorkspaceContainers["Service"]["exec"] = Effect.fn("WorkspaceContainers.exec")(
-    function* (id, args, { stdin, show = false } = {}) {
+  const exec: WorkspaceContainers["Service"]["exec"] = (id, args, options) => execute(id, [], args, options);
+  const install = (id: string, packages: ReadonlyArray<string>) =>
+    Effect.asVoid(execute(id, ["--privileged", "--user=0:0"], [...AS_ROOT, "install", ...packages], { timeout: "30 minutes" }));
+  const execute = Effect.fn("WorkspaceContainers.exec")(
+    function* (
+      id: string,
+      flags: ReadonlyArray<string>,
+      args: ReadonlyArray<string>,
+      { stdin, show = false, timeout = "10 minutes" }: {
+        readonly stdin?: string;
+        readonly show?: boolean;
+        readonly timeout?: "10 minutes" | "30 minutes";
+      } = {},
+    ) {
       const operation = "run a command in the workspace";
       const input = {
         command: command!,
@@ -520,10 +558,11 @@ const make = Effect.fn("WorkspaceContainers.make")(function* (options: Container
           ...prefix,
           "exec",
           ...(stdin === undefined ? [] : ["-i"]),
+          ...flags,
           containerName(id),
           ...args,
         ],
-        timeout: "10 minutes",
+        timeout,
         ...(stdin === undefined ? {} : { stdin }),
       } as const;
       // The engine refuses while a save freezes the workspace, and the command never ran.
@@ -672,6 +711,7 @@ const make = Effect.fn("WorkspaceContainers.make")(function* (options: Container
     unpause,
     stop,
     exec,
+    install,
     lend,
     lent,
     endLent,
