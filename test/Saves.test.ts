@@ -141,3 +141,15 @@ it.effect("a rented machine reads the images with the key it was given", () =>
     }),
   ).pipe(Effect.provide(NodeServices.layer)),
 );
+
+it("an error names the file and the reason, also with a very long path", () => {
+  const file = `/state/${"folder/".repeat(200)}template.yaml`;
+  const said = [
+    { message_type: "error", error: { message: `${file}: open ${file}: permission denied` }, during: "archival", item: file },
+    { message_type: "exit_error", code: 3, message: "Warning: at least one source file could not be read" },
+  ];
+  const described = WorkspaceSaves.describeErrors(`${said.map((line) => JSON.stringify(line)).join("\n")}\n`);
+  assert.isTrue(described.startsWith("/state/folder/"));
+  assert.include(described, "template.yaml: permission denied\nWarning: at least one source file");
+  assert.strictEqual(WorkspaceSaves.describeErrors("Fatal: no\n"), "Fatal: no");
+});

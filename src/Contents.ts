@@ -175,7 +175,8 @@ const make = Effect.gen(function* () {
       .run({
         command: "find",
         args: [
-          directory, "-xdev", "-path", `${directory}/cache`, "-prune", "-o",
+          // If the folder itself cannot be read, the save has to fail, and not leave out everything.
+          directory, "-mindepth", "1", "-xdev", "-path", `${directory}/cache`, "-prune", "-o",
           // It says the same of a link that leads nowhere.
           "!", "-type", "l", "(", "!", "-readable", "-o", "-type", "d", "!", "-executable", ")", "-prune", "-print0",
         ],
