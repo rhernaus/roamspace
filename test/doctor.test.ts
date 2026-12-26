@@ -17,11 +17,13 @@ const bad = (facts: Partial<Facts>) => judge({ ...good, ...facts }).filter(({ st
 
 it("finds nothing on a good machine, and each problem on another", () => {
   assert.deepStrictEqual(bad({}), []);
+  assert.deepStrictEqual(bad({ storage: true }), []);
   assert.deepStrictEqual(bad({ engine: "Podman", docker: undefined }), []);
   const cases: ReadonlyArray<readonly [Partial<Facts>, string, string]> = [
     [{ docker: 27 }, "warn", "screens"],
     [{ answers: false, docker: undefined }, "fail", "No workspace can start"],
     [{ service: false }, "fail", "Nothing is saved"],
+    [{ storage: false }, "fail", "start roamspace-storage"],
     [{ controllers: "cpu" }, "warn", "screens"],
     [{ instances: 128 }, "warn", "max_user_instances=1024"],
     [{ freeDisk: 2 * GB }, "fail", "Make room"],

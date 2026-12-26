@@ -8,9 +8,10 @@ This is what happens inside. To use roamspace, you only need the [guide](guide.m
 ## The parts
 
 A workspace is an ordinary T3 Code server in a container. Everything that it must keep is in one folder. roamspace
-decides which machine runs that folder, and copies it to your bucket. There is no central server.
+decides which machine runs that folder, and copies it to your storage, which is always an S3 bucket: by default one that
+roamspace itself runs [on your first machine](guide.md#your-own-storage), or one of a provider.
 
-![A workspace is a container on one of your machines, with an unmodified T3 Code server and one folder that is saved and moves as a whole: threads, code, agent memory, identity and tools. The normal sign-in of Claude Code and Codex, and caches, stay on the machine. Beside it run an optional Docker helper and the roamspace service, which works with your S3 bucket. Heavy commands can go to extra machines.](images/parts.svg)
+![A workspace is a container on one of your machines, with an unmodified T3 Code server and one folder that is saved and moves as a whole: threads, code, agent memory, identity and tools. The normal sign-in of Claude Code and Codex, and caches, stay on the machine. Beside it run an optional Docker helper and the roamspace service, which works with your storage. Heavy commands can go to extra machines.](images/parts.svg)
 
 | In the bucket | Encrypted |
 | --- | --- |

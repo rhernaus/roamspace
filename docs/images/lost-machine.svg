@@ -48,7 +48,7 @@
   <text x="563" y="362.5" class="label">Workspace</text>
   <text x="563" y="382.5" class="note">Running again</text>
   <rect x="277.5" y="100.5" width="165" height="200" rx="14" class="host"/>
-  <text x="293.5" y="125" class="note">Your S3 bucket</text>
+  <text x="293.5" y="125" class="note">Your storage</text>
   <rect x="293.5" y="140.5" width="133" height="64" rx="10" class="card"/>
   <text x="307" y="166.5" class="label">Ownership</text>
   <text x="307" y="186.5" class="note">Who runs what</text>

@@ -30,9 +30,12 @@ If this is not a Linux x64 machine, stop. The user can run this prompt in T3 Cod
 
 ## 2. Ask the user
 
-- Which bucket to use. It must be private, support conditional writes, and be used for nothing else under
-  the chosen prefix. Cloudflare R2 works. They need its endpoint, name, region (`auto` for R2) and a key
-  that can only read and write that bucket. Endpoint, name and region are not secret. The key is.
+- Where to keep the saves of all workspaces:
+  - **On this machine**, by default. This needs nothing else, but the machine must stay on. Other machines reach it over
+    Tailscale.
+  - **In an S3 bucket.** It must be private, support conditional writes, and be used for nothing else under the chosen
+    prefix. Cloudflare R2 works. They need its endpoint, name, region (`auto` for R2) and a key that can only read and
+    write that bucket. Endpoint, name and region are not secret. The key is.
 - How the agents in the workspace sign in: an API key as `NAME=value`, such as
   `ANTHROPIC_API_KEY`. This is a secret too. With a subscription, they skip it and sign in later inside the
   workspace.
@@ -52,12 +55,12 @@ sha256sum --check SHA256SUMS && install -m 755 roamspace-linux-x64 ~/.local/bin/
 
 ## 4. Set up
 
-Write `bucket.json` and `agents.env` in a new folder that only this user can read, without showing the
+Write `agents.env`, and `bucket.json` if they chose a bucket, in a new folder that only this user can read, without showing the
 secrets, for example with `umask 077` and `jq -n --rawfile`. The fields are in the
-[guide](https://github.com/rhernaus/roamspace/blob/main/docs/guide.md#set-up-the-first-machine). Then:
+[guide](https://github.com/rhernaus/roamspace/blob/main/docs/guide.md#an-s3-bucket-instead). Then:
 
 ```sh
-~/.local/bin/roamspace setup --storage bucket.json --login agents.env | cat   # leave out --login if skipped
+~/.local/bin/roamspace setup --login agents.env | cat   # with a bucket: add --storage bucket.json. Leave out --login if skipped
 ```
 
 Keep the `| cat`: in a terminal, setup would show the save key.
@@ -84,6 +87,7 @@ minutes. Then tell the user:
 
 - where the workspace shows up: as a new environment next to their existing ones
 - to copy the save key, if they have not yet
+- without a bucket: to keep [a second copy](https://github.com/rhernaus/roamspace/blob/main/docs/guide.md#a-second-copy) of the storage
 - how to add a machine: `roamspace machine add <ssh-host>`. Every machine they add can read all their workspaces.
 - how agents can use its free compute: `roamspace machine lend` on that machine
 - how to move there: `roamspace move <name> <machine>`. With API keys, first add the machine with `--share-login`.
