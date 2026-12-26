@@ -203,7 +203,7 @@ const make = Effect.fn("WorkspaceSaves.make")(function* (options: {
     args: ReadonlyArray<string>,
     scope?: {
       readonly cwd: string;
-      readonly timeout: "30 seconds" | "12 hours";
+      readonly timeout: "2 minutes" | "12 hours";
       readonly partial: boolean;
     },
   ) {
@@ -228,7 +228,7 @@ const make = Effect.fn("WorkspaceSaves.make")(function* (options: {
           ),
         );
     // A frozen workspace cannot wait. Its save is tried again later.
-    const canWait = scope?.timeout !== "30 seconds";
+    const canWait = scope?.timeout !== "2 minutes";
     let result = yield* attempt(canWait ? ["--retry-lock", "1m", ...args] : args);
     if (result.code === LOCKED && canWait) {
       // Removes locks that were not renewed for 30 minutes, or whose process on a machine with
@@ -317,7 +317,7 @@ const make = Effect.fn("WorkspaceSaves.make")(function* (options: {
         ],
         {
           cwd: input.directory,
-          timeout: input.source === "frozen" ? "30 seconds" : "12 hours",
+          timeout: input.source === "frozen" ? "2 minutes" : "12 hours",
           partial: input.source === "live",
         },
       );
