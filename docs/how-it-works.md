@@ -66,7 +66,7 @@ again.
   all are added up. Of two at the same time, at least one sees both, and gives up before a machine is made.
 - **Only you can approve more.** The service at home makes the text for the card, and looks in T3 Code's database for the
   option that you saw and chose. So the agent can say anything around it, but price, size, provider and hours are what you
-  agree to. It works for one machine, once, for 12 hours, and until the service restarts. As with `relay`, [an agent that
+  agree to. It works for one machine, once, for 12 hours, or until the service restarts. As with `relay`, [an agent that
   attacks its own workspace](#commands-where-only-you-can-log-in) could fake your answer there.
 - **A machine that lends reads its list every ten seconds**, and makes its containers match. So it does not matter where
   either side stopped.

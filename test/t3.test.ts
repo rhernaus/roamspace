@@ -57,12 +57,14 @@ it("only what the user typed counts as theirs", () => {
   answer("r3", "another", { q1: "Blue" });
   answer("r4", "cards", { q1: "Green" }, "agent");
   answer("r5", "cards", { q1: ["Blue", "my own words"], q2: "Approve" });
-  assert.deepStrictEqual(T3.readChat(db, "cards", 10).map(({ from, answers }) => [from, answers]), [
-    ["user", ["Blue"]],
-    ["user", []],
-    ["user", []],
-    ["agent", ["Green"]],
-    ["user", ["Blue", "my own words", "No"]],
+  const q = ["agent", "Question", undefined];
+  assert.deepStrictEqual(T3.readChat(db, "cards", 10).map(({ from, text, answers }) => [from, text, answers]), [
+    ...[q, ["user", "Blue", ["Blue"]]],
+    ...[q, ["user", "", []]],
+    ...[q, ["user", "", []]],
+    // An agent answered this one.
+    q,
+    ...[q, ["user", "Blue\nmy own words\nNo", ["Blue", "my own words", "No"]]],
   ]);
 });
 

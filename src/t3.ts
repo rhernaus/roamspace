@@ -57,7 +57,7 @@ export interface Said {
   readonly at: number;
   readonly from: "user" | "agent";
   readonly text: string;
-  /** What they chose, as they saw it, or typed on a question card. Then `text` also has the questions of the agent. */
+  /** If this was on a question card: what they chose, as they saw it, or typed. The question is a message of the agent. */
   readonly answers?: ReadonlyArray<string>;
 }
 /** An answer on a card is a message of whoever gave it, with this before the ID of the question. */
@@ -96,13 +96,14 @@ export function readChat(db: DatabaseSync, thread: string, most: number): Readon
     )
     .all(thread, most)
     .reverse()
-    .map(({ id, role, at, payload }) => {
+    .flatMap(({ id, role, at, payload }): ReadonlyArray<Said> => {
       const { text, createdBy, creationSource } = JSON.parse(String(payload));
       const isTyped = role === "user" && createdBy === "user" && TYPED.includes(creationSource);
       const said = { at: Date.parse(String(at)), from: isTyped ? "user" : "agent", text: String(text ?? "") } as const;
-      return String(id).startsWith(ANSWER)
-        ? { ...said, answers: answersOn(db, thread, String(id).slice(ANSWER.length)) }
-        : said;
+      if (!isTyped || !String(id).startsWith(ANSWER)) return [said];
+      const answers = answersOn(db, thread, String(id).slice(ANSWER.length));
+      // The text has the questions too, and with only a picture as the answer, nothing else.
+      return [{ ...said, from: "agent" }, { ...said, text: answers.join("\n"), answers }];
     });
 }
 

@@ -259,10 +259,13 @@ export const makeBudgets = (records: SharedRecords, clouds: ReadonlyArray<string
       });
       // Written down first and added up after that. So of two that rent from two providers at the same
       // time, at least one sees both.
-      const fits = Effect.flatMap(total(wish.workspace), (known) => {
-        const reason = approved === true ? undefined : whyNotTotal(known, wish, true);
-        return reason === undefined ? Effect.void : Effect.fail(refuse(reason));
-      });
+      const fits =
+        approved === true
+          ? Effect.void
+          : Effect.flatMap(total(wish.workspace), (known) => {
+              const reason = whyNotTotal(known, wish, true);
+              return reason === undefined ? Effect.void : Effect.fail(refuse(reason));
+            });
       return Effect.retry(Effect.andThen(attempt, fits), { times: 2, while: (error) => !error.refused });
     },
     /** The provider made a machine that can cost more than what was set aside. */

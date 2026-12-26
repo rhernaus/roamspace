@@ -34,6 +34,9 @@ const LETTERS = "ACDEFHJKLMNPQRTUVWXY34679";
 export const labelFor = ({ cost, size, cloud, hours, code }: Approval) =>
   `Approve ${cost} for ${size} at ${cloud}, ${hours} h (${code})`;
 
+/** Without a card. It has the price, because an agent could tell another one. */
+export const typedFor = ({ cost, code }: Approval) => `approve ${cost} ${code}`;
+
 /** The question on a card can hold anything, because an agent wrote it. So only the answer counts. */
 export const isApproved = (chat: ReadonlyArray<Said>, approval: Approval) =>
   chat.some(
@@ -42,8 +45,9 @@ export const isApproved = (chat: ReadonlyArray<Said>, approval: Approval) =>
       // Older words were about something else.
       at >= approval.at &&
       (answers === undefined
-        ? text.trim().replace(/[.!]$/u, "").toLowerCase() === `approve ${approval.code.toLowerCase()}`
-        : answers.length === 1 && answers[0] === labelFor(approval)),
+        ? text.trim().replace(/[.!]$/u, "").toLowerCase() === typedFor(approval).toLowerCase()
+        : // Agents often add this to an option.
+          answers.length === 1 && answers[0]!.replace(/ \(Recommended\)$/u, "") === labelFor(approval)),
   );
 
 /** Those that wait for the user. After a restart of the service, an agent has to ask again. */

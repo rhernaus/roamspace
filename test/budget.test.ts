@@ -352,6 +352,30 @@ it.effect("two machines that rent at two providers at once never go over the max
   }),
 );
 
+it.effect("two that both wrote before either adds up see each other, and nobody goes over the maximum", () =>
+  Effect.gen(function* () {
+    const bucket = makeBucket();
+    const { budgets } = bucket;
+    for (const cloud of ["c", "d"]) yield* budgets.allow(cloud, NOW, [POLICY]);
+    yield* budgets.cap([CAP]);
+    // Just after the first one wrote, the other one does too.
+    let wrote = false;
+    bucket.before = (key) => {
+      if (key !== "budgets/c" || wrote) return;
+      wrote = true;
+      const { hours: _, ...rest } = entry("two");
+      const { text, version } = bucket.files.get("budgets/d")!;
+      const other = JSON.parse(text);
+      other.rentals.push({ ...rest, until: NOW + 2 * HOUR, cost: 72_000, settled: false });
+      bucket.files.set("budgets/d", { text: JSON.stringify(other), version: version + 1 });
+    };
+    const one = yield* settled(budgets.reserve("c", entry("one")));
+    assert.isTrue(wrote && one._tag === "Failure" && one.failure.refused);
+    // The other one adds up later, and sees the first one for as long as that is not taken back.
+    assert.include(whyNotTotal((yield* budgets.total("w1"))!, entry("two"), true), "for all providers together");
+  }),
+);
+
 it("the user can approve money, and not what the owner did not allow", () => {
   const budget = { policies: [{ ...POLICY, month: 1 }], rentals: [] };
   const wish = { ...entry("m"), approved: true };

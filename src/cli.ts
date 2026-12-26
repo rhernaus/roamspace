@@ -832,7 +832,7 @@ const cloudBudgetCommand = Command.make("budget", {
           yield* Console.log(
             `\nAll providers together, at most:\n${totals.map(({ name, month, spent }) => `  ${name}: ${money(month, CAP_CURRENCY)} per month, of which ${money(spent, CAP_CURRENCY)} is used.`).join("\n")}`,
           );
-        yield* Console.log(
+        if (shown.some(({ policies }) => policies.length > 0)) yield* Console.log(
           "\nEvery project of a workspace with a budget, in which an agent uses `away`, then goes to that provider, with its Git history. Keep a project that must stay home in another workspace.",
         );
       }),

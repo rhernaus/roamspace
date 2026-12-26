@@ -309,7 +309,7 @@ size gives the same machine, unless they add `--another`. [How that works](how-i
 | Spending limit | None | The budget per calendar month, and ten machines a day at each provider |
 
 - **If it goes over the budget or the maximum,** the agent asks you with a card in the chat, such as **Approve $0.41 for
-  c7i.xlarge at aws, 2 h (K7QF)**. That is for this one machine. If you see no card, type `approve K7QF`. A size or number
+  c7i.xlarge at aws, 2 h (K7QF)**. That is for this one machine. If you see no card, type `approve $0.41 K7QF`. A size or number
   of hours that you did not allow needs another budget. [How that works](how-it-works.md#how-an-agent-gets-one)
 - **`--for demo,site`** gives each workspace this budget for itself. `roamspace cloud budget` shows all budgets, what
   agents rented and what it cost.
@@ -423,8 +423,8 @@ Command:    truncate -s 0 /var/log/shop/debug.log
 `roamspace relay demo` shows what was asked, what the second AI said, and what you decided.
 
 - **What you asked for** is what you wrote in the thread until then, and what you gave to `roamspace relay`. The last
-  words count most. "Yes" agrees to what the agent proposed right before it, once, and to no more. An answer that you give by
-  clicking in a question of the agent does not count, because T3 Code does not record who clicked. Type it instead.
+  words count most. "Yes" agrees to what the agent proposed right before it, once, and to no more. Your answer on a
+  question card counts too, and the question on it counts as the agent's words.
 - **A command that you asked for also runs by itself if its risk is high.** Is that not what you want? Choose `e`.
 - **The second AI can be wrong**, and it never sees output. It is Claude Code in the workspace, with your sign-in.
   Without a sign-in, everything needs your approval.

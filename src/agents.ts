@@ -4,7 +4,7 @@ import type * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 
 import type { Answer, Ask } from "./asks.ts";
-import { type Approvals, isApproved, labelFor, type Wanted } from "./approvals.ts";
+import { type Approvals, isApproved, labelFor, typedFor, type Wanted } from "./approvals.ts";
 import { type Bill, type Budgets, BudgetError, CAP_CURRENCY, costOf, spentIn, whyNever, whyNot, whyNotTotal } from "./budget.ts";
 import type { CloudError, Offer, Offers } from "./clouds.ts";
 import type { WorkspaceHost } from "./Host.ts";
@@ -400,7 +400,7 @@ export const answerAsk = Effect.fn("agents.answerAsk")(function* (
       const approval = ports.approvals.ask(wanted!, decidedAt);
       if (!isApproved(chat, approval))
         return yield* refuse(
-          `${over} So ask the user, in this thread. Use your tool for questions, with only this question. Say why you need it, and give two options: "No", and exactly this one:\n\n  ${labelFor(approval)}\n\nIf they choose that, run the same command once more. If they do not, do not ask again. Without such a tool, they can type: approve ${approval.code}`,
+          `${over} So ask the user, in this thread. Use your tool for questions, with only this question. Say why you need it, and give two options: "No", and exactly this one:\n\n  ${labelFor(approval)}\n\nIf they choose that, run the same command once more. If they do not, do not ask again. Without such a tool, they can type: ${typedFor(approval)}`,
         );
       approved = true;
     }
