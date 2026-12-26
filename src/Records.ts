@@ -31,6 +31,8 @@ export const WorkspaceRecord = Schema.Struct({
   image: plain(/^\w[\w.:/@+-]*$/u),
   /** Runs a helper beside it, so containers work inside. */
   docker: Schema.optionalKey(Schema.Boolean),
+  /** Such as `Europe/Amsterdam`. Without it, the container's own, which is UTC. */
+  timeZone: Schema.optionalKey(plain(/^[A-Za-z][\w+-]*(?:\/[\w+-]+)*$/u)),
   /**
    * `deleting` still has saves to remove. `deleted` stays in the bucket, so a machine that was
    * away learns about it.

@@ -29,7 +29,7 @@ const makeWorld = Effect.gen(function* () {
   const directory = yield* fs.makeTempDirectoryScoped();
   const objects = new Map<string, WorkspaceRecords.StoredRecord>();
   const snapshots = new Map<string, { workspace: string; work: string }>();
-  const containers = new Map<string, { directory: string; status: "running" | "paused" }>();
+  const containers = new Map<string, { directory: string; status: "running" | "paused"; timeZone?: string | undefined }>();
   let backups = 0;
   let messageDuringStop = false;
   let size = 1;
@@ -129,7 +129,7 @@ const makeWorld = Effect.gen(function* () {
         launch: (spec) =>
           engine(
             Effect.sync(() => {
-              containers.set(spec.id, { directory: spec.directory, status: "running" });
+              containers.set(spec.id, { directory: spec.directory, status: "running", timeZone: spec.timeZone });
             }),
           ),
         pause: (id) =>
@@ -999,6 +999,32 @@ it.effect("Docker moves along and can be switched, which restarts the workspace 
     world.docker.clear();
     yield* b.supervise;
     assert.strictEqual(world.docker.size, 0);
+    assert.strictEqual(yield* b.work, "one\n");
+  }).pipe(Effect.scoped, provide),
+);
+
+it.effect("a time zone moves along, and changing it restarts the workspace once", () =>
+  Effect.gen(function* () {
+    const world = yield* makeWorld;
+    const [a, b] = [world.machine("a"), world.machine("b")];
+    const epoch = () => world.objects.get(NAME)!.record.epoch;
+    const zones = Effect.map(b.running, (all) => all.map(({ timeZone }) => timeZone));
+    yield* a.start({ create: { image, timeZone: "Europe/Amsterdam" } });
+    yield* a.write("one");
+    yield* a.release;
+    yield* b.start();
+    assert.deepEqual(yield* zones, ["Europe/Amsterdam"]);
+
+    const before = epoch();
+    yield* b.start({ timeZone: "Europe/Amsterdam" });
+    assert.strictEqual(epoch(), before, "already set");
+    yield* b.start({ timeZone: "Asia/Tokyo" });
+    assert.strictEqual(epoch(), before + 1);
+    // Later changes and restarts say nothing about it.
+    yield* b.start({ docker: true });
+    world.containers.clear();
+    yield* b.supervise;
+    assert.deepEqual(yield* zones, ["Asia/Tokyo"]);
     assert.strictEqual(yield* b.work, "one\n");
   }).pipe(Effect.scoped, provide),
 );

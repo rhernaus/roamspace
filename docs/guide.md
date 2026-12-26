@@ -357,6 +357,18 @@ cannot read, are not saved either. `roamspace list` warns you about them.
 It needs `/dev/net/tun` and unprivileged user namespaces, which roamspace checks. The second container is [less locked
 down](how-it-works.md#security) than the workspace, so turn it on only where you need it.
 
+## Time zone
+
+A workspace has the time zone of the machine where you created it. For a server, that is often UTC. T3 Code uses it for
+scheduled tasks, and commands for local times. To choose another one:
+
+```bash
+roamspace start demo --time-zone Europe/Amsterdam      # it restarts
+```
+
+It moves along. `create` has the same option. A task for 09:00 then runs at 09:00 in the new time zone. Only its first run
+after the change is still at the old moment, because T3 Code planned that one already.
+
 ## Your own image
 
 To add a system library, start from the image that roamspace built (`docker images localhost/roamspace`):
