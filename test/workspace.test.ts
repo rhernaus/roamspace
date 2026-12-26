@@ -231,13 +231,13 @@ describe.skipIf(IMAGE === undefined || DISK === undefined)("a workspace", () => 
       echo setting > /etc/my-setting; echo '127.0.0.1 my.test' >> /etc/hosts; mkdir /data && echo mine > /data/file
       useradd -m bob && echo his > /home/bob/note && chown bob /home/bob/note && chmod 600 /home/bob/note
       rm /usr/bin/bc; echo '# mine' >> /usr/local/lib/node_modules/npm/README.md; apt-get install -y figlet
-      echo secret > /state/of-root; chmod 600 /state/of-root; echo gone > /tmp/gone; echo gone > /run/gone`;
+      echo secret > /state/of-root; chmod 600 /state/of-root; echo gone > /tmp/gone; echo gone > /run/lost`;
     const changed = inside("sudo", "bash", "-ec", change);
     assert.strictEqual(changed.status, 0, `${changed.out.slice(-500)}\n${changed.errors.slice(-500)}`);
     sh("echo 'touch /run/started' > /state/startup.sh");
     await launch();
     assert.strictEqual(sh("cat /etc/my-setting /data/file; getent hosts my.test | wc -l; sudo stat -c '%U %a' /home/bob/note /state/of-root; ls /run/started"), "setting\nmine\n1\nbob 600\nroot 600\n/run/started");
-    assert.strictEqual(sh("ls /tmp/gone /run/gone /usr/bin/bc 2> /dev/null; tail -1 /usr/local/lib/node_modules/npm/README.md; command -v figlet"), "# mine\n/usr/bin/figlet");
+    assert.strictEqual(sh("ls /tmp/gone /run/lost /usr/bin/bc 2> /dev/null; tail -1 /usr/local/lib/node_modules/npm/README.md; command -v figlet"), "# mine\n/usr/bin/figlet");
     // The programs of roamspace come from this machine, whatever someone puts in their place.
     assert.notStrictEqual(inside("sudo", "sh", "-c", "echo x > /opt/roamspace/bin/away").status, 0);
     assert.strictEqual(sh("sudo rm -r /usr/local/bin/away; away --help | head -1 | cut -c1-6"), "Usage:");

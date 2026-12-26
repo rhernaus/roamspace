@@ -230,7 +230,11 @@ class Screens:
                 is_browser = re.search(r"--user-data-dir=/state/browser[\0 ]", file.read())
             if shown == display(n) and is_browser:
                 os.kill(int(pid), signal.SIGTERM)
-                subprocess.run(["flock", "-w", "5", BROWSER_LOCK, "true"], capture_output=True)
+                # One of its helpers writes them, and ends some moments after the browser itself, and after its lock is free.
+                for _ in range(100):
+                    if subprocess.run(["pgrep", "-f", "--", "--user-data-dir=/state/browser( |$)"], capture_output=True).returncode != 0:
+                        break
+                    time.sleep(0.05)
         subprocess.run(["systemctl", "--user", "stop", f"screen-{n}.slice"], capture_output=True)
         for file in glob.glob(f"{SESSIONS}/*"):
             with contextlib.suppress(OSError), open(file) as named:
