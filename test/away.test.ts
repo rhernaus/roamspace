@@ -1221,13 +1221,14 @@ it("sends a project again to the next machine", () => {
 const addMachine = (label: string, isOwn = true) => {
   const machine = `roamspace-${label}`;
   const [door, disk] = [path.join(dir, "..", machine), path.join(there, "..", `there-${label}`)];
-  for (const folder of [door, disk]) fs.mkdirSync(folder, { recursive: true });
+  // What runs there is noted in /tmp, which two machines do not share.
+  for (const folder of [door, disk, path.join(disk, "tmp")]) fs.mkdirSync(folder, { recursive: true });
   for (const [file, text] of Object.entries({ known_hosts: `there ${label}\n`, label, ...(isOwn ? { own: label } : {}), ssh_config: disk }))
     fs.writeFileSync(path.join(door, file), text);
   // Both ends know the store by the same path, and here that has to be another one for each machine.
   script("ssh", `disk=$(cat "$2"); while [ "$1" != there ]; do shift; done; shift; what="$*"
 if [ -n "$disk" ]; then
-  export AWAY_PREFIX="$disk" AWAY_STORE="$disk/store"; from="${env.AWAY_STORE}"
+  export AWAY_PREFIX="$disk" AWAY_STORE="$disk/store" TMPDIR="$disk/tmp"; from="${env.AWAY_STORE}"
   there='^(away --there [a-z]+) ([A-Za-z0-9+/=]+)(.*)$'
   if [[ "$what" =~ $there ]]; then
     what="\${BASH_REMATCH[1]} $(base64 -d <<< "\${BASH_REMATCH[2]}" | sed "s#$from#$AWAY_STORE#g" | base64 | tr -d '\\n')\${BASH_REMATCH[3]}"

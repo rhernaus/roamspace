@@ -314,7 +314,12 @@ Command:    truncate -s 0 /var/log/shop/debug.log
 Claude Code and Codex are in the image. A workspace gets its own copy of both, which T3 Code can update. Enable T3
 Code's other providers under **Settings → Providers**, and [install
 them](https://github.com/pingdotgg/t3code/blob/main/docs/user/install.md#providers) in a T3 Code terminal if T3 Code
-does not do that itself. roamspace's own tests only cover Claude Code.
+does not do that itself. roamspace's own tests only start threads with Claude Code.
+
+- **OpenCode:** install it with `npm install -g @opencode/cli`. T3 Code does not find it after
+  OpenCode's own install script.
+- **Grok Build:** with Docker, it only works with **Full access** in T3 Code, because its sandbox cannot start. With
+  Podman, the sandbox can work too.
 
 | Sign-in | In the saves, and moves along |
 | --- | --- |
