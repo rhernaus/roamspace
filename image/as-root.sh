@@ -80,7 +80,7 @@ unkept() { [ ! -e "$own/kept" ] || [ /var/log/sudo.log -nt "$own/kept" ]; }
 
 # Those that are not from Ubuntu also need their source, which is back already.
 install_again() {
-  local names=() name one left='' options=(-q -y -o DPkg::Lock::Timeout=600 -o Dpkg::Options::=--force-confold)
+  local names=() name one wait left='' options=(-q -y -o DPkg::Lock::Timeout=600 -o Dpkg::Options::=--force-confold)
   mapfile -t names < "$own/missing"
   if [ ${#names[@]} -gt 0 ]; then
     # Until Ubuntu answers. Another source can be gone for good.
@@ -100,7 +100,14 @@ install_again() {
     flock 8 # not during a save
     # The newest first, because this leaves alone what is not as the package made it. If that one does not fit, an older
     # one must not take its place.
-    while read -r one; do "$own_programs/changes" packaged "$one" "$own/missing" || { left=1; break; }; done < <(find "$pending" -name '*.tar' 2> /dev/null | sort -r)
+    while read -r one; do
+      wait=$own/missing
+      # All of this one was put back at this start. So what is gone now was removed since, and needs no package.
+      [ "$one" != "$(cat "$own/restored")" ] || wait=/dev/null
+      "$own_programs/changes" packaged "$one" "$wait" || { left=1; break; }
+      # So only those of starts that were cut off can wait, and not one more for each start.
+      [ "$wait" != /dev/null ] || rm -f "$one"
+    done < <(find "$pending" -name '*.tar' 2> /dev/null | sort -r)
     # Now the users of these packages are there, who own some of the files.
     [ ! -e "$whose" ] || "$own_programs/changes" owners "$whose" "$own/back" || true
     # And the next archive has their names again.
@@ -168,14 +175,16 @@ case $1 in
     touch "$own/back"
     if [ "$system" = "$before" ]; then "$own_programs/changes" names "$changes" "$whose"; else "$own_programs/changes" names "$changes" "$whose" other; fi || true
     [ "$system" = "$before" ] || rm -rf "$pending"
-    if [ -s "$changes" ] && [ "$system" = "$before" ]; then
-      mkdir -p "$pending"
+    last=''
+    if [ -s "$changes" ] && [ "$system" = "$before" ] && mkdir -p "$pending"; then # not with a full disk
       last=$(find "$pending" -name '*.tar' | sort | tail -n 1)
-      [ -n "$last" ] && [ "$last" -ef "$changes" ] || ln "$changes" "$pending/$(date +%s%N).tar" || true
-      # Not one more for each start, if something stays undone.
-      find "$pending" -name '*.tar' | sort -r | tail -n +6 | xargs -r rm -f
+      if [ -z "$last" ] || [ ! "$last" -ef "$changes" ]; then
+        last=$pending/$(date +%s%N).tar
+        ln "$changes" "$last" || last=''
+      fi
       give "$pending"
     fi
+    echo "$last" > "$own/restored"
     comm -13 <(installed) <(sort -u "$packages" 2> /dev/null) > "$own/missing"
     divide "$2" "$3" || echo "So there are no screens in this workspace."
     setsid "$0" watch > /var/log/roamspace.log 2>&1 < /dev/null &
