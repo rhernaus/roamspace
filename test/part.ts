@@ -5,15 +5,16 @@
  */
 import { it as every } from "@effect/vitest";
 
-const [part, parts] = (process.env.TEST_PART ?? "1/1").split("/").map(Number) as [number, number];
+const PART = process.env.TEST_PART ?? "1/1";
+const [part, parts] = PART.split("/").map(Number) as [number, number];
 let count = 0;
+const isMine = () => (count += 1) % parts === part % parts;
 const pick =
-  <A extends ReadonlyArray<never>>(add: (...test: A) => unknown) =>
-  (...test: A) => {
-    count += 1;
-    if (count % parts === part % parts) add(...test);
+  (skip: boolean, mine = isMine) =>
+  (name: string, test: () => unknown, timeout?: number) => {
+    if (mine()) every.skipIf(skip)(name, test as () => void, timeout);
   };
 
-export const it = Object.assign(pick(every as never), {
-  skipIf: (condition: boolean) => pick(every.skipIf(condition) as never),
-}) as unknown as Pick<typeof every, "skipIf"> & ((name: string, test: () => unknown, timeout?: number) => void);
+export const it = Object.assign(pick(false), { skipIf: (skip: boolean) => pick(skip) });
+/** For a test that disturbs the others. It has a run of its own, after them. */
+export const alone = (skip: boolean) => pick(skip, () => PART === "1/1" || PART === "alone");

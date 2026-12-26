@@ -3,6 +3,10 @@ import { defineConfig } from "vitest/config";
 
 /** These take minutes, so each runs in this many parts at once. See test/part.ts. */
 const PARTS = { relay: 10, away: 5 };
+const part = (name: string, title: string, TEST_PART: string, groupOrder = 0) => ({
+  extends: true as const,
+  test: { name: `${name} ${title}`, include: [`test/${name}.test.ts`], env: { TEST_PART }, sequence: { groupOrder } },
+});
 /** One test by its line, such as `test/away.test.ts:74`, is only in one of the parts, and Vitest wants it in all. */
 const isLine = process.argv.some((one) => /\.test\.ts:\d+$/u.test(one));
 
@@ -20,6 +24,8 @@ export default defineConfig({
   test: {
     // Some tests repeat a scenario with a crash at each step, and they are slower beside others.
     testTimeout: 120_000,
+    // More than most machines have CPUs, because the long ones mostly wait.
+    maxWorkers: 16,
     projects: [
       {
         extends: true,
@@ -27,11 +33,9 @@ export default defineConfig({
       },
       ...Object.entries(PARTS).flatMap(([name, count]) => {
         const parts = isLine ? 1 : count;
-        return Array.from({ length: parts }, (_, i) => ({
-          extends: true as const,
-          test: { name: `${name} ${i + 1}`, include: [`test/${name}.test.ts`], env: { TEST_PART: `${i + 1}/${parts}` } },
-        }));
+        return Array.from({ length: parts }, (_, i) => part(name, `${i + 1}`, `${i + 1}/${parts}`));
       }),
+      ...(isLine ? [] : [part("relay", "alone", "alone", 1)]),
     ],
   },
 });

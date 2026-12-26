@@ -17,7 +17,7 @@ import { type Answer, makeAsks } from "../src/asks.ts";
 import { StorageUnavailableError } from "../src/Records.ts";
 import { lineFor, makeRelay, type RelayPorts, REVIEWER, seal, startOf } from "../src/relay.ts";
 import type { Said } from "../src/t3.ts";
-import { it } from "./part.ts";
+import { alone, it } from "./part.ts";
 
 const RELAY_SH = path.resolve("relay.sh");
 const AWAY = path.resolve("image/away.mjs");
@@ -1214,7 +1214,8 @@ describe.skipIf(process.platform !== "linux")("with the other machine", () => {
   }, 120_000);
 
   const shm = fs.existsSync("/dev/shm") ? fs.statfsSync("/dev/shm") : undefined;
-  it.skipIf(shm === undefined || shm.blocks * shm.bsize > 2 ** 28)("a full disk is never shown as complete output", async () => {
+  // The others keep their files there too.
+  alone(shm === undefined || shm.blocks * shm.bsize > 2 ** 28)("a full disk is never shown as complete output", async () => {
     const fill = "/dev/shm/relay-test-fill";
     try {
       for (const [i, left] of [0, 12, 40].entries()) {
