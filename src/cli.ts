@@ -449,7 +449,7 @@ const waitForSave = Effect.fnUntraced(function* (
       yield* Effect.sleep("1 second");
     }
   });
-  const { until, problem, without } = yield* Effect.ensuring(wait, forget);
+  const { until, problem, without } = yield* Effect.tap(wait, () => forget);
   if (problem !== null) return yield* usage(`${name} was not saved. ${problem}`);
   yield* Console.log(
     `✓ ${name} is saved, with the work until ${clockTime(until)}.${without === null ? "" : ` ${without}`}`,
