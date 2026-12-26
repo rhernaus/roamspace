@@ -140,8 +140,9 @@ it("leaves out settings that are as their package made them", () => {
   assert.include(list().names, "etc/theirs.conf");
   fs.chmodSync(at("root/etc/theirs.conf"), 0o644);
   write("etc/theirs.conf", "mine\n");
+  fs.symlinkSync("my-server.pem", at("root/etc/ssl/certs/99887766.0"));
   for (const name of ["my-server.pem", "123abcde.0"]) write(`etc/ssl/certs/${name}`, "nobody else has this one");
-  assert.includeMembers(list().names, ["etc/theirs.conf", "etc/ssl/certs/my-server.pem", "etc/ssl/certs/123abcde.0"]);
+  assert.includeMembers(list().names, ["etc/theirs.conf", "etc/ssl/certs/my-server.pem", "etc/ssl/certs/123abcde.0", "etc/ssl/certs/99887766.0"]);
   // A program that a package runs each day, and that someone turned off.
   write("etc/cron.daily/theirs", theirs);
   write("var/lib/dpkg/status", `Package: app\nConffiles:\n /etc/cron.daily/theirs ${createHash("md5").update(theirs).digest("hex")}\n`);

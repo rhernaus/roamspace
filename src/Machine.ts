@@ -1422,7 +1422,7 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
     command,
     facts,
     // A machine without workspaces may not have it.
-    restartService: Effect.flatMap(succeeds(["systemctl", "--user", "is-enabled", SERVICE]), (has) =>
+    restartService: Effect.flatMap(Effect.sync(() => NodeFS.existsSync(path.join(NodeOS.homedir(), ".config/systemd/user", SERVICE))), (has) =>
       has ? succeeds(["systemctl", "--user", "restart", SERVICE]) : Effect.succeed(true),
     ),
     executable: isSea() ? process.execPath : null,

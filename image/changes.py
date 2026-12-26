@@ -79,6 +79,14 @@ def is_as_packaged(path: str, known: str) -> bool:
         return hashlib.file_digest(file, lambda: hashlib.md5(usedforsecurity=False)).hexdigest() == known
 
 
+def is_made_again(path: str) -> bool:
+    """A link that update-ca-certificates makes: to a certificate that it knows, or to such a link by the hash of its name."""
+    to = os.readlink(path)
+    if "/" not in to and os.path.islink(os.path.join(os.path.dirname(path), to)):
+        to = os.readlink(os.path.join(os.path.dirname(path), to))
+    return re.match(r"/usr/(local/)?share/ca-certificates/", to) is not None
+
+
 def walk(place: str):
     """Each path below it, and itself, without going to another disk."""
     top = os.path.join(ROOT, place)
@@ -128,8 +136,7 @@ def changed(since: str, state: str, last: str) -> int:
         path = os.path.join(ROOT, name)
         try:
             if stat.S_ISREG(about.st_mode) or stat.S_ISLNK(about.st_mode):
-                if stat.S_ISLNK(about.st_mode) and (re.fullmatch(r"etc/ssl/certs/[0-9a-f]{8}\.\d+", name) or (
-                        name.startswith("etc/ssl/certs/") and re.match(r"link /usr/(local/)?share/ca-certificates/", content(path)))):
+                if stat.S_ISLNK(about.st_mode) and name.startswith("etc/ssl/certs/") and is_made_again(path):
                     continue
                 # Such as after `chown -R` of all of /usr/local.
                 if name in known["files"] and content(path) == known["files"][name]:

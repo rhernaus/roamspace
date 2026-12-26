@@ -796,7 +796,7 @@ const updateCommand = Command.make("update", {
         for (const [name, peer] of peers)
           // Exactly this program, which also works for a machine that cannot update itself yet.
           yield* copyTo(peer.target, executable).pipe(
-            Effect.andThen(runOn(peer.target, "if systemctl --user is-enabled -q roamspace; then systemctl --user restart roamspace; fi")),
+            Effect.andThen(runOn(peer.target, `sh -c ${quote("[ ! -e ~/.config/systemd/user/roamspace.service ] || systemctl --user restart roamspace")}`)),
             Effect.andThen(versionOf(peer)),
             Effect.flatMap((there) => (there === now ? Console.log(`✓ ${name} too.`) : usage(`it still has ${there}, in another place than ~/.local/bin`))),
             Effect.catch((error) => {

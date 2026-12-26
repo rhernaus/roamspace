@@ -143,7 +143,8 @@ case $1 in
     # What an agent changed in /etc of Debian does not fit in Ubuntu, and a source of its packages would stop all updates.
     # The archive itself says which system it is of, so that the two cannot differ. Before 0.17.0 it was always Debian 12.
     system=$(. /etc/os-release && echo "$ID-$VERSION_ID")
-    before=$(tar xOf "$changes" etc/roamspace-system 2> /dev/null || echo debian-12)
+    before=$(tar xOf "$changes" etc/roamspace-system 2> /dev/null || true) # it also fails if a later part is damaged
+    before=${before:-debian-12}
     if [ -s "$changes" ] && [ "$system" != "$before" ]; then
       set_aside "The system was $before and is $system now. So your changes in /etc and the sources of packages are not put back." || true
       "$own_programs/changes" restore "$changes" other || true
