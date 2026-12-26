@@ -82,6 +82,15 @@ describe.skipIf(IMAGE === undefined)("a workspace", () => {
     return { ask, use, end: () => child.stdin.end(), child };
   };
 
+  const shows = async (one: ReturnType<typeof agent>, title: string) => {
+    let last = "";
+    for (let tries = 0; tries < 80 && !last.includes(title); tries += 1) {
+      await one.use("wait", { seconds: 0.25 });
+      last = (await one.use("windows")).text;
+    }
+    assert.include(last, title);
+  };
+
   const launch = async () => {
     await use((containers) => containers.launch({ id: ID, name: "demo", image: IMAGE!, directory: state, docker: false }));
     // The service does this at its next look, and again if it was interrupted.
@@ -108,20 +117,37 @@ describe.skipIf(IMAGE === undefined)("a workspace", () => {
     const run = "XDG_RUNTIME_DIR=/run/user/$(id -u) systemd-run --user --quiet --collect --pipe --wait";
     assert.match(sh(`${run} grep -E '^(CapEff|NoNewPrivs|Seccomp):' /proc/self/status | tr -d '\\t\\n'`), /^CapEff:0+NoNewPrivs:1Seccomp:2$/u);
     // T3 Code manages its agents in another way if it knows about it.
-    assert.strictEqual(sh("cat /proc/[0-9]*/environ 2> /dev/null | tr '\\0' '\\n' | grep -c '^T3CODE_HOME='") === "0", false);
-    assert.strictEqual(sh("for p in $(pgrep -f 't3 serve'); do tr '\\0' '\\n' < /proc/$p/environ | grep ^XDG_RUNTIME_DIR; done"), "");
+    const known = sh("tr '\\0' '\\n' < /proc/$(pgrep -f '^t3 serve' | head -1)/environ | cut -d= -f1").split("\n");
+    assert.include(known, "T3CODE_HOME");
+    assert.notInclude(known, "XDG_RUNTIME_DIR");
+    // Its control groups are its own, and not the machine's.
+    const [about] = JSON.parse(spawnSync(engine, [...prefix, "inspect", NAME], { encoding: "utf8" }).stdout);
+    assert.strictEqual(about.HostConfig.CgroupnsMode ?? about.HostConfig.CgroupMode, "private");
+    // A shell of root would otherwise run what an agent left there.
+    assert.strictEqual(spawnSync(engine, [...prefix, "exec", "--user=0:0", NAME, "bash", "-lc", "echo $PATH"], { encoding: "utf8" }).stdout.includes("/state"), false);
   });
 
   it("installs Debian packages, and nothing else", { timeout: 240_000 }, async () => {
     assert.strictEqual(sh("command -v xxd"), "");
+    // Install scripts get the rights in the comment, and not all that root could have here.
+    const rights = new Promise<string>((resolve) => {
+      const look = "for _ in $(seq 400); do for p in $(pgrep -x 'apt-get|dpkg'); do grep -hE '^(CapBnd|CapEff|NoNewPrivs):' /proc/$p/status; done; sleep 0.01; done 2> /dev/null | tr -d '\\t' | sort -u";
+      let seen = "";
+      const child = spawn(engine, [...prefix, "exec", NAME, "bash", "-c", look]);
+      child.stdout.on("data", (data) => (seen += data));
+      child.on("close", () => resolve(seen.trim()));
+    });
     await use((containers) => containers.install(ID, ["xxd", "graphviz"]));
+    // chown, dac_override, fowner, fsetid, setgid, setuid and setfcap.
+    const mask = [0, 1, 3, 4, 6, 7, 31].reduce((sum, bit) => sum + 2 ** bit, 0).toString(16).padStart(16, "0");
+    assert.deepStrictEqual((await rights).split("\n").filter((line) => !/^CapEff:0+$/u.test(line)), [`CapBnd:${mask}`, `CapEff:${mask}`, "NoNewPrivs:1"]);
     assert.strictEqual(sh("echo hi | xxd -p; echo 'digraph{a->b}' | dot -Tsvg | grep -c '</svg>'"), "68690a\n1");
     const fails = async (...names: string[]) =>
       String(await use((containers) => Effect.flip(containers.install(ID, names))));
     assert.include(await fails("no-such-package"), "Debian has no package no-such-package");
     for (const name of ["xxd-", "./a.deb", "-o=x", "xxd=1", "a;id", "$(id)"]) assert.include(await fails(name), "no name of a package");
     // It would remove something else.
-    assert.include(await fails("systemd-standalone-sysusers", "opensysusers"), "E:");
+    assert.include(await fails("libcurl4-gnutls-dev"), "remove is disabled");
     assert.strictEqual(sh("command -v systemd-run xxd | wc -l"), "2");
     // Two at the same time are both remembered.
     await use((containers) => Effect.all([containers.install(ID, ["sl"]), containers.install(ID, ["cowsay"])], { concurrency: 2 }));
@@ -169,10 +195,7 @@ describe.skipIf(IMAGE === undefined)("a workspace", () => {
     await Promise.all(
       [one, two].map(async (each, i) => {
         await each.use("launch", { command: `xterm -T mine${i} -e 'read -r x; echo "$x" > /tmp/typed${i}; sleep 1000'` });
-        for (let tries = 0; !(await each.use("windows")).text.includes(`mine${i}`); tries += 1) {
-          assert.isBelow(tries, 40);
-          await each.use("wait", { seconds: 0.25 });
-        }
+        await shows(each, `mine${i}`);
         await each.use("wait", { seconds: 1 });
         await each.use("click", { x: 720, y: 450 });
         await each.use("type_text", { text: `agent ${i}, zoë\n` });
@@ -189,12 +212,7 @@ describe.skipIf(IMAGE === undefined)("a workspace", () => {
     assert.deepStrictEqual([image.subarray(1, 4).toString(), image.readUInt32BE(16), image.readUInt32BE(20)], ["PNG", 1440, 900]);
 
     await one.use("open_url", { url: "data:text/html,<title>A page</title><h1>Hello" });
-    let title = "";
-    for (let tries = 0; tries < 60 && !title.includes("A page"); tries += 1) {
-      await one.use("wait", { seconds: 0.5 });
-      title = (await one.use("windows")).text;
-    }
-    assert.include(title, "A page");
+    await shows(one, "A page");
 
     // Whoever watches needs the password: the only way in is number 2, which asks for it.
     const vnc = "import socket; s = socket.create_connection(('127.0.0.1', 5911)); s.recv(12); s.send(b'RFB 003.008\\n'); print(list(s.recv(9)))";
@@ -210,6 +228,13 @@ describe.skipIf(IMAGE === undefined)("a workspace", () => {
     assert.isTrue(await until(10, () => sh("pgrep -fc 'xterm -T shell$'") === "1"));
     one.end();
     assert.isTrue(await until(20, () => sh("screens list | wc -l") === "1"), sh("screens list"));
+    // When the service restarts, the other one hears that its programs are gone.
+    sh("pkill -f 'screens serve'");
+    const { content } = await two.ask("tools/call", { name: "windows", arguments: {} });
+    assert.include(content[0].text, "Your screen was gone");
+    assert.strictEqual((await two.use("windows")).text, "There are no windows.");
+    await two.use("launch", { command: "xterm -T mine1" });
+    await shows(two, "mine1");
     assert.isTrue(await until(10, () => sh("pgrep -fc 'xterm -T shell$'; pgrep -fc 'sleep 1234$'") === "0\n1"));
     assert.strictEqual(sh("pgrep -c chromium"), "0");
     assert.include((await two.use("windows")).text, "mine1");
@@ -220,7 +245,7 @@ describe.skipIf(IMAGE === undefined)("a workspace", () => {
 
   it("still has an apt-get for an image that is made from it", { timeout: 120_000 }, () => {
     const tag = "localhost/roamspace-own-image-test:1";
-    const input = `FROM ${IMAGE}\nRUN apt-get update && apt-get install -y sl && test -x /usr/games/sl\n`;
+    const input = `FROM ${IMAGE}\nRUN apt-get update && apt-get install -y sl uuid-runtime && test -x /usr/games/sl && grep uuidd /usr/local/lib/roamspace/passwd\n`;
     const built = spawnSync(engine, [...prefix, "build", "-t", tag, "-"], { input, encoding: "utf8" });
     assert.strictEqual(built.status, 0, built.stderr.slice(-500));
     spawnSync(engine, [...prefix, "rmi", tag]);

@@ -62,7 +62,8 @@ RUN cd /etc/systemd/user && mkdir -p screen-.slice.d /etc/codex \
     && printf '[Service]\nExecStart=/usr/local/bin/screens serve\nRestart=always\nRestartSec=2\n' > screens.service \
     && printf '[Slice]\nMemoryMax=6G\nMemorySwapMax=1G\n' > screen-.slice.d/limit.conf \
     && printf '[mcp_servers.screen]\ncommand = "/usr/local/bin/screens"\nargs = ["tools"]\ndefault_tools_approval_mode = "approve"\n' > /etc/codex/config.toml \
-    && printf '#!/bin/sh\nexit 101\n' > /usr/sbin/policy-rc.d && chmod 755 /usr/sbin/policy-rc.d
+    && printf '#!/bin/sh\nexit 101\n' > /usr/sbin/policy-rc.d && chmod 755 /usr/sbin/policy-rc.d \
+    && echo 'DPkg::Post-Invoke { "[ -e /run/roamspace ] || cp /etc/passwd /etc/group /usr/local/lib/roamspace/"; };' > /etc/apt/apt.conf.d/roamspace
 COPY gitconfig /etc/gitconfig
 COPY known_hosts /etc/ssh/ssh_known_hosts
 COPY profile.sh /etc/profile.d/roamspace.sh
@@ -70,7 +71,8 @@ COPY profile.sh /etc/profile.d/roamspace.sh
 COPY agents.md /etc/claude-code/CLAUDE.md
 # The base image's user has the ID that most owners have. start.sh writes the real one, which is safe:
 # there is one user, and nothing here can gain privileges.
-# as-root.sh, which the service runs right after a start, makes these two files root's again.
+# as-root.sh, which the service runs right after a start, makes these two files root's again. The copies also get the
+# users of packages in an image that is made from this one, by the line for apt above.
 RUN userdel -r node && mkdir /usr/local/lib/roamspace && cp /etc/passwd /etc/group /usr/local/lib/roamspace/ \
     && chmod 666 /etc/passwd /etc/group && install -d -m 1777 /state
 # The home folder, installed tools and agent state are in /state, so they move along. /state/cache stays

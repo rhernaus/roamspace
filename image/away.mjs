@@ -188,6 +188,8 @@ const parseRelay = ([flag, ...rest]) => {
 /** Debian packages. With a - at the end, apt would remove one. */
 const PACKAGE = /^[a-z0-9][a-z0-9+.-]{0,98}[a-z0-9+]$/u;
 class Slow extends Failure {}
+/** How long to keep trying after a start. */
+const AGAIN_MS = Number(process.env.AWAY_AGAIN_MS ?? 10 * 60_000);
 /** One name per line, written by the service. start.sh asks for them again after each start, because only what is in /state stays. */
 const PACKAGES = process.env.AWAY_PACKAGES ?? "/state/packages";
 const packagesHere = () => {
@@ -211,34 +213,35 @@ const install = async (names) => {
   const { state, text } = read() ?? {};
   if (state !== "done") throw new Failure(`nothing is installed. ${text ?? "The service could not answer."}`);
 };
-/** After a start. The service may not be ready for it yet, and one package can be gone from Debian. */
+/** After a start. The service may not be ready for it yet, or Debian not answer. One package can also be gone there. */
 const installAgain = async () => {
-  const names = packagesHere();
-  const attempt = async (some) => {
+  /** Those that did not work. */
+  const attempt = async (names) => {
     try {
       // The service can restart meanwhile. Asking again is safe, because each waits for the one before.
       for (let slow = true; slow; )
-        slow = await install(some).then(
+        slow = await install(names).then(
           () => false,
           (error) => {
             if (error instanceof Slow) return true;
             throw error;
           },
         );
-      return true;
+      return [];
     } catch (error) {
       if (!(error instanceof Failure)) throw error;
-      say(`${some.join(" ")}: ${error.message}`);
-      return false;
+      say(`${names.join(" ")}: ${error.message}`);
+      return names;
     }
   };
-  for (let tries = 0; tries < 6; tries += 1) {
-    if (names.length === 0 || (await attempt(names))) return 0;
-    await sleep(Number(process.env.AWAY_AGAIN_MS ?? 10_000));
+  let left = packagesHere();
+  for (const end = Date.now() + AGAIN_MS; left.length > 0; await sleep(AGAIN_MS / 40)) {
+    // The service takes no more at once.
+    left = (await Promise.all([left.slice(0, 200), left.slice(200)].filter((some) => some.length > 0).map(attempt))).flat();
+    if (left.length > 1) for (const name of left.splice(0)) left.push(...(await attempt([name])));
+    if (Date.now() > end) break;
   }
-  let code = 0;
-  for (const name of names) if (!(await attempt([name]))) code = 1;
-  return code;
+  return left.length === 0 ? 0 : 1;
 };
 
 /** The options that run no command. */

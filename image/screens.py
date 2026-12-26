@@ -14,7 +14,6 @@ From t3os-space and desktop_mcp.py of t3os (https://github.com/pingdotgg/t3os), 
 
 import base64
 import contextlib
-import glob
 import inspect
 import json
 import os
@@ -48,14 +47,6 @@ def port(n: int) -> int:
 # ---------------------------------------------------------------- the service
 
 
-def tailscale(*args: str) -> str:
-    """Empty without Tailscale. The screens work without it too, but then nobody can watch."""
-    with contextlib.suppress(OSError, subprocess.TimeoutExpired):
-        out = subprocess.run(["tailscale", *args], capture_output=True, text=True, timeout=10)
-        return out.stdout if out.returncode == 0 else ""
-    return ""
-
-
 def start_on(n: int, *argv: str, cwd: str = "/state/workspaces", log: str = "/dev/null") -> None:
     subprocess.run(
         ["systemd-run", "--user", "--quiet", "--collect", f"--slice=screen-{n}.slice",
@@ -63,14 +54,6 @@ def start_on(n: int, *argv: str, cwd: str = "/state/workspaces", log: str = "/de
          f"--property=StandardOutput=append:{log}", f"--property=StandardError=append:{log}", "--",
          *(one.replace("$", "$$") for one in argv)],  # systemd would fill in variables itself
         check=True, capture_output=True, text=True, timeout=20)
-
-
-def served() -> dict:
-    """What Tailscale passes on, by port. It says `null` if that is nothing."""
-    try:
-        return (json.loads(tailscale("serve", "status", "--json") or "null") or {}).get("TCP") or {}
-    except (ValueError, AttributeError):
-        return {}
 
 
 def answers(n: int) -> bool:
@@ -92,9 +75,7 @@ class Screens:
     def __init__(self) -> None:
         self.live: dict[int, str] = {}
         self.last = 0
-        self.shared: set[int] = set()
         self.lock = threading.Lock()
-        self.sharing = threading.Lock()  # two changes at once would undo each other
 
     def create(self, label: str) -> dict:
         with self.lock:
@@ -133,31 +114,8 @@ class Screens:
         start_on(n, "openbox", log=f"{folder}/openbox.log")
         return {"n": n, "display": display(n), "password": password}
 
-    def share(self, n: int) -> str:
-        """The address for a VNC viewer on the owner's tailnet, or nothing. Only when someone asks for it."""
-        with self.sharing:
-            try:
-                name = json.loads(tailscale("status", "--json"))["Self"]["DNSName"].rstrip(".")
-            except (ValueError, KeyError, TypeError):
-                return ""
-            self.shared.add(n)
-            tailscale("serve", "--bg", "--tcp", str(port(n)), f"tcp://localhost:{port(n)}")
-            is_on = served().get(str(port(n)), {}).get("TCPForward") == f"localhost:{port(n)}"
-            return f"vnc://{name}:{port(n)}" if name and is_on else ""
-
-    def unshare(self, numbers: list[int]) -> None:
-        with self.sharing:
-            known = served()
-            for n in numbers:
-                if known.get(str(port(n)), {}).get("TCPForward") == f"localhost:{port(n)}":
-                    tailscale("serve", f"--tcp={port(n)}", "off")
-
     def remove(self, n: int) -> None:
         """Programs from an agent's own shell are not in the slice. They lose their screen, and end by that."""
-        # Without Tailscale, asking it takes seconds.
-        if n in self.shared:
-            self.unshare([n])
-            self.shared.discard(n)
         subprocess.run(["systemctl", "--user", "stop", f"screen-{n}.slice"], capture_output=True)
         for folder in (f"{DIR}/{n}", f"{PROFILES}/{n}"):
             shutil.rmtree(folder, ignore_errors=True)
@@ -183,8 +141,6 @@ class Session(socketserver.StreamRequestHandler):
                         log = f"{DIR}/{n}/{uuid.uuid4().hex[:8]}.log"
                         start_on(n, *asked["argv"], cwd=asked["cwd"], log=log)
                         reply = {"log": log}
-                    elif asked["op"] == "watch" and n is not None:
-                        reply = {"watch": screens.share(n)}
                     elif asked["op"] == "list":
                         reply = {"screens": sorted(screens.live.items())}
                     else:
@@ -212,10 +168,9 @@ def serve() -> None:
     os.chmod("/tmp/.X11-unix", 0o1777)
     screens = Screens()
     # Of a service that ended before this one. Their sessions make new ones.
-    left = [int(os.path.basename(one)) for one in glob.glob(f"{DIR}/[0-9]*")]
-    for n in left:
-        screens.remove(n)
-    screens.unshare(list(range(1, MOST + 1)))
+    for one in os.listdir(DIR):
+        if one.isdigit():
+            screens.remove(int(one))
     shutil.rmtree(PROFILES, ignore_errors=True)
     with contextlib.suppress(FileNotFoundError):
         os.remove(SOCK)
@@ -233,6 +188,7 @@ tests of a web page, a headless browser is faster. The screen and all programs o
 BUTTONS = {"left": "1", "middle": "2", "right": "3"}
 WHEEL = {"up": "4", "down": "5", "left": "6", "right": "7"}
 
+had_one = False  # and nobody told the agent yet that it is gone
 mine: dict = {}  # this session's screen, and the connection that keeps it
 lock = threading.Lock()  # tools can run at the same time, and share one screen
 input_lock = threading.Lock()  # a click during a drag would let go of the button
@@ -260,31 +216,38 @@ def is_open() -> bool:
 
 
 def screen() -> dict:
-    """This session's screen. Makes it at the first use, and again if it is gone."""
-    with lock:
-        if "n" in mine and is_open() and answers(mine["n"]):
-            return dict(mine)
-        was_there = "n" in mine
-        if "conn" in mine:
-            mine["io"].close()
-            mine["conn"].close()
-        mine.clear()
-        conn = socket.socket(socket.AF_UNIX)
-        try:
-            conn.connect(SOCK)
-        except OSError:
-            conn.close()
-            raise RuntimeError("This workspace has no screens. Its machine needs Podman, or Docker 28 or newer, and the "
-                               "workspace a restart with the newest roamspace. Tell the user. Just after a start, try again in a minute.") from None
-        mine.update(conn=conn, io=conn.makefile("rw"))
-        mine.update(ask({"op": "create", "label": os.path.basename(os.getcwd())}))
-        if was_there:
-            raise RuntimeError("Your screen was gone, with all programs on it. You have a new, empty one now.")
+    """This session's screen. Makes it at the first use, and again if it is gone. For whoever has the lock."""
+    global had_one
+    if "n" in mine and is_open() and answers(mine["n"]):
         return dict(mine)
+    had_one = had_one or "n" in mine
+    if "conn" in mine:
+        mine["io"].close()
+        mine["conn"].close()
+    mine.clear()
+    conn = socket.socket(socket.AF_UNIX)
+    for left in range(50, -1, -1):
+        with contextlib.suppress(OSError):
+            conn.connect(SOCK)
+            break
+        # It is there again soon, if it was there before.
+        time.sleep(0.1 if left and had_one else 0)
+    else:
+        conn.close()
+        raise RuntimeError("This workspace has no screens. Its machine needs Podman, or Docker 28 or newer, and the "
+                           "workspace a restart with the newest roamspace. Tell the user. Just after a start, try again in a minute.")
+    mine.update(conn=conn, io=conn.makefile("rw"))
+    mine.update(ask({"op": "create", "label": os.path.basename(os.getcwd())}))
+    if had_one:
+        had_one = False
+        raise RuntimeError("Your screen was gone, with all programs on it. You have a new, empty one now.")
+    return dict(mine)
 
 
 def run(*args: str, timeout: float = 30) -> bytes:
-    out = subprocess.run(args, env={**os.environ, "DISPLAY": screen()["display"]}, capture_output=True, timeout=timeout)
+    with lock:
+        shown = screen()["display"]
+    out = subprocess.run(args, env={**os.environ, "DISPLAY": shown}, capture_output=True, timeout=timeout)
     errors = out.stderr.decode(errors="replace").strip()
     # xdotool only warns about a key that it does not know.
     if out.returncode != 0 or "No such key name" in errors:
@@ -293,8 +256,8 @@ def run(*args: str, timeout: float = 30) -> bytes:
 
 
 def spawn(*argv: str) -> str:
-    screen()
     with lock:
+        screen()
         return ask({"op": "run", "argv": argv, "cwd": os.getcwd()})["log"]
 
 
@@ -321,9 +284,13 @@ def tool(fn):
 def screen_info() -> str:
     """Get your screen: its DISPLAY for programs that you start from a shell, and how the user can watch it and take over.
     Give the user the address and the password only if they want to watch or have to sign in somewhere."""
-    s = screen()
     with lock:
-        address = ask({"op": "watch"})["watch"]
+        s = screen()
+    # Tailscale passes every port of the workspace on to the tailnet, so the password is what keeps others out.
+    address = ""
+    with contextlib.suppress(OSError, subprocess.TimeoutExpired, ValueError, KeyError, TypeError):
+        status = subprocess.run(["tailscale", "status", "--json"], capture_output=True, timeout=10).stdout
+        address = f"vnc://{json.loads(status)['Self']['DNSName'].rstrip('.')}:{port(s['n'])}"
     watch = (f"The user can watch and take over with a VNC viewer on their tailnet: {address}, password {s['password']}. "
              "On a Mac: Finder, Go, Connect to Server." if address else
              "The user cannot watch it: this workspace is not on Tailscale. Show them screenshots.")
@@ -409,8 +376,10 @@ def open_url(url: str) -> str:
     """Open a web page in the browser on your screen. Its sign-ins are gone when your session ends."""
     if not re.match(r"(https?|file|about|data):", url):
         raise RuntimeError("Give the whole address, such as https://example.com.")
+    with lock:
+        n = screen()["n"]
     spawn("chromium", "--no-sandbox", "--test-type", "--ozone-platform=x11", "--password-store=basic", "--no-first-run",
-          "--no-default-browser-check", "--start-maximized", f"--user-data-dir={PROFILES}/{screen()['n']}", url)
+          "--no-default-browser-check", "--start-maximized", f"--user-data-dir={PROFILES}/{n}", url)
     return "It is opening. Take a screenshot in a moment."
 
 

@@ -25,10 +25,12 @@ case $1 in
     # A systemd of the user's own needs a part of the control groups for itself. Only the owner of a group may move
     # programs into it, and only a group without programs can be divided.
     groups=/sys/fs/cgroup
+    # Never those of the machine itself.
+    [ -e "$groups/cgroup.controllers" ] && [ "$(cat /proc/1/cgroup)" = 0::/ ] || { echo "The container has no control groups of its own." >&2; exit 3; }
     mkdir -p "$groups/main" "$groups/session" 2> /dev/null || { echo "The container engine keeps control groups read-only." >&2; exit 3; }
     for _ in $(seq 20); do
       while read -r pid; do echo "$pid" > "$groups/main/cgroup.procs" || true; done < "$groups/cgroup.procs" 2> /dev/null
-      ! echo "+cpu +memory +pids" > "$groups/cgroup.subtree_control" 2> /dev/null || break
+      ! echo "+memory +pids" > "$groups/cgroup.subtree_control" 2> /dev/null || break
       sleep 0.1
     done
     grep -qw memory "$groups/cgroup.subtree_control" || { echo "The control groups cannot be divided." >&2; exit 3; }
@@ -53,14 +55,15 @@ case $1 in
     # From here on with the rights that install scripts need, and no others.
     limited() {
       setpriv --no-new-privs --inh-caps=-all \
-        --bounding-set=-all,+chown,+dac_override,+fowner,+fsetid,+kill,+setgid,+setuid,+setfcap,+sys_chroot "$@" 9>&-
+        --bounding-set=-all,+chown,+dac_override,+fowner,+fsetid,+setgid,+setuid,+setfcap "$@" 9>&-
     }
     if [ -z "$(find "$own/updated" -mmin -720 2> /dev/null)" ]; then
-      limited apt-get -q update > /dev/null
+      # Otherwise it also succeeds without an answer.
+      limited apt-get -q -o APT::Update::Error-Mode=any update > /dev/null
       touch "$own/updated"
     fi
     for name; do
-      apt-cache pkgnames "$name" | grep -xF -- "$name" > /dev/null || { echo "Debian has no package $name." >&2; exit 1; }
+      limited apt-cache pkgnames "$name" | grep -xF -- "$name" > /dev/null || { echo "Debian has no package $name." >&2; exit 1; }
     done
     # Nothing that is here goes away for it.
     limited apt-get -q -y --no-install-recommends --no-remove -o Dpkg::Options::=--force-confold install -- "$@" > "$own/log" 2>&1 ||

@@ -382,11 +382,11 @@ const make = Effect.fn("WorkspaceContainers.make")(function* (options: Container
       ),
     );
 
-  /** Lets the workspace divide its own control group, for `startSession`. Docker can do that since version 28. */
+  /** Lets the workspace divide its own control group, for `equip`. Docker can do that since version 28. */
   const ownGroups = podman
-    ? Effect.succeed(["--security-opt=unmask=/sys/fs/cgroup"])
+    ? Effect.succeed(["--cgroupns=private", "--security-opt=unmask=/sys/fs/cgroup"])
     : Effect.map(call("tell its version", ["version", "-f", "{{.Server.Version}}"]), (version) =>
-        Number.parseInt(version, 10) >= 28 ? ["--security-opt=writable-cgroups=true"] : [],
+        Number.parseInt(version, 10) >= 28 ? ["--cgroupns=private", "--security-opt=writable-cgroups=true"] : [],
       );
   const equipped = new Set<string>();
   const equip = Effect.fn("WorkspaceContainers.equip")(function* (id: string) {
