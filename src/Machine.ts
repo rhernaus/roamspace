@@ -750,22 +750,27 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
     });
   });
 
+  const lookAtServe = (own: OwnStorage) =>
+    runner.run({ command: "tailscale", args: ["serve", "status", "--json"], timeout: "10 seconds" }).pipe(
+      Effect.flatMap(({ code, stdout }) =>
+        code === 0 ? Effect.try(() => readServe(stdout, own.port)) : Effect.fail(undefined),
+      ),
+      Effect.mapError(
+        () =>
+          new WorkspaceSetupError({
+            detail:
+              "Your workspaces are stored on this machine, and others reach that over Tailscale, which does not work here. Set it up on all of them, and try again.",
+          }),
+      ),
+    );
+
   /** Gives the storage that runs here an address on the tailnet, unless it has one. Any other storage has its own. */
   const shareStorage = Effect.gen(function* () {
     const { storage } = yield* configured;
     const own = yield* keptHere;
     if (own === undefined) return storage;
     const refuse = (detail: string) => new WorkspaceSetupError({ detail });
-    const look = runner.run({ command: "tailscale", args: ["serve", "status", "--json"], timeout: "10 seconds" }).pipe(
-      Effect.flatMap(({ code, stdout }) =>
-        code === 0 ? Effect.try(() => readServe(stdout, own.port)) : Effect.fail(undefined),
-      ),
-      Effect.mapError(() =>
-        refuse(
-          "Your workspaces are stored on this machine, and others reach that over Tailscale, which does not work here. Set it up on all of them, and try again.",
-        ),
-      ),
-    );
+    const look = lookAtServe(own);
     let { address, free } = yield* look;
     if (address === undefined) {
       if (free === undefined) return yield* refuse("Tailscale already serves something else on every port that roamspace would use for the storage.");
@@ -788,10 +793,15 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
   const notPublic = Effect.gen(function* () {
     const storage = yield* shareStorage;
     const address = storage.address ?? storage.endpoint;
-    if (storage.own !== true || (yield* Effect.promise(() => isOnInternet(address)))) return null;
+    if (storage.own !== true) return null;
     const own = yield* keptHere;
-    return own === undefined
-      ? "Your storage cannot be reached from the internet. See Your own storage in the guide."
+    // A name server that is asked too early remembers for minutes that there is nothing.
+    const isOff = own !== undefined && !(yield* lookAtServe(own)).isFunnel;
+    if (!isOff && (yield* Effect.promise(() => isOnInternet(address)))) return null;
+    if (own === undefined)
+      return "Your storage cannot be reached from the internet. See Your own storage in the guide. If you just turned that on, try again in a few minutes.";
+    return !isOff
+      ? "Tailscale Funnel is on for your storage, but it does not answer from the internet yet. That can take 10 minutes. Try again then."
       : `Your storage cannot be reached from the internet. To change that, run:\n  sudo ${serveCommand("funnel", portOf(address), own.port).join(" ")}`;
   });
 

@@ -17,7 +17,7 @@ import * as Layer from "effect/Layer";
 import { HttpClient, HttpClientResponse } from "effect/http";
 
 import * as WorkspaceMachine from "../src/Machine.ts";
-import { readServe } from "../src/ownStorage.ts";
+import { isOnInternet, readServe } from "../src/ownStorage.ts";
 import * as ProcessRunner from "../src/ProcessRunner.ts";
 import { layer as recordsOf, WorkspaceRecords, WorkspaceStorage } from "../src/Records.ts";
 
@@ -319,9 +319,25 @@ it.live.skipIf(REAL !== undefined)("whoever has a bucket keeps it, also without 
 );
 
 it("reads what Tailscale serves", () => {
-  assert.deepStrictEqual(readServe("", 7171), { address: undefined, free: 8443 });
+  assert.deepStrictEqual(readServe("", 7171), { address: undefined, isFunnel: false, free: 8443 });
   const web = (host: string, Proxy: string) => ({ [host]: { Handlers: { "/": { Proxy } } } });
   const status = { TCP: { "443": { HTTPS: true }, "8443": {} }, Web: web("a.b.ts.net:443", "http://127.0.0.1:7171") };
-  assert.deepStrictEqual(readServe(JSON.stringify(status), 7171), { address: "https://a.b.ts.net", free: 10000 });
+  assert.deepStrictEqual(readServe(JSON.stringify(status), 7171), { address: "https://a.b.ts.net", isFunnel: false, free: 10000 });
   assert.isUndefined(readServe(JSON.stringify(status), 7172).address);
+  // For another port of the same name, it says nothing about this one.
+  const on = (at: string) => readServe(JSON.stringify({ ...status, AllowFunnel: { [at]: true } }), 7171).isFunnel;
+  assert.deepStrictEqual([on("a.b.ts.net:443"), on("a.b.ts.net:8443")], [true, false]);
+});
+
+it("is on the internet as soon as one public address answers as the storage does", async () => {
+  const none = () => Promise.reject(new Error("ENOTFOUND"));
+  const some = async () => ["1", "2", "3"];
+  const ask = (answers: Record<string, number>) => async (host: string) => answers[host];
+  const is = (lookups: ReadonlyArray<() => Promise<string[]>>, answers: Record<string, number>) =>
+    isOnInternet("https://a.b.ts.net:8443", { lookups, ask: ask(answers) });
+  // What was seen in the first minutes after Funnel was turned on.
+  assert.isTrue(await is([none, some], { "2": 403 }));
+  assert.isFalse(await is([none, none], { "2": 403 }));
+  assert.isFalse(await is([some, some], {}));
+  assert.isFalse(await is([some, some], { "1": 200 }));
 });
