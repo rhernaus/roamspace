@@ -7,13 +7,18 @@ import * as Schema from "effect/Schema";
 import { HttpClient, HttpClientRequest } from "effect/http";
 
 export const WorkspaceStorage = Schema.Struct({
-  endpoint: Schema.String.check(Schema.isPattern(/^https:\/\/[^/?#\s]+$/u)),
+  /** Without encryption only on this machine itself. */
+  endpoint: Schema.String.check(Schema.isPattern(/^(?:https:\/\/[^/?#\s]+|http:\/\/127\.0\.0\.1:\d+)$/u)),
   bucket: Schema.NonEmptyString,
   prefix: Schema.String.check(Schema.isPattern(/^[\w.-]+(?:\/[\w.-]+)*$/u)),
   region: Schema.NonEmptyString,
   accessKeyId: Schema.NonEmptyString,
   secretAccessKey: Schema.NonEmptyString,
   sessionToken: Schema.optionalKey(Schema.NonEmptyString),
+  /** roamspace runs it, on one of the owner's machines. See src/ownStorage.ts. */
+  own: Schema.optionalKey(Schema.Boolean),
+  /** Where other machines reach it, if that is not the endpoint. */
+  address: Schema.optionalKey(Schema.String.check(Schema.isPattern(/^https:\/\/[^/?#\s]+$/u))),
 });
 export type WorkspaceStorage = typeof WorkspaceStorage.Type;
 
@@ -260,7 +265,8 @@ const make = Effect.fn("WorkspaceRecords.make")(function* (storage: WorkspaceSto
   const link = (method: "GET" | "PUT", key: string, seconds: number) =>
     Effect.tryPromise({
       try: async () => {
-        const url = new URL(`${storage.endpoint}/${storage.bucket}/${storage.prefix}/${key}`);
+        // Another machine uses it.
+        const url = new URL(`${storage.address ?? storage.endpoint}/${storage.bucket}/${storage.prefix}/${key}`);
         url.searchParams.set("X-Amz-Expires", String(seconds));
         const signer = new AwsV4Signer({
           method,

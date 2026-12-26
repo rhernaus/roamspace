@@ -2,7 +2,7 @@
 
 | I want to | Go to |
 | --- | --- |
-| Start | [Set up](#set-up-the-first-machine) · [Reach a workspace](#reach-a-workspace) |
+| Start | [Set up](#set-up-the-first-machine) · [Your own storage](#your-own-storage) · [Reach a workspace](#reach-a-workspace) |
 | Work faster | [Commands on other machines](#run-commands-on-other-machines) · [Lend](#lend-your-own-machines) · [Rent](#rent-a-machine) |
 | Change machines | [Move](#add-a-machine-move-a-workspace) · [Bring projects and threads](#bring-projects-and-threads-along) · [Bring a large project](import.md) · [After a breakdown](#when-a-machine-is-lost) |
 | Work elsewhere | [Commands where only you can log in](#run-commands-where-only-you-can-log-in) |
@@ -11,13 +11,88 @@
 
 ## Set up the first machine
 
-![Four steps: a private S3 bucket, roamspace setup, roamspace create, and roamspace connect.](images/setup.svg)
+![Three steps: roamspace setup, roamspace create, and roamspace connect.](images/setup.svg)
 
 **You need** Linux x64 with Docker or Podman, a systemd user session, `libatomic1`, and 10 GB of free disk. The first
 start builds the workspace image of about 6 GB, which takes several minutes.
 
-**1. The bucket.** Use a private S3 bucket that supports conditional writes, such as Cloudflare R2, and a key that can
-only reach this bucket. Put them in `bucket.json`:
+**1 and 2. Set up and create:**
+
+```sh
+roamspace setup --login agents.env
+roamspace create demo
+```
+
+- **With API keys,** put them in `agents.env`, one per line, such as `ANTHROPIC_API_KEY=…`. All workspaces on this
+  machine get them. With a subscription, leave out `--login agents.env`.
+- **This machine now keeps the saves of all your workspaces.** So choose one that is always on, and
+  [copy them to another machine](#a-second-copy) now and then. Or [use an S3 bucket](#an-s3-bucket-instead).
+- **Is this machine on your tailnet,** and do your agents or projects use addresses that only exist there? Then add
+  `--dns 100.100.100.100 --dns 1.1.1.1` to `setup`.
+
+**Keep the save key that setup shows.** Nobody can recover it. If you ever lose every machine, set up a new one with
+`--save-key <file>`. You can delete `agents.env` afterwards: roamspace has its own copy in `~/.roamspace`.
+
+**3. [Reach your workspace](#reach-a-workspace).** With a subscription, then sign in there, under **Settings →
+Providers**, and again after each move. roamspace does not copy or save that sign-in of Claude Code and Codex. This is
+[different for a second account](#other-agents-and-accounts).
+
+## Your own storage
+
+roamspace keeps the saves of all workspaces in one place, which also decides which machine runs what. By default, that is
+the first machine that you set up. It runs [versitygw](https://github.com/versity/versitygw), a small S3 server, and keeps
+everything in `~/.roamspace/storage`. The saves in it are encrypted.
+
+| | On your machine | [In an S3 bucket](#an-s3-bucket-instead) |
+| --- | --- | --- |
+| **You need** | Nothing else for one machine. For more, Tailscale on all of them, with [HTTPS](https://tailscale.com/docs/how-to/set-up-https-certificates) | An account with a provider, or your own S3 server |
+| **While it is off** | Running work goes on. Saves, starts and moves wait | The same |
+| **If that machine breaks** | You need [a second copy](#a-second-copy), or all saves are gone | The saves are safe |
+| **Rented machines and `relay.sh`** | Only [with an address on the internet](#an-address-on-the-internet), or on your tailnet | They work |
+
+The first `roamspace machine add` gives the storage an address on your tailnet, with `tailscale serve`. If Tailscale does
+not allow that, roamspace shows the command to run.
+
+### A second copy
+
+On the machine that keeps the storage, with `my-server` as the one that gets the copy:
+
+```sh
+systemctl --user stop roamspace-storage
+rsync -aX --delete ~/.roamspace/storage/ my-server:roamspace-storage-copy/
+systemctl --user start roamspace-storage
+```
+
+Stopping it makes the copy whole. Work goes on meanwhile, and saves wait. `-X` is needed: it copies the details that the
+server keeps with each file. Keep [the save key](#set-up-the-first-machine) somewhere else too.
+
+**Did the machine with the storage break, or do you want another one to keep it?** On the machine with the copy:
+
+```sh
+mv ~/.roamspace/storage ~/.roamspace/storage-before 2> /dev/null   # only if there is one
+mv ~/roamspace-storage-copy ~/.roamspace/storage
+roamspace setup                     # a new machine also needs --save-key <file>
+roamspace machine add <machine>     # for each of your others
+```
+
+Then [continue the workspaces](#when-a-machine-is-lost) that ran on the broken machine. If that one comes back, first add
+it in the same way. Until then, it still uses its old storage, and can run its old copies of your workspaces.
+
+### An address on the internet
+
+Machines that are not on your tailnet can only reach the storage with this, on the machine that keeps it:
+
+```sh
+sudo tailscale funnel --bg --https=8443 http://127.0.0.1:7171
+```
+
+`tailscale serve status` shows the right two ports, if yours are others. Everyone can then reach the address, but only
+your machines have the keys. Your tailnet must [allow Funnel](https://tailscale.com/docs/features/tailscale-funnel).
+
+### An S3 bucket instead
+
+Choose this at the first `setup`, because you cannot change it later. Use a private bucket, such as one of Cloudflare R2,
+and a key that can only reach this bucket. Put them in `bucket.json`:
 
 ```json
 {
@@ -30,22 +105,12 @@ only reach this bucket. Put them in `bucket.json`:
 }
 ```
 
-**2 and 3. Set up and create.** With API keys, put them in `agents.env`, one per line, such as `ANTHROPIC_API_KEY=…`.
-All workspaces on this machine get them. With a subscription, leave out `--login agents.env`. Is this machine on your
-tailnet, and do your agents or projects use addresses that only exist there? Then add
-`--dns 100.100.100.100 --dns 1.1.1.1` to `setup`.
-
 ```sh
 roamspace setup --storage bucket.json --login agents.env
-roamspace create demo
 ```
 
-**Keep the save key that setup shows.** Nobody can recover it. If you ever lose every machine, set up a new one with
-`--save-key <file>`. You can delete the two files afterwards: roamspace has its own copies in `~/.roamspace`.
-
-**4. [Reach your workspace](#reach-a-workspace).** With a subscription, then sign in there, under **Settings →
-Providers**, and again after each move. roamspace does not copy or save that sign-in of Claude Code and Codex. This is
-[different for a second account](#other-agents-and-accounts).
+It must support conditional writes, and `setup` checks that. RustFS and SeaweedFS do too, if you host S3 yourself. Garage
+does not.
 
 ## Reach a workspace
 
@@ -77,10 +142,11 @@ roamspace move demo my-server
 
 - `my-server` is a host from your SSH config, with its own hostname, that asks for no password. `machine add` shows the
   name to use with `move`.
-- **The new machine can read and change all your workspaces**, because it gets the bucket's keys and the save key. With
+- **The new machine can read and change all your workspaces**, because it gets the storage's keys and the save key. With
   `--share-login`, it also gets your agents' API keys.
 - A move is refused while an agent works or waits for your answer. Running programs stop.
-- No SSH between the machines? Set the other one up with `roamspace setup --storage bucket.json --save-key <file>`. Then
+- No SSH between the machines, and an S3 bucket? Set the other one up with
+  `roamspace setup --storage bucket.json --save-key <file>`. Then
   run `roamspace release demo` on the first, and `roamspace start demo` on the other.
 
 ![Threads, code, agent memory, tools and the address move from machine A to machine B as a whole. The sign-in of Claude Code and Codex, caches, Docker's images and running programs stay behind. On machine B, you sign in to Claude Code and Codex again.](images/moving.svg)
@@ -123,8 +189,8 @@ files it can take 10 seconds or more, because each one is checked. T3 Code then 
 reconnecting**, and goes on by itself. [A btrfs disk](#shorter-saves-with-btrfs) avoids that. After two minutes, a save
 gives up, and tries again later.
 
-`roamspace save demo` shows the last save and any problem. If the bucket cannot be reached, work goes on and saves resume
-later. Old saves stay in the bucket until you delete the workspace.
+`roamspace save demo` shows the last save and any problem. If the storage cannot be reached, work goes on and saves resume
+later. Old saves stay there until you delete the workspace.
 
 **Not saved, and not moved:** what is in `/state/cache`, and Rust's `target` folders. Put other large build output in
 `/state/cache` too, because a save cannot finish while gigabytes keep changing.
@@ -264,7 +330,7 @@ overloaded, `away` gets the best free one by itself, for the next commands. It n
 | **They must reach each other** | Through Tailscale, or an address that you name with `--address` |
 
 All machines need the same roamspace version. `roamspace list` shows who uses a machine. Lending costs about 300,000
-small reads and 45,000 small writes in the bucket each month.
+small reads and 45,000 small writes in your bucket each month, if you use one.
 
 ### Rent a machine
 
@@ -380,10 +446,10 @@ If you make it stricter, it stays like that. Google's own rule `default-allow-ss
 For a machine that your workspace cannot reach, such as a server behind a jump host. Agents ask for one command at a
 time. A second AI compares it with what you asked in the chat.
 
-![Seven steps: the agent asks roamspace for one command. roamspace uploads it to your S3 bucket, with what a second AI says about it. relay.sh, which you started on the other machine, fetches it. It runs if you asked for it, or if you allow it. relay.sh sends the output, by itself or if you say so. roamspace reads the answer, and tells the agent.](images/relay.svg)
+![Seven steps: the agent asks roamspace for one command. roamspace uploads it to your storage, with what a second AI says about it. relay.sh, which you started on the other machine, fetches it. It runs if you asked for it, or if you allow it. relay.sh sends the output, by itself or if you say so. roamspace reads the answer, and tells the agent.](images/relay.svg)
 
 Is the network not yours? Then first show [`relay.sh`](../relay.sh) to whoever manages it: one file of about 300 lines,
-without installation or root. What you send goes to your bucket and to the provider of your agent.
+without installation or root. What you send goes to your storage and to the provider of your agent.
 
 1. **Start** on the machine that runs the workspace, in your own words, without accents:
 
@@ -440,7 +506,7 @@ Command:    truncate -s 0 /var/log/shop/debug.log
 - **If your connection breaks**, your login on the jump host can go on, and so do `relay.sh` and the command. Look there
   first.
 - **The session ends** after 8 hours, when you start another one, and when the workspace stops, starts again or moves.
-- **The other machine** needs HTTPS to your bucket, bash 4.4, curl and openssl 1.1.1. It is tested on Rocky Linux 8 and
+- **The other machine** needs HTTPS to your [storage](#your-own-storage), bash 4.4, curl and openssl 1.1.1. It is tested on Rocky Linux 8 and
   Debian 12. It keeps a log in `~/relay.log`, or where `RELAY_LOG` says: every command, why it ran, and who allowed it.
   The output is not in it.
 
@@ -647,4 +713,6 @@ systemctl --user disable --now roamspace
 rm -r ~/.roamspace ~/.local/bin/roamspace ~/.config/systemd/user/roamspace.service
 ```
 
-Your bucket is not touched.
+**Does this machine keep the storage?** Then this also deletes the saves of all your workspaces, so first
+[let another machine keep it](#a-second-copy). Also run `systemctl --user disable --now roamspace-storage`, and remove
+`~/.config/systemd/user/roamspace-storage.service`. An S3 bucket is not touched.

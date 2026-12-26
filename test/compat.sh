@@ -10,9 +10,9 @@ name=roamspace-compat-$$
 tag=roamspace-compat:$version
 ok() { echo "ok    $1"; }
 fail() { echo "FAIL  $1"; docker logs "$name" 2>&1 | grep -E 'WARN|ERROR' | tail -n 20 || true; exit 1; }
-lent= agents=
+lent= agents= storage=
 # These containers are removed by the tests that made them, so those have to end first.
-trap '[ -z "$lent" ] || wait "$lent" || cat "$work/lent.log"; [ -z "$agents" ] || wait "$agents" || cat "$work/agents.log"; docker rm -f "$name" > /dev/null 2>&1 || true; rm -rf "$work"' EXIT
+trap '[ -z "$lent" ] || wait "$lent" || cat "$work/lent.log"; [ -z "$agents" ] || wait "$agents" || cat "$work/agents.log"; [ -z "$storage" ] || wait "$storage" || cat "$work/storage.log"; docker rm -f "$name" > /dev/null 2>&1 || true; rm -rf "$work"' EXIT
 
 # The tested release has a known hash, which every new workspace depends on.
 hash=
@@ -25,6 +25,8 @@ LENT_IMAGE=$tag npx vitest run test/lent.test.ts > "$work/lent.log" 2>&1 &
 lent=$!
 LENT_IMAGE=$tag npx vitest run test/workspace.test.ts > "$work/agents.log" 2>&1 &
 agents=$!
+OWN_STORAGE_REAL=docker npx vitest run test/ownStorage.test.ts > "$work/storage.log" 2>&1 &
+storage=$!
 
 # An agent's provider that accepts a request and never answers, so a turn stays busy.
 printf 'ANTHROPIC_BASE_URL=http://127.0.0.1:9099\nANTHROPIC_AUTH_TOKEN=none\n' > "$work/login.env"
@@ -129,4 +131,7 @@ ok "a lent container keeps others out of the machine, and ends by itself"
 wait "$agents" && grep -E 'Tests .*passed' "$work/agents.log" ||
   { cat "$work/agents.log"; fail "agents are root in a workspace, and have screens"; }
 ok "agents are root in a workspace, and have screens"
+wait "$storage" && grep -E 'Tests .*passed' "$work/storage.log" ||
+  { cat "$work/storage.log"; fail "roamspace can keep the storage itself"; }
+ok "roamspace can keep the storage itself"
 echo "T3 Code $version works."

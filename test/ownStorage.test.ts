@@ -1,0 +1,233 @@
+/**
+ * The storage that roamspace runs itself. With OWN_STORAGE_REAL=docker, or a folder with the programs `versitygw` and
+ * `restic`, the first test uses the real server. test/compat.sh does that.
+ */
+import { type ChildProcess, spawn } from "node:child_process";
+import * as NodeCryptoCore from "node:crypto";
+import * as fs from "node:fs";
+import * as os from "node:os";
+import * as path from "node:path";
+
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
+import * as NodeHttpClient from "@effect/platform-node/NodeHttpClient";
+import * as NodeServices from "@effect/platform-node/NodeServices";
+import { afterEach, assert, beforeEach, it } from "@effect/vitest";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import { HttpClient, HttpClientResponse } from "effect/http";
+
+import * as WorkspaceMachine from "../src/Machine.ts";
+import { readServe } from "../src/ownStorage.ts";
+import * as ProcessRunner from "../src/ProcessRunner.ts";
+import { WorkspaceStorage } from "../src/Records.ts";
+
+const REAL = process.env.OWN_STORAGE_REAL;
+const HOME = process.env.HOME;
+let folder: string;
+let children: ChildProcess[] = [];
+beforeEach(() => {
+  folder = fs.mkdtempSync(path.join(os.tmpdir(), "own-storage-"));
+});
+afterEach(async () => {
+  process.env.HOME = HOME;
+  for (const child of children) {
+    const ended = new Promise((resolve) => child.once("exit", resolve));
+    if (child.kill()) await ended;
+  }
+  children = [];
+  fs.rmSync(folder, { recursive: true, force: true });
+});
+
+/** What systemd does with the lines that matter here. */
+const startUnit = (unit: string) => {
+  const text = fs.readFileSync(unit, "utf8");
+  const [program, ...args] = [.../^ExecStart=(.*)$/mu.exec(text)![1]!.matchAll(/"([^"]*)"/gu)].map(([, one]) => one!);
+  const settings = fs.readFileSync(/^EnvironmentFile=(.*)$/mu.exec(text)![1]!, "utf8");
+  const env = Object.fromEntries(settings.trim().split("\n").map((line) => line.split("=") as [string, string]));
+  children.push(spawn(program!, args, { env, stdio: "ignore" }));
+};
+
+/** All machines of one owner, with one tailnet. The storage behind each address is that of the machine that has it. */
+const world = () => {
+  /** By where a request goes, and then by path. */
+  const stores = new Map<string, Map<string, { text: string; etag: string }>>();
+  const http = HttpClient.make((asked) =>
+    Effect.sync(() => {
+      const url = new URL(asked.url);
+      const reply = (status: number, text = "", etag = "") =>
+        HttpClientResponse.fromWeb(asked, new Response([204, 304].includes(status) ? null : text, { status, headers: { etag } }));
+      const store = stores.get(url.origin);
+      if (store === undefined) return reply(503);
+      const now = store.get(url.pathname);
+      if (asked.method === "GET") return now ? reply(200, now.text, now.etag) : reply(404);
+      if (asked.method === "DELETE") return store.delete(url.pathname), reply(204);
+      const { "if-match": match, "if-none-match": none } = asked.headers;
+      if ((none === "*" && now) || (match !== undefined && match !== now?.etag)) return reply(412);
+      const text = asked.body._tag === "Uint8Array" ? new TextDecoder().decode(asked.body.body) : "";
+      store.set(url.pathname, { text, etag: `"${NodeCryptoCore.randomUUID()}"` });
+      return reply(200);
+    }),
+  );
+  const machine = (name: string, tailscale: { mayServe: boolean; taken?: number[] } | null = { mayServe: true }) => {
+    const user = path.join(folder, name);
+    const home = path.join(user, ".roamspace");
+    fs.mkdirSync(user, { recursive: true });
+    const unit = path.join(user, ".config/systemd/user/roamspace-storage.service");
+    const ran: string[] = [];
+    let served: { at: number; to: string } | undefined;
+    const run = (input: ProcessRunner.ProcessInput) => {
+      const line = [input.command, ...input.args].join(" ");
+      ran.push(line);
+      const done = (code: number, stdout = "") => Effect.succeed({ code, stdout, stderr: "" });
+      if (input.command === "docker" && input.args[0] === "create") return done(0, "id");
+      if (input.command === "docker" && input.args[0] === "cp") {
+        const [from, to] = [path.basename(input.args[1]!), input.args[2]!];
+        if (REAL === undefined) fs.writeFileSync(to, from);
+        else fs.copyFileSync(path.join(REAL, from), to);
+      }
+      if (/^systemctl --user (?:restart|enable --now) roamspace-storage\.service$/u.test(line)) {
+        const port = /127\.0\.0\.1:(\d+)/u.exec(fs.readFileSync(unit, "utf8"))![1]!;
+        if (REAL !== undefined && children.length === 0) startUnit(unit);
+        if (!stores.has(`http://127.0.0.1:${port}`)) stores.set(`http://127.0.0.1:${port}`, new Map());
+      }
+      if (input.command === "tailscale") {
+        if (tailscale === null) return Effect.fail(new ProcessRunner.ProcessError({ command: "tailscale", detail: "is not there" }));
+        if (input.args[1] === "status") {
+          const host = `${name}.example.ts.net`;
+          const web = (tailscale.taken ?? []).map((port) => [`${host}:${port}`, { Handlers: { "/": { Proxy: "http://127.0.0.1:3773" } } }]);
+          if (served) web.push([`${host}:${served.at}`, { Handlers: { "/": { Proxy: served.to } } }]);
+          return done(0, JSON.stringify({ Web: Object.fromEntries(web) }));
+        }
+        if (!tailscale.mayServe) return done(1);
+        served = { at: Number(/--https=(\d+)/u.exec(line)![1]), to: input.args.at(-1)! };
+        stores.set(`https://${name}.example.ts.net:${served.at}`, stores.get(served.to)!);
+      }
+      return done(0, line.includes("Linger") ? "yes" : "");
+    };
+    const runner = Layer.effect(
+      ProcessRunner.ProcessRunner,
+      Effect.map(ProcessRunner.ProcessRunner, (real) => ({
+        run: (input: ProcessRunner.ProcessInput) =>
+          REAL !== undefined && (input.command.endsWith("/restic") || (REAL === "docker" && input.command === "docker"))
+            ? real.run(input)
+            : Effect.suspend(() => run(input)),
+        show: () => Effect.die("not used"),
+      })),
+    ).pipe(Layer.provide(ProcessRunner.layer), Layer.provide(NodeServices.layer));
+    const web = REAL === undefined ? Layer.succeed(HttpClient.HttpClient, http) : NodeHttpClient.layerFetch;
+    const use = <A, E>(what: (one: WorkspaceMachine.WorkspaceMachine["Service"]) => Effect.Effect<A, E>) =>
+      Effect.suspend(() => {
+        process.env.HOME = user;
+        return WorkspaceMachine.WorkspaceMachine.pipe(
+          Effect.flatMap(what),
+          Effect.provide(
+            WorkspaceMachine.layer({ home }).pipe(Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, web, runner))),
+          ),
+        );
+      });
+    const setup = (storage: typeof WorkspaceStorage.Type | null, saveKey: string | null = null) =>
+      use((one) => one.setup({ storage, saveKey, login: "", dns: [], taken: [] }));
+    const read = (file: string) => JSON.parse(fs.readFileSync(path.join(home, file), "utf8"));
+    return { home, unit, ran, use, setup, read };
+  };
+  return { machine, stores };
+};
+
+it.live("without a bucket, the first machine keeps the storage itself, and only it can reach that", () =>
+  Effect.gen(function* () {
+    const one = world().machine("one");
+    const first = yield* one.setup(null);
+    assert.strictEqual(first.keeps, path.join(one.home, "storage"));
+    const [storage, keys] = [one.read("storage.json"), one.read("storage/keys.json")];
+    assert.match(storage.endpoint, /^http:\/\/127\.0\.0\.1:\d+$/u);
+    assert.include(storage, { own: true, bucket: keys.bucket, secretAccessKey: keys.secretAccessKey });
+    const unit = fs.readFileSync(one.unit, "utf8");
+    assert.include(unit, `"127.0.0.1:${keys.port}"`);
+    assert.include(unit, '"--fsync"');
+    assert.notInclude(unit, keys.secretAccessKey);
+    for (const file of ["storage/keys.json", "storage/server.env"])
+      assert.strictEqual(fs.statSync(path.join(one.home, file)).mode & 0o077, 0, file);
+
+    // Again, such as for other API keys: nothing changes.
+    const again = yield* one.setup(null);
+    assert.deepStrictEqual([again.first, again.saveKey], [false, first.saveKey]);
+    assert.deepStrictEqual([one.read("storage.json"), one.read("storage/keys.json")], [storage, keys]);
+    // It does not change to a bucket, where the ownership records are not.
+    const bucket = { ...storage, endpoint: "https://s3.example.com", bucket: "b" };
+    delete bucket.own;
+    assert.include((yield* Effect.flip(one.setup(bucket))).message, "Changing the bucket is not supported");
+  }),
+);
+
+it.live.skipIf(REAL !== undefined)("other machines get an address on the tailnet, which takes nobody's place", () =>
+  Effect.gen(function* () {
+    const { machine } = world();
+    const [one, two] = [machine("one", { mayServe: true, taken: [443, 8443] }), machine("two")];
+    yield* one.setup(null);
+    const invite = yield* one.use((it) => it.invite("two", false));
+    assert.strictEqual(invite.storage.endpoint, "https://one.example.ts.net:10000");
+    assert.isTrue(invite.storage.own);
+    assert.isUndefined(invite.storage.address);
+    // It keeps its own way, so its saves do not need Tailscale. What it gives to others has the address.
+    assert.match(one.read("storage.json").endpoint, /^http:\/\/127/u);
+    assert.strictEqual(one.read("storage.json").address, invite.storage.endpoint);
+    yield* one.use((it) => it.invite("two", false));
+    assert.lengthOf(one.ran.filter((line) => line.startsWith("tailscale serve --bg")), 1);
+
+    assert.isNull((yield* two.setup(invite.storage, invite.saveKey)).keeps);
+    assert.strictEqual(two.read("storage.json").endpoint, invite.storage.endpoint);
+    assert.isFalse(fs.existsSync(two.unit));
+    // Without a bucket, a machine that was added stays with what it has.
+    assert.isNull((yield* two.setup(null)).keeps);
+    assert.isFalse(fs.existsSync(path.join(two.home, "storage")));
+  }),
+);
+
+it.live.skipIf(REAL !== undefined)("if Tailscale is missing or refuses, it says what to do", () =>
+  Effect.gen(function* () {
+    const { machine } = world();
+    for (const [name, tailscale, why] of [
+      ["none", null, "which does not run here"],
+      ["refuses", { mayServe: false }, "sudo tailscale serve --bg --https=8443 http://127.0.0.1:"],
+      ["full", { mayServe: true, taken: [8443, 10000, 8444, 8445, 8446] }, "already serves something else"],
+    ] as const) {
+      const one = machine(name, tailscale === null ? null : { ...tailscale, taken: [...("taken" in tailscale ? tailscale.taken : [])] });
+      yield* one.setup(null);
+      assert.include((yield* Effect.flip(one.use((it) => it.invite("two", false)))).message, why);
+    }
+  }),
+);
+
+it.live.skipIf(REAL !== undefined)("the storage can move, and the machine that had it never decides with its old copy", () =>
+  Effect.gen(function* () {
+    const { machine } = world();
+    const [one, two] = [machine("one"), machine("two")];
+    const { saveKey } = yield* one.setup(null);
+    const invite = yield* one.use((it) => it.invite("two", false));
+    yield* two.setup(invite.storage, saveKey);
+    // A copy of the folder is all it takes.
+    fs.cpSync(path.join(one.home, "storage"), path.join(two.home, "storage"), { recursive: true });
+    assert.strictEqual((yield* two.setup(null)).keeps, path.join(two.home, "storage"));
+    assert.match(two.read("storage.json").endpoint, /^http:\/\/127/u);
+
+    const back = yield* two.use((it) => it.invite("one", false));
+    assert.strictEqual(back.storage.endpoint, "https://two.example.ts.net:8443");
+    // Not before it reaches the new one.
+    yield* Effect.flip(one.setup({ ...back.storage, endpoint: "https://nowhere.example.ts.net" }, saveKey));
+    assert.isTrue(fs.existsSync(path.join(one.home, "storage")));
+    assert.isNull((yield* one.setup(back.storage, saveKey)).keeps);
+    assert.include(one.ran, "systemctl --user disable --now roamspace-storage.service");
+    assert.isFalse(fs.existsSync(path.join(one.home, "storage")));
+    assert.lengthOf(fs.readdirSync(one.home).filter((name) => name.startsWith("storage-until-")), 1);
+    assert.isNull((yield* one.setup(null)).keeps);
+    assert.strictEqual(one.read("storage.json").endpoint, back.storage.endpoint);
+  }),
+);
+
+it("reads what Tailscale serves", () => {
+  assert.deepStrictEqual(readServe("", 7171), { address: undefined, free: 8443 });
+  const web = (host: string, Proxy: string) => ({ [host]: { Handlers: { "/": { Proxy } } } });
+  const status = { TCP: { "443": { HTTPS: true }, "8443": {} }, Web: web("a.b.ts.net:443", "http://127.0.0.1:7171") };
+  assert.deepStrictEqual(readServe(JSON.stringify(status), 7171), { address: "https://a.b.ts.net", free: 10000 });
+  assert.isUndefined(readServe(JSON.stringify(status), 7172).address);
+});

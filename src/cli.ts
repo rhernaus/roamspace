@@ -105,8 +105,9 @@ const setupCommand = Command.make("setup", {
   ...homeFlag,
   storage: Flag.String("storage").pipe(
     Flag.withDescription(
-      "JSON file with endpoint, bucket, prefix, region, accessKeyId and secretAccessKey for an S3 bucket.",
+      "Keep your workspaces in an S3 bucket: a JSON file with endpoint, bucket, prefix, region, accessKeyId and secretAccessKey. Default: on this machine.",
     ),
+    Flag.optional,
   ),
   login: Flag.String("login").pipe(
     Flag.withDescription(
@@ -126,16 +127,18 @@ const setupCommand = Command.make("setup", {
   ),
 }).pipe(
   Command.withDescription(
-    "Choose the bucket that keeps your workspaces. Run once, on one machine.",
+    "Set up the first machine. It keeps the saves of all your workspaces, unless you name an S3 bucket. Run once, on one machine.",
   ),
   Command.withHandler((flags) =>
     withMachine(
       flags,
       Effect.fnUntraced(function* (machine) {
-        const storage = yield* readFile(flags.storage).pipe(
-          Effect.flatMap(Schema.decodeEffect(Schema.fromJsonString(WorkspaceStorage))),
-        );
-        const { name, saveKey, first } = yield* machine.setup({
+        const storage = Option.isNone(flags.storage)
+          ? null
+          : yield* readFile(flags.storage.value).pipe(
+              Effect.flatMap(Schema.decodeEffect(Schema.fromJsonString(WorkspaceStorage))),
+            );
+        const { name, saveKey, first, keeps } = yield* machine.setup({
           storage,
           saveKey: Option.isSome(flags.saveKey)
             ? (yield* readFile(flags.saveKey.value)).trim()
@@ -145,6 +148,10 @@ const setupCommand = Command.make("setup", {
           taken: [],
         });
         yield* Console.log(`✓ ${name} is ready for workspaces.`);
+        if (keeps !== null)
+          yield* Console.log(
+            `\nIt keeps the saves of all your workspaces, in ${keeps}. So leave this machine on, and copy that folder to another one now and then.`,
+          );
         if (first && Option.isNone(flags.saveKey)) {
           const warning = "Without it nobody can open your saves, and it cannot be recovered";
           // What an agent or a script runs ends up in a transcript.
@@ -1176,6 +1183,8 @@ const relayCommand = Command.make("relay", {
       Effect.fnUntraced(function* (machine) {
         const { name } = flags;
         yield* checkName(name);
+        // Before the relay reads where the storage is.
+        const isPublic = Option.isNone(flags.request) || (yield* machine.isPublic);
         const relay = yield* machine.relay;
         if (Option.isNone(flags.request)) {
           const session = yield* relay.history(name);
@@ -1193,6 +1202,8 @@ const relayCommand = Command.make("relay", {
         if (!(process.stdin.isTTY && process.stdout.isTTY))
           return yield* usage("Run this yourself, in a terminal. It shows a secret that only you may have.");
         yield* machine.ensureService;
+        if (!isPublic)
+          yield* Console.log("Your storage is only on your tailnet, so the other machine has to be on it too.\n");
         const { id, link, code, minutes, hours, unknown } = yield* relay.start(name, flags.request.value);
         if (unknown !== undefined)
           yield* Console.log(

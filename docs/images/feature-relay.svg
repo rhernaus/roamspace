@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="720" height="209" viewBox="0 0 720 209" role="img" aria-labelledby="title desc">
   <title id="title">Run commands where only you can log in</title>
-  <desc id="desc">The workspace demo cannot connect to a machine where only you can log in, such as a server behind a jump host. Its agent asks for a command, which waits encrypted in your S3 bucket. relay.sh, which you started on that machine, fetches it. It runs if you asked for it in the chat, or if you allow it.</desc>
+  <desc id="desc">The workspace demo cannot connect to a machine where only you can log in, such as a server behind a jump host. Its agent asks for a command, which waits encrypted in your storage. relay.sh, which you started on that machine, fetches it. It runs if you asked for it in the chat, or if you allow it.</desc>
   <style>
     text { font-family: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", system-ui, sans-serif; fill: #f5f5f5; }
     .label { font-size: 16px; font-weight: 600; }
@@ -37,7 +37,7 @@
   <text x="46" y="82.5" class="label">Workspace demo</text>
   <text x="46" y="102.5" class="note">An agent works here</text>
   <rect x="262.5" y="56.5" width="178" height="64" rx="10" class="card"/>
-  <text x="276" y="82.5" class="label">Your S3 bucket</text>
+  <text x="276" y="82.5" class="label">Your storage</text>
   <text x="276" y="102.5" class="note">Passes it on, encrypted</text>
   <rect x="503.5" y="16.5" width="200" height="176" rx="14" class="lost"/>
   <text x="519.5" y="41" class="note">Only you can log in here</text>

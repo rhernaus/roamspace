@@ -120,7 +120,7 @@ class Fig:
 
 def overview():
     f = Fig("overview", 477, "How roamspace fits together",
-            "Your devices reach each workspace through T3 Connect or Tailscale, with one address per workspace. A workspace runs T3 Code, your agents and your code in a container on one of your machines. Its agents run builds and tests on another machine of yours, my-server, on a copy of the project. The roamspace service on each machine starts, saves and restarts the workspaces there. The services check ownership in your S3 bucket and upload encrypted saves to it.")
+            "Your devices reach each workspace through T3 Connect or Tailscale, with one address per workspace. A workspace runs T3 Code, your agents and your code in a container on one of your machines. Its agents run builds and tests on another machine of yours, my-server, on a copy of the project. The roamspace service on each machine starts, saves and restarts the workspaces there. The services check ownership in your storage and upload encrypted saves to it.")
     f.card("Your devices", "Phone, web, desktop", 16.5, 116.5, 184.5)
     f.line((100.5, 181.5), (100.5, 215.5)); f.word("use", 92, 197, "right")
     f.card("Your addresses", "T3 Connect or Tailscale", 16.5, 216.5, 184.5)
@@ -134,7 +134,7 @@ def overview():
         f.line((185.5, 248.5), (230.5, 248.5), (230.5, y + 68), (261.5, y + 68))
     f.host("my-server", 547.5, 16.5, 703.5, 136.5); f.card("Builds, tests", "Free compute", 559.5, 52.5, 691.5, cls="next")
     f.line((466.5, 84.5), (558.5, 84.5)); f.word("runs", 513, 92)
-    f.host("Your S3 bucket", 547.5, 186.5, 703.5, 390.5)
+    f.host("Your storage", 547.5, 186.5, 703.5, 390.5)
     f.card("Ownership", "Who runs what", 559.5, 226.5, 691.5)
     f.card("Saves", "Encrypted", 559.5, 310.5, 691.5)
     f.line((466.5, 182.5), (492.5, 182.5), (492.5, 288.5), (546.5, 288.5)); f.line((466.5, 412.5), (492.5, 412.5), (492.5, 288.5), (546.5, 288.5))
@@ -160,10 +160,10 @@ def feature_move():
 
 def feature_restore():
     f = Fig("feature-restore", 163, "Restore a workspace when its machine dies",
-            "Machine A saved the workspace demo in your S3 bucket, and then died. Machine B restores the workspace from the last save.")
+            "Machine A saved the workspace demo in your storage, and then died. Machine B restores the workspace from the last save.")
     f.host("Machine A", 16.5, 16.5, 206.5, 146.5, "lost"); f.card("Workspace demo", "Died with it", 32.5, 56.5, 190.5, 126.5, "off")
     f.cross(182, 37)
-    f.host("Your S3 bucket", 277.5, 16.5, 442.5, 146.5); f.card("Last save", "Encrypted", 293.5, 56.5, 426.5, 126.5)
+    f.host("Your storage", 277.5, 16.5, 442.5, 146.5); f.card("Last save", "Encrypted", 293.5, 56.5, 426.5, 126.5)
     f.host("Machine B", 513.5, 16.5, 703.5, 146.5); f.card("Workspace demo", "Goes on from there", 529.5, 56.5, 687.5, 126.5, "space")
     f.line((191.5, 91.5), (292.5, 91.5), cls="later"); f.word("saved", 242, 99)
     f.line((427.5, 91.5), (528.5, 91.5)); f.word("restored", 478, 99)
@@ -230,9 +230,9 @@ def feature_screens():
 
 def feature_relay():
     f = Fig("feature-relay", 209, "Run commands where only you can log in",
-            "The workspace demo cannot connect to a machine where only you can log in, such as a server behind a jump host. Its agent asks for a command, which waits encrypted in your S3 bucket. relay.sh, which you started on that machine, fetches it. It runs if you asked for it in the chat, or if you allow it.")
+            "The workspace demo cannot connect to a machine where only you can log in, such as a server behind a jump host. Its agent asks for a command, which waits encrypted in your storage. relay.sh, which you started on that machine, fetches it. It runs if you asked for it in the chat, or if you allow it.")
     f.host("Your machine", 16.5, 16.5, 206.5, 192.5); f.card("Workspace demo", "An agent works here", 32.5, 56.5, 190.5, 176.5, "space")
-    f.card("Your S3 bucket", "Passes it on, encrypted", 262.5, 56.5, 440.5)
+    f.card("Your storage", "Passes it on, encrypted", 262.5, 56.5, 440.5)
     f.host("Only you can log in here", 503.5, 16.5, 703.5, 192.5, "lost"); f.card("relay.sh", "You started it", 519.5, 56.5, 687.5, 176.5, "next")
     f.text("code", 533, 126, "df -h /var"); f.text("good", 533, 152, "Runs if you want it")
     f.line((191.5, 88.5), (261.5, 88.5)); f.word("asks", 234, 96)
@@ -243,7 +243,7 @@ def feature_relay():
 
 def parts():
     f = Fig("parts", 765, "The parts of roamspace",
-            "Your devices reach a workspace through T3 Connect or Tailscale. The workspace is a container on one of your machines, with an unmodified T3 Code server and one folder. The folder holds all threads, your code, the agents' own sessions, the keys and address, and installed tools. It is saved and moves as a whole. The normal sign-in of Claude Code and Codex, and caches, are not saved. Beside it run an optional Docker helper and the roamspace service, which works with your S3 bucket. The bucket holds the ownership records, the saves, the workspace image, the budgets, and the list of machines that lend. Heavy commands can run on an extra machine, on a copy of the project.")
+            "Your devices reach a workspace through T3 Connect or Tailscale. The workspace is a container on one of your machines, with an unmodified T3 Code server and one folder. The folder holds all threads, your code, the agents' own sessions, the keys and address, and installed tools. It is saved and moves as a whole. The normal sign-in of Claude Code and Codex, and caches, are not saved. Beside it run an optional Docker helper and the roamspace service, which works with your storage. The bucket holds the ownership records, the saves, the workspace image, the budgets, and the list of machines that lend. Heavy commands can run on an extra machine, on a copy of the project.")
     f.card("Your devices", "Phone, web and desktop show the threads", 16.5, 16.5, 432.5)
     f.host("One of your machines", 16.5, 122.5, 432.5, 748.5)
     f.card("Workspace", "A container. You can have several", 32.5, 162.5, 416.5, 636.5, "space")
@@ -260,7 +260,7 @@ def parts():
     f.host("Extra machines, if needed", 480.5, 180.5, 703.5, 300.5, "lost")
     f.card("Copy of a project", "Builds, tests, installs", 496.5, 220.5, 687.5, cls="next")
     f.line((403.5, 252.5), (495.5, 252.5)); f.word("runs", 456.5, 260); f.text("code", 456.5, 271, "away", ' text-anchor="middle"')
-    f.host("Your S3 bucket", 480.5, 316.5, 703.5, 748.5)
+    f.host("Your storage", 480.5, 316.5, 703.5, 748.5)
     for i, (label, note) in enumerate([("Ownership", "Which machine runs what"), ("Saves", "Encrypted"), ("Workspace image", "Encrypted"),
                                        ("Budgets", "What agents may spend"), ("Lent machines", "How busy, who uses which")]):
         f.card(label, note, 496.5, 356.5 + 76 * i, 687.5)
@@ -279,7 +279,7 @@ def frame(f, a, b, a_cls="host"):
         f.host(label + (", lost" if cls == "lost" else ""), x[0] - 16, 16.5, x[1] + 16, 416.5, cls)
         f.card(u, un, x[0], 56.5, x[1], 292.5)
         f.card(w, wn, x[0], 336.5, x[1], cls=wc)
-    f.host("Your S3 bucket", M[0] - 16, 100.5, M[1] + 16, 300.5)
+    f.host("Your storage", M[0] - 16, 100.5, M[1] + 16, 300.5)
     f.card("Ownership", "Who runs what", M[0], 140.5, M[1])
     f.card("Last save", "Encrypted", M[0], 220.5, M[1])
 
@@ -389,14 +389,14 @@ def machines():
 
 
 def setup():
-    f = Fig("setup", 200, "Four steps to your first workspace",
-            "One: make a private S3 bucket and a key for it. Two: run roamspace setup, which tells the machine about the bucket. Three: run roamspace create, which starts a workspace. Four: run roamspace connect, which gives it an address for your devices.")
-    for i, (label, code, one, two) in enumerate([("Make a bucket", "bucket.json", "A private S3 bucket,", "and a key for only that"), ("Set up", "roamspace setup", "Once for this machine.", "Keep the save key!"),
+    f = Fig("setup", 200, "Three steps to your first workspace",
+            "One: run roamspace setup, which makes this machine keep the saves of all your workspaces. Two: run roamspace create, which starts a workspace. Three: run roamspace connect, which gives it an address for your devices.")
+    for i, (label, code, one, two) in enumerate([("Set up", "roamspace setup", "This machine keeps all", "saves. Keep the save key!"),
                                                  ("Create", "roamspace create", "Starts a container", "with T3 Code"), ("Connect", "roamspace connect", "An address for your", "phone and desktop")]):
-        x = 16.5 + 176 * i
-        f.card(label, None, x, 44.5, x + 159, 183.5, "space" if i > 1 else "card")
-        if i: f.line((x - 86, 22), (x + 69, 22), arrow=False)
-        f.step(i + 1, x + 79.5, 22)
+        x = 16.5 + 236 * i
+        f.card(label, None, x, 44.5, x + 215, 183.5, "space" if i > 0 else "card")
+        if i: f.line((x - 118, 22), (x + 97, 22), arrow=False)
+        f.step(i + 1, x + 107.5, 22)
         f.text("code", x + 13.5, 112, code); f.text("note", x + 13.5, 142, one); f.text("note", x + 13.5, 161, two)
     f.save()
 
@@ -450,7 +450,7 @@ def command():
 def owner():
     f = Fig("owner", 300, "Why a workspace has only one owner",
             "Your bucket has a record that says which machine runs the workspace demo, with a version number. Machine A and machine B both want to start it, and both saw version 7. The bucket accepts a change only from who saw the current version. Machine A writes first, and the record is now version 8. The write of machine B, which was based on version 7, is refused, so it starts nothing.")
-    f.host("Your S3 bucket", 262.5, 16.5, 457.5, 226.5)
+    f.host("Your storage", 262.5, 16.5, 457.5, 226.5)
     f.card("Ownership of demo", "One small record", 274.5, 56.5, 445.5, 210.5)
     f.text("note", 288, 140, "Version 7: nobody"); f.text("good", 288, 168, "Version 8: machine A")
     f.host("Machine A", 16.5, 56.5, 174.5, 186.5); f.card("roamspace", "Starts demo", 32.5, 104.5, 158.5, cls="space")
@@ -463,13 +463,13 @@ def owner():
 
 def agents():
     f = Fig("agents", 465, "How an agent gets another machine",
-            "An agent in the workspace asks the roamspace service on your machine for another machine. For one of your own, roamspace writes the request in your S3 bucket. That machine reads it there and starts an empty container, for free. For a rented one, roamspace first sets the price of all its hours aside in the budget in your bucket, and then rents it from the cloud provider. The agent gets an SSH key for this use only.")
+            "An agent in the workspace asks the roamspace service on your machine for another machine. For one of your own, roamspace writes the request in your storage. That machine reads it there and starts an empty container, for free. For a rented one, roamspace first sets the price of all its hours aside in the budget in your bucket, and then rents it from the cloud provider. The agent gets an SSH key for this use only.")
     f.host("Your machine", 16.5, 16.5, 212.5, 432.5)
     f.card("roamspace", "Has the provider's key", 28.5, 56.5, 200.5, 272.5)
     f.card("Workspace", "The agent works here", 28.5, 352.5, 200.5, cls="space")
     f.line((48.5, 351.5), (48.5, 273.5)); f.step(1, 48.5, 316, "asks", "right")
     f.line((122.5, 273.5), (122.5, 351.5)); f.step(4, 122.5, 309, "gives key", "right")
-    f.host("Your S3 bucket", 284.5, 16.5, 451.5, 216.5)
+    f.host("Your storage", 284.5, 16.5, 451.5, 216.5)
     f.card("Lent machines", "Who uses which", 300.5, 56.5, 435.5)
     f.card("Budget", "What is left", 300.5, 136.5, 435.5)
     f.host("Another machine of yours", 523.5, 16.5, 703.5, 136.5)
@@ -488,12 +488,12 @@ def agents():
 
 def rented():
     f = Fig("rented-machine", 625, "How a rented machine gets ready",
-            "roamspace at home makes an SSH key for this rental, the rental key. It asks the cloud provider for a machine, and sends a start script along that allows this key. The provider makes the machine, which runs the script. The script gets or builds the workspace image, and starts an empty container. It then reports in your S3 bucket that the machine is ready, with the public part of the machine's own SSH key. roamspace reads the report, asks the provider for the address, and checks that the machine answers with that key. It gives the workspace the address and the keys, in a folder that is read-only there. From then on, away connects to the machine over SSH, and enters the container.")
+            "roamspace at home makes an SSH key for this rental, the rental key. It asks the cloud provider for a machine, and sends a start script along that allows this key. The provider makes the machine, which runs the script. The script gets or builds the workspace image, and starts an empty container. It then reports in your storage that the machine is ready, with the public part of the machine's own SSH key. roamspace reads the report, asks the provider for the address, and checks that the machine answers with that key. It gives the workspace the address and the keys, in a folder that is read-only there. From then on, away connects to the machine over SSH, and enters the container.")
     f.host("Your machine", 16.5, 16.5, 212.5, 496.5)
     f.card("roamspace", "Makes the rental key", 28.5, 56.5, 200.5, 336.5)
     f.card("Workspace", "An agent uses away", 28.5, 416.5, 200.5, cls="space")
     f.card("Cloud provider", "Has machines to rent", 284.5, 56.5, 451.5)
-    f.host("Your S3 bucket", 284.5, 152.5, 451.5, 352.5)
+    f.host("Your storage", 284.5, 152.5, 451.5, 352.5)
     f.card("Image", "Encrypted", 300.5, 192.5, 435.5)
     f.card("Report", "Its public key", 300.5, 272.5, 435.5)
     f.host("Rented machine", 523.5, 16.5, 703.5, 496.5, "lost")
@@ -516,13 +516,13 @@ def rented():
 
 def relay():
     f = Fig("relay", 497, "How an agent works where only you can log in",
-            "An agent in the workspace asks for one command, and says why. roamspace on your machine uploads it to your S3 bucket, encrypted, with what a second AI says about it. relay.sh on the other machine, where you logged in yourself, fetches it. Nothing connects to that machine. The command runs if you asked for it in the chat, or if you allow it. relay.sh sends the output, by itself or if you say so. roamspace reads the answer, and tells the agent.")
+            "An agent in the workspace asks for one command, and says why. roamspace on your machine uploads it to your storage, encrypted, with what a second AI says about it. relay.sh on the other machine, where you logged in yourself, fetches it. Nothing connects to that machine. The command runs if you asked for it in the chat, or if you allow it. relay.sh sends the output, by itself or if you say so. roamspace reads the answer, and tells the agent.")
     f.host("Your machine", 16.5, 16.5, 202.5, 292.5)
     f.card("roamspace", "Keeps the secret", 28.5, 56.5, 190.5, 152.5)
     f.card("Workspace", "The agent works here", 28.5, 212.5, 190.5, cls="space")
     f.line((48.5, 211.5), (48.5, 153.5)); f.step(1, 48.5, 184, "asks", "right")
     f.line((130.5, 153.5), (130.5, 211.5)); f.step(7, 130.5, 181, "tells", "right")
-    f.host("Your S3 bucket", 300.5, 16.5, 450.5, 292.5)
+    f.host("Your storage", 300.5, 16.5, 450.5, 292.5)
     f.card("Command", "Encrypted", 312.5, 56.5, 438.5)
     f.card("Answer", "Encrypted", 312.5, 212.5, 438.5)
     f.host("Only you log in here", 540.5, 16.5, 703.5, 292.5, "lost")
