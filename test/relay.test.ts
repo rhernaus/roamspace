@@ -948,7 +948,7 @@ describe.skipIf(process.platform !== "linux")("with the other machine", () => {
     env = { ...process.env, HOME: home, TERM: "xterm", RELAY_LIMIT: "3", CURL_CA_BUNDLE: certificate, AWAY_ASKS: path.join(home, "asks/demo"), T3CODE_THREAD_ID: "one", PATH: `${home}/bin:${process.env.PATH}` };
     // As the service does it.
     const asks = makeAsks(path.join(home, "asks"));
-    Effect.runSync(asks.prepare("demo"));
+    await Effect.runPromise(asks.prepare("demo"));
     serving = setInterval(() => {
       for (const { id, ask } of Effect.runSync(asks.take("demo", Date.now())))
         void Effect.runPromise(

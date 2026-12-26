@@ -18,10 +18,10 @@ const inside = (file: string) => path.join(asks.folders("demo").in, file);
 const put = (n: number, what: unknown) =>
   fs.writeFileSync(inside(`${ID}${n}.json`), typeof what === "string" ? what : JSON.stringify(what));
 const take = () => Effect.runSync(asks.take("demo", Date.now()));
-beforeEach(() => {
+beforeEach(async () => {
   root = path.join(base, String((count += 1)));
   asks = makeAsks(root);
-  Effect.runSync(asks.prepare("demo"));
+  await Effect.runPromise(asks.prepare("demo"));
 });
 
 it("takes a question once, and only a fresh one", () => {
@@ -111,13 +111,13 @@ it("is not fooled by what else can be in the folder", () => {
   assert.strictEqual(take().length, 1);
 });
 
-it("starts a workspace without what an earlier one left in the folder", () => {
+it("starts a workspace without what an earlier one left in the folder", async () => {
   // `away` writes to this file, so a link would let it change something else each time.
   const other = path.join(root, "other");
   fs.writeFileSync(other, "other");
   fs.symlinkSync(other, inside("used"));
   fs.mkdirSync(inside("folder"));
-  Effect.runSync(asks.prepare("demo"));
+  await Effect.runPromise(asks.prepare("demo"));
   assert.deepStrictEqual(fs.readdirSync(asks.folders("demo").in), []);
   assert.strictEqual(fs.readFileSync(other, "utf8"), "other");
 });

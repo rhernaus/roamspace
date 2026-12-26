@@ -23,7 +23,7 @@ const runner = Layer.effect(
 ).pipe(Layer.provide(ProcessRunner.layer));
 const platform = Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, NodeHttpClient.layerFetch, runner);
 
-it.live("the copy that a save is made from never holds an agent's sign-in", () =>
+it.live("the copy that a save is made from has everything but the cache", () =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
     const root = yield* fs.makeTempDirectoryScoped();
@@ -32,8 +32,8 @@ it.live("the copy that a save is made from never holds an agent's sign-in", () =
         fs.makeDirectory(`${root}/from/${file}`.replace(/\/[^/]+$/u, ""), { recursive: true }),
         fs.writeFileString(`${root}/from/${file}`, file),
       );
-    const kept = ["claude/settings.json", "claude/projects/a.jsonl", "codex/config.toml", "t3/userdata/statev2.sqlite", "home/.x", "workspaces/p/cache/f"];
-    const left = ["claude/.credentials.json", "codex/auth.json", "cache/big", "t3/tools/t", "t3/userdata/logs/l"];
+    const kept = ["claude/settings.json", "claude/.credentials.json", "codex/auth.json", "t3/tools/t", "t3/userdata/logs/l", "claude/projects/a.jsonl", "codex/config.toml", "t3/userdata/statev2.sqlite", "home/.x", "workspaces/p/cache/f"];
+    const left = ["cache/big"];
     yield* Effect.forEach([...kept, ...left], write);
     const contents = yield* WorkspaceContents.WorkspaceContents;
     yield* contents.copy(`${root}/from`, `${root}/to`);

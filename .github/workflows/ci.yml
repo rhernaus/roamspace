@@ -30,7 +30,11 @@ jobs:
         with: { node-version: 26, cache: pnpm }
       - run: pnpm install --frozen-lockfile
       - run: pnpm check
-      - run: pnpm test --project '!relay *'
+      # For test/restic.test.ts: the one that roamspace runs.
+      - run: |
+          id=$(docker create "$(grep -o 'docker.io/restic/restic@sha256:[0-9a-f]*' src/Saves.ts)")
+          docker cp "$id:/usr/bin/restic" "$RUNNER_TEMP/restic" && docker rm "$id"
+      - run: RESTIC=$RUNNER_TEMP/restic pnpm test --project '!relay *'
       - run: command -v mkfs.btrfs || sudo apt-get install -qy btrfs-progs
       - run: test/snapshot.sh
       - run: pnpm build && ./dist/roamspace --version

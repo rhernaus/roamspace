@@ -15,6 +15,9 @@ import type { Offer } from "./clouds.ts";
 export const ASKS = "/run/away";
 /** `away` touches a file in here, named after the machine, while a command runs there. */
 export const USED = "used";
+/** Beside the answers: files and folders from a save, each in a folder with the name of the question. */
+export const RESTORED = "restored";
+const ID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/u;
 
 /** The owner has to see exactly what it is, so nothing in it can hide or move something on a screen. */
 const Command = Schema.String.check(Schema.isPattern(/^(?=\s*\S)[\n\x20-\x7e]{1,16000}$/u));
@@ -22,7 +25,7 @@ const Command = Schema.String.check(Schema.isPattern(/^(?=\s*\S)[\n\x20-\x7e]{1,
 const Ask = Schema.Struct({
   at: Schema.Finite,
   /** `borrow` is for a free machine of the owner. It never rents. */
-  ask: Schema.Literals(["status", "rent", "borrow", "stop", "relay"]),
+  ask: Schema.Literals(["status", "rent", "borrow", "stop", "relay", "save", "saves", "restore", "restored"]),
   /** A size of a provider, or the name of a machine. */
   size: Schema.optionalKey(Schema.String.check(Schema.isPattern(/^[\w.-]{1,40}$/u))),
   /** Also if this workspace has one of that size already. */
@@ -39,6 +42,12 @@ const Ask = Schema.Struct({
   thread: Schema.optionalKey(Schema.String.check(Schema.isPattern(/^[\w:.-]{1,200}$/u))),
   /** Waits on for this command, as an earlier answer named it. */
   step: Schema.optionalKey(Schema.String.check(Schema.isPattern(/^[0-9a-f]{16}\/[1-9]\d{0,5}$/u))),
+  /** For `saves` and `restore`: a file or folder. */
+  path: Schema.optionalKey(Schema.String.check(Schema.isPattern(/^\/.{0,4096}$/su))),
+  /** For `restore`: the save that it comes from, or the start of its name. */
+  save: Schema.optionalKey(Schema.String.check(Schema.isPattern(/^[0-9a-f]{8,64}$/u))),
+  /** For `restored`: the question whose files are copied. */
+  id: Schema.optionalKey(Schema.String.check(Schema.isPattern(ID))),
 });
 export type Ask = typeof Ask.Type;
 const decode = Schema.decodeUnknownSync(Schema.fromJsonString(Ask));
@@ -55,6 +64,23 @@ export interface Answer {
     readonly step: string;
     /** The user has to hear that this needs their approval, so nobody waits before they do. */
     readonly tellUser: boolean;
+  };
+  readonly saved?: { readonly until: number; readonly save?: string };
+  /** `id` is the folder in `RESTORED`, and `name` what is in it. */
+  readonly restored?: {
+    readonly id: string;
+    readonly name: string;
+    readonly kind: string;
+    readonly save: string;
+    readonly at: number;
+  };
+  readonly history?: {
+    readonly kind: string;
+    /** Of a file. */
+    readonly versions: ReadonlyArray<{ readonly id: string; readonly at: number; readonly size: number }>;
+    /** Of anything else: some of the saves that can have it. */
+    readonly saves: ReadonlyArray<{ readonly id: string; readonly at: number }>;
+    readonly more: boolean;
   };
   readonly status?: {
     readonly machine: string;
@@ -133,6 +159,23 @@ const discard = (file: string, isFolder: boolean) => {
   } catch {}
 };
 
+/** A copy takes much shorter. */
+const KEEP_RESTORED_MS = 3_600_000;
+const KEEP_PART_MS = 12 * 3_600_000;
+/** Deletes a folder that only the service writes to. Some programs make folders that nobody may change. */
+export const erase = (folder: string) =>
+  // With many files, the service has to go on with other things meanwhile.
+  Effect.promise(async () => {
+    const { chmod, readdir, rm } = NodeFS.promises;
+    const open = async (one: string) => {
+      await chmod(one, 0o700);
+      for (const entry of await readdir(one, { withFileTypes: true }))
+        if (entry.isDirectory()) await open(NodePath.join(one, entry.name));
+    };
+    await open(folder).catch(() => {});
+    await rm(folder, { recursive: true, force: true }).catch(() => {});
+  });
+
 /** The two folders of one workspace, which only this machine keeps. */
 export const makeAsks = (root: string) => {
   const at = (name: string, side: "in" | "out") => NodePath.join(root, name, side);
@@ -145,7 +188,21 @@ export const makeAsks = (root: string) => {
           NodeFS.mkdirSync(at(name, side), { recursive: true, mode: 0o700 });
         for (const left of NodeFS.readdirSync(at(name, "in"), { withFileTypes: true }))
           discard(NodePath.join(at(name, "in"), left.name), left.isDirectory());
-      }),
+      }).pipe(Effect.andThen(erase(NodePath.join(at(name, "out"), RESTORED)))),
+    /** Deletes what came from a save, if nobody said that they copied it. */
+    tidy: (name: string, now: number) =>
+      Effect.sync(() => {
+        const folder = NodePath.join(at(name, "out"), RESTORED);
+        try {
+          return NodeFS.readdirSync(folder).flatMap((one) => {
+            // The moment that it got its name. The other time is from the save.
+            const age = now - NodeFS.lstatSync(NodePath.join(folder, one)).ctimeMs;
+            return age > (one.endsWith(".part") ? KEEP_PART_MS : KEEP_RESTORED_MS) ? [NodePath.join(folder, one)] : [];
+          });
+        } catch {
+          return [];
+        }
+      }).pipe(Effect.flatMap((old) => Effect.forEach(old, erase, { discard: true }))),
     /** Which roamspace runs this workspace, for `image/news.sh`. */
     tell: (name: string, version: string) =>
       Effect.sync(() => {

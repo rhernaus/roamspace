@@ -18,6 +18,7 @@ import * as CliError from "effect/cli/CliError";
 import packageJson from "../package.json" with { type: "json" };
 import relayScript from "../relay.sh" with { type: "text" };
 import { money } from "./agents.ts";
+import { erase } from "./asks.ts";
 import { CAP_CURRENCY, spentIn } from "./budget.ts";
 import type { Offer } from "./clouds.ts";
 import { judge, show } from "./doctor.ts";
@@ -27,11 +28,14 @@ import { describeImage, imageForT3 } from "./image.ts";
 import { OWN } from "./pool.ts";
 import { CLOUDS } from "./providers.ts";
 import { labelOf, type Rental } from "./Rentals.ts";
+import { notThere, placeOf, shortId, someOf } from "./saved.ts";
+import { sizeOf } from "./Saves.ts";
 import * as ProcessRunner from "./ProcessRunner.ts";
 import * as WorkspaceMachine from "./Machine.ts";
 import { WorkspaceStorage } from "./Records.ts";
 import { lineFor } from "./relay.ts";
 import { TESTED_T3 } from "./t3.ts";
+import type { Keep } from "./thinning.ts";
 
 const nameArgument = Argument.String("name").pipe(
   Argument.withDescription("Workspace name: lowercase letters, digits and dashes."),
@@ -572,8 +576,190 @@ const saveCommand = Command.make("save", {
                   `roamspace saves it by itself: when its agents are done, and about every five minutes. To save it now, use --now${owned ? "" : ` on ${record.machine}, where it runs`}.`,
                   `To save it and stop it, run \`roamspace release ${name}\`${owned ? "" : ` on ${record.machine}, where it runs`}.`,
                 ]),
-            "You can only continue from the last save. For a point to go back to, commit your work in Git.",
+            `A workspace continues from its last save. To get a file or folder from an older one: \`roamspace restore ${name} <path>\`.`,
           ].join("\n"),
+        );
+      }),
+    ),
+  ),
+);
+
+const restoreCommand = Command.make("restore", {
+  ...homeFlag,
+  name: nameArgument,
+  path: Argument.String("path").pipe(
+    Argument.withDescription("A file or folder of the workspace, such as workspaces/site/notes.md. That is in /state."),
+    Argument.optional,
+  ),
+  to: Flag.String("to").pipe(
+    Flag.withMetavar("folder"),
+    Flag.withDescription("Put it in this folder on this machine. Without it, this only shows what there is."),
+    Flag.optional,
+  ),
+  save: Flag.String("save").pipe(
+    Flag.withMetavar("id"),
+    Flag.withDescription("From this save. Without it, from the newest one that has it."),
+    Flag.optional,
+  ),
+}).pipe(
+  Command.withDescription(
+    "Get a file or folder back from a save, or see its versions. Also of a workspace on another machine. Nothing in the workspace changes.",
+  ),
+  Command.withHandler((flags) =>
+    withMachine(
+      flags,
+      Effect.fnUntraced(function* (machine) {
+        const { name } = flags;
+        yield* checkName(name);
+        const host = yield* machine.host;
+        const line = (one: { readonly id: string; readonly at: number }, more = "") =>
+          `  ${shortId(one.id)}  ${clockTime(one.at)}${more}`;
+        if (Option.isNone(flags.path)) {
+          if (Option.isSome(flags.to) || Option.isSome(flags.save)) return yield* usage("Name the file or folder to restore.");
+          const { saves } = yield* host.history(name);
+          if (saves.length === 0) return yield* usage(`${name} has no save yet.`);
+          return yield* Console.log(
+            [
+              `${name} has ${saves.length} saves.${saves.length > 20 ? " Some of them:" : ""}`,
+              ...someOf(saves).map((one) => line(one)),
+              `See what they have of a file or folder: roamspace restore ${name} <path>`,
+            ].join("\n"),
+          );
+        }
+        const place = placeOf(flags.path.value);
+        if ("problem" in place) return yield* usage(place.problem);
+        const { file } = place;
+        if (Option.isNone(flags.to)) {
+          if (Option.isSome(flags.save)) return yield* usage("Say where to put it, with --to <folder>.");
+          const { saves, newest, versions, hasOlder } = yield* host.history(name, file);
+          if (newest === undefined) return yield* usage(notThere(file, saves.length, hasOlder));
+          const isFile = versions.length > 0;
+          const shown = isFile
+            ? versions.slice(0, 20).map((one) => line(one, `  ${sizeOf(one.size)}`))
+            : someOf(saves.filter(({ at }) => at <= newest.at)).map((one) => line(one));
+          return yield* Console.log(
+            [
+              isFile
+                ? `Versions of /state${file}, by the first save that has each:`
+                : `The newest save with /state${file} is the first one. Some that are older:`,
+              ...shown,
+              ...(versions.length > 20 || hasOlder ? ["  There are older ones too."] : []),
+              `Get it with: roamspace restore ${name} ${quote(file.slice(1))} --to <folder> [--save <id>]`,
+            ].join("\n"),
+          );
+        }
+        const save = Option.getOrUndefined(flags.save);
+        if (save !== undefined && !/^[0-9a-f]{8,64}$/u.test(save)) return yield* usage(`${save} is not the ID of a save.`);
+        const folder = NodePath.resolve(flags.to.value);
+        const target = NodePath.join(folder, NodePath.basename(file));
+        if (NodeFS.lstatSync(target, { throwIfNoEntry: false }) !== undefined)
+          return yield* usage(`${target} is there already. Choose another folder.`);
+        const local = <A>(use: () => A) => Effect.try({ try: use, catch: (cause) => cause as Error });
+        // It gets its name when it is whole, and never in place of something that came meanwhile.
+        const part = yield* local(() => {
+          NodeFS.mkdirSync(folder, { recursive: true });
+          return NodeFS.mkdtempSync(NodePath.join(folder, ".roamspace-"));
+        });
+        const found = yield* Effect.ensuring(
+          Effect.tap(host.bring({ name, file, save, directory: part, copies: 1 }), () =>
+            local(() => {
+              if (NodeFS.lstatSync(target, { throwIfNoEntry: false }) !== undefined) throw new Error(`${target} is there already now.`);
+              NodeFS.renameSync(NodePath.join(part, NodePath.basename(file)), target);
+            }),
+          ),
+          erase(part),
+        );
+        yield* Console.log(`✓ ${target}\n  From the save of ${clockTime(found.at)} (${shortId(found.id)}).`);
+      }),
+    ),
+  ),
+);
+
+const describeKeep = ({ days, daily, monthly }: Keep) =>
+  [
+    `all of the last ${days === 1 ? "day" : `${days} days`}`,
+    ...(daily > days ? [`the last one of each day for ${daily} days`] : []),
+    ...(monthly > 0 ? [`the last one of each month for ${monthly === 1 ? "a month" : `${monthly} months`}`] : []),
+  ].join(", ");
+const KEEP: Keep = { days: 2, daily: 30, monthly: 12 };
+
+const thinCommand = Command.make("thin", {
+  ...homeFlag,
+  days: Flag.Int("days").pipe(Flag.withDescription(`Keep all saves of so many days. ${KEEP.days} if you never said.`), Flag.optional),
+  daily: Flag.Int("daily").pipe(
+    Flag.withDescription(`Then keep the last save of each day, until so many days ago. ${KEEP.daily} if you never said, 0 for none.`),
+    Flag.optional,
+  ),
+  monthly: Flag.Int("monthly").pipe(
+    Flag.withDescription(`Then keep the last save of each month, until so many months ago. ${KEEP.monthly} if you never said, 0 for none.`),
+    Flag.optional,
+  ),
+  off: Flag.Boolean("off").pipe(Flag.withDescription("Keep all saves from now on."), Flag.withDefault(false)),
+  yes: Flag.Boolean("yes").pipe(
+    Flag.withAlias("y"),
+    Flag.withDescription("Do not ask. Required from a script, where there is no prompt."),
+    Flag.withDefault(false),
+  ),
+}).pipe(
+  Command.withDescription(
+    "Choose which old saves stay, in all workspaces. The machine that has a workspace deletes the others every day. Without options, this shows your choice, and if it is carried out.",
+  ),
+  Command.withHandler((flags) =>
+    withMachine(
+      flags,
+      Effect.fnUntraced(function* (machine) {
+        const { off } = flags;
+        const policy = yield* machine.policy;
+        const now = yield* policy.read;
+        const given = [flags.days, flags.daily, flags.monthly].some(Option.isSome);
+        if (off && given) return yield* usage("Use --off alone.");
+        if (off) {
+          yield* policy.write(null);
+          return yield* Console.log("✓ All saves stay from now on.");
+        }
+        const before = now ?? KEEP;
+        const keep: Keep = {
+          days: Option.getOrElse(flags.days, () => before.days),
+          daily: Option.getOrElse(flags.daily, () => before.daily),
+          monthly: Option.getOrElse(flags.monthly, () => before.monthly),
+        };
+        if (keep.days < 1 || keep.days > 3650 || keep.daily < 0 || keep.daily > 3650 || keep.monthly < 0 || keep.monthly > 1200)
+          return yield* usage("Use 1 to 3650 for --days, 0 to 3650 for --daily, and 0 to 1200 for --monthly.");
+        if (!given && now === null)
+          return yield* Console.log(
+            `All saves stay. To delete old ones every day, choose what to keep, such as:\n  roamspace thin --days ${KEEP.days} --daily ${KEEP.daily} --monthly ${KEEP.monthly}`,
+          );
+        yield* Console.log(`Each workspace ${given ? "will keep" : "keeps"} ${describeKeep(keep)}, and always the newest one.`);
+        const host = yield* machine.host;
+        const { workspaces, missing } = yield* host.all;
+        if (missing !== null) return yield* usage(missing);
+        // From the saves themselves, so this also shows when a machine does not do its work.
+        yield* Effect.forEach(
+          workspaces.filter(({ record }) => record !== undefined && !isGone(record)),
+          (workspace) =>
+            Effect.gen(function* () {
+              const { name, owned, record } = workspace;
+              const { saves, surplus } = yield* host.weighKeep(name, keep);
+              const problem = given ? undefined : yield* problemOf(machine, workspace);
+              const what = surplus === 0 ? "none to delete" : given ? `this deletes ${surplus} for good` : `${surplus} to delete at the next daily run`;
+              yield* Console.log(
+                `  ${name}: ${saves} saves, ${what}${owned ? "" : `, by ${record?.machine}`}${problem === undefined ? "" : `\n    problem: ${problem}`}`,
+              );
+            }),
+          { concurrency: 4, discard: true },
+        );
+        if (!given) return;
+        if (!flags.yes) {
+          if (!(process.stdin.isTTY && process.stdout.isTTY))
+            return yield* usage("Not a terminal, so nothing changed. Confirm with --yes.");
+          const confirmed = yield* Prompt.run(Prompt.Confirm({ message: "Delete old saves like this?", initial: false })).pipe(
+            Effect.catchTags({ QuitError: () => Effect.succeed(false) }),
+          );
+          if (!confirmed) return yield* Console.log("Left as is.");
+        }
+        yield* policy.write(keep);
+        yield* Console.log(
+          "✓ Your machines start within some minutes, and then do this every day. To see if it is done: roamspace thin",
         );
       }),
     ),
@@ -1411,6 +1597,8 @@ export const command = Command.make("roamspace").pipe(
     startCommand,
     restartCommand,
     saveCommand,
+    restoreCommand,
+    thinCommand,
     releaseCommand,
     deleteCommand,
     machineCommand,

@@ -34,8 +34,7 @@ roamspace create demo
 `--save-key <file>`, and `--storage` or [your copy of the storage](#another-machine-for-the-storage). You can delete `agents.env` afterwards: roamspace has its own copy in `~/.roamspace`.
 
 **3. [Reach your workspace](#reach-a-workspace).** With a subscription, then sign in there, under **Settings →
-Providers**, and again after each move. roamspace does not copy or save that sign-in of Claude Code and Codex. This is
-[different for a second account](#other-agents-and-accounts).
+Providers**. The sign-in moves along.
 
 ## Your own storage
 
@@ -168,7 +167,7 @@ roamspace move demo my-server
   `roamspace setup --storage bucket.json --save-key <file>`. Then
   run `roamspace release demo` on the first, and `roamspace start demo` on the other.
 
-![Threads, code, agent memory, tools and the address move from machine A to machine B as a whole. The sign-in of Claude Code and Codex, caches, Docker's images and running programs stay behind. On machine B, you sign in to Claude Code and Codex again.](images/moving.svg)
+![Threads, code, agent memory, tools and the address move from machine A to machine B as a whole. Caches, Docker's images and running programs stay behind.](images/moving.svg)
 
 ## Bring projects and threads along
 
@@ -209,13 +208,53 @@ reconnecting**, and goes on by itself. [A btrfs disk](#shorter-saves-with-btrfs)
 gives up, and tries again later.
 
 `roamspace save demo` shows the last save and any problem. If the storage cannot be reached, work goes on and saves resume
-later. Old saves stay there until you delete the workspace.
+later. Old saves stay there, so you can [get a file back](#get-a-file-or-folder-back). To limit how many, [delete old
+ones](#delete-old-saves).
 
-**Not saved, and not moved:** what is in `/state/cache`, and Rust's `target` folders. Put other large build output in
+**Everything in `/state` is saved and moves,** also sign-ins, except `/state/cache` and Rust's `target` folders. Put large build output in
 `/state/cache` too, because a save cannot finish while gigabytes keep changing.
 
 **After a large copy,** `roamspace save demo --now` saves the workspace at once, and waits until a save that has all of it
 is done.
+
+### Get a file or folder back
+
+**Ask an agent in the workspace.** Agents have two commands for this, which never replace what is there now:
+
+| In the workspace | What it does |
+| --- | --- |
+| `workspace-restore docs` | Puts the folder `docs` back from the newest save that has it. Is it still there? Then the older one comes beside it, as `docs.from-1a2b3c4d` |
+| `workspace-restore --list notes.md` | Shows the versions of a file, or saves that can have a folder |
+| `workspace-restore --save 1a2b3c4d notes.md` | Gets the version of that save |
+| `workspace-save` | Makes a save now, such as before something risky |
+
+**Or do it yourself,** on any machine that you added. This also works if the workspace runs elsewhere, or not at all:
+
+```sh
+roamspace restore demo workspaces/site/notes.md                 # shows its versions
+roamspace restore demo workspaces/site/notes.md --to ~/restored # add --save <id> for an older one
+```
+
+A path starts in `/state`. What came and went between two saves is in none.
+
+### Delete old saves
+
+All saves stay, until you choose what to keep. This is one choice, for all your workspaces and on all your machines:
+
+```sh
+roamspace thin --days 2 --daily 30 --monthly 12
+```
+
+It keeps all saves of the last 2 days, then the last one of each day for 30 days, and then the last one of each month for
+12 months. The newest save of a workspace always stays. First it says how many saves this deletes, and asks.
+
+**roamspace then does it every day,** on the machine that has the workspace. `roamspace thin` shows your choice, and
+counts in the storage how many saves still have to go. If deleting fails, `roamspace list` says why, and it is tried again
+every hour. `roamspace thin --off` keeps all saves again.
+
+- **New saves wait meanwhile,** mostly for some seconds, and sometimes for minutes.
+- **A workspace that you released** loses its old saves too, from a day later. The machine that had it last does that.
+- **Each machine needs roamspace 0.18.0 or newer.** One that is off, or lost, deletes nothing.
 
 ### Shorter saves with btrfs
 
@@ -251,8 +290,8 @@ package `btrfs-progs`. An extra disk is not needed: btrfs can be in a file on th
    )
    ```
 
-3. **Start** each workspace again: `roamspace start demo`. It comes back from its last save, as after a move, so sign in
-   to Claude Code and Codex again. The first save checks every file once.
+3. **Start** each workspace again: `roamspace start demo`. It comes back from its last save, as after a move. The
+   first save checks every file once.
 4. **Delete** `workspaces.old` when all works. It still has what no save holds, such as `/state/cache`, files that you
    cannot read, and old copies that `roamspace list` showed.
 
@@ -550,14 +589,8 @@ does not do that itself. roamspace's own tests only start threads with Claude Co
 - **Grok Build:** with Docker, it only works with **Full access** in T3 Code, because its sandbox cannot start. With
   Podman, the sandbox can work too.
 
-| Sign-in | In the saves, and moves along |
-| --- | --- |
-| Claude Code and Codex, the normal one | No |
-| **A second Claude or Codex account**, or a ChatGPT account in T3 Code | **Yes** |
-| **Any other provider** | **Yes** |
-| `gh`, `glab` and other tools | Yes. Sign in once, in a T3 Code terminal |
-
-So use one Claude account for each workspace.
+**All sign-ins are in the saves, and move along,** also those of `gh` and `glab`. If you continue from an older save, an
+agent can ask you to sign in again, because its sign-in was renewed since.
 
 Agents install languages and tools with [mise](https://mise.jdx.dev), `uv`, `npm` and `apt-get`. Those move along. A
 [short note](../image/agents.md) tells them how a workspace works. Your own rules for Claude Code go in

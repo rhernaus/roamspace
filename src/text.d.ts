@@ -14,6 +14,10 @@ declare module "*/away.mjs" {
   const text: string;
   export default text;
 }
+declare module "*/saves.mjs" {
+  const text: string;
+  export default text;
+}
 declare module "*.py" {
   const text: string;
   export default text;

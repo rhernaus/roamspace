@@ -1,0 +1,120 @@
+/** The service itself, as `roamspace run` starts it, with a pretend bucket, engine and restic. */
+import * as NodeFS from "node:fs";
+import * as NodeOS from "node:os";
+import * as NodePath from "node:path";
+
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
+import * as NodeServices from "@effect/platform-node/NodeServices";
+import { assert, it } from "@effect/vitest";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import { HttpClient, HttpClientResponse } from "effect/http";
+import * as TestClock from "effect/testing/TestClock";
+
+import * as WorkspaceMachine from "../src/Machine.ts";
+import * as ProcessRunner from "../src/ProcessRunner.ts";
+
+const NOW = Date.parse("2026-12-27T12:00:00Z");
+const HOUR = 3_600_000;
+const id = (name: string, i: number) => `${name === "demo" ? "d" : "e"}${String(i).padStart(63, "0")}`;
+
+it.effect(
+  "the service deletes the old saves that the owner does not want, of what runs here and of what rests here",
+  () =>
+    Effect.gen(function* () {
+      yield* TestClock.setTime(NOW);
+      const home = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "roamspace-service-"));
+      const write = (file: string, value: unknown) => {
+        NodeFS.mkdirSync(NodePath.dirname(NodePath.join(home, file)), { recursive: true });
+        NodeFS.writeFileSync(NodePath.join(home, file), typeof value === "string" ? value : JSON.stringify(value));
+      };
+      write("machine.json", { name: "here", engine: ["docker"], dns: [] });
+      write("storage.json", { endpoint: "https://s3.example.com", bucket: "b", prefix: "p", region: "auto", accessKeyId: "id", secretAccessKey: "secret" });
+      write("save.key", "key");
+      write("restic", "");
+      const bucket = new Map<string, { text: string; etag: number }>();
+      const put = (key: string, value: unknown) =>
+        bucket.set(key, { text: typeof value === "string" ? value : JSON.stringify(value), etag: (bucket.get(key)?.etag ?? 0) + 1 });
+      /** The saves of each workspace: the oldest is ten days old, and then one for each day. */
+      const saves = new Map<string, Array<{ id: string; time: string; tags: string[] }>>();
+      const workspaceOf = { demo: "00000000-0000-4000-8000-00000000000d", rest: "00000000-0000-4000-8000-00000000000e" };
+      for (const [name, state] of [["demo", "active"], ["rest", "saved"]] as const) {
+        const workspace = workspaceOf[name];
+        saves.set(workspace, Array.from({ length: 10 }, (_, i) => ({ id: id(name, i), time: new Date(NOW - (10 - i) * 24 * HOUR).toISOString(), tags: [workspace] })));
+        const snapshot = id(name, 9);
+        const claim = { claim: name, workspace, state: "s", from: snapshot };
+        write(`workspaces/${name}/lease.json`, { id: `c-${name}`, phase: state === "active" ? "running" : "released", current: claim, pending: [], saved: [snapshot], kept: [], deleting: null });
+        write(`workspaces/${name}/states/s/work`, "work");
+        put(`workspaces/${name}`, { version: 1, workspace, epoch: 1, claim: name, machine: "here", state, image: "own:1", snapshot, savedAt: new Date(NOW - 24 * HOUR).toISOString() });
+      }
+      const http = HttpClient.make((asked) =>
+        Effect.sync(() => {
+          const key = /\/b\/p\/(.*)\.json$/u.exec(new URL(asked.url).pathname)?.[1];
+          const found = key === undefined ? undefined : bucket.get(key);
+          if (asked.method === "PUT") put(key!, new TextDecoder().decode(asked.body._tag === "Uint8Array" ? asked.body.body : undefined));
+          else if (found === undefined) return HttpClientResponse.fromWeb(asked, new Response("", { status: 404 }));
+          return HttpClientResponse.fromWeb(asked, new Response(asked.method === "PUT" ? "" : found!.text, { headers: { etag: `"${bucket.get(key!)!.etag}"` } }));
+        }),
+      );
+      let isLocked = true;
+      let made = 0;
+      const run: ProcessRunner.ProcessRunner["Service"]["run"] = ({ command, args, env }) =>
+        Effect.sync(() => {
+          const answer = (stdout: string, code = 0, stderr = "") => ({ code, stdout, stderr });
+          if (!command.endsWith("/restic")) {
+            if (args.includes("ps")) return answer(args.includes("label=roamspace=c-demo") ? "roamspace-c-demo\trunning\n" : "");
+            if (command === "du") return answer("4\t");
+            return answer("");
+          }
+          const workspace = env!.RESTIC_REPOSITORY!.split("/saves-")[1]!;
+          const plain = args[0] === "--retry-lock" ? args.slice(2) : args;
+          const mine = saves.get(workspace) ?? [];
+          if (plain[0] === "snapshots") return answer(JSON.stringify(mine));
+          if (plain[0] === "prune" && isLocked) return answer("", 1, "Fatal: no room");
+          if (plain[0] === "forget") saves.set(workspace, mine.filter((one) => !plain.includes(one.id)));
+          if (plain[0] === "backup") {
+            const one = { id: `f${String((made += 1)).padStart(63, "0")}`, time: new Date(NOW + made).toISOString(), tags: [workspace] };
+            mine.push(one);
+            return answer(JSON.stringify({ message_type: "summary", snapshot_id: one.id }));
+          }
+          return answer("");
+        });
+      const ports = Layer.mergeAll(
+        NodeServices.layer,
+        NodeCrypto.layer,
+        Layer.succeed(HttpClient.HttpClient, http),
+        Layer.succeed(ProcessRunner.ProcessRunner, { run, show: () => Effect.succeed(0) }),
+      );
+      yield* Effect.gen(function* () {
+        const machine = yield* WorkspaceMachine.WorkspaceMachine;
+        yield* Effect.forkScoped(machine.run);
+        /** Files and locks take real time, and all else goes by the clock of the test. */
+        const pass = Effect.fnUntraced(function* (minutes: number, isDone = () => false) {
+          for (let step = 0; step < minutes * 12 && !isDone(); step += 1) {
+            yield* TestClock.adjust("5 seconds");
+            yield* Effect.promise(() => new Promise((resolve) => setTimeout(resolve, 5)));
+          }
+        });
+        const old = () => Object.values(workspaceOf).map((one) => saves.get(one)!.filter(({ id }) => !id.startsWith("f")).length);
+        // Without a choice, nothing goes.
+        yield* pass(20);
+        assert.deepStrictEqual(old(), [10, 10]);
+        assert.isAbove(made, 0, `the one that runs is saved meanwhile: ${yield* machine.problem("demo")}`);
+
+        yield* (yield* machine.policy).write({ days: 3, daily: 0, monthly: 0 });
+        yield* pass(10);
+        // Only those of the last three days stay. What failed is told.
+        assert.deepStrictEqual(old(), [2, 2]);
+        yield* pass(2);
+        assert.include(yield* machine.problem("demo"), "Deleting old saves did not finish");
+        isLocked = false;
+        yield* pass(75);
+        assert.isUndefined(yield* machine.problem("demo"));
+        const count = made;
+        yield* pass(15);
+        assert.isAbove(made, count, "and it is still saved after that");
+      }).pipe(Effect.scoped, Effect.provide(WorkspaceMachine.layer({ home }).pipe(Layer.provideMerge(ports))));
+      NodeFS.rmSync(home, { recursive: true, force: true });
+    }),
+  60_000,
+);

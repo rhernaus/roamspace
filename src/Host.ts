@@ -1,3 +1,6 @@
+import * as NodeFS from "node:fs";
+
+import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as DateTime from "effect/DateTime";
@@ -15,6 +18,7 @@ import * as WorkspaceContents from "./Contents.ts";
 import * as WorkspaceRecords from "./Records.ts";
 import * as WorkspaceSaves from "./Saves.ts";
 import type { Said } from "./t3.ts";
+import type { Keep } from "./thinning.ts";
 
 const Claim = Schema.Struct({
   claim: Schema.String,
@@ -134,6 +138,17 @@ export interface SaveResult {
   readonly without: ReadonlyArray<string>;
 }
 
+export interface History {
+  /** The oldest first. */
+  readonly saves: ReadonlyArray<WorkspaceSaves.Save>;
+  /** The newest save that has it. Undefined if none does, or if nobody asked for a file. */
+  readonly newest?: (WorkspaceSaves.Save & WorkspaceSaves.Entry) | undefined;
+  /** Each version of a file, the newest first, with the first save that has it. Of a folder, nobody can tell. */
+  readonly versions: ReadonlyArray<WorkspaceSaves.Save & WorkspaceSaves.Entry>;
+  /** There are older saves, which it did not look at. */
+  readonly hasOlder: boolean;
+}
+
 export type SupervisedState =
   | "not-here"
   | "running"
@@ -158,6 +173,13 @@ export interface WorkspaceStatus {
   readonly owned: boolean;
 }
 
+/** The newest ones that a search looks at. That is a few days without thinning, and much longer with it. */
+const MOST_SEARCHED = 1000;
+/** Then nobody starts a released workspace just now. */
+const RESTS_MS = 24 * 3_600_000;
+/** For everything else on the disk. */
+const ROOM_LEFT = 1024 ** 3;
+
 /** Above this, copying the files would freeze the workspace longer than uploading what changed. */
 const MAX_COPIED_BYTES = 1024 ** 3;
 
@@ -177,6 +199,26 @@ export class WorkspaceHost extends Context.Service<
     readonly release: (name: string) => Effect.Effect<ReadonlyArray<string>, WorkspaceHostError>;
     /** Saves without stopping. A running turn is saved as if the machine had lost power. */
     readonly save: (name: string) => Effect.Effect<SaveResult, WorkspaceHostError>;
+    /** What its saves have at `file`, or all of them without one. Also of a workspace on another machine. */
+    readonly history: (name: string, file?: string) => Effect.Effect<History, WorkspaceHostError>;
+    /**
+     * Puts a file or folder of a save in `directory`, which is empty, under its own name. Nothing of the workspace changes. Without
+     * `save`, it is the newest one that has it. Refuses if the disk has no room for `copies` of it.
+     */
+    readonly bring: (input: {
+      readonly name: string;
+      readonly file: string;
+      readonly save?: string | undefined;
+      readonly directory: string;
+      readonly copies: number;
+    }) => Effect.Effect<WorkspaceSaves.Save & WorkspaceSaves.Entry, WorkspaceHostError>;
+    /** How many saves there are, and how many of them `keep` would delete. */
+    readonly weighKeep: (
+      name: string,
+      keep: Keep,
+    ) => Effect.Effect<{ readonly saves: number; readonly surplus: number }, WorkspaceHostError>;
+    /** Deletes the old saves that `keep` does not need, and says how many. Null if that is not up to this machine now. */
+    readonly thin: (name: string, keep: Keep) => Effect.Effect<number | null, WorkspaceHostError>;
     /** What `remove` would delete, or why it would refuse. Changes nothing. */
     readonly planRemoval: (input: RemovalInput) => Effect.Effect<Removal, WorkspaceHostError>;
     /** Carries out `planned`, or refuses if it would now do more. Repeat it after an interruption. */
@@ -494,7 +536,7 @@ const make = Effect.fn("WorkspaceHost.make")(function* (options: {
       );
   });
 
-  /** Only for a start right after it, with the same files: elsewhere, an agent has no sign-in to continue with. */
+  /** Only for a start right after it, on the same machine. */
   const stopBusy = Effect.fn("WorkspaceHost.stopBusy")(function* (name: string, lease: Lease) {
     if ((yield* containers.status(lease.id)) === "running") yield* containers.keepChanges(lease.id);
     if ((yield* contents.asking(stateDir(name, lease.current!.state))) > 0)
@@ -843,6 +885,118 @@ const make = Effect.fn("WorkspaceHost.make")(function* (options: {
     return yield* saveInPlace(name);
   });
 
+  const existing = Effect.fn("WorkspaceHost.existing")(function* (name: string) {
+    const stored = yield* records.read(name);
+    return exists(stored) ? stored : yield* refuse("missing", `There is no workspace named ${name} in your storage.`);
+  });
+
+  /** The newest of these saves, the oldest first, that has it. Mostly that is one of the last few. */
+  const newestWith = Effect.fn("WorkspaceHost.newestWith")(function* (
+    workspace: string,
+    from: ReadonlyArray<WorkspaceSaves.Save>,
+    file: string,
+  ) {
+    let left = from;
+    // Of a large folder, each save costs time.
+    for (let count = 1; left.length > 0; count = Math.min(count * 4, 64)) {
+      const some = left.slice(-count);
+      left = left.slice(0, -count);
+      const found = yield* saves.find(workspace, some.map(({ id }) => id), file);
+      const save = some.findLast(({ id }) => found.has(id));
+      if (save !== undefined) return { ...save, ...found.get(save.id)! };
+    }
+    return undefined;
+  });
+
+  const history: WorkspaceHost["Service"]["history"] = Effect.fn("WorkspaceHost.history")(
+    function* (name, file) {
+      const { workspace } = (yield* existing(name)).record;
+      const all = yield* saves.all(workspace);
+      const some = all.slice(-MOST_SEARCHED);
+      const hasOlder = some.length < all.length;
+      if (file === undefined) return { saves: all, versions: [], hasOlder: false };
+      const newest = yield* newestWith(workspace, some, file);
+      if (newest?.kind !== "file") return { saves: all, newest, versions: [], hasOlder };
+      const found = yield* saves.find(workspace, some.map(({ id }) => id), file);
+      const versions: Array<WorkspaceSaves.Save & WorkspaceSaves.Entry> = [];
+      let last: string | undefined;
+      for (const save of some) {
+        const entry = found.get(save.id);
+        const now = entry && JSON.stringify(entry);
+        if (entry !== undefined && now !== last) versions.unshift({ ...save, ...entry });
+        last = now;
+      }
+      return { saves: all, newest, versions, hasOlder };
+    },
+  );
+
+  const bring: WorkspaceHost["Service"]["bring"] = Effect.fn("WorkspaceHost.bring")(
+    function* ({ name, file, save, directory, copies }) {
+      const { workspace } = (yield* existing(name)).record;
+      const all = yield* saves.all(workspace);
+      const chosen = save === undefined ? all.slice(-MOST_SEARCHED) : all.filter(({ id }) => id.startsWith(save));
+      if (save !== undefined && chosen.length !== 1)
+        return yield* refuse("missing", `${name} has no save ${save}. It may be deleted by now.`);
+      const found = yield* newestWith(workspace, chosen, file);
+      if (found === undefined)
+        return yield* refuse(
+          "missing",
+          save === undefined ? `None of the last ${chosen.length} saves of ${name} has /state${file}.` : `Save ${save} does not have /state${file}.`,
+        );
+      const bytes = yield* saves.weigh(workspace, found.id, file, directory);
+      const free = yield* Effect.try({
+        try: () => {
+          const { bavail, bsize } = NodeFS.statfsSync(directory);
+          return bavail * bsize;
+        },
+        catch: (cause) => localFailure(cause as Error),
+      });
+      if (bytes * copies + ROOM_LEFT > free)
+        return yield* refuse(
+          "local-state",
+          `The disk has no room for it: /state${file} has ${WorkspaceSaves.sizeOf(bytes)} in that save, and only ${WorkspaceSaves.sizeOf(free)} are free. Restore a part of it.`,
+        );
+      yield* saves.bring(workspace, found.id, file, directory);
+      return found;
+    },
+  );
+
+  /** The save that the next start needs, and those that can become it when a late write arrives. */
+  const needed = (record: WorkspaceRecords.WorkspaceRecord, lease: Lease | undefined) => [
+    record.snapshot,
+    ...(lease?.saved ?? []),
+  ];
+  const weighKeep: WorkspaceHost["Service"]["weighKeep"] = Effect.fn("WorkspaceHost.weighKeep")(
+    function* (name, keep) {
+      const { record } = yield* existing(name);
+      const all = yield* saves.all(record.workspace);
+      const surplus = new Set(yield* saves.surplus(record.workspace, keep, needed(record, yield* readLease(name))));
+      return { saves: all.length, surplus: all.filter(({ id }) => surplus.has(id)).length };
+    },
+  );
+  /** Only the machine that had it last, so that no two do this at the same time. */
+  const thinnable = Effect.fn("WorkspaceHost.thinnable")(function* (name: string) {
+    const stored = yield* records.read(name);
+    const lease = yield* readLease(name);
+    if (!exists(stored) || lease === undefined || !owns(stored, lease)) return undefined;
+    const { state, savedAt } = stored.record;
+    // Another machine is likely to start it right after a release, and reads the saves then.
+    const rests = (yield* Clock.currentTimeMillis) - Date.parse(savedAt ?? "");
+    return state === "active" || rests > RESTS_MS ? { record: stored.record, needed: needed(stored.record, lease) } : undefined;
+  });
+  const thin: WorkspaceHost["Service"]["thin"] = Effect.fn("WorkspaceHost.thin")(function* (name, keep) {
+    const before = yield* thinnable(name);
+    if (before === undefined) return null;
+    const { workspace } = before.record;
+    const surplus = yield* saves.surplus(workspace, keep, before.needed);
+    // Meanwhile, a release or another machine can have made a save, perhaps with a clock that is behind.
+    const now = yield* thinnable(name);
+    if (now === undefined || now.record.claim !== before.record.claim) return null;
+    const gone = surplus.filter((id) => !now.needed.includes(id));
+    yield* saves.thin(workspace, gone);
+    return gone.length;
+  });
+
   const release = Effect.fn("WorkspaceHost.release")(function* (name: string) {
     const releasing = Effect.gen(function* () {
       const { stored, lease } = yield* owned(name);
@@ -852,6 +1006,8 @@ const make = Effect.fn("WorkspaceHost.make")(function* (options: {
         return [];
       }
       const directory = stateDir(name, lease.current!.state);
+      // Old saves can be on their way out for minutes. The workspace goes on meanwhile.
+      yield* saves.free(stored.record.workspace);
       yield* stopIdle(name, lease);
       const without = yield* contents.unreadable(directory);
       // Before the record says that another machine may continue without these files.
@@ -1125,6 +1281,10 @@ const make = Effect.fn("WorkspaceHost.make")(function* (options: {
     start,
     release,
     save,
+    history,
+    bring,
+    weighKeep,
+    thin,
     planRemoval,
     remove,
     supervise,

@@ -70,8 +70,7 @@ export class WorkspaceContents extends Context.Service<
     readonly protect: (parent: string, open?: "open") => Effect.Effect<void, WorkspaceContentsError>;
     readonly canSnapshot: (directory: string) => Effect.Effect<boolean>;
     /**
-     * Copies everything at once, however much it is, without the sign-ins that no save holds. False if that did not
-     * work.
+     * Copies everything at once, however much it is. False if that did not work.
      */
     readonly snapshot: (directory: string, target: string) => Effect.Effect<boolean>;
     /** Whether a snapshot misses something: it has an empty folder in place of a subvolume that was inside. */
@@ -254,30 +253,16 @@ const make = Effect.gen(function* () {
           (why) => new WorkspaceContentsError({ detail: `Could not measure the workspace. ${why}` }),
         ),
       );
-  /** All but what no save holds, such as caches, which can be larger than the rest. */
+  /** All but the cache, which no save has, and which can be larger than the rest. */
   const copy = Effect.fn("WorkspaceContents.copy")(function* (directory: string, target: string) {
     const failed = (cause: { readonly message: string }) =>
       new WorkspaceContentsError({ detail: `Could not copy the workspace. ${cause.message}`, cause });
-    // Not even for a moment: an agent's sign-in stays where the agent put it.
-    const copyFolder: (folder: string) => Effect.Effect<void, WorkspaceContentsError> = Effect.fn(
-      "WorkspaceContents.copyFolder",
-    )(function* (folder) {
-      const to = path.join(target, folder);
-      yield* Effect.mapError(fs.makeDirectory(to, { mode: 0o700 }), failed);
-      const whole: string[] = [];
-      for (const entry of yield* Effect.mapError(fs.readDirectory(path.join(directory, folder)), failed)) {
-        const one = path.join(folder, entry);
-        if (T3.NOT_SAVED.includes(one)) continue;
-        const isFolder =
-          !(yield* Effect.isSuccess(fs.readLink(path.join(directory, one)))) &&
-          (yield* Effect.mapError(fs.stat(path.join(directory, one)), failed)).type === "Directory";
-        if (isFolder && T3.NOT_SAVED.some((left) => left.startsWith(`${one}/`))) yield* copyFolder(one);
-        else whole.push(path.join(directory, one));
-      }
-      if (whole.length > 0)
-        yield* run("Could not copy the workspace.", "cp", ["-a", "--reflink=auto", ...whole, to]);
-    });
-    yield* copyFolder("");
+    yield* Effect.mapError(fs.makeDirectory(target, { mode: 0o700 }), failed);
+    const entries = (yield* Effect.mapError(fs.readDirectory(directory), failed))
+      .filter((entry) => entry !== "cache")
+      .map((entry) => path.join(directory, entry));
+    if (entries.length > 0)
+      yield* run("Could not copy the workspace.", "cp", ["-a", "--reflink=auto", ...entries, target]);
   });
   /** Null if it worked, or else why not. */
   const btrfs = (...args: ReadonlyArray<string>) =>
@@ -314,18 +299,6 @@ const make = Effect.gen(function* () {
       yield* Effect.logWarning(`Could not make a snapshot, so this save holds the workspace still for longer. ${problem}`);
       return false;
     }
-    yield* Effect.sync(() => {
-      for (const one of T3.NOT_SAVED) {
-        const file = path.join(target, one);
-        try {
-          // Behind a link, it is something else, such as a file of a project.
-          const isThere = NodeFS.realpathSync(path.dirname(file)) === path.join(NodeFS.realpathSync(target), path.dirname(one));
-          if (isThere && NodeFS.lstatSync(file).isFile()) NodeFS.unlinkSync(file);
-        } catch {
-          // Not there, or in a folder that nobody may change. The upload leaves it out too.
-        }
-      }
-    });
     return true;
   });
   const hasGaps = Effect.fn("WorkspaceContents.hasGaps")(function* (directory: string) {

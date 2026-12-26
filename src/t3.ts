@@ -33,17 +33,6 @@ export const CONNECT_SECRETS = [
   "cloud-cli-oauth-token",
 ];
 
-/** Not part of a save: built for one machine, or fetched again when missing. */
-export const NOT_SAVED = [
-  "cache",
-  "t3/tools",
-  "t3/caches",
-  "t3/userdata/logs",
-  // An agent sign-in made inside the workspace stays on the machine where it was made.
-  "claude/.credentials.json",
-  "codex/auth.json",
-];
-
 /** Answers without a sign-in. `image/doctor.sh` asks for it, and `test/compat.sh` checks it. */
 export const ABOUT = "/.well-known/t3/environment";
 /** Agents have the ID of their thread in this variable. `image/away.mjs` reads it. */

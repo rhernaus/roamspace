@@ -39,7 +39,7 @@ OURS = re.compile(r"opt/t3-[^/]*(/.*)?|usr/local/(lib|share)/roamspace(/.*)?|usr
                   r"|usr/local/lib/node_modules/(@anthropic-ai|@openai|@opencode)(/.*)?"
                   r"|usr/local/bin/(t3|start-workspace|start-lent|tailscale|away|screens|apt|apt-get|apt-cache|systemctl"
                   r"|service|systemd-run|journalctl|claude|codex|opencode|google-chrome|google-chrome-stable|chromium|chromium-browser"
-                  r"|workspace-doctor)", re.S)
+                  r"|workspace-(doctor|save|restore))", re.S)
 
 
 def content(path: str) -> str:

@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="720" height="330" viewBox="0 0 720 330" role="img" aria-labelledby="title desc">
   <title id="title">What moves with a workspace, and what stays</title>
-  <desc id="desc">A workspace moves from machine A to machine B as a whole: your threads with their history, your code with uncommitted work, the agents&#x27; memory, installed tools, and its address. On machine A stay the sign-in of Claude Code and Codex, caches, Docker&#x27;s images and volumes, and running programs. On machine B, you sign in to Claude Code and Codex again, caches fill again, and Docker pulls its images again.</desc>
+  <desc id="desc">A workspace moves from machine A to machine B as a whole: your threads with their history, your code with uncommitted work, the agents&#x27; memory, installed tools, and its address. On machine A stay caches, Docker&#x27;s images and volumes, and running programs. On machine B, caches fill again, and Docker pulls its images again.</desc>
   <style>
     text { font-family: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", system-ui, sans-serif; fill: #f5f5f5; }
     .label { font-size: 16px; font-weight: 600; }
@@ -38,16 +38,15 @@
   <text x="46" y="102.5" class="note">Stopped</text>
   <rect x="32.5" y="144.5" width="164" height="153" rx="10" class="off"/>
   <text x="46" y="182.5" class="label">Does not move</text>
-  <text x="46" y="205" class="note">Claude, Codex sign-in</text>
-  <text x="46" y="227" class="note">Caches</text>
-  <text x="46" y="249" class="note">Docker&#x27;s images</text>
-  <text x="46" y="271" class="note">Running programs stop</text>
+  <text x="46" y="205" class="note">Caches</text>
+  <text x="46" y="227" class="note">Docker&#x27;s images</text>
+  <text x="46" y="249" class="note">Running programs stop</text>
   <rect x="268.5" y="56.5" width="187" height="241" rx="10" class="space"/>
   <text x="282" y="94.5" class="label">Moves as a whole</text>
   <text x="282" y="127" class="note"><tspan class="name">Threads</tspan>  with their history</text>
   <text x="282" y="163" class="note"><tspan class="name">Code</tspan>  also uncommitted</text>
   <text x="282" y="199" class="note"><tspan class="name">Agent memory</tspan>  </text>
-  <text x="282" y="235" class="note"><tspan class="name">Tools</tspan>  that agents installed</text>
+  <text x="282" y="235" class="note"><tspan class="name">Tools</tspan>  and all sign-ins</text>
   <text x="282" y="271" class="note"><tspan class="name">Address</tspan>  stays the same</text>
   <rect x="507.5" y="16.5" width="196" height="297" rx="14" class="host"/>
   <text x="523.5" y="41" class="note">Machine B</text>
@@ -56,9 +55,8 @@
   <text x="537" y="102.5" class="note">Goes on in the thread</text>
   <rect x="523.5" y="144.5" width="164" height="153" rx="10" class="off"/>
   <text x="537" y="182.5" class="label">Not there yet</text>
-  <text x="537" y="205" class="note">Claude, Codex: sign in</text>
-  <text x="537" y="227" class="note">Caches: fill again</text>
-  <text x="537" y="249" class="note">Docker&#x27;s images: pull</text>
+  <text x="537" y="205" class="note">Caches: fill again</text>
+  <text x="537" y="227" class="note">Docker&#x27;s images: pull</text>
   <path d="M197.5 88.5 L267.5 88.5" class="line"/>
   <path d="M262 83 L267.5 88.5 L262 94" class="line"/>
   <text x="240" y="80" class="word" text-anchor="middle">leaves</text>

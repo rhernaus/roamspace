@@ -243,7 +243,7 @@ def feature_relay():
 
 def parts():
     f = Fig("parts", 765, "The parts of roamspace",
-            "Your devices reach a workspace through T3 Connect or Tailscale. The workspace is a container on one of your machines, with an unmodified T3 Code server and one folder. The folder holds all threads, your code, the agents' own sessions, the keys and address, and installed tools. It is saved and moves as a whole. The normal sign-in of Claude Code and Codex, and caches, are not saved. Beside it run an optional Docker helper and the roamspace service, which works with your storage. The bucket holds the ownership records, the saves, the workspace image, the budgets, and the list of machines that lend. Heavy commands can run on an extra machine, on a copy of the project.")
+            "Your devices reach a workspace through T3 Connect or Tailscale. The workspace is a container on one of your machines, with an unmodified T3 Code server and one folder. The folder holds all threads, your code, the agents' own sessions, the keys and address, and installed tools. It is saved and moves as a whole. Caches are not saved. Beside it run an optional Docker helper and the roamspace service, which works with your storage. The bucket holds the ownership records, the saves, the workspace image, the budgets, and the list of machines that lend. Heavy commands can run on an extra machine, on a copy of the project.")
     f.card("Your devices", "Phone, web and desktop show the threads", 16.5, 16.5, 432.5)
     f.host("One of your machines", 16.5, 122.5, 432.5, 748.5)
     f.card("Workspace", "A container. You can have several", 32.5, 162.5, 416.5, 636.5, "space")
@@ -254,7 +254,7 @@ def parts():
     f.part("Workspace folder", "Saved, and moves as a whole", 46.5, 370.5, 402.5, [
         ("Threads", "with their full history"), ("Your code", "with uncommitted work"), ("Agent memory", "their own sessions"),
         ("Identity", "keys and address"), ("Tools", "from mise, npm and uv")])
-    f.card("Stays on this machine", "Claude and Codex sign-in, caches", 46.5, 558.5, 402.5, cls="off")
+    f.card("Stays on this machine", "Caches", 46.5, 558.5, 402.5, cls="off")
     f.card("Docker helper", "Only if you turn it on", 32.5, 668.5, 216.5, cls="off")
     f.card("roamspace", "Starts, saves, restarts", 232.5, 668.5, 416.5)
     f.host("Extra machines, if needed", 480.5, 180.5, 703.5, 300.5, "lost")
@@ -326,19 +326,19 @@ def lost():
 
 def moving():
     f = Fig("moving", 330, "What moves with a workspace, and what stays",
-            "A workspace moves from machine A to machine B as a whole: your threads with their history, your code with uncommitted work, the agents' memory, installed tools, and its address. On machine A stay the sign-in of Claude Code and Codex, caches, Docker's images and volumes, and running programs. On machine B, you sign in to Claude Code and Codex again, caches fill again, and Docker pulls its images again.")
+            "A workspace moves from machine A to machine B as a whole: your threads with their history, your code with uncommitted work, the agents' memory, installed tools, and its address. On machine A stay caches, Docker's images and volumes, and running programs. On machine B, caches fill again, and Docker pulls its images again.")
     f.host("Machine A", 16.5, 16.5, 212.5, 313.5)
     f.card("Workspace", "Stopped", 32.5, 56.5, 196.5, cls="off")
     f.card("Does not move", None, 32.5, 144.5, 196.5, 297.5, "off")
-    for i, t in enumerate(["Claude, Codex sign-in", "Caches", "Docker's images", "Running programs stop"]):
+    for i, t in enumerate(["Caches", "Docker's images", "Running programs stop"]):
         f.text("note", 46, 205 + 22 * i, t)
     f.card("Moves as a whole", None, 268.5, 56.5, 455.5, 297.5, "space")
-    for i, (a, b) in enumerate([("Threads", "with their history"), ("Code", "also uncommitted"), ("Agent memory", ""), ("Tools", "that agents installed"), ("Address", "stays the same")]):
+    for i, (a, b) in enumerate([("Threads", "with their history"), ("Code", "also uncommitted"), ("Agent memory", ""), ("Tools", "and all sign-ins"), ("Address", "stays the same")]):
         f.o.append(f'  <text x="282" y="{127 + 36 * i}" class="note"><tspan class="name">{escape(a)}</tspan>  {escape(b)}</text>')
     f.host("Machine B", 507.5, 16.5, 703.5, 313.5)
     f.card("Workspace", "Goes on in the thread", 523.5, 56.5, 687.5, cls="space")
     f.card("Not there yet", None, 523.5, 144.5, 687.5, 297.5, "off")
-    for i, t in enumerate(["Claude, Codex: sign in", "Caches: fill again", "Docker's images: pull"]):
+    for i, t in enumerate(["Caches: fill again", "Docker's images: pull"]):
         f.text("note", 537, 205 + 22 * i, t)
     f.line((197.5, 88.5), (267.5, 88.5)); f.word("leaves", 240, 96)
     f.line((456.5, 88.5), (522.5, 88.5)); f.word("arrives", 481.5, 96)

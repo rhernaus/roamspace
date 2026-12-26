@@ -53,7 +53,9 @@ import {
 import { ASKED_WITHIN_MS, type Heard, type Lender, makeOwn, makePool, OWN } from "./pool.ts";
 import { CLOUDS, forAgents } from "./providers.ts";
 import { type Access, bootScript, enter, imagesOnly, sshFiles } from "./rented.ts";
+import { answerSaved, type SavedPorts } from "./saved.ts";
 import { type Answer as SaveAnswer, makeSaveNow } from "./saveNow.ts";
+import { makePolicy, makeThinning } from "./thinning.ts";
 import * as WorkspaceSaves from "./Saves.ts";
 import { installTool } from "./tool.ts";
 
@@ -124,6 +126,8 @@ const Problem = Schema.Struct({ detail: Schema.String });
 
 const SERVICE = "roamspace.service";
 const STORAGE_SERVICE = "roamspace-storage.service";
+/** The questions that src/saved.ts answers. */
+const SAVED: ReadonlySet<string> = new Set(["save", "saves", "restore", "restored"]);
 const SHARE_IMAGES_EVERY_MS = 60_000;
 const SHARE_IMAGES_RETRY_MS = 2 * 60 * 60_000;
 const SUPERVISE_EVERY = "10 seconds";
@@ -132,6 +136,9 @@ const MOST_QUESTIONS = 10;
 const SAVE_AT_LEAST_EVERY_MS = 5 * 60_000;
 const SAVE_RETRY_MAX_MS = 5 * 60_000;
 const SLOW_SAVE_MS = 15 * 60_000;
+/** Not at once: a service that starts again and again would do nothing else. */
+const THIN_FIRST = "10 minutes";
+const THIN_LOOK_EVERY = "5 minutes";
 
 /** This machine's part in the owner's pool: its settings, its service, and the other machines. */
 export class WorkspaceMachine extends Context.Service<
@@ -277,6 +284,8 @@ export class WorkspaceMachine extends Context.Service<
     readonly relay: Effect.Effect<ReturnType<typeof makeRelay>, WorkspaceSetupError>;
     /** Machines this one rented that are not deleted yet. */
     readonly rentals: Effect.Effect<ReadonlyArray<Rental>>;
+    /** Which old saves the owner wants to keep. */
+    readonly policy: Effect.Effect<ReturnType<typeof makePolicy>, WorkspaceSetupError>;
     /** The command that runs this same program with this same home. */
     readonly command: string;
     /** For `roamspace doctor`. */
@@ -444,11 +453,11 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
   const prepareImage = (image: string, docker: boolean) =>
     Effect.flatMap(host, (workspaces) => workspaces.prepare(image, docker));
 
-  /** Anthropic does not allow others to store or pass on the sign-in of a Claude subscription. */
+  /** Anthropic does not allow others to pass on the sign-in of a Claude subscription. One in a workspace stays in that. */
   const refuseSubscription = (login: string) =>
     /^\s*CLAUDE_CODE_OAUTH_TOKEN\s*=\s*\S|=\s*["']?sk-ant-oat/mu.test(login)
       ? new WorkspaceSetupError({
-          detail: `The agents' sign-in file has the token of a Claude subscription. roamspace does not keep or copy those. Give \`roamspace setup --login\` a file with an API key, or an empty one, and sign in to Claude inside the workspace.`,
+          detail: `The agents' sign-in file has the token of a Claude subscription. It would go to every workspace, and to machines that you add. Give \`roamspace setup --login\` a file with an API key, or an empty one, and sign in to Claude inside the workspace.`,
         })
       : Effect.void;
 
@@ -903,6 +912,8 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
   };
   const budgetsOf = (ports: Effect.Success<typeof built>) =>
     makeBudgets(Context.get(ports, WorkspaceRecords.WorkspaceRecords), Object.keys(CLOUDS));
+  const policyOf = (ports: Effect.Success<typeof built>) =>
+    makePolicy(Context.get(ports, WorkspaceRecords.WorkspaceRecords));
   const poolOf = (ports: Effect.Success<typeof built>) =>
     makePool(Context.get(ports, WorkspaceRecords.WorkspaceRecords));
   const heard: Heard = new Map();
@@ -1299,6 +1310,9 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
     interface Progress extends SaveProgress {
       stepping: boolean;
       savingSince: number | null;
+      /** Why old saves are still there. */
+      old: string | null;
+      lastSave: string | undefined;
       failures: number;
       retryAt: number;
       reported: string | null | undefined;
@@ -1307,7 +1321,7 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
       without: string | null;
     }
     const trouble = (state: Progress) =>
-      [state.docker, state.without].filter((text) => text !== null).join(" ") || null;
+      [state.docker, state.without, state.old].filter((text) => text !== null).join(" ") || null;
     const progress = new Map<string, Progress>();
 
     const report = Effect.fn("WorkspaceMachine.report")(function* (
@@ -1353,7 +1367,7 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
         yield* report(name, state, result.failure.message);
         return result.failure.message;
       }
-      Object.assign(state, { savedAt: now, failures: 0, retryAt: 0 });
+      Object.assign(state, { savedAt: now, failures: 0, retryAt: 0, lastSave: result.success.snapshot });
       // A turn that was running is saved again when it ends.
       if (runs.busy === 0) state.savedRuns = runs.total;
       yield* Effect.logInfo("Workspace saved", { name, snapshot: result.success.snapshot.slice(0, 12) });
@@ -1389,7 +1403,7 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
         state.savedAt = 0;
         state.savedRuns = -1;
         yield* cannotSave(name, state, "It does not run here anymore.");
-        return yield* report(name, state, null);
+        return yield* report(name, state, state.old);
       }
       if (supervised === "started") yield* Effect.logInfo("Workspace started", { name });
       state.docker =
@@ -1400,7 +1414,7 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
         yield* report(name, state, trouble(state));
       if (state.savingSince !== null) {
         if (now - state.savingSince > SLOW_SAVE_MS)
-          yield* report(name, state, "A save has been uploading for more than 15 minutes.");
+          yield* report(name, state, "A save, or deleting old ones, has taken more than 15 minutes.");
         return;
       }
       const asked = yield* saveAsks.pending(name);
@@ -1411,7 +1425,11 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
       state.savingSince = now;
       yield* Effect.forkDetach(
         save(name, state, runs).pipe(
-          Effect.flatMap((problem) => saveAsks.answer(name, asked, { until, problem, without: state.without })),
+          Effect.flatMap((problem) => saveAsks.answer(name, asked, {
+              ...{ until, problem, without: state.without },
+              ...(problem === null && state.lastSave !== undefined ? { save: state.lastSave } : {}),
+            }),
+          ),
           Effect.ensuring(
             Effect.sync(() => {
               state.savingSince = null;
@@ -1420,6 +1438,40 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
         ),
       );
     });
+
+    const thinning = makeThinning({
+      policy: policyOf(ports).read,
+      names: workspaces.local,
+      thin: workspaces.thin,
+      alone: Effect.fnUntraced(function* (name: string, work: Effect.Effect<void>) {
+        // Restic cannot save meanwhile. A save mostly takes seconds.
+        for (let seconds = 0; seconds < 120; seconds += 1) {
+          const state = progress.get(name);
+          if (state !== undefined && state.savingSince === null) {
+            state.savingSince = yield* Clock.currentTimeMillis;
+            yield* Effect.ensuring(work, Effect.sync(() => (state.savingSince = null)));
+            return true;
+          }
+          yield* Effect.sleep("1 second");
+        }
+        return false;
+      }),
+      report: (name, problem) =>
+        Effect.sync(() => {
+          const state = progress.get(name);
+          if (state !== undefined) state.old = problem;
+        }),
+    });
+    yield* Effect.sleep(THIN_FIRST).pipe(
+      Effect.andThen(
+        thinning.pipe(
+          Effect.catchCause((cause) => Effect.logWarning(cause)),
+          Effect.andThen(Effect.sleep(THIN_LOOK_EVERY)),
+          Effect.forever,
+        ),
+      ),
+      Effect.forkDetach,
+    );
 
     // The next machine then does not have to build it. Work on this one does not wait for that.
     const shared = new Set<string>();
@@ -1494,6 +1546,29 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
       stop: (rental) =>
         Rentals.stop({ files: rentalFiles, door: Rentals.makeDoor(fs, asks.folders) }, rental),
     };
+    const savedPorts: SavedPorts = {
+      workspaces,
+      save: Effect.fnUntraced(function* (name: string) {
+        const id = yield* saveAsks.ask(name);
+        return yield* Effect.gen(function* () {
+          for (;;) {
+            const answer = yield* saveAsks.hear(name, id);
+            if (answer !== undefined) return answer;
+            yield* Effect.sleep("1 second");
+          }
+        }).pipe(Effect.ensuring(saveAsks.forget(name, id)));
+      }),
+      out: (name) => asks.folders(name).out,
+    };
+    yield* Effect.gen(function* () {
+      const now = yield* Clock.currentTimeMillis;
+      for (const name of yield* workspaces.local) yield* asks.tidy(name, now);
+      yield* Effect.sleep("5 minutes");
+    }).pipe(
+      Effect.catchCause((cause) => Effect.logWarning(cause)),
+      Effect.forever,
+      Effect.forkDetach,
+    );
     // Apart from the rest: a bucket that does not answer can hold this up for minutes.
     yield* relay.tidy.pipe(
       Effect.catchCause((cause) => Effect.logWarning(cause)),
@@ -1518,7 +1593,9 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
             Effect.ensuring(
               ask?.ask === "relay"
                 ? relay.answer(name, ask, reply)
-                : answerAsk(agentPorts, name, ask, reply),
+                : ask !== null && SAVED.has(ask.ask)
+                  ? answerSaved(savedPorts, name, id, ask, reply)
+                  : answerAsk(agentPorts, name, ask, reply),
               Effect.sync(() => count(name, -1)),
             ),
           );
@@ -1552,6 +1629,8 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
         const state: Progress = progress.get(name) ?? {
           stepping: false,
           savingSince: null,
+          old: null,
+          lastSave: undefined,
           savedRuns: -1,
           savedAt: 0,
           failures: 0,
@@ -1656,6 +1735,7 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
     stopLending,
     lending: lendingNow,
     relay: Effect.map(built, relayOf),
+    policy: Effect.map(built, policyOf),
     rentals: rentalFiles.all,
     command,
     facts,

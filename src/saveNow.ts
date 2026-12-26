@@ -13,6 +13,8 @@ const Answer = Schema.fromJsonString(
     problem: Schema.NullOr(Schema.String),
     /** What the save does not have. */
     without: Schema.NullOr(Schema.String),
+    /** Its ID. */
+    save: Schema.optionalKey(Schema.String),
   }),
 );
 export type Answer = typeof Answer.Type;

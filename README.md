@@ -61,7 +61,7 @@ roamspace burst demo --size large --hours 2
 ![The workspace demo moves from machine A to machine B, with its threads and code. Your phone opened it on machine A, and now opens it on machine B, at the same address.](docs/images/feature-move.svg)
 
 You move it between two turns, and carry on in the same thread. In our tests, a small workspace is offline for about 12
-seconds. With a subscription, you sign in to Claude Code and Codex again.
+seconds.
 
 ```sh
 roamspace machine add my-server   # once. Add --share-login to copy your API keys
@@ -86,7 +86,10 @@ roamspace start demo --continue-from-last-save
 roamspace connect demo --for you@example.com   # or --tailscale. First remove the old address
 ```
 
-[What to do when a machine is lost](docs/guide.md#when-a-machine-is-lost)
+**Was only a file or folder deleted?** Ask an agent to put it back from a save, or run `roamspace restore demo <path>`.
+
+[What to do when a machine is lost](docs/guide.md#when-a-machine-is-lost) · [Get a file
+back](docs/guide.md#get-a-file-or-folder-back) · [Delete old saves](docs/guide.md#delete-old-saves)
 
 ### Run several workspaces on one machine
 

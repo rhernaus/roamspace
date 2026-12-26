@@ -68,6 +68,13 @@ Keep the `| cat`: in a terminal, setup would show the save key.
 Remove both files when it succeeds. Setup says where the save key is. **Do not open that file.** Tell the
 user to copy it somewhere safe themselves, because without it nobody can open the saves.
 
+Ask the user which old saves to keep. Without a choice, all stay, and the storage keeps growing. A usual one is all of the
+last 2 days, one per day for 30 days, and one per month for 12 months:
+
+```sh
+~/.local/bin/roamspace thin --days 2 --daily 30 --monthly 12 --yes
+```
+
 ## 5. Create and connect
 
 ```sh
