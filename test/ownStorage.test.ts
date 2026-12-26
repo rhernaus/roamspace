@@ -77,11 +77,16 @@ const world = () => {
     const unit = path.join(user, ".config/systemd/user/roamspace-storage.service");
     const ran: string[] = [];
     const mine: Store = { isOn: false, objects: new Map() };
+    /** This machine has Docker, and in one test Podman later. */
+    const engines = { hasPodman: false, inDocker: "" };
     let served: { at: number; to: string } | undefined;
     const run = (input: ProcessRunner.ProcessInput) => {
       const line = [input.command, ...input.args].join(" ");
       ran.push(line);
       const done = (code: number, stdout = "") => Effect.succeed({ code, stdout, stderr: "" });
+      if (input.command === "podman" && !engines.hasPodman) return done(127);
+      // What `setup` asks before it changes the engine, with a shell that looks at the answer.
+      if (input.command === "sh" && input.args.includes("label=roamspace")) return done(engines.inDocker === "" ? 0 : 1);
       if (input.command === "docker" && input.args[0] === "create") return done(0, "id");
       if (input.command === "docker" && input.args[0] === "cp") {
         const [from, to] = [path.basename(input.args[1]!), input.args[2]!];
@@ -137,10 +142,26 @@ const world = () => {
     const setup = (storage: typeof WorkspaceStorage.Type | null, saveKey: string | null = null) =>
       use((one) => one.setup({ storage, saveKey, login: "", dns: [], taken: [] }));
     const read = (file: string) => JSON.parse(fs.readFileSync(path.join(home, file), "utf8"));
-    return { web, home, unit, ran, use, setup, read, mine, isServed: () => served !== undefined };
+    return { web, home, unit, ran, engines, use, setup, read, mine, isServed: () => served !== undefined };
   };
   return { machine };
 };
+
+it.live("setup changes from Docker to Podman, but not while a workspace runs with Docker", () =>
+  Effect.gen(function* () {
+    const one = world().machine("one");
+    const engine = Effect.map(one.setup(null), () => one.read("machine.json").engine);
+    assert.deepStrictEqual(yield* engine, ["docker"]);
+    one.engines.hasPodman = true;
+    // A second copy of it could start with Podman.
+    one.engines.inDocker = "a container";
+    assert.deepStrictEqual(yield* engine, ["docker"]);
+    one.engines.inDocker = "";
+    assert.deepStrictEqual(yield* engine, ["podman"]);
+    one.engines.inDocker = "a container";
+    assert.deepStrictEqual(yield* engine, ["podman"], "it never goes back");
+  }),
+);
 
 it.live("without a bucket, the first machine keeps the storage itself, and only it can reach that", () =>
   Effect.gen(function* () {
