@@ -4,7 +4,8 @@
  * test/compat.sh runs this with the image it built, and WORKSPACE_DISK, a folder on btrfs. Without those, there is nothing to
  * test. What happens to its files is in disk.test.ts.
  */
-import { spawn, spawnSync } from "node:child_process";
+import { execFileSync, spawn, spawnSync } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
@@ -24,7 +25,10 @@ import * as ProcessRunner from "../src/ProcessRunner.ts";
 const IMAGE = process.env.LENT_IMAGE;
 const DISK = process.env.WORKSPACE_DISK;
 const [engine, prefix] = ["podman", [] as string[]];
-const ID = "0e57ed00-0000-4000-8000-000000000001";
+// Two runs on one machine do not get in each other's way.
+const ID = randomUUID();
+/** A folder with a clean system of this image, on the same disk. For who runs this often: making one takes a minute. */
+const SYSTEM = process.env.WORKSPACE_SYSTEM;
 const NAME = `roamspace-${ID}`;
 const user = `${process.getuid!()}:${process.getgid!()}`;
 
@@ -107,7 +111,9 @@ describe.skipIf(IMAGE === undefined || DISK === undefined)("a workspace", () => 
   beforeAll(async () => {
     fs.mkdirSync(path.join(disk, "state"), { recursive: true });
     fs.writeFileSync(path.join(folder, "login.env"), "");
-    await use((containers) => Effect.andThen(containers.prepare(IMAGE!, false), containers.furnish(IMAGE!, "demo", disk)));
+    await use((containers) => containers.prepare(IMAGE!, false));
+    if (SYSTEM === undefined) await use((containers) => containers.furnish(IMAGE!, "demo", disk));
+    else execFileSync("podman", ["unshare", "cp", "-a", "--reflink=always", SYSTEM, path.join(disk, "system")]);
     await launch();
   }, 180_000);
   afterAll(async () => {
@@ -226,7 +232,8 @@ describe.skipIf(IMAGE === undefined || DISK === undefined)("a workspace", () => 
       useradd -m bob && echo his > /home/bob/note && chown bob /home/bob/note && chmod 600 /home/bob/note
       rm /usr/bin/bc; echo '# mine' >> /usr/local/lib/node_modules/npm/README.md; apt-get install -y figlet
       echo secret > /state/of-root; chmod 600 /state/of-root; echo gone > /tmp/gone; echo gone > /run/gone`;
-    assert.strictEqual(inside("sudo", "bash", "-c", change).status, 0);
+    const changed = inside("sudo", "bash", "-ec", change);
+    assert.strictEqual(changed.status, 0, `${changed.out.slice(-500)}\n${changed.errors.slice(-500)}`);
     sh("echo 'touch /run/started' > /state/startup.sh");
     await launch();
     assert.strictEqual(sh("cat /etc/my-setting /data/file; getent hosts my.test | wc -l; sudo stat -c '%U %a' /home/bob/note /state/of-root; ls /run/started"), "setting\nmine\n1\nbob 600\nroot 600\n/run/started");

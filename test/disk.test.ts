@@ -9,7 +9,7 @@ import * as path from "node:path";
 
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { afterAll, assert, describe, it } from "@effect/vitest";
+import { afterAll, assert, beforeAll, describe, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 
@@ -32,6 +32,10 @@ describe.skipIf(IMAGE === undefined || DISK === undefined || RESTIC === undefine
       Effect.sync(() => (objects.get(name)?.etag ?? null) === etag && objects.set(name, { record, etag: JSON.stringify(record) }) !== undefined),
   } as unknown as WorkspaceRecords.WorkspaceRecords["Service"];
 
+  /** One real copy of the system, without what is large. All others are made from it, and share its room on the disk. */
+  const master = path.join(root, "master");
+  const furnishFrom = (directory: string) =>
+    Effect.sync(() => void execFileSync("podman", ["unshare", "cp", "-a", "--reflink=always", path.join(master, "system"), directory]));
   /** Each has its own folder. They share this machine's Podman and the saves. */
   const machine = (label: string) => {
     const home = path.join(root, label);
@@ -59,6 +63,13 @@ describe.skipIf(IMAGE === undefined || DISK === undefined || RESTIC === undefine
       programsDir: path.join(home, "programs"),
       user: `${process.getuid!()}:${process.getgid!()}`,
     });
+    const fromMaster = Layer.effect(
+      WorkspaceContainers.WorkspaceContainers,
+      Effect.map(WorkspaceContainers.WorkspaceContainers, (real) => ({
+        ...real,
+        furnish: (image: string, name: string, directory: string) => (directory === master ? real.furnish(image, name, directory) : furnishFrom(directory)),
+      })),
+    ).pipe(Layer.provide(containers));
     const saves = WorkspaceSaves.layer({
       storage: { endpoint: "https://s3.invalid", bucket: "b", prefix: "p", region: "auto", accessKeyId: "i", secretAccessKey: "s" },
       keyFile: path.join(root, "key"),
@@ -66,9 +77,9 @@ describe.skipIf(IMAGE === undefined || DISK === undefined || RESTIC === undefine
       imagesFile: "",
       cacheDir: path.join(home, "cache"),
       binary: path.join(home, "restic"),
-    }).pipe(Layer.provide(containers));
+    }).pipe(Layer.provide(fromMaster));
     const layer = WorkspaceHost.layer({ directory: path.join(home, "workspaces"), machine: label }).pipe(
-      Layer.provideMerge(Layer.mergeAll(Layer.succeed(WorkspaceRecords.WorkspaceRecords, records), containers, WorkspaceContents.layer, saves)),
+      Layer.provideMerge(Layer.mergeAll(Layer.succeed(WorkspaceRecords.WorkspaceRecords, records), fromMaster, WorkspaceContents.layer, saves)),
       Layer.provideMerge(runner),
       Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
     );
@@ -90,6 +101,14 @@ describe.skipIf(IMAGE === undefined || DISK === undefined || RESTIC === undefine
   const listing = (directory: string) =>
     execFileSync("podman", ["unshare", "sh", "-c", `cd "$1" && find system state \\( -path state/t3 -o -path system/var/log -o -path state/home/.local/state \\) -prune -o -printf '%p %y %m %U %G %s %l\\n' | grep -v '^[^ ]* d ' | sort`, "sh", directory], { encoding: "utf8", maxBuffer: 1 << 28 });
 
+  beforeAll(async () => {
+    fs.mkdirSync(master);
+    const ready = process.env.WORKSPACE_SYSTEM; // see workspace.test.ts
+    if (ready === undefined) await a!.use((_host, containers) => Effect.andThen(containers.fetch(image), containers.furnish(image, "demo", master)));
+    else execFileSync("podman", ["unshare", "cp", "-a", "--reflink=always", ready, master]);
+    const large = "rm -rf usr/lib/llvm* usr/lib/gcc usr/local/go usr/local/bin/bun usr/local/lib/node_modules/@openai usr/local/lib/node_modules/@opencode opt/google usr/share/fonts usr/share/icons usr/share/doc usr/lib/x86_64-linux-gnu/dri";
+    execFileSync("podman", ["unshare", "sh", "-c", `cd "$1" && ${large}`, "sh", path.join(master, "system")]);
+  }, 240_000);
   afterAll(async () => {
     for (const one of [a!, b!])
       for (const name of fs.readdirSync(path.join(one.home, "workspaces")).filter((name) => fs.existsSync(one.lease(name))))
@@ -118,7 +137,7 @@ describe.skipIf(IMAGE === undefined || DISK === undefined || RESTIC === undefine
     const own = /^(system\/etc\/(resolv\.conf|hostname|mtab)|state\/(claude|codex|home)\/)/u;
     assert.deepStrictEqual([...was].filter((line) => !is.has(line) && !own.test(line)), []);
     assert.deepStrictEqual([...is].filter((line) => !was.has(line) && !own.test(line)), []);
-    assert.isAbove(was.size, 30_000);
+    assert.isAbove(was.size, 10_000);
     assert.strictEqual(b!.inside("one", "sudo cat /home/bob/note; sudo stat -c '%U %a %h' /home/bob/note /data/same; cat /etc/my-setting /state/workspaces/site/a; ls /tmp/cache/x /usr/bin/bc 2>/dev/null; ping -c1 -W2 127.0.0.1 | grep -c '1 received'; sudo id -u"), "his\nbob 600 1\nroot 644 2\nlater\nwork\nmore\n1\n0");
 
     // One file, for the owner of this machine, and one for the workspace.
