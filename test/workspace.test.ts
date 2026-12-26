@@ -94,6 +94,8 @@ describe.skipIf(IMAGE === undefined)("a workspace", () => {
   const launch = async () => {
     if (inside("true").status === 0) await use((containers) => containers.keepChanges(ID));
     await use((containers) => containers.launch({ id: ID, name: "demo", image: IMAGE!, directory: state, docker: false }));
+    // At once, and not only when all packages are back.
+    assert.strictEqual(sh("touch /state/cache/mine /state/cache/roamspace/mine && echo yes"), "yes");
     assert.isTrue(await until(60, () => sh("[ -e /run/roamspace/installed ] && echo yes") === "yes"), sh("cat /var/log/roamspace.log"));
   };
 

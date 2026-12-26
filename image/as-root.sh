@@ -62,7 +62,8 @@ unkept() { [ ! -e "$own/kept" ] || [ /var/log/sudo.log -nt "$own/kept" ]; }
 install_again() {
   local names=() name options=(-q -y -o DPkg::Lock::Timeout=600 -o Dpkg::Options::=--force-confold)
   mapfile -t names < "$own/missing"
-  [ ${#names[@]} -gt 0 ] || return 0
+  # Without this link, the old archive would keep its place on the disk.
+  [ ${#names[@]} -gt 0 ] || { rm -f "$new/first.tar"; return 0; }
   # Until Debian answers. Another source can be gone for good.
   for _ in $(seq 60); do
     ! apt-get -q -o APT::Update::Error-Mode=any update || break
@@ -127,7 +128,7 @@ case $1 in
     touch "$own/back"
     "$own_programs/changes" names "$changes" "$whose" || true
     # Packages will write over their files that an agent changed. This one stays until then, also if there is a save.
-    mkdir -p "$new" && rm -f "$new/first.tar" && { [ ! -s "$changes" ] || ln "$changes" "$new/first.tar" || cp "$changes" "$new/first.tar"; }
+    mkdir -p "$new" && rm -f "$new/first.tar" && { [ ! -s "$changes" ] || ln "$changes" "$new/first.tar" || cp "$changes" "$new/first.tar"; } || rm -f "$new/first.tar"
     comm -13 <(installed) <(sort -u "$packages" 2> /dev/null) > "$own/missing"
     divide "$2" "$3" || echo "So there are no screens in this workspace."
     setsid "$0" watch > /var/log/roamspace.log 2>&1 < /dev/null &
