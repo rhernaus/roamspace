@@ -5,7 +5,6 @@ import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
-import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 
@@ -62,15 +61,11 @@ const SHARED = "/shared";
 // Ubuntu lets rootlesskit make user namespaces only at this path, and only when a shell starts it.
 const ROOTLESSKIT = "exec rootlesskit --net=slirp4netns --mtu=65520 --disable-host-loopback --copy-up=/etc --copy-up=/run";
 // Its own DNS relay only asks the first server, so the workspace's servers come before it.
-// Tests that start containers look for them at the bridge's gateway if they find Docker's /.dockerenv. Their ports
-// are open on the workspace's own address, so the bridge gets that one. Not in another subnet than the usual one: a
-// network that is already in /images could overlap with it, and then Docker does not start.
 const DOCKERD = `mkdir -p /tmp/run && grep ^nameserver /etc/resolv.conf > /tmp/dns
-[ ! -e /.dockerenv ] || ip -4 -o addr show eth0 | awk '$4 ~ "^172[.]17[.].*/16$" {print "--bip=" $4}' > /tmp/bip
 ${ROOTLESSKIT} --port-driver=builtin sh -c '
   { cat /tmp/dns; grep -v ^nameserver /etc/resolv.conf; echo nameserver 10.0.2.3; } > /tmp/resolv
   cat /tmp/resolv > /etc/resolv.conf
-  exec dockerd $(cat /tmp/bip 2>/dev/null) --data-root=/images --exec-root=/tmp/run/docker --pidfile=/tmp/run/docker.pid \\
+  exec dockerd --data-root=/images --exec-root=/tmp/run/docker --pidfile=/tmp/run/docker.pid \\
     --host=unix://${SHARED}/${DOCKER_SOCKET}'`;
 
 /** `stopped` still occupies its name. An engine that cannot answer is an error, never `absent`. */
@@ -374,7 +369,7 @@ const make = Effect.fn("WorkspaceContainers.make")(function* (options: Container
     const name = helperName(spec.id);
     const flags = yield* helperFlags;
     // Not in the workspace's folder: it holds files of other users, which no save could read.
-    yield* call("prepare Docker", ["volume", "create", name]);
+    yield* call("prepare Docker", ["volume", "create", "--ignore", name]);
     yield* call("prepare Docker", ["run", "--rm", "--pull=never", AS_INSIDE, "--user=0:0", "--network=none", "-v", `${name}:/images`, HELPER_IMAGE, "chown", INSIDE, "/images"]);
     yield* call("start Docker", [
       "run",
@@ -517,7 +512,7 @@ const make = Effect.fn("WorkspaceContainers.make")(function* (options: Container
     const flags: Array<string> = [];
     const found = new Set<string>();
     const problems: Array<string> = [];
-    const groups = new Set<number>();
+    let needsGroups = false;
     const wanted = [
       { device: "/dev/kvm", name: "KVM", group: "kvm" },
       ...(yield* list("dev/dri"))
@@ -529,8 +524,8 @@ const make = Effect.fn("WorkspaceContainers.make")(function* (options: Container
       const info = yield* Effect.orElseSucceed(fs.stat(path.join(root, device)), () => undefined);
       if (info === undefined) continue;
       const isOpen = (info.mode & 0o006) === 0o006;
-      // Rootless Podman can only hand on the groups that this user has. Docker can add any.
-      if (podman && !isOpen) {
+      // Rootless Podman can only hand on the groups that this user has.
+      if (!isOpen) {
         const mine = yield* Effect.result(fs.access(path.join(root, device), { readable: true, writable: true }));
         if (mine._tag === "Failure") {
           problems.push(
@@ -539,12 +534,11 @@ const make = Effect.fn("WorkspaceContainers.make")(function* (options: Container
           continue;
         }
       }
-      if (!isOpen) groups.add(Option.getOrElse(info.gid, () => 0));
+      needsGroups ||= !isOpen;
       flags.push(`--device=${device}`);
       found.add(name);
     }
-    if (groups.size > 0)
-      flags.push(...(podman ? ["--group-add=keep-groups"] : [...groups].map((group) => `--group-add=${group}`)));
+    if (needsGroups) flags.push("--group-add=keep-groups");
     // Programs also need the files of NVIDIA's driver, in exactly its version. Its own tool describes them for engines.
     if ((yield* list("dev")).includes("nvidiactl")) {
       let isDescribed = false;

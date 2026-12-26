@@ -190,5 +190,8 @@ describe.skipIf(IMAGE === undefined || DISK === undefined || RESTIC === undefine
     const run = "docker run --rm -v /state/workspaces:/w docker.io/library/busybox:stable sh -c 'echo made > /w/by-docker; id -u' 2> /dev/null";
     assert.strictEqual(b!.inside("docker", `${run}; stat -c '%U' /state/workspaces/by-docker; cat /state/workspaces/by-docker`), "0\nt3\nmade");
     await b!.use((host) => host.save("docker"));
+    // Its images are still there after a start.
+    await b!.use((host) => host.start({ name: "docker", restart: true }));
+    assert.strictEqual(b!.inside("docker", `docker images -q | wc -l; ${run}`), "1\n0");
   });
 });

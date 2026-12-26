@@ -142,6 +142,6 @@ base64 -d <<< ${Buffer.from(input.invite).toString("base64")} | "$program" join 
 docker run -d --name away --restart=unless-stopped --user "$(id -u):$(id -g)" --cap-add=SYS_PTRACE \\
   --cap-drop=MKNOD --security-opt=seccomp=unconfined --pids-limit=16384 --oom-score-adj=500 --shm-size=1g -v "$HOME/away:/state" \\
   --entrypoint /usr/bin/tini ${quote(input.tag)} -- sleep infinity
-docker exec away sh -c 'echo "t3:*:$(id -u):$(id -g)::$HOME:/bin/bash" >> /etc/passwd; mkdir -p "$HOME/.local/bin" "$XDG_CACHE_HOME"'
+docker exec away sh -c 'users=$(grep -v "^t3:" /etc/passwd); printf "%s\\nt3:*:%s:%s::%s:/bin/bash\\n" "$users" "$(id -u)" "$(id -g)" "$HOME" > /etc/passwd; mkdir -p "$HOME/.local/bin" "$XDG_CACHE_HOME"'
 report "ready $(cut -d' ' -f1,2 /etc/ssh/ssh_host_ed25519_key.pub)"
 `;

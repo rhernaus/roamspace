@@ -826,7 +826,7 @@ const make = Effect.fn("WorkspaceHost.make")(function* (options: {
           Effect.andThen(whole ? Effect.void : contents.mustBeWhole(stage)),
           Effect.onError(() => Effect.ignore(discard(stage))),
           Effect.mapError((error) =>
-            whole ? error : refuse("local-state", `Since the update, it cannot be saved while it runs. Restart it once with \`roamspace restart ${name}\`. ${error.message}`),
+            whole ? error : refuse("local-state", `Since the update, it cannot be saved while it runs. Restart it once with \`roamspace restart ${name}\`, or, if that says that it needs something, save it with \`roamspace release ${name}\`. ${error.message}`),
           ),
         );
         return { record, whole };

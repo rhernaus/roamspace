@@ -884,7 +884,7 @@ const execCommand = Command.make("exec", {
   ),
 }).pipe(
   Command.withDescription(
-    "Run a command in a workspace on this machine, such as `roamspace exec demo -- bash`. It gets your input, and waits while a save holds the workspace still.",
+    "Run a command in a workspace on this machine, such as `roamspace exec demo -- bash`. It gets your input.",
   ),
   Command.withHandler((flags) =>
     withMachine(

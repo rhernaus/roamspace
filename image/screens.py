@@ -496,8 +496,8 @@ def screen() -> dict:
         time.sleep(0.1 if left and had_one else 0)
     else:
         conn.close()
-        raise RuntimeError("This workspace has no screens. Its machine needs Podman, or Docker 28 or newer, and the "
-                           "workspace a restart with the newest roamspace. Tell the user. Just after a start, try again in a minute.")
+        raise RuntimeError("This workspace has no screens. Just after a start, try again in a minute. If that does not help, see "
+                           "/tmp/session.log and /var/log/roamspace.log, and tell the user.")
     mine.update(conn=conn, io=conn.makefile("rw"))
     mine.update(ask({"op": "create", "label": os.path.basename(os.getcwd()), "session": session}))
     if had_one:

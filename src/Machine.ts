@@ -1371,7 +1371,6 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
         )
           return result.failure.message;
         state.failures += 1;
-        // Every attempt freezes the workspace for a moment.
         state.retryAt = now + Math.min(SAVE_RETRY_MAX_MS, 10_000 * 2 ** state.failures);
         yield* report(name, state, result.failure.message);
         return result.failure.message;
