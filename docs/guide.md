@@ -262,7 +262,7 @@ size gives the same machine, unless they add `--another`. [How that works](how-i
 - **The provider sees the projects that go there**, with their Git history. Agents with a budget send them without
   asking you. So keep a project that must stay on your machines in a workspace for which nobody rents.
 - **The budget is no limit on your bill.** It counts the price per hour of what agents rent, not taxes, the plan, or
-  your own `burst`. At Google, it also does not count data that leaves the machine. Check the provider's dashboard
+  your own `burst`. At AWS and Google, data that leaves the machine can cost extra. Check the provider's dashboard
   now and then. Agents only rent at Boat while it cannot charge for extra starts. Boat's own tool turns that off:
   `boat billing extra-starts fail`.
 - **If the machine at home is off,** Boat and Google still delete a rented one when its hours are over. At AWS, it should
