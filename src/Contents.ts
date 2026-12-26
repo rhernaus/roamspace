@@ -57,6 +57,8 @@ export class WorkspaceContents extends Context.Service<
     readonly protect: (parent: string, open?: "open") => Effect.Effect<void, WorkspaceContentsError>;
     /** Copies everything at once, however much it is, while programs go on. As a loss of power at that moment would leave it. */
     readonly snapshot: (directory: string, target: string) => Effect.Effect<void, WorkspaceContentsError>;
+    /** Fails if a snapshot misses something: it has an empty folder in place of a subvolume that was inside. */
+    readonly mustBeWhole: (snapshot: string) => Effect.Effect<void, WorkspaceContentsError>;
     /** Deletes a subvolume at once. False if it is none, or if this user may not do that. */
     readonly drop: (directory: string) => Effect.Effect<boolean>;
     /**
@@ -229,6 +231,16 @@ const make = Effect.gen(function* () {
     const problem = yield* btrfs("snapshot", directory, target);
     if (problem !== null) return yield* new WorkspaceContentsError({ detail: `Could not make a snapshot of the workspace. ${problem}` });
   });
+  const mustBeWhole = Effect.fn("WorkspaceContents.mustBeWhole")(function* (directory: string) {
+    // btrfs gives such a folder this number.
+    const args = [directory, "-path", `${directory}/cache`, "-prune", "-o", "-type", "d", "-inum", "2", "-print", "-quit"];
+    // Its exit code also says that it may not look into a folder.
+    const { stdout } = yield* runner
+      .run({ command: "find", args, timeout: "5 minutes" })
+      .pipe(Effect.mapError(failed("Could not read the workspace.")));
+    if (stdout !== "")
+      return yield* new WorkspaceContentsError({ detail: `A save would miss the btrfs subvolume ${path.relative(directory, stdout.trim())}.` });
+  });
   const sync = (directory: string) =>
     Effect.asVoid(run("Could not write the workspace to disk.", "sync", ["-f", directory]));
 
@@ -281,6 +293,7 @@ const make = Effect.gen(function* () {
     canCreate,
     protect,
     snapshot,
+    mustBeWhole,
     drop,
     forgetAddresses,
     separateHistory,

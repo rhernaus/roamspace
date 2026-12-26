@@ -8,7 +8,7 @@ own=/run/roamspace
 # What a workspace from before 0.18.0 had installed. It only kept the names, and its system was another one. The list goes when
 # this is done, so after a stop halfway or without a network, the next start does it again.
 install_once() {
-  local list=/state/packages names=() name failed=() options=(-q -y -o DPkg::Lock::Timeout=600)
+  local list=/state/.packages-before-0.18.0 names=() name failed=() options=(-q -y -o DPkg::Lock::Timeout=600)
   [ -e "$list" ] || return 0
   mapfile -t names < <(grep . "$list" || true)
   if [ ${#names[@]} -gt 0 ]; then

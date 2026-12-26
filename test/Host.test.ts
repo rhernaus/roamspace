@@ -35,7 +35,7 @@ const makeWorld = Effect.gen(function* () {
   let messageDuringStop = false;
   let size = 1;
   /** What this machine cannot do. */
-  let cannot: "run" | "snapshot" | undefined;
+  let cannot: "run" | "snapshot" | "see a subvolume" | undefined;
   /** Each upload, and whether it was of a whole disk. */
   const uploads: Array<{ directory: string; whole: boolean }> = [];
   const open = new Set<string>();
@@ -308,6 +308,10 @@ const makeWorld = Effect.gen(function* () {
               subvolumes.add(target);
               return Effect.orDie(fs.copy(source, target));
             }),
+          ),
+        mustBeWhole: () =>
+          Effect.suspend(() =>
+            cannot === "see a subvolume" ? Effect.fail(new WorkspaceContents.WorkspaceContentsError({ detail: "A save would miss it." })) : Effect.void,
           ),
         drop: (directory) =>
           Effect.suspend(() =>
@@ -691,9 +695,12 @@ it.effect("an old workspace goes on where the new version cannot run it, and can
     world.setBusy(0);
     yield* a.save;
     assert.isFalse(world.uploads.at(-1)!.whole);
-    // Without btrfs.
-    world.makeUnable("snapshot");
-    assert.include((yield* Effect.flip(a.save)).message, `roamspace restart ${NAME}`);
+    // Without btrfs, or with something that a snapshot misses.
+    for (const what of ["snapshot", "see a subvolume"] as const) {
+      world.makeUnable(what);
+      assert.include((yield* Effect.flip(a.save)).message, `roamspace restart ${NAME}`);
+      assert.isFalse(yield* fs.exists(stageOf(a)));
+    }
     yield* a.release;
     world.makeUnable(undefined);
     yield* b.start();
@@ -782,6 +789,68 @@ it.effect("a workspace whose files are gone does not start empty, and can contin
     yield* fs.remove(container!.directory, { recursive: true });
     yield* a.start({ continueFromLastSave: true });
     assert.strictEqual(yield* a.work, "one\n");
+  }).pipe(Effect.scoped, provide),
+);
+
+it.effect("a workspace whose /state is gone, with its system still there, never replaces the last good save", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const world = yield* makeWorld;
+    const a = world.machine("a");
+    yield* a.start({ create: { image } });
+    yield* a.write("one");
+    yield* a.save;
+    const [container] = yield* a.running;
+    const state = `${container!.directory}/state`;
+    yield* fs.remove(state, { recursive: true });
+    yield* fs.makeDirectory(state);
+    for (const attempt of [Effect.asVoid(a.save), Effect.asVoid(a.release)])
+      assert.include((yield* Effect.flip(attempt)).message, "--continue-from-last-save");
+    world.containers.clear();
+    for (const attempt of [Effect.asVoid(a.supervise), Effect.asVoid(a.start())])
+      assert.include((yield* Effect.flip(attempt)).message, "--continue-from-last-save");
+    yield* a.start({ continueFromLastSave: true });
+    assert.strictEqual(yield* a.work, "one\n");
+  }).pipe(Effect.scoped, provide),
+);
+
+it.effect("storage from before a release does not bring back the files of the machine that released", () =>
+  Effect.gen(function* () {
+    const world = yield* makeWorld;
+    const [a, b] = [world.machine("a"), world.machine("b")];
+    yield* a.start({ create: { image } });
+    yield* a.write("one");
+    yield* a.save;
+    yield* a.start({ restart: true });
+    const copy = world.objects.get(NAME)!;
+    yield* a.release;
+    yield* b.start();
+    yield* b.write("two");
+    yield* b.save;
+    world.objects.set(NAME, copy);
+    assert.strictEqual(yield* a.supervise, "not-here");
+    assert.isTrue(Exit.isFailure(yield* Effect.exit(a.start())));
+    assert.lengthOf(yield* a.running, 0);
+  }).pipe(Effect.scoped, provide),
+);
+
+it.effect("an old workspace that died during a turn can be released, also where it cannot start again", () =>
+  Effect.gen(function* () {
+    const world = yield* makeWorld;
+    const [a, b] = [world.machine("a"), world.machine("b")];
+    yield* a.start({ create: { image } });
+    yield* a.write("one");
+    yield* a.age;
+    world.setBusy(1);
+    // While it runs, that turn counts.
+    assert.include((yield* Effect.flip(a.release)).message, "A turn in demo");
+    world.containers.clear();
+    world.makeUnable("run");
+    assert.include((yield* Effect.flip(a.supervise)).message, "Podman");
+    yield* a.release;
+    world.makeUnable(undefined);
+    yield* b.start();
+    assert.strictEqual(yield* b.work, "one\n");
   }).pipe(Effect.scoped, provide),
 );
 

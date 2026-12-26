@@ -290,7 +290,8 @@ that you have.
    ```
 
 3. **Start** the workspaces that you released: `roamspace start demo`. Each comes back from its last save, as after a move.
-4. **Delete** `workspaces.old` when all works.
+4. **Delete** `workspaces.old` when all works. It still has what no save holds, such as files that `roamspace release` could not read,
+   and old copies that `roamspace list` showed. So first look if you need any of that.
 
 **What is slower than on other disks:** programs that wait for the disk at each change, such as Postgres. In a test, that took 12 to
 14 ms instead of 2. T3 Code itself was as fast as before. With a disk or partition of its own, btrfs should lose less. Then leave
@@ -764,7 +765,7 @@ or Tailscale stays, and so do old files on other machines that ran it: run the s
 rented, and run `roamspace release` for each workspace here. That saves it, and `roamspace list` shows any problem.
 
 If you made [a file or disk with btrfs](#a-disk-with-btrfs) for them, first unmount it, and take its line out of `/etc/fstab`.
-Otherwise, delete each workspace here with `roamspace delete`, because its files belong to several users.
+Otherwise, first run `podman unshare rm -rf ~/.roamspace/workspaces`, because its files belong to several users.
 
 ```sh
 systemctl --user disable --now roamspace

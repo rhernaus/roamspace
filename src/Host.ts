@@ -346,6 +346,8 @@ const make = Effect.fn("WorkspaceHost.make")(function* (options: {
   ): boolean =>
     stored !== undefined &&
     lease?.current?.claim === stored.record.claim &&
+    // Released, or lost to another machine: then the storage went back to a copy from before that, and the newest work is elsewhere.
+    (stored.record.state !== "active" || lease.phase === "running") &&
     ([lease.current.from, ...lease.saved].includes(stored.record.snapshot) || wentBack(stored, lease));
 
   /**
@@ -368,7 +370,7 @@ const make = Effect.fn("WorkspaceHost.make")(function* (options: {
     if (lease.current === null) return false;
     const home = homeDir(name, lease.current);
     if (!(yield* local(fs.exists(home)))) return false;
-    if (lease.current.disk === true) return yield* local(fs.exists(path.join(stateDir(name, lease.current.state), "system")));
+    if (lease.current.disk === true && !(yield* local(fs.exists(path.join(stateDir(name, lease.current.state), "system"))))) return false;
     // Only a new workspace has nothing yet.
     return stored?.record.snapshot === null || (yield* local(fs.readDirectory(home))).length > 0;
   });
@@ -749,12 +751,7 @@ const make = Effect.fn("WorkspaceHost.make")(function* (options: {
             );
             return attached._tag === "Success" ? ("running" as const) : ("no-docker" as const);
           }
-          // Docker would make an empty folder in its place, and the next save would replace the last good one.
-          if (!(yield* hasFiles(name, lease, stored)))
-            return yield* refuse(
-              "local-state",
-              `The files of ${name} are gone from this machine: ${stateDir(name, lease.current!.state)}. Are they on a disk that is not mounted? If they are lost, continue from the last save with \`roamspace start ${name} --continue-from-last-save\`.`,
-            );
+          yield* mustHaveFiles(name, lease, stored);
           yield* claim(name, lease, lease.current!, stored, stored.record);
           return "started" as const;
         }),
@@ -800,10 +797,20 @@ const make = Effect.fn("WorkspaceHost.make")(function* (options: {
     return yield* keep(name, { ...noted, saved: [snapshot], saves: count });
   });
 
+  /** An engine makes an empty folder in place of one that is gone, and a save of that would replace the last good one. */
+  const mustHaveFiles = Effect.fn("WorkspaceHost.mustHaveFiles")(function* (name: string, lease: Lease, stored: WorkspaceRecords.StoredRecord) {
+    if (!(yield* hasFiles(name, lease, stored)))
+      return yield* refuse(
+        "local-state",
+        `The files of ${name} are gone from this machine: ${stateDir(name, lease.current!.state)}. Are they on a disk that is not mounted? If they are lost, continue from the last save with \`roamspace start ${name} --continue-from-last-save\`.`,
+      );
+  });
+
   const saveable = Effect.fn("WorkspaceHost.saveable")(function* (name: string) {
     const { stored, lease } = yield* owned(name);
     if (stored.record.state !== "active")
       return yield* refuse("claimed-first", `${name} is already saved and released.`);
+    yield* mustHaveFiles(name, lease, stored);
     return { record: stored.record, whole: lease.current!.disk === true, directory: stateDir(name, lease.current!.state) };
   });
 
@@ -815,6 +822,9 @@ const make = Effect.fn("WorkspaceHost.make")(function* (options: {
         const { record, whole, directory } = yield* saveable(name);
         yield* local(discard(stage));
         yield* contents.snapshot(directory, stage).pipe(
+          // Only before 0.18.0 could an agent make one.
+          Effect.andThen(whole ? Effect.void : contents.mustBeWhole(stage)),
+          Effect.onError(() => Effect.ignore(discard(stage))),
           Effect.mapError((error) =>
             whole ? error : refuse("local-state", `Since the update, it cannot be saved while it runs. Restart it once with \`roamspace restart ${name}\`. ${error.message}`),
           ),
@@ -974,7 +984,10 @@ const make = Effect.fn("WorkspaceHost.make")(function* (options: {
       }
       // Old saves can be on their way out for minutes. The workspace goes on meanwhile.
       yield* saves.free(stored.record.workspace);
-      yield* stopIdle(name, lease);
+      yield* mustHaveFiles(name, lease, stored);
+      // With Docker, one from before 0.18.0 cannot start here again. If it died during a turn, that turn never ends.
+      if (lease.current!.disk !== true && !["running", "paused"].includes(yield* containers.status(lease.id))) yield* containers.stop(lease.id);
+      else yield* stopIdle(name, lease);
       const snapshot = yield* saves.backup({
         name,
         workspace: stored.record.workspace,

@@ -429,7 +429,7 @@ const make = Effect.fn("WorkspaceContainers.make")(function* (options: Container
   const adopt = (from: string, state: string) =>
     runAsRoot("copy the workspace's files", [
       // No save ever had the cache. All caches are in /tmp now.
-      "sh", "-c", 'mkdir -m 700 "$2" && cd "$1" && find . -mindepth 1 -maxdepth 1 ! -name cache -exec cp -a --reflink=auto -t "$2" {} +', "sh", from, state,
+      "sh", "-c", 'mkdir -m 700 "$2" && cd "$1" && find . -mindepth 1 -maxdepth 1 ! -name cache -exec cp -a --reflink=auto -t "$2" {} + && { [ ! -e "$2/packages" ] || mv "$2/packages" "$2/.packages-before-0.18.0"; }', "sh", from, state,
     ]);
 
   const canRun = Effect.suspend(() =>

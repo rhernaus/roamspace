@@ -96,6 +96,20 @@ it.live.skipIf(strict === undefined)("where this user cannot delete a snapshot, 
   }).pipe(Effect.provide(live)),
 );
 
+onDisk("notices a subvolume inside, which a snapshot leaves out", (contents, state, stage) =>
+  Effect.gen(function* () {
+    for (const folder of ["cache", "code"]) {
+      NodeFS.mkdirSync(`${state}/${folder}`);
+      execFileSync("btrfs", ["subvolume", "create", `${state}/${folder}/inner`]);
+      NodeFS.writeFileSync(`${state}/${folder}/inner/work`, "work");
+      yield* contents.snapshot(state, stage);
+      const seen = yield* Effect.result(contents.mustBeWhole(stage));
+      assert.strictEqual(seen._tag === "Failure" ? seen.failure.message : "", folder === "cache" ? "" : "A save would miss the btrfs subvolume code/inner.");
+      assert.isTrue(yield* contents.drop(stage));
+    }
+  }),
+);
+
 onDisk("can be used if snapshots work, and a snapshot fails loudly if not", (contents, state, stage) =>
   Effect.gen(function* () {
     const parent = NodeFS.mkdtempSync(`${disk}/test-`);
