@@ -168,7 +168,7 @@ Agents are root in the container, and nothing on your machine:
   choose where the service writes on your machine.
 - **The service never runs a program of the container with more rights** than the container has. An agent can have
   changed it.
-- **What an agent changes in the system** is written to `/state` a few seconds after each `sudo`, and before a stop: a
+- **What an agent changes in the system** is written to `/state` a few seconds after each `sudo`, and before each save and stop: a
   list of packages, and one file with what differs from the image. [One script](../image/as-root.sh) does that.
 - **With a control group of its own**, the workspace's user can run a small `systemd` beside T3 Code. Each screen is a group in it, so
   that all of it can be stopped at once, and that a program that uses too much memory ends alone.

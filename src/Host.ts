@@ -806,7 +806,8 @@ const make = Effect.fn("WorkspaceHost.make")(function* (options: {
   });
 
   const save = Effect.fn("WorkspaceHost.save")(function* (name: string) {
-    const { directory } = yield* saveable(name);
+    const { directory, lease } = yield* saveable(name);
+    if ((yield* containers.status(lease.id)) === "running") yield* containers.keepChanges(lease.id);
     if (yield* contents.canSnapshot(directory)) {
       // What is written now does not have to be written while the workspace stands still.
       yield* Effect.ignore(contents.sync(directory));

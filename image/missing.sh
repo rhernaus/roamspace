@@ -24,7 +24,7 @@ if [ -n "$tool" ] && [ -z "${ROAMSPACE_MISSING:-}" ]; then
   fi
 fi
 echo "$name: command not found" >&2
-packages=$(grep -m 4 "^$name " /usr/local/lib/roamspace/commands 2> /dev/null | cut -d' ' -f2 | paste -sd' ')
+packages=$(awk -v name="$name" '$1 == name {print $2}' /usr/local/lib/roamspace/commands 2> /dev/null | head -n 4 | paste -sd' ')
 case $packages in
   '') echo "Debian has no such command. Look for it with \`apt-cache search\` or \`mise registry\`, or use \`npx\` or \`uvx\`." >&2 ;;
   *' '*) echo "It is in these Debian packages: $packages. Install one with: apt-get install -y <package>" >&2 ;;

@@ -4,66 +4,73 @@
 # restart or a move, although only /state is kept. The service on the owner's machine never runs this with more rights
 # than the container has, because an agent can change it.
 #   start <uid> <gid>     at each start, before T3 Code
-#   keep                  writes the changes down now, and gives what root made in /state to the workspace's user
+#   keep [changed]        writes the changes down now, and gives what root made in /state to the workspace's user. With
+#                         `changed`, only if someone used sudo since the last time
 set -euo pipefail
 export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin HOME=/root LC_ALL=C.UTF-8 DEBIAN_FRONTEND=noninteractive
 umask 022
-own=/run/roamspace image=/usr/local/lib/roamspace
+own=/run/roamspace
 changes=/state/system.tar packages=/state/packages
-places=(etc opt root srv usr/local usr/share/keyrings)
+# A half one is not in a save.
+new=/state/cache/roamspace
 
 give() { chown "$(cat "$own/user")" "$@"; }
-restore() { [ ! -s "$changes" ] || tar xpf "$changes" -C /; }
-added() { comm -13 "$image/packages" <(apt-mark showmanual | sort); }
 
 keep() {
   exec 8> "$own/lock"
   flock 8
+  touch "$own/keeping"
+  mkdir -p "$new"
   find /state -xdev -path /state/cache -prune -o -uid 0 -exec chown -h "$(cat "$own/user")" {} + 2> /dev/null || true
-  # Until they are all back, those that are missing were not removed by anybody.
-  if [ -e "$own/installed" ]; then added; else { added; cat "$packages" 2> /dev/null || true; } | sort -u; fi > "$packages.next"
-  give "$packages.next" && mv "$packages.next" "$packages"
-  # Something is wrong with the old one, so do not replace it.
-  [ -e "$own/restored" ] || return 0
-  # Users come back with their packages. The engine writes the names of this machine. What a package or the image
-  # brought is there again anyway, except for settings.
-  cat "$image/files" /var/lib/dpkg/info/*.list | sed 's|^/||' | grep -v '^etc/' | sort -u > "$own/known"
-  (cd / && find "${places[@]}" -xdev ! -type d ! -type s -cnewer "$own/began" 2> /dev/null || true) \
-    | grep -vE '^(etc/(passwd|group|g?shadow|subuid|subgid)-?|etc/(hosts|hostname|resolv\.conf|mtab|machine-id|ld\.so\.cache|\.pwd\.lock)|root/\.cache/.*)$' \
-    | sort -u | comm -23 - "$own/known" > "$own/changed" || true
-  tar cf "$changes.next" -C / --no-recursion --ignore-failed-read -T "$own/changed" 2> /dev/null || true
-  if cmp -s "$changes.next" "$changes" || { [ ! -s "$own/changed" ] && [ ! -e "$changes" ]; }; then rm "$changes.next"; else
-    give "$changes.next" && mv "$changes.next" "$changes"
-  fi
-}
 
-# Those that are not in Debian also need their source, which `restore` brought back.
+  # Those that could not be installed again were not removed by anybody.
+  apt-mark showmanual | sort > "$own/manual"
+  [ -s "$own/manual" ]
+  { comm -13 /usr/local/lib/roamspace/packages "$own/manual"; cat "$own/missing"; } | sort -u > "$new/packages"
+  give "$new/packages"
+  mv "$new/packages" "$packages"
+
+  # The old ones could not all be put back, so do not replace them.
+  [ -e "$own/restored" ] || { echo "$changes could not be put back, so it is not replaced." >&2; return 1; }
+  # Users come back with their packages, and the engine writes the names of this machine. What a package brought is there
+  # again anyway, except for settings.
+  sed 's|^/||' /var/lib/dpkg/info/*.list | grep -v '^etc/' | sort -u > "$own/known"
+  { cd / && find etc opt root srv usr/local usr/share/keyrings -xdev ! -type s -cnewer "$own/began" 2> /dev/null || true; } \
+    | { grep -vE '^(etc/(passwd|group|g?shadow|subuid|subgid)-?|etc/(hosts|hostname|resolv\.conf|mtab|machine-id|ld\.so\.cache|\.pwd\.lock)|root/\.cache(/.*)?)$' || true; } \
+    | sort -u | comm -23 - "$own/known" > "$own/changed"
+  # 1 is for a file that changed meanwhile. The next time has it.
+  tar cSf "$new/system.tar" -C / --no-recursion --ignore-failed-read -T "$own/changed" 2> "$own/tar" || [ $? = 1 ] || { tail -n 2 "$own/tar" >&2; rm -f "$new/system.tar"; return 1; }
+  give "$new/system.tar"
+  mv "$new/system.tar" "$changes"
+  mv "$own/keeping" "$own/kept"
+}
+unkept() { [ ! -e "$own/kept" ] || [ /var/log/sudo.log -nt "$own/kept" ]; }
+
+# Those that are not from Debian also need their source, which is back already.
 install_again() {
-  local missing=()
-  mapfile -t missing < <(comm -13 <(dpkg-query -W -f '${Package}\n' | sort -u) <(sort -u "$packages" 2> /dev/null))
-  if [ ${#missing[@]} -gt 0 ]; then
-    for _ in $(seq 60); do ! apt-get -q -o APT::Update::Error-Mode=any update || break; sleep 10; done
-    local options=(-q -y -o DPkg::Lock::Timeout=600 -o Dpkg::Options::=--force-confold)
-    # One of them can be gone.
-    apt-get "${options[@]}" install -- "${missing[@]}" || for name in "${missing[@]}"; do apt-get "${options[@]}" install -- "$name" || failed=1; done
-    # Their install scripts can have changed it.
-    restore
-  fi
+  local names=() name options=(-q -y -o DPkg::Lock::Timeout=600 -o Dpkg::Options::=--force-confold)
+  mapfile -t names < "$own/missing"
+  [ ${#names[@]} -gt 0 ] || return 0
+  for _ in $(seq 60); do ! apt-get -q -o APT::Update::Error-Mode=any update || break; sleep 10; done
+  # One of them can be gone.
+  apt-get "${options[@]}" install -- "${names[@]}" || for name in "${names[@]}"; do apt-get "${options[@]}" install -- "$name" || true; done
+  comm -13 <(dpkg-query -W -f '${Package}\n' | sort -u) <(sort -u "$own/missing") > "$own/missing.next"
+  mv "$own/missing.next" "$own/missing"
+  [ ! -s "$own/missing" ] || echo "These packages could not be installed again: $(paste -sd' ' "$own/missing")"
+  # Now the users of these packages are there, who own some of the files. What someone changed meanwhile stays.
+  [ ! -s "$changes" ] || tar xpf "$changes" -C / --keep-newer-files 2> /dev/null || true
 }
 
 watch() {
-  local failed='' dirty='' waited=0
+  local waited=0
   install_again
-  [ -n "$failed" ] || touch "$own/installed"
+  touch "$own/installed"
   [ ! -e /state/startup.sh ] || bash /state/startup.sh || echo "/state/startup.sh failed."
-  touch "$own/seen"
   while sleep 5; do
-    if [ /var/log/sudo.log -nt "$own/seen" ]; then dirty=1; touch "$own/seen"; fi
     # Not halfway through an installation, but do not wait forever for a program that stays.
-    if pgrep -x sudo > /dev/null; then dirty=1 waited=$((waited + 1)); [ "$waited" -ge 12 ] || continue; fi
+    if pgrep -ax sudo | grep -qv roamspace/as-root; then waited=$((waited + 1)); [ "$waited" -ge 12 ] || continue; else unkept || [ "$waited" -gt 0 ] || continue; fi
     waited=0
-    [ -z "$dirty" ] || nice "$0" keep || echo "The changes could not be written down."
-    dirty=
+    nice "$0" keep || echo "The changes could not be written down."
   done
 }
 
@@ -93,10 +100,11 @@ case $1 in
     chmod 644 /etc/passwd /etc/group
     install -d -m 700 -o "$2" -g "$3" "/run/user/$2"
     touch "$own/began"
-    if restore; then touch "$own/restored"; else echo "The changes in $changes could not all be put back."; fi
+    if [ ! -s "$changes" ] || tar xpf "$changes" -C /; then touch "$own/restored"; else echo "The changes in $changes could not all be put back."; fi
+    comm -13 <(dpkg-query -W -f '${Package}\n' | sort -u) <(sort -u "$packages" 2> /dev/null) > "$own/missing"
     divide "$2" "$3" || echo "So there are no screens in this workspace."
     setsid "$0" watch > /var/log/roamspace.log 2>&1 < /dev/null &
     ;;
-  keep) keep ;;
+  keep) [ "${2:-}" = changed ] && ! unkept || keep ;;
   watch) watch ;;
 esac

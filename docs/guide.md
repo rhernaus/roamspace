@@ -499,11 +499,13 @@ packages, change files in `/etc` and start services, as on a computer of their o
 | **Debian packages** that were installed, also from other sources | Installed again, some moments after the start |
 | **Changed files** in `/etc`, `/opt`, `/root`, `/srv` and `/usr/local` | Back |
 | **`/state/startup.sh`**, for all else, such as a service | Runs as root at each start |
-| **The rest of the system**, such as `/var` | As new. So keep databases in `/state` |
+| **The rest of the system**, such as `/var` | As new. So keep databases and large files in `/state` |
+| **Files of the image that were deleted** | Back |
 
 - **A command that is not there** says how to get it. About 45 well-known tools, such as `kubectl` and `terraform`, are
   installed at their first use.
-- **Files that root makes in `/state`** go to the workspace's user, so that they are saved.
+- **Files that root makes in `/state`** go to the workspace's user, so that they are saved. Those of other users, such as
+  of a database that runs as `postgres`, are not saved. So start databases without `sudo`.
 - **To start again with a clean system**, delete `/state/packages` and `/state/system.tar` on the machine while the
   workspace is released.
 - **Other machines do not have these changes.** There, use `away sudo apt-get install -y <package>`.

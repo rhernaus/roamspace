@@ -169,6 +169,7 @@ describe.skipIf(IMAGE === undefined)("a workspace", () => {
     const change = `
       echo setting > /etc/my-setting; mkdir -p /opt/mine && echo program > /opt/mine/program; chmod 751 /opt/mine/program
       printf '#!/bin/sh\\necho mine\\n' > /usr/local/bin/mine; chmod 755 /usr/local/bin/mine
+      echo '# mine' >> /usr/local/bin/tailscale; install -d -m 700 /opt/private
       echo secret > /state/workspaces/of-root; chmod 600 /state/workspaces/of-root
       apt-get install -y figlet`;
     assert.strictEqual(inside("sudo", "bash", "-c", change).status, 0);
@@ -176,6 +177,7 @@ describe.skipIf(IMAGE === undefined)("a workspace", () => {
     // Without waiting for it: a stop writes it down.
     await launch();
     assert.strictEqual(sh("cat /etc/my-setting; stat -c '%a %U' /opt/mine/program; mine; ls /run/started"), "setting\n751 root\nmine\n/run/started");
+    assert.strictEqual(sh("tail -1 /usr/local/bin/tailscale; stat -c %a /opt/private"), "# mine\n700");
     assert.strictEqual(sh("command -v figlet; ls /usr/games/sl"), "/usr/bin/figlet\n/usr/games/sl");
     assert.include(sh("cat /state/packages"), "figlet");
     // A save reads the files as the workspace's user.
@@ -183,7 +185,20 @@ describe.skipIf(IMAGE === undefined)("a workspace", () => {
     // Only what an agent changed is in there.
     const kept = sh("tar tf /state/system.tar").split("\n");
     assert.includeMembers(kept, ["etc/my-setting", "opt/mine/program", "usr/local/bin/mine"]);
-    for (const name of ["etc/passwd", "etc/hosts", "usr/local/bin/away"]) assert.notInclude(kept, name);
+    for (const name of ["etc/passwd", "etc/hosts", "usr/local/bin/away", "usr/games/sl"]) assert.notInclude(kept, name);
+
+    // A save asks for it first, so it has the last change too.
+    sh("echo last | sudo tee /etc/my-last");
+    await use((containers) => containers.keepChanges(ID));
+    const tar = path.join(state, "system.tar");
+    assert.include(spawnSync("tar", ["tf", tar], { encoding: "utf8" }).stdout, "etc/my-last");
+    // Without a change since, it does nothing. If it cannot be written, the old one stays.
+    const before = fs.statSync(tar).mtimeMs;
+    await use((containers) => containers.keepChanges(ID));
+    assert.strictEqual(fs.statSync(tar).mtimeMs, before);
+    const full = "echo x > /etc/my-other; ulimit -f 1; trap '' XFSZ; /usr/local/lib/roamspace/as-root keep";
+    assert.notStrictEqual(inside("sudo", "bash", "-c", full).status, 0);
+    assert.include(spawnSync("tar", ["tf", tar], { encoding: "utf8" }).stdout, "etc/my-last");
 
     // What is removed stays away. The service that watches for it does this by itself.
     assert.strictEqual(inside("sudo", "bash", "-c", "rm /etc/my-setting; apt-get remove -y figlet").status, 0);

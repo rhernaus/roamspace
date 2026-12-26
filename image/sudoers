@@ -1,3 +1,5 @@
 # An agent has this workspace to itself. Its environment stays, so that sudo finds the same tools and caches.
 Defaults !env_reset, !secure_path, logfile=/var/log/sudo.log
+# This one only reads what the others changed.
+Defaults!/usr/local/lib/roamspace/as-root !logfile
 t3 ALL=(ALL:ALL) NOPASSWD: ALL

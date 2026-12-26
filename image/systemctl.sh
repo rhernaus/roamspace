@@ -13,12 +13,12 @@ run() {
     return 5
   fi
   # Without this, that script calls systemctl, which is this one.
-  root env SYSTEMCTL_SKIP_REDIRECT=1 "/etc/init.d/$unit" "$verb"
+  root env SYSTEMCTL_SKIP_REDIRECT=1 "/etc/init.d/$unit" "$verb" "${@:3}"
 }
 case $name in
   service)
     [ $# -ge 2 ] || exec /usr/sbin/service "$@"
-    run "$1" "$2"
+    run "$@"
     ;;
   systemctl)
     words=() now=

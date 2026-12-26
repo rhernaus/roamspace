@@ -172,6 +172,7 @@ const makeWorld = Effect.gen(function* () {
           ),
         forgetDocker: (id) => engine(Effect.sync(() => void volumes.delete(id))),
         erase: () => Effect.void,
+        keepChanges: () => Effect.void,
         stop: (id) => engine(Effect.sync(() => void containers.delete(id))),
         exec: () => Effect.succeed(""),
         enter: (id) =>

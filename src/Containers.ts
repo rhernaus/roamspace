@@ -93,6 +93,8 @@ export class WorkspaceContainers extends Context.Service<
     readonly forgetDocker: (id: string) => Effect.Effect<void, ContainerError>;
     /** Removes a directory with files that a container made as another user. */
     readonly erase: (directory: string) => Effect.Effect<void, ContainerError>;
+    /** Writes down what changed in the system of a running workspace, so that a save has it. Never fails. */
+    readonly keepChanges: (id: string) => Effect.Effect<void>;
     readonly pause: (id: string) => Effect.Effect<void, ContainerError>;
     readonly unpause: (id: string) => Effect.Effect<void, ContainerError>;
     /** Returns only after the engine confirms the container is gone. */
@@ -154,8 +156,8 @@ export interface ContainerOptions {
 
 const containerName = (id: string) => `roamspace-${id}`;
 const helperName = (id: string) => `${containerName(id)}-docker`;
-/** In the image. See `image/as-root.sh`. */
-const KEEP = ["sudo", "-n", "/usr/local/lib/roamspace/as-root", "keep"];
+/** An image from before 0.15.0 has nothing to keep. See `image/as-root.sh`. */
+const KEEP = '[ ! -e /run/roamspace/began ] || exec sudo -n /usr/local/lib/roamspace/as-root keep "$@"';
 const LENT = "-lent";
 const LENT_NETWORK = "roamspace-lent-apart";
 
@@ -277,10 +279,18 @@ const make = Effect.fn("WorkspaceContainers.make")(function* (options: Container
       detail: "it is still listed",
     });
   });
+  // A workspace that cannot do this, such as when its disk is full, must still be able to stop, save and move.
+  const keepChanges = (id: string, onlyChanged: boolean) =>
+    execute(id, [], ["sh", "-c", KEEP, "sh", ...(onlyChanged ? ["changed"] : [])]).pipe(
+      Effect.asVoid,
+      Effect.catch((error) =>
+        Effect.logWarning(`The last changes to the system of this workspace are not kept. ${error.detail}`, { id }),
+      ),
+    );
   const stop = Effect.fn("WorkspaceContainers.stop")(function* (id: string) {
     const { workspace, helper } = yield* both(id);
     // What an agent changed in the system in the last moments. Nothing waits for one that does not answer.
-    if (workspace === "running") yield* Effect.ignore(execute(id, [], KEEP, { timeout: "2 minutes" }));
+    if (workspace === "running") yield* keepChanges(id, false);
     // The agents first, so that none asks something while the helper stops. That can take half a minute.
     if (helper !== "absent" && workspace === "running")
       yield* Effect.ignore(call("stop the workspace", ["stop", "-t", "30", containerName(id)]));
@@ -504,47 +514,60 @@ const make = Effect.fn("WorkspaceContainers.make")(function* (options: Container
     yield* options.asks.prepare(spec.name);
     const asks = options.asks.folders(spec.name);
     // Created first: that can take a while, and a created container does not run.
-    yield* call(
-      "create the workspace's container",
-      [
-        "create",
-        "--pull=never",
-        "--name",
-        containerName(spec.id),
-        "--hostname",
-        spec.name,
-        "--label",
-        `roamspace=${spec.id}`,
-        // Only the workspace host may start it again, after checking who owns it.
-        "--restart=no",
-        ...(podman ? ["--userns=keep-id"] : []),
-        ...options.dns.map((server) => `--dns=${server}`),
-        "--user",
-        options.user,
-        ...rights,
-        ...groups,
-        ...(extra?.flags ?? []),
-        // Browsers and databases need more than the usual 64 MB.
-        "--shm-size=1g",
-        "--tmpfs",
-        "/tmp:rw,exec,mode=1777",
-        "--env-file",
-        options.loginFile,
-        ...(spec.timeZone === undefined ? [] : ["-e", `TZ=${spec.timeZone}`]),
-        // It sees that it runs in a container, and would look for its own at another address.
-        ...(spec.docker ? ["-e", "TESTCONTAINERS_HOST_OVERRIDE=localhost"] : []),
-        "-v",
-        `${spec.directory}:/state`,
-        // `away` asks the service here. It can only read the answers.
-        "-v",
-        `${asks.in}:${ASKS}/in`,
-        "-v",
-        `${asks.out}:${ASKS}/out:ro`,
-        localImage(spec.image).tag,
-      ],
-      "2 minutes",
-    );
-    yield* call("start the workspace", ["start", containerName(spec.id)]);
+    const run = Effect.fnUntraced(function* (given: ReadonlyArray<string>) {
+      yield* call(
+        "create the workspace's container",
+        [
+          "create",
+          "--pull=never",
+          "--name",
+          containerName(spec.id),
+          "--hostname",
+          spec.name,
+          "--label",
+          `roamspace=${spec.id}`,
+          // Only the workspace host may start it again, after checking who owns it.
+          "--restart=no",
+          ...(podman ? ["--userns=keep-id"] : []),
+          ...options.dns.map((server) => `--dns=${server}`),
+          "--user",
+          options.user,
+          ...rights,
+          ...groups,
+          ...given,
+          // Browsers and databases need more than the usual 64 MB.
+          "--shm-size=1g",
+          "--tmpfs",
+          "/tmp:rw,exec,mode=1777",
+          "--env-file",
+          options.loginFile,
+          ...(spec.timeZone === undefined ? [] : ["-e", `TZ=${spec.timeZone}`]),
+          // It sees that it runs in a container, and would look for its own at another address.
+          ...(spec.docker ? ["-e", "TESTCONTAINERS_HOST_OVERRIDE=localhost"] : []),
+          "-v",
+          `${spec.directory}:/state`,
+          // `away` asks the service here. It can only read the answers.
+          "-v",
+          `${asks.in}:${ASKS}/in`,
+          "-v",
+          `${asks.out}:${ASKS}/out:ro`,
+          localImage(spec.image).tag,
+        ],
+        "2 minutes",
+      );
+      yield* call("start the workspace", ["start", containerName(spec.id)]);
+    });
+    yield* extra === undefined || extra.flags.length === 0
+      ? run([])
+      : run(extra.flags).pipe(
+          // Such as when NVIDIA's description is of an older driver. The workspace is worth more than its GPU.
+          Effect.catch((error) =>
+            Effect.logWarning(`It starts without devices. ${error.detail}`, { name: spec.name }).pipe(
+              Effect.andThen(removeOne(spec.id, "workspace")),
+              Effect.andThen(run([])),
+            ),
+          ),
+        );
     for (let attempt = 0; attempt < 480; attempt += 1) {
       if (yield* fs.exists(runtime).pipe(Effect.orElseSucceed(() => false))) {
         if (spec.docker)
@@ -641,10 +664,9 @@ const make = Effect.fn("WorkspaceContainers.make")(function* (options: Container
       id: string,
       flags: ReadonlyArray<string>,
       args: ReadonlyArray<string>,
-      { stdin, show = false, timeout = "10 minutes" }: {
+      { stdin, show = false }: {
         readonly stdin?: string;
         readonly show?: boolean;
-        readonly timeout?: "2 minutes" | "10 minutes";
       } = {},
     ) {
       const operation = "run a command in the workspace";
@@ -658,7 +680,7 @@ const make = Effect.fn("WorkspaceContainers.make")(function* (options: Container
           containerName(id),
           ...args,
         ],
-        timeout,
+        timeout: "10 minutes",
         ...(stdin === undefined ? {} : { stdin }),
       } as const;
       // The engine refuses while a save freezes the workspace, and the command never ran.
@@ -822,6 +844,7 @@ const make = Effect.fn("WorkspaceContainers.make")(function* (options: Container
     attachDocker,
     forgetDocker,
     erase,
+    keepChanges: (id) => keepChanges(id, true),
     pause,
     unpause,
     stop,
