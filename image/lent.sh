@@ -4,7 +4,7 @@
 set -euo pipefail
 free_mb() { df --output=avail -BM / | tail -1 | tr -dc 0-9; }
 [ "$(free_mb)" -ge 20480 ] || { echo "Its disk is almost full." >&2; exit 1; }
-printf 't3:x:%s:%s::%s:/bin/bash\n' "$(id -u)" "$(id -g)" "$HOME" >> /etc/passwd
+printf 't3:*:%s:%s::%s:/bin/bash\n' "$(id -u)" "$(id -g)" "$HOME" >> /etc/passwd
 ulimit -n "$(ulimit -Hn)" || true
 mkdir -p "$HOME/.local/bin" "$XDG_CACHE_HOME" /state/ssh
 cd /state/ssh

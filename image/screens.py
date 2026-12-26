@@ -386,7 +386,7 @@ def open_url(url: str) -> str:
         raise RuntimeError("Give the whole address, such as https://example.com.")
     with lock:
         n = screen()["n"]
-    spawn("chromium", "--no-sandbox", "--test-type", "--ozone-platform=x11", "--password-store=basic", "--no-first-run",
+    spawn("chromium", "--ozone-platform=x11", "--password-store=basic", "--no-first-run",
           "--no-default-browser-check", "--start-maximized", f"--user-data-dir={PROFILES}/{n}", url)
     return "It is opening. Take a screenshot in a moment."
 

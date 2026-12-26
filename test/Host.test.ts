@@ -29,7 +29,7 @@ const makeWorld = Effect.gen(function* () {
   const directory = yield* fs.makeTempDirectoryScoped();
   const objects = new Map<string, WorkspaceRecords.StoredRecord>();
   const snapshots = new Map<string, { workspace: string; work: string }>();
-  const containers = new Map<string, { directory: string; status: "running" | "paused"; timeZone?: string | undefined }>();
+  const containers = new Map<string, { directory: string; status: "running" | "paused"; devices?: boolean | undefined; timeZone?: string | undefined }>();
   let backups = 0;
   let messageDuringStop = false;
   let size = 1;
@@ -45,8 +45,6 @@ const makeWorld = Effect.gen(function* () {
   let isSnapshot = false;
   const subvolumes = new Set<string>();
   const docker = new Set<string>();
-  const equipped = new Set<string>();
-  const installed: string[] = [];
   /** What Docker in a workspace keeps, for each container. No save has it. */
   const volumes = new Set<string>();
   // Writes that left this machine without an answer and may still arrive.
@@ -149,7 +147,7 @@ const makeWorld = Effect.gen(function* () {
               assert.strictEqual(open.size, 0, "a program in another workspace cannot delete its files");
               // Docker makes a folder that is missing, and T3 Code puts its files there.
               yield* Effect.orDie(fs.makeDirectory(path.join(spec.directory, "t3"), { recursive: true }));
-              containers.set(spec.id, { directory: spec.directory, status: "running", timeZone: spec.timeZone });
+              containers.set(spec.id, { directory: spec.directory, status: "running", devices: spec.devices, timeZone: spec.timeZone });
               if (spec.docker) volumes.add(spec.id);
             }),
           ),
@@ -165,18 +163,7 @@ const makeWorld = Effect.gen(function* () {
               containers.get(id)!.status = "running";
             }),
           ),
-        equip: (id, claim) =>
-          engine(
-            Effect.sync(() => {
-              if (containers.has(id)) equipped.add(claim);
-            }),
-          ),
-        install: (id, packages) =>
-          engine(
-            Effect.sync(() => {
-              installed.push(...(containers.has(id) ? packages : ["in no container"]));
-            }),
-          ),
+        devices: Effect.succeed({ flags: [], found: [], problems: [] }),
         attachDocker: (spec) =>
           engine(
             Effect.sync(() => {
@@ -336,7 +323,6 @@ const makeWorld = Effect.gen(function* () {
         ),
       removePlanned: (planned: WorkspaceHost.Removal, force = false) =>
         use((host) => host.remove({ name: NAME, force, planned })),
-      install: (packages: ReadonlyArray<string>) => use((host) => host.install(NAME, packages)),
       supervise: use((host) => host.supervise(NAME)),
       status: use((host) => host.status(NAME)),
       all: use((host) => host.all),
@@ -364,8 +350,6 @@ const makeWorld = Effect.gen(function* () {
     containers,
     entered,
     docker,
-    equipped,
-    installed,
     volumes,
     makeUnreadable: (files: ReadonlyArray<string>) => {
       unreadable = files;
@@ -1333,23 +1317,6 @@ it("saves when a turn ends, although a save during that turn already counted it"
   assert.isTrue(isSaveDue(saved, { busy: 1, total: 4 }, 1000 + 5 * 60_000));
 });
 
-it.effect("agents get what a start leaves to the supervisor, also after a crash, and packages in the right container", () =>
-  Effect.gen(function* () {
-    const world = yield* makeWorld;
-    const a = world.machine("a");
-    yield* a.start({ create: { image } });
-    assert.strictEqual(world.equipped.size, 0);
-    assert.strictEqual(yield* a.supervise, "running");
-    assert.deepStrictEqual([...world.equipped], [world.objects.get(NAME)!.record.claim]);
-    // The same container name, and a new container.
-    yield* a.start({ restart: true });
-    yield* a.supervise;
-    assert.strictEqual(world.equipped.size, 2);
-    yield* a.install(["xxd"]);
-    assert.deepStrictEqual(world.installed, ["xxd"]);
-  }).pipe(Effect.scoped, provide),
-);
-
 it.effect("Docker moves along and can be switched, which restarts the workspace once", () =>
   Effect.gen(function* () {
     const world = yield* makeWorld;
@@ -1375,6 +1342,35 @@ it.effect("Docker moves along and can be switched, which restarts the workspace 
     world.docker.clear();
     yield* b.supervise;
     assert.strictEqual(world.docker.size, 0);
+    assert.strictEqual(yield* b.work, "one\n");
+  }).pipe(Effect.scoped, provide),
+);
+
+it.effect("the choice for devices moves along, and changing it restarts the workspace once", () =>
+  Effect.gen(function* () {
+    const world = yield* makeWorld;
+    const [a, b] = [world.machine("a"), world.machine("b")];
+    const epoch = () => world.objects.get(NAME)!.record.epoch;
+    const given = Effect.map(b.running, (all) => all.map(({ devices }) => devices));
+    yield* a.start({ create: { image, devices: true } });
+    yield* a.write("one");
+    yield* a.release;
+    yield* b.start();
+    assert.deepEqual(yield* given, [true]);
+
+    const before = epoch();
+    yield* b.start({ devices: true });
+    assert.strictEqual(epoch(), before, "already on");
+    // Another change says nothing about it, and the supervisor starts it the same way.
+    yield* b.start({ docker: true });
+    world.containers.clear();
+    yield* b.supervise;
+    assert.deepEqual(yield* given, [true]);
+    const later = epoch();
+    yield* b.start({ devices: false });
+    assert.strictEqual(epoch(), later + 1);
+    assert.isUndefined(world.objects.get(NAME)!.record.devices);
+    assert.deepEqual(yield* given, [false]);
     assert.strictEqual(yield* b.work, "one\n");
   }).pipe(Effect.scoped, provide),
 );

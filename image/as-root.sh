@@ -1,73 +1,102 @@
 #!/bin/bash
-# The only thing that runs as root in a workspace. Nobody in it can start this with any rights: the service on the
-# owner's machine does, from outside. An agent decides nothing here but the names of Debian packages.
-#   session <uid> <gid>            after each start. The second time, it does nothing
-#   install <package>...
+# What a workspace does as root, inside itself. Everyone in it can use sudo, so this decides nothing about safety. It
+# makes the container behave as a computer that stays: what an agent changes in the system is there again after a
+# restart or a move, although only /state is kept. The service on the owner's machine never runs this with more rights
+# than the container has, because an agent can change it.
+#   start <uid> <gid>     at each start, before T3 Code
+#   keep                  writes the changes down now, and gives what root made in /state to the workspace's user
 set -euo pipefail
-export PATH=/usr/sbin:/usr/bin:/sbin:/bin HOME=/root LC_ALL=C.UTF-8
+export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin HOME=/root LC_ALL=C.UTF-8 DEBIAN_FRONTEND=noninteractive
 umask 022
-cd /
-own=/run/roamspace
+own=/run/roamspace image=/usr/local/lib/roamspace
+changes=/state/system.tar packages=/state/packages
+places=(etc opt root srv usr/local usr/share/keyrings)
+
+give() { chown "$(cat "$own/user")" "$@"; }
+restore() { [ ! -s "$changes" ] || tar xpf "$changes" -C /; }
+added() { comm -13 "$image/packages" <(apt-mark showmanual | sort); }
+
+keep() {
+  exec 8> "$own/lock"
+  flock 8
+  find /state -xdev -path /state/cache -prune -o -uid 0 -exec chown -h "$(cat "$own/user")" {} + 2> /dev/null || true
+  # Until they are all back, those that are missing were not removed by anybody.
+  if [ -e "$own/installed" ]; then added; else { added; cat "$packages" 2> /dev/null || true; } | sort -u; fi > "$packages.next"
+  give "$packages.next" && mv "$packages.next" "$packages"
+  # Something is wrong with the old one, so do not replace it.
+  [ -e "$own/restored" ] || return 0
+  # Users come back with their packages. The engine writes the names of this machine. What a package or the image
+  # brought is there again anyway, except for settings.
+  cat "$image/files" /var/lib/dpkg/info/*.list | sed 's|^/||' | grep -v '^etc/' | sort -u > "$own/known"
+  (cd / && find "${places[@]}" -xdev ! -type d ! -type s -cnewer "$own/began" 2> /dev/null || true) \
+    | grep -vE '^(etc/(passwd|group|g?shadow|subuid|subgid)-?|etc/(hosts|hostname|resolv\.conf|mtab|machine-id|ld\.so\.cache|\.pwd\.lock)|root/\.cache/.*)$' \
+    | sort -u | comm -23 - "$own/known" > "$own/changed" || true
+  tar cf "$changes.next" -C / --no-recursion --ignore-failed-read -T "$own/changed" 2> /dev/null || true
+  if cmp -s "$changes.next" "$changes" || { [ ! -s "$own/changed" ] && [ ! -e "$changes" ]; }; then rm "$changes.next"; else
+    give "$changes.next" && mv "$changes.next" "$changes"
+  fi
+}
+
+# Those that are not in Debian also need their source, which `restore` brought back.
+install_again() {
+  local missing=()
+  mapfile -t missing < <(comm -13 <(dpkg-query -W -f '${Package}\n' | sort -u) <(sort -u "$packages" 2> /dev/null))
+  if [ ${#missing[@]} -gt 0 ]; then
+    for _ in $(seq 60); do ! apt-get -q -o APT::Update::Error-Mode=any update || break; sleep 10; done
+    local options=(-q -y -o DPkg::Lock::Timeout=600 -o Dpkg::Options::=--force-confold)
+    # One of them can be gone.
+    apt-get "${options[@]}" install -- "${missing[@]}" || for name in "${missing[@]}"; do apt-get "${options[@]}" install -- "$name" || failed=1; done
+    # Their install scripts can have changed it.
+    restore
+  fi
+}
+
+watch() {
+  local failed='' dirty='' waited=0
+  install_again
+  [ -n "$failed" ] || touch "$own/installed"
+  [ ! -e /state/startup.sh ] || bash /state/startup.sh || echo "/state/startup.sh failed."
+  touch "$own/seen"
+  while sleep 5; do
+    if [ /var/log/sudo.log -nt "$own/seen" ]; then dirty=1; touch "$own/seen"; fi
+    # Not halfway through an installation, but do not wait forever for a program that stays.
+    if pgrep -x sudo > /dev/null; then dirty=1 waited=$((waited + 1)); [ "$waited" -ge 12 ] || continue; fi
+    waited=0
+    [ -z "$dirty" ] || nice "$0" keep || echo "The changes could not be written down."
+    dirty=
+  done
+}
+
+# A systemd of the user's own needs a part of the control groups for itself. Only the owner of a group may move programs
+# into it, and only a group without programs can be divided.
+divide() {
+  local groups=/sys/fs/cgroup uid=$1 gid=$2
+  [ -e "$groups/cgroup.controllers" ] && [[ $(cat /proc/1/cgroup) =~ ^0::/$ ]] || { echo "The container has no control groups of its own."; return 1; }
+  mkdir -p "$groups/main" "$groups/session" 2> /dev/null || { echo "The container engine keeps control groups read-only."; return 1; }
+  for _ in $(seq 20); do
+    while read -r pid; do echo "$pid" > "$groups/main/cgroup.procs" || true; done < "$groups/cgroup.procs" 2> /dev/null
+    ! echo "+memory +pids" > "$groups/cgroup.subtree_control" 2> /dev/null || break
+    sleep 0.1
+  done
+  grep -qw memory "$groups/cgroup.subtree_control" || { echo "The control groups cannot be divided."; return 1; }
+  chown "$uid:$gid" "$groups/cgroup.procs" "$groups/session" "$groups"/session/cgroup.{procs,threads,subtree_control}
+  # Without this folder, systemd thinks that it cannot work here.
+  mkdir -p /run/systemd/system
+  touch "$own/divided"
+}
+
 case $1 in
-  session)
-    uid=$2 gid=$3
-    [ ! -e "$own/ready" ] || exit 0
+  start)
     mkdir -p "$own"
-    # Until now, the workspace's user could write these. An install script that trusts them could be led to a program of
-    # an agent. New files, because someone can still have the old ones open. Only once, because packages add users.
-    [ -e "$own/packages" ] || for file in passwd group; do
-      { sed "/^[^:]*:[^:]*:$([ $file = passwd ] && echo "$uid" || echo "$gid"):/d" "/usr/local/lib/roamspace/$file"
-        [ $file = group ] || echo "t3:x:$uid:$gid:T3 Code:/state/home:/bin/bash"
-        [ $file = passwd ] || echo "t3:x:$gid:"; } > "/etc/$file.new"
-      mv -f "/etc/$file.new" "/etc/$file"
-    done
-    touch "$own/packages"
-    # A systemd of the user's own needs a part of the control groups for itself. Only the owner of a group may move
-    # programs into it, and only a group without programs can be divided.
-    groups=/sys/fs/cgroup
-    # Never those of the machine itself. It is in `main` if this was interrupted.
-    [ -e "$groups/cgroup.controllers" ] && [[ $(cat /proc/1/cgroup) =~ ^0::/(main)?$ ]] || { echo "The container has no control groups of its own." >&2; exit 3; }
-    mkdir -p "$groups/main" "$groups/session" 2> /dev/null || { echo "The container engine keeps control groups read-only." >&2; exit 3; }
-    for _ in $(seq 20); do
-      while read -r pid; do echo "$pid" > "$groups/main/cgroup.procs" || true; done < "$groups/cgroup.procs" 2> /dev/null
-      ! echo "+memory +pids" > "$groups/cgroup.subtree_control" 2> /dev/null || break
-      sleep 0.1
-    done
-    grep -qw memory "$groups/cgroup.subtree_control" || { echo "The control groups cannot be divided." >&2; exit 3; }
-    chown "$uid:$gid" "$groups/cgroup.procs" "$groups/session" "$groups"/session/cgroup.{procs,threads,subtree_control}
-    # Without this folder, systemd thinks that it cannot work here.
-    mkdir -p /run/systemd/system /run/user
-    install -d -m 700 -o "$uid" -g "$gid" "/run/user/$uid"
-    touch "$own/ready"
+    echo "$2:$3" > "$own/user"
+    # start.sh had to write these before it could use sudo.
+    chmod 644 /etc/passwd /etc/group
+    install -d -m 700 -o "$2" -g "$3" "/run/user/$2"
+    touch "$own/began"
+    if restore; then touch "$own/restored"; else echo "The changes in $changes could not all be put back."; fi
+    divide "$2" "$3" || echo "So there are no screens in this workspace."
+    setsid "$0" watch > /var/log/roamspace.log 2>&1 < /dev/null &
     ;;
-  install)
-    shift
-    [ -e "$own/packages" ] || { echo "This workspace is not ready for packages." >&2; exit 1; }
-    [ $# -gt 0 ]
-    for name; do
-      # With a - at the end, apt would remove it.
-      [[ $name =~ ^[a-z0-9][a-z0-9+.-]*[a-z0-9+]$ ]] || { echo "$name is no name of a package." >&2; exit 1; }
-    done
-    exec 9> "$own/lock"
-    flock 9
-    export DEBIAN_FRONTEND=noninteractive TMPDIR=$own/tmp
-    install -d -m 700 "$TMPDIR"
-    # From here on with the rights that install scripts need, and no others.
-    limited() {
-      setpriv --no-new-privs --inh-caps=-all \
-        --bounding-set=-all,+chown,+dac_override,+fowner,+fsetid,+setgid,+setuid,+setfcap "$@" 9>&-
-    }
-    if [ -z "$(find "$own/updated" -mmin -720 2> /dev/null)" ]; then
-      # Otherwise it also succeeds without an answer.
-      limited apt-get -q -o APT::Update::Error-Mode=any update > /dev/null
-      touch "$own/updated"
-    fi
-    for name; do
-      limited apt-cache pkgnames "$name" | grep -xF -- "$name" > /dev/null || { echo "Debian has no package $name." >&2; exit 1; }
-    done
-    # Nothing that is here goes away for it.
-    limited apt-get -q -y --no-install-recommends --no-remove -o Dpkg::Options::=--force-confold install -- "$@" > "$own/log" 2>&1 ||
-      { grep -E '^(E:|dpkg: error)' "$own/log" | tail -n 5 >&2; exit 1; }
-    limited apt-get clean
-    ;;
+  keep) keep ;;
+  watch) watch ;;
 esac

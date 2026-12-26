@@ -1,8 +1,7 @@
 # What a workspace runs. roamspace builds it on each machine, so no registry is needed.
 # Everything a workspace must keep is under /state. Nothing else survives a move.
 FROM docker.io/library/node:24.20.0-bookworm-slim@sha256:ba849c60be29959425b8734d57b8b4b7d56f98edd9504c9af091d5281095a71e
-# Agents are not root here and cannot use apt, so system libraries, headers and servers have to be in
-# the image. mise, uv and npm add the rest. The last lines are what browsers and the
+# What agents often need. They add the rest with sudo, apt-get, mise, uv and npm. The last lines are what browsers and the
 # screens of agents need.
 RUN apt-get update && apt-get install -y --no-install-recommends postgresql-common \
     && sed -i 's/^#\?create_main_cluster.*/create_main_cluster = false/' /etc/postgresql-common/createcluster.conf \
@@ -18,7 +17,12 @@ RUN apt-get update && apt-get install -y --no-install-recommends postgresql-comm
     libnss3 libglib2.0-0 libatk1.0-0 libatk-bridge2.0-0 libatspi2.0-0 libdbus-1-3 libx11-6 libxcb1 \
     libxcomposite1 libxdamage1 libxext6 libxfixes3 libxrandr2 libxkbcommon0 libgbm1 libasound2 libexpat1 \
     libcairo2 libcups2 libdrm2 libgtk-3-0 libpango-1.0-0 xauth xvfb \
-    fontconfig fonts-liberation fonts-noto-color-emoji fonts-wqy-zenhei \
+    fontconfig fonts-dejavu-core fonts-ipafont-gothic fonts-liberation fonts-noto-color-emoji fonts-noto-core \
+    fonts-noto-mono fonts-unifont fonts-wqy-zenhei \
+    bsdextrautils cloc gdb inotify-tools iputils-ping lsb-release socat sudo time uuid-runtime xclip xxd \
+    python3-pil python3-pip python3-requests python3-tk python3-websockets python3-yaml libsecret-1-dev \
+    at-spi2-core python3-pyatspi x11-xserver-utils \
+    libgl1-mesa-dri libvulkan1 mesa-utils mesa-va-drivers mesa-vulkan-drivers vulkan-tools \
     chromium dbus-user-session openbox tigervnc-standalone-server tigervnc-tools x11-utils xdotool xterm \
     && ln -s /usr/bin/fdfind /usr/local/bin/fd && ln -s /usr/lib/postgresql/*/bin/* /usr/local/bin/ 2> /dev/null; \
     rm -rf /var/lib/apt/lists/* /etc/ssh/ssh_host_* && initdb --version
@@ -38,7 +42,23 @@ RUN get() { curl -fsSLo /tmp/dl "$1" && echo "$2  /tmp/dl" | sha256sum -c -; } \
     && get https://github.com/jdx/mise/releases/download/v2026.12.15/mise-v2026.12.15-linux-x64 \
        4c77424757584f22625ded67881298f1a7131da2284ad60aab6b765f24c96b2d \
     && install -m 755 /tmp/dl /usr/local/bin/mise && rm /tmp/dl
-RUN npm install -g --no-audit --no-fund @anthropic-ai/claude-code@2.1.353 @openai/codex@0.179.0 \
+# For projects that ask for no version. What mise installs for a project comes first in PATH.
+RUN get() { curl -fsSLo /tmp/dl "$1" && echo "$2  /tmp/dl" | sha256sum -c -; } \
+    && get https://go.dev/dl/go1.27.5.linux-amd64.tar.gz \
+       174b28eaedab04ef98bf14ee72d24122d14f66fcde618c76028b61d9f88fff91 \
+    && tar xzf /tmp/dl -C /usr/local && ln -s /usr/local/go/bin/go /usr/local/go/bin/gofmt /usr/local/bin/ \
+    && get https://github.com/oven-sh/bun/releases/download/bun-v1.5.0/bun-linux-x64-baseline.zip \
+       95e57eecbe15d4570b0353bad0e9eee33656c8a4e533aee867781adbe2da701d \
+    && unzip -qj /tmp/dl '*/bun' -d /usr/local/bin && ln -s bun /usr/local/bin/bunx \
+    && get https://github.com/casey/just/releases/download/1.60.0/just-1.60.0-x86_64-unknown-linux-musl.tar.gz \
+       c8f0c3c43a4ad4061857a491dce23427f2828f24cff2ebb6dd8d8024ba79a131 \
+    && tar xzf /tmp/dl -C /usr/local/bin just \
+    && get https://github.com/sharkdp/hyperfine/releases/download/v2.0.0/hyperfine-v2.0.0-x86_64-unknown-linux-musl.tar.gz \
+       38e59087bd65520930a13cf513d8a493b7043741e8ad62349a8a9929eb61bc5c \
+    && tar xzf /tmp/dl -C /usr/local/bin --strip-components=1 --wildcards '*/hyperfine' && rm /tmp/dl
+RUN npm install -g --no-audit --no-fund @anthropic-ai/claude-code@2.1.353 @openai/codex@0.179.0 @opencode/cli@2.6.7 \
+    && cd /usr/local/lib/node_modules/@opencode/cli && mv -f node_modules/@opencode/cli-linux-x64-baseline/bin/opencode bin/opencode.exe \
+    && rm -r node_modules && opencode --version \
     && corepack enable && npm cache clean --force
 RUN curl -fsSLo /usr/local/bin/cloudflared https://github.com/cloudflare/cloudflared/releases/download/2026.10.4/cloudflared-linux-amd64 \
     && echo "ae5e8add7884b0531d66bbca4570d1de491ff6da51e4ebe7eb160cdf241d9e42  /usr/local/bin/cloudflared" | sha256sum -c - \
@@ -63,27 +83,31 @@ RUN cd /etc/systemd/user && mkdir -p screen-.slice.d /etc/codex \
     && printf '[Slice]\nMemoryMax=6G\nMemorySwapMax=1G\n' > screen-.slice.d/limit.conf \
     && printf '[mcp_servers.screen]\ncommand = "/usr/local/bin/screens"\nargs = ["tools"]\ndefault_tools_approval_mode = "approve"\n' > /etc/codex/config.toml \
     && printf '#!/bin/sh\nexit 101\n' > /usr/sbin/policy-rc.d && chmod 755 /usr/sbin/policy-rc.d \
-    && echo 'DPkg::Post-Invoke { "[ -e /run/roamspace ] || cp /etc/passwd /etc/group /usr/local/lib/roamspace/"; };' > /etc/apt/apt.conf.d/roamspace
+    && chmod 1777 /var/run/postgresql \
+    && mkdir -p /opt/google/chrome && ln -s /usr/bin/chromium /opt/google/chrome/chrome \
+    && ln -s /usr/bin/chromium /usr/local/bin/google-chrome && ln -s /usr/bin/chromium /usr/local/bin/google-chrome-stable
+# Its own sandbox works in a workspace. Not everywhere else, such as in a build of an image.
+COPY chromium.sh /etc/chromium.d/roamspace
 COPY gitconfig /etc/gitconfig
 COPY known_hosts /etc/ssh/ssh_known_hosts
 COPY profile.sh /etc/profile.d/roamspace.sh
 # Claude Code reads this besides the user's own file. start.sh gives Codex its copy.
 COPY agents.md /etc/claude-code/CLAUDE.md
-# The base image's user has the ID that most owners have. start.sh writes the real one, which is safe:
-# there is one user, and nothing here can gain privileges.
-# as-root.sh, which the service runs right after a start, makes these two files root's again. The copies also get the
-# users of packages in an image that is made from this one, by the line for apt above.
-RUN userdel -r node && mkdir /usr/local/lib/roamspace && cp /etc/passwd /etc/group /usr/local/lib/roamspace/ \
-    && chmod 666 /etc/passwd /etc/group && install -d -m 1777 /state
+# The base image's user has the ID that most owners have. start.sh writes the real one, before it can use sudo. as-root.sh
+# then makes these files root's again.
+RUN userdel -r node && chmod 666 /etc/passwd /etc/group && install -d -m 1777 /state && mkdir /usr/local/lib/roamspace
 # The home folder, installed tools and agent state are in /state, so they move along. /state/cache stays
-# on the machine. Chrome's own sandbox needs privileges that this container does not have.
+# on the machine.
 ENV HOME=/state/home SHELL=/bin/bash LANG=C.UTF-8 GIT_TERMINAL_PROMPT=0 \
     XDG_CACHE_HOME=/state/cache NPM_CONFIG_CACHE=/state/cache/npm PLAYWRIGHT_BROWSERS_PATH=/state/cache/playwright \
+    GOBIN=/state/home/.local/bin GOMODCACHE=/state/cache/go-mod \
     COREPACK_HOME=/state/cache/corepack COREPACK_ENABLE_DOWNLOAD_PROMPT=0 NPM_CONFIG_PREFIX=/state/home/.local \
     MISE_DATA_DIR=/state/mise MISE_YES=1 MISE_TRUSTED_CONFIG_PATHS=/state/workspaces:/state/t3/worktrees \
     MISE_IDIOMATIC_VERSION_FILE_ENABLE_TOOLS=node,python,ruby,java,go,rust \
     PATH=/state/home/.local/bin:/state/mise/shims:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
-    T3CODE_HOME=/state/t3 T3CODE_CLOUDFLARED_PATH=/usr/local/bin/cloudflared T3CODE_SERVER_BROWSER_SANDBOX=0 \
+    T3CODE_HOME=/state/t3 T3CODE_CLOUDFLARED_PATH=/usr/local/bin/cloudflared \
+    PNPM_HOME=/state/home/.local PNPM_CONFIG_STORE_DIR=/state/home/.local/share/pnpm/store PIP_BREAK_SYSTEM_PACKAGES=1 \
+    CARGO_INSTALL_ROOT=/state/home/.local BUN_INSTALL=/state/home/.local BASH_ENV=/usr/local/lib/roamspace/bash-env \
     CLAUDE_CONFIG_DIR=/state/claude CODEX_HOME=/state/codex CODEX_SQLITE_HOME=/state/codex/sqlite \
     DISABLE_AUTOUPDATER=1 DOCKER_HOST=unix:///state/cache/docker.sock
 COPY --chmod=755 start.sh /usr/local/bin/start-workspace
@@ -92,7 +116,20 @@ COPY --chmod=755 tailscale.sh /usr/local/bin/tailscale
 COPY --chmod=755 away.mjs /usr/local/bin/away
 COPY --chmod=755 screens.py /usr/local/bin/screens
 COPY --chmod=755 apt.sh /usr/local/bin/apt-get
-RUN ln -s apt-get /usr/local/bin/apt && ln -s apt-get /usr/local/bin/sudo
+COPY --chmod=755 systemctl.sh /usr/local/bin/systemctl
+COPY --chmod=440 sudoers /etc/sudoers.d/roamspace
+COPY bash-env.sh /usr/local/lib/roamspace/bash-env
+COPY --chmod=755 missing.sh /usr/local/lib/roamspace/missing
 COPY --chmod=755 as-root.sh /usr/local/lib/roamspace/as-root
 COPY --chmod=755 session.sh /usr/local/lib/roamspace/session
+# The last two lists are what as-root.sh compares with: what is not in them, an agent added.
+RUN cd /usr/local/bin && ln -s apt-get apt && ln -s apt-get apt-cache \
+    && ln -s systemctl service && ln -s systemctl systemd-run && ln -s systemctl journalctl \
+    && echo '. /usr/local/lib/roamspace/bash-env' >> /etc/bash.bashrc && visudo -cq \
+    && curl -fsS https://deb.debian.org/debian/dists/bookworm/main/Contents-amd64.gz | gunzip \
+       | sed -nE 's#^usr/s?bin/([^ /]+) +(.*)$#\1 \2#p; s#^s?bin/([^ /]+) +(.*)$#\1 \2#p' \
+       | awk '{n = split($2, all, ","); for (i = 1; i <= n; i++) {sub(".*/", "", all[i]); print $1, all[i]}}' > /usr/local/lib/roamspace/commands \
+    && grep -qx 'xxd xxd' /usr/local/lib/roamspace/commands \
+    && apt-mark showmanual | sort > /usr/local/lib/roamspace/packages \
+    && find /opt /usr/local ! -type d | sort > /usr/local/lib/roamspace/files
 ENTRYPOINT ["/usr/bin/tini", "--", "/usr/local/bin/start-workspace"]

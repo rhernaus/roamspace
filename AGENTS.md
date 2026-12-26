@@ -6,8 +6,9 @@
   scenarios with a crash at every step.
 - `src/Containers.ts` (`lend`) and `image/lent.sh` keep others out of a machine that lends. A change there needs a
   check in `test/lent.test.ts`, which `test/compat.sh` runs with a real container.
-- `image/as-root.sh` is all that runs as root in a workspace, and agents can ask for it. A change there needs a check in
-  `test/workspace.test.ts`, which `test/compat.sh` runs too.
+- Agents are root in their container. `rights` in `src/Containers.ts` is what keeps them off the machine. Never add
+  SYS_ADMIN or `--privileged` there, and never let the service run something from a container with more rights than that.
+  A change there, or in `image/as-root.sh`, needs a check in `test/workspace.test.ts`, which `test/compat.sh` runs too.
 - Snapshots on btrfs (`src/Contents.ts`) have their tests in `test/snapshot.test.ts`. `test/snapshot.sh` runs them on a
   real disk, which needs root. GitHub does that for each pull request. `protect` keeps workspaces from deleting each
   other's files there.

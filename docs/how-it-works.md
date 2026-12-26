@@ -3,7 +3,7 @@
 This is what happens inside. To use roamspace, you only need the [guide](guide.md).
 
 [Parts](#the-parts) · [Ownership](#one-owner-at-a-time) · [Moving](#moving) · [Extra machines](#extra-machines) ·
-[Relay](#commands-where-only-you-can-log-in) · [Screens and packages](#screens-and-packages) · [Limits](#limits) · [Security](#security)
+[Relay](#commands-where-only-you-can-log-in) · [Root and screens](#root-and-screens) · [Limits](#limits) · [Security](#security)
 
 ## The parts
 
@@ -149,23 +149,28 @@ machine: `relay.sh` looks in the bucket every two seconds.
   than two minutes, and if there is no thread with words of yours, such as for an agent that you started in a terminal.
   The agent hears that at once, so that it can tell you. It does not hear why, because it could look for words that help.
 - **The reviewer runs in the workspace**, because the sign-in is there. It starts from the image's own program, without
-  tools, settings, or notes that an agent can write.
+  tools, settings or notes of an agent. An agent that uses root to change that program can change its answers.
 - **This stops mistakes and agents that were misled, not one that attacks its own workspace.** The chat and the reviewer
   are in the same container as the agent. An agent that changes T3 Code's database can put words in your mouth.
 - **It also trusts the machine at home.** Whoever can log in there as you, can send commands as if you asked for them.
   So if a workspace has an SSH key for the machine that runs it, choose to be asked each time.
 
-## Screens and packages
+## Root and screens
 
-Nothing in a workspace can become root. Two things need it, so the service on your machine does them from outside, with
-one [short script](../image/as-root.sh) from the image:
+Agents are root in the container, and nothing on your machine:
 
-| When | What it does as root |
-| --- | --- |
-| **After each start** | Gives the workspace's user a part of the container's control group, and makes `/etc/passwd` root's own |
-| **An agent wants a Debian package** | Checks that it is a name that Debian has, and runs `apt-get install`. Its install scripts can change files and users in the container, and have no other rights of root |
+| | With Podman | With Docker |
+| --- | --- | --- |
+| **Root in the container is** | An ID without any rights on your machine | Root, but it sees only the container and the workspace's folder |
+| **What it cannot do** | Mount disks or folders, load kernel modules, set the clock, reach the machine's disks | The same |
 
-- **With its own control group**, the user can run a small `systemd` beside T3 Code. Each screen is a group in it, so
+- **It cannot mount anything**, because then it could write in the folder where the service puts its answers, and so
+  choose where the service writes on your machine.
+- **The service never runs a program of the container with more rights** than the container has. An agent can have
+  changed it.
+- **What an agent changes in the system** is written to `/state` a few seconds after each `sudo`, and before a stop: a
+  list of packages, and one file with what differs from the image. [One script](../image/as-root.sh) does that.
+- **With a control group of its own**, the workspace's user can run a small `systemd` beside T3 Code. Each screen is a group in it, so
   that all of it can be stopped at once, and that a program that uses too much memory ends alone.
 - **T3 Code does not know about that `systemd`**, so it manages its agents as before.
 - **A screen** is an X server with a password of its own, which is new for each screen.
@@ -206,14 +211,14 @@ one [short script](../image/as-root.sh) from the image:
   out.
 - **Each container on a machine that lends opens one SSH port**, by default on the Tailscale address, for one key.
   Docker opens that port past `ufw`, so be careful with `--address` on a machine that is reachable from the internet.
-- **Containers run as your user**, without extra privileges.
-- **Agents choose which Debian packages** are installed. With Docker that is not rootless, their install scripts run as
-  the machine's root user, in the container, with few rights, but without a system call filter or AppArmor profile.
+- **Agents are root in their container**, without a filter for system calls. A bug in the kernel is easier to reach from
+  there than from an ordinary container. Rootless Podman is the safer choice, because its root has no rights outside.
 - **The Docker helper is less locked down:** no system call filter, no AppArmor profile, and the two capabilities that
   map users. It is not privileged, and sees only the workspace's folder and network. But a bug in the kernel is easier
   to reach from there.
-- **T3 Code's browser runs without Chrome's own sandbox**, which needs privileges that the container does not have. A
-  malicious page that breaks out of it can reach what is in that workspace.
+- **With `--devices`**, agents reach KVM and the driver of the GPU in the machine's kernel, and so do bugs in those. The
+  device that controls the monitors stays out.
+- **Browsers use their own sandbox.** On a machine where that does not work, they start without it.
 
 ## Diagrams
 

@@ -3,13 +3,16 @@ set -euo pipefail
 # Only this user gets in, so the projects inside can keep ordinary file modes.
 chmod 700 /state
 umask 022
-# This runs as whichever user owns the workspace's files. Give that user a name and this home folder.
+# This runs as whichever user owns the workspace's files. Give that user a name and this home folder. sudo needs that.
 for file in passwd group; do
   sed "/^[^:]*:[^:]*:$([ $file = passwd ] && id -u || id -g):/d" "/etc/$file" > "/tmp/$file"
 done
-printf 't3:x:%s:%s:T3 Code:%s:/bin/bash\n' "$(id -u)" "$(id -g)" "$HOME" >> /tmp/passwd
+printf 't3:*:%s:%s:T3 Code:%s:/bin/bash\n' "$(id -u)" "$(id -g)" "$HOME" >> /tmp/passwd
 printf 't3:x:%s:\n' "$(id -g)" >> /tmp/group
 cat /tmp/passwd > /etc/passwd && cat /tmp/group > /etc/group
+# Brings back what was changed in the system before, and prepares the screens.
+sudo -n /usr/local/lib/roamspace/as-root start "$(id -u)" "$(id -g)" || echo "Agents cannot use sudo in this workspace." >&2
+[ ! -e /run/roamspace/divided ] || (setsid /usr/local/lib/roamspace/session > /dev/null 2>&1 < /dev/null &)
 ulimit -n "$(ulimit -Hn)" || true
 mkdir -p "$HOME/.local/bin" "$XDG_CACHE_HOME" "$T3CODE_HOME" "$CLAUDE_CONFIG_DIR" "$CODEX_SQLITE_HOME" /state/workspaces
 # Codex has one file for rules. Its first part is our note, and stays current. What the user added below it stays too.
@@ -39,18 +42,20 @@ own_agent() {
 }
 own_agent claude @anthropic-ai/claude-code || echo "This workspace has no own copy of Claude Code." >&2
 own_agent codex @openai/codex || echo "This workspace has no own copy of Codex." >&2
+# It is large, so only if someone uses it.
+[ ! -d "$HOME/.local/share/opencode" ] || own_agent opencode @opencode/cli || echo "This workspace has no own copy of OpenCode." >&2
 # Codex has them from /etc/codex. Only once, so that the user can remove them.
 screens=$CLAUDE_CONFIG_DIR/.roamspace-screens
 if [ ! -e "$screens" ]; then
   { claude mcp add --scope user screen -- /usr/local/bin/screens tools > /dev/null && touch "$screens"; } || echo "Claude Code did not get the tools for screens." >&2
 fi
-# Debian packages are not in /state, so they are installed again. Nobody waits for that.
-[ ! -s /state/packages ] || (setsid away --install --again > /tmp/packages.log 2>&1 < /dev/null &)
 # Left by the last run. The helper makes it again.
 rm -f "$XDG_CACHE_HOME/docker.sock"
 # Its device identity and what it serves are in /state, so the address moves along.
 if [ -e /state/tailscale/tailscaled.state ]; then
   tailscale workspace-daemon || echo "Tailscale did not start." >&2
 fi
+# The browser of T3 Code's preview has a sandbox of its own, like Chromium.
+unshare -Ur chroot / true 2> /dev/null || export T3CODE_SERVER_BROWSER_SANDBOX=0
 cd /state/workspaces
 exec t3 serve --host 127.0.0.1 --port 3773

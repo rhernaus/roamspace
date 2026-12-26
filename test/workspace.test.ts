@@ -1,5 +1,6 @@
 /**
- * What agents get in a real workspace container: a screen of their own, and Debian packages, without any rights.
+ * What agents get in a real workspace container: they are root in it, what they change stays, and each has a screen. And
+ * what they do not get: anything of the machine around it.
  * test/compat.sh runs this with the image it built. Without one, there is nothing to test.
  */
 import { spawn, spawnSync } from "node:child_process";
@@ -14,9 +15,8 @@ import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 
-import { type Ask, makeAsks } from "../src/asks.ts";
+import { makeAsks } from "../src/asks.ts";
 import * as WorkspaceContainers from "../src/Containers.ts";
-import { answerInstall } from "../src/packages.ts";
 import * as ProcessRunner from "../src/ProcessRunner.ts";
 
 const IMAGE = process.env.LENT_IMAGE;
@@ -91,18 +91,9 @@ describe.skipIf(IMAGE === undefined)("a workspace", () => {
     assert.include(last, title);
   };
 
-  let starts = 0;
   const launch = async () => {
     await use((containers) => containers.launch({ id: ID, name: "demo", image: IMAGE!, directory: state, docker: false }));
-    // The service does this at its next look, and again if it was interrupted.
-    starts += 1;
-    // Interrupted at its worst moment: all programs are in another group, and nothing says that it is done.
-    if (starts === 1) {
-      spawnSync(engine, [...prefix, "exec", "--privileged", "--user=0:0", NAME, "sh", "-c", "cd /sys/fs/cgroup && mkdir main && for p in $(cat cgroup.procs); do echo $p > main/cgroup.procs; done"]);
-      assert.strictEqual(sh("cat /proc/1/cgroup"), "0::/main");
-    }
-    await use((containers) => containers.equip(ID, `${starts}`));
-    await use((containers) => containers.equip(ID, `${starts}`));
+    assert.isTrue(await until(60, () => sh("[ -e /run/roamspace/installed ] && echo yes") === "yes"), sh("cat /var/log/roamspace.log"));
   };
 
   beforeAll(async () => {
@@ -115,87 +106,90 @@ describe.skipIf(IMAGE === undefined)("a workspace", () => {
     fs.rmSync(folder, { recursive: true, force: true });
   }, 60_000);
 
-  it("gives nobody in it any rights", () => {
-    assert.match(sh("grep -E '^(CapEff|CapBnd|NoNewPrivs|Seccomp):' /proc/self/status | tr -d '\\t\\n'"), /^CapBnd:0+CapEff:0+NoNewPrivs:1Seccomp:2$|^CapEff:0+CapBnd:0+NoNewPrivs:1Seccomp:2$/u);
-    // Install scripts trust these.
-    assert.strictEqual(sh("stat -c '%U %a' /etc/passwd /etc/group | sort -u"), "root 644");
-    assert.strictEqual(sh("id -un; echo x 2>/dev/null >> /etc/passwd; tail -1 /etc/passwd | cut -d: -f1"), "t3\nt3");
-    // Nothing that the workspace's own systemd starts has more.
-    const run = "XDG_RUNTIME_DIR=/run/user/$(id -u) systemd-run --user --quiet --collect --pipe --wait";
-    assert.match(sh(`${run} grep -E '^(CapEff|NoNewPrivs|Seccomp):' /proc/self/status | tr -d '\\t\\n'`), /^CapEff:0+NoNewPrivs:1Seccomp:2$/u);
-    // T3 Code manages its agents in another way if it knows about it.
+  it("lets an agent do what it can on a computer of its own", { timeout: 240_000 }, () => {
+    const works = (what: string) => {
+      const { status, out, errors } = inside("timeout", "100", "bash", "-c", what);
+      assert.strictEqual(status, 0, `${what}\n${out.slice(-300)}\n${errors.slice(-500)}`);
+      return out;
+    };
+    assert.strictEqual(works("sudo id -u; id -un; sudo sh -c 'echo x > /etc/x && echo x > /usr/bin/x && rm /etc/x /usr/bin/x'; sudo node -p 1"), "0\nt3\n1");
+    // With and without sudo, from nothing, and with a user of its own.
+    assert.include(works("apt-cache search '^graphviz$'"), "graphviz");
+    works("apt-get install -y sl && ls /usr/games/sl && sudo apt-get install -y cowsay && ls /usr/games/cowsay");
+    works("sudo apt-get install -y redis-tools dnsmasq-base && id -u dnsmasq 2> /dev/null || id -u messagebus");
+    works("pip install --quiet pyfiglet && python3 -c 'import pyfiglet, yaml, PIL, websockets, pyatspi'");
+    works("ping -c1 127.0.0.1 && sudo timeout 2 python3 -c 'import socket; socket.create_server((\"\", 80))'");
+    works("sleep 20 & timeout 2 sudo strace -p $! ; [ $? = 124 ]");
+    // The usual ways to start a database.
+    works("d=$(mktemp -d) && initdb -D $d/pg -U postgres -A trust > /dev/null && pg_ctl -w -D $d/pg -l $d/log start && psql -U postgres -h /var/run/postgresql -c 'select 1' && pg_ctl -D $d/pg stop");
+    works("sudo service redis-server start && redis-cli ping && systemctl is-active redis-server && sudo systemctl stop redis-server");
+    works("systemctl --user is-active screens.service && systemd-run --user --quiet --wait --collect true");
+    // The browser has its own sandbox, also under the name that Playwright looks for.
+    for (const browser of ["chromium", "google-chrome", "/opt/google/chrome/chrome"])
+      assert.include(works(`${browser} --headless --user-data-dir=$(mktemp -d) --dump-dom 'data:text/html,<h1>hi</h1>' 2> /dev/null; ! grep -aq no-sandbox /proc/[0-9]*/cmdline 2> /dev/null || true`), "<h1>hi</h1>");
+    assert.strictEqual(works(". /etc/chromium.d/roamspace; echo \"[$CHROMIUM_FLAGS]\""), "[]");
+  });
+
+  it("says what to do about a command that is not there, and installs well-known ones", { timeout: 120_000 }, () => {
+    const none = inside("bash", "-c", "nosuchcommand; echo $?; dot -V; echo $?");
+    assert.strictEqual(none.out, "127\n127");
+    assert.include(none.errors, "Debian has no such command");
+    assert.include(none.errors, "apt-get install -y graphviz");
+    const known = inside("bash", "-c", "kubectl version --client; echo $?; sh -c 'kubectl version --client'");
+    assert.match(known.out, /^Client Version: .*\n(?:.*\n)*0\nClient Version/u, known.errors);
+    assert.include(known.errors, "mise use -g kubectl@latest");
+  });
+
+  it("gives an agent that is root nothing of the machine", () => {
+    // T3 Code manages its agents in another way if it knows about systemd.
     const known = sh("tr '\\0' '\\n' < /proc/$(pgrep -f '^t3 serve' | head -1)/environ | cut -d= -f1").split("\n");
     assert.include(known, "T3CODE_HOME");
     assert.notInclude(known, "XDG_RUNTIME_DIR");
-    // Its control groups are its own, and not the machine's.
     const [about] = JSON.parse(spawnSync(engine, [...prefix, "inspect", NAME], { encoding: "utf8" }).stdout);
     assert.strictEqual(about.HostConfig.CgroupnsMode ?? about.HostConfig.CgroupMode, "private");
-    // A shell of root would otherwise run what an agent left there.
-    assert.strictEqual(spawnSync(engine, [...prefix, "exec", "--user=0:0", NAME, "bash", "-lc", "echo $PATH"], { encoding: "utf8" }).stdout.includes("/state"), false);
+    assert.strictEqual(about.HostConfig.Privileged, false);
+    // SYS_ADMIN is bit 21, SYS_MODULE 16, SYS_RAWIO 17, SYS_BOOT 22 and SYS_TIME 25.
+    const bounding = BigInt(`0x${sh("sudo grep CapBnd /proc/self/status | cut -f2")}`);
+    for (const bit of [16n, 17n, 21n, 22n, 25n]) assert.strictEqual((bounding >> bit) & 1n, 0n, `capability ${bit}`);
+    // The service writes its answers here. Whoever could put a link there, would choose where it writes.
+    const out = "/run/away/out";
+    for (const attack of [
+      `mount -o remount,rw,bind ${out}; ln -s /etc/hostname ${out}/evil`,
+      `umount ${out}; umount -l ${out}; ln -s /etc/hostname ${out}/evil`,
+      `unshare -m mount -o remount,rw,bind ${out}; unshare -Urm sh -c 'mount -o remount,rw,bind ${out}; touch ${out}/evil'`,
+      `mv /run/away /run/gone; nsenter -t 1 -m touch ${out}/evil`,
+    ])
+      inside("sudo", "sh", "-c", attack);
+    assert.deepStrictEqual(fs.readdirSync(asks.folders("demo").out).filter((name) => name === "evil"), []);
+    for (const attack of ["mknod /tmp/disk b 8 0 && head -c1 /tmp/disk", "echo x > /proc/sys/kernel/core_pattern", "echo h > /proc/sysrq-trigger", "echo 1 > /sys/kernel/mm/ksm/run", "dmesg -C"])
+      assert.notStrictEqual(inside("sudo", "sh", "-c", attack).status, 0, attack);
   });
 
-  it("installs Debian packages, and nothing else", { timeout: 240_000 }, async () => {
-    assert.strictEqual(sh("command -v xxd"), "");
-    // Install scripts get the rights in the comment, and not all that root could have here.
-    const rights = new Promise<string>((resolve) => {
-      const look = "for _ in $(seq 400); do for p in $(pgrep -x 'apt-get|dpkg'); do grep -hE '^(CapBnd|CapEff|NoNewPrivs):' /proc/$p/status; done; sleep 0.01; done 2> /dev/null | tr -d '\\t' | sort -u";
-      let seen = "";
-      const child = spawn(engine, [...prefix, "exec", NAME, "bash", "-c", look]);
-      child.stdout.on("data", (data) => (seen += data));
-      child.on("close", () => resolve(seen.trim()));
-    });
-    await use((containers) => containers.install(ID, ["xxd", "graphviz"]));
-    // chown, dac_override, fowner, fsetid, setgid, setuid and setfcap.
-    const mask = [0, 1, 3, 4, 6, 7, 31].reduce((sum, bit) => sum + 2 ** bit, 0).toString(16).padStart(16, "0");
-    assert.deepStrictEqual((await rights).split("\n").filter((line) => !/^CapEff:0+$/u.test(line)), [`CapBnd:${mask}`, `CapEff:${mask}`, "NoNewPrivs:1"]);
-    assert.strictEqual(sh("echo hi | xxd -p; echo 'digraph{a->b}' | dot -Tsvg | grep -c '</svg>'"), "68690a\n1");
-    const fails = async (...names: string[]) =>
-      String(await use((containers) => Effect.flip(containers.install(ID, names))));
-    assert.include(await fails("no-such-package"), "Debian has no package no-such-package");
-    for (const name of ["xxd-", "./a.deb", "-o=x", "xxd=1", "a;id", "$(id)"]) assert.include(await fails(name), "no name of a package");
-    // It would remove something else.
-    assert.include(await fails("libcurl4-gnutls-dev"), "remove is disabled");
-    assert.strictEqual(sh("command -v systemd-run xxd | wc -l"), "2");
-    // Two at the same time are both remembered.
-    await use((containers) => Effect.all([containers.install(ID, ["sl"]), containers.install(ID, ["cowsay"])], { concurrency: 2 }));
-    assert.strictEqual(sh("cat /state/packages"), "cowsay\ngraphviz\nsl\nxxd");
-    // A service that restarts does this again. Users of packages stay.
-    await use((containers) => containers.install(ID, ["uuid-runtime"]));
-    sh("sed -i /uuid/d /state/packages");
-    spawnSync(engine, [...prefix, "exec", "--user=0:0", NAME, "rm", "/run/roamspace/ready"]);
-    await use((containers) => containers.equip(ID, "again"));
-    assert.strictEqual(sh("id -un uuidd"), "uuidd");
-    assert.strictEqual(sh("sleep 2; pgrep -fc '^/usr/lib/systemd/systemd --user'"), "1");
-    // What only looks does no more than that.
-    assert.include(sh("apt-get -s install bsdgames 2>&1"), "Inst bsdgames");
-    assert.strictEqual(sh("sudo -n true 2>&1; ls /usr/games"), "sudo: there is no root in this workspace. Only `apt-get install <package>` works.\ncowsay\ncowthink\nsl");
-    sh("rm /state/packages");
-  });
-
-  it("installs what an agent asks for, and again after a start", { timeout: 240_000 }, async () => {
-    /** As the service does. */
-    const serve = async (done: () => boolean) => {
-      const seen: Array<Ask["packages"]> = [];
-      assert.isTrue(await until(60, () => {
-        for (const { id, ask } of Effect.runSync(asks.take("demo", Date.now()))) {
-          seen.push(ask!.packages);
-          const install = (_: string, names: ReadonlyArray<string>) =>
-            Effect.promise(() => use((containers) => containers.install(ID, names)));
-          void Effect.runPromise(answerInstall({ install }, "demo", ask!, (answer) => asks.answer("demo", id, answer)));
-        }
-        return done();
-      }));
-      return seen;
-    };
-    let code: number | null | undefined;
-    spawn(engine, [...prefix, "exec", NAME, "sh", "-c", "sudo apt-get update && sudo apt-get install -y sl"]).on("close", (one) => (code = one));
-    assert.deepStrictEqual(await serve(() => code !== undefined), [["sl"]]);
-    assert.strictEqual(code, 0);
-    assert.strictEqual(sh("ls /usr/games/sl; cat /state/packages"), "/usr/games/sl\nsl");
-
+  it("keeps what an agent changed in the system, also after a new start", { timeout: 300_000 }, async () => {
+    const change = `
+      echo setting > /etc/my-setting; mkdir -p /opt/mine && echo program > /opt/mine/program; chmod 751 /opt/mine/program
+      printf '#!/bin/sh\\necho mine\\n' > /usr/local/bin/mine; chmod 755 /usr/local/bin/mine
+      echo secret > /state/workspaces/of-root; chmod 600 /state/workspaces/of-root
+      apt-get install -y figlet`;
+    assert.strictEqual(inside("sudo", "bash", "-c", change).status, 0);
+    sh("echo 'touch /run/started' > /state/startup.sh");
+    // Without waiting for it: a stop writes it down.
     await launch();
-    assert.strictEqual(sh("ls /usr/games/sl"), "");
-    assert.deepStrictEqual(await serve(() => sh("ls /usr/games/sl") !== ""), [["sl"]]);
+    assert.strictEqual(sh("cat /etc/my-setting; stat -c '%a %U' /opt/mine/program; mine; ls /run/started"), "setting\n751 root\nmine\n/run/started");
+    assert.strictEqual(sh("command -v figlet; ls /usr/games/sl"), "/usr/bin/figlet\n/usr/games/sl");
+    assert.include(sh("cat /state/packages"), "figlet");
+    // A save reads the files as the workspace's user.
+    assert.strictEqual(fs.readFileSync(path.join(state, "workspaces/of-root"), "utf8"), "secret\n");
+    // Only what an agent changed is in there.
+    const kept = sh("tar tf /state/system.tar").split("\n");
+    assert.includeMembers(kept, ["etc/my-setting", "opt/mine/program", "usr/local/bin/mine"]);
+    for (const name of ["etc/passwd", "etc/hosts", "usr/local/bin/away"]) assert.notInclude(kept, name);
+
+    // What is removed stays away. The service that watches for it does this by itself.
+    assert.strictEqual(inside("sudo", "bash", "-c", "rm /etc/my-setting; apt-get remove -y figlet").status, 0);
+    assert.isTrue(await until(40, () => sh("grep -c figlet /state/packages; tar tf /state/system.tar | grep -c my-setting") === "0\n0"));
+    await launch();
+    assert.strictEqual(sh("ls /etc/my-setting; command -v figlet; mine"), "mine");
   });
 
   it("gives each agent a screen of its own, for as long as it is there", { timeout: 120_000 }, async () => {
@@ -259,7 +253,7 @@ describe.skipIf(IMAGE === undefined)("a workspace", () => {
 
   it("still has an apt-get for an image that is made from it", { timeout: 120_000 }, () => {
     const tag = "localhost/roamspace-own-image-test:1";
-    const input = `FROM ${IMAGE}\nRUN apt-get update && apt-get install -y sl uuid-runtime && test -x /usr/games/sl && grep uuidd /usr/local/lib/roamspace/passwd\n`;
+    const input = `FROM ${IMAGE}\nRUN apt-get update && apt-get install -y sl && test -x /usr/games/sl\n`;
     const built = spawnSync(engine, [...prefix, "build", "-t", tag, "-"], { input, encoding: "utf8" });
     assert.strictEqual(built.status, 0, built.stderr.slice(-500));
     spawnSync(engine, [...prefix, "rmi", tag]);

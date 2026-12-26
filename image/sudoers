@@ -1,0 +1,3 @@
+# An agent has this workspace to itself. Its environment stays, so that sudo finds the same tools and caches.
+Defaults !env_reset, !secure_path, logfile=/var/log/sudo.log
+t3 ALL=(ALL:ALL) NOPASSWD: ALL

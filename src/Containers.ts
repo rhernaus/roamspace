@@ -3,6 +3,7 @@ import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 
@@ -36,7 +37,18 @@ export interface ContainerSpec {
   /** Mounted at /state. */
   readonly directory: string;
   readonly docker: boolean;
+  /** Gives it KVM and the GPU, as far as this machine has them. */
+  readonly devices?: boolean | undefined;
   readonly timeZone?: string | undefined;
+}
+
+export interface Devices {
+  /** For the engine, when it makes a container. */
+  readonly flags: ReadonlyArray<string>;
+  /** Such as `KVM`. */
+  readonly found: ReadonlyArray<string>;
+  /** What this machine has, but a workspace cannot get, and what its owner can do about that. */
+  readonly problems: ReadonlyArray<string>;
 }
 
 /** Relative to the workspace's state directory. The image's DOCKER_HOST names it too. */
@@ -73,6 +85,8 @@ export class WorkspaceContainers extends Context.Service<
     readonly prepare: (image: string, docker: boolean) => Effect.Effect<void, ContainerError>;
     /** Returns once T3 inside serves requests. Without Docker if only that does not start. */
     readonly launch: (spec: ContainerSpec) => Effect.Effect<void, ContainerError>;
+    /** What a workspace with `devices` gets on this machine. */
+    readonly devices: Effect.Effect<Devices, ContainerError>;
     /** Starts the Docker helper of a running workspace, unless it runs. */
     readonly attachDocker: (spec: ContainerSpec) => Effect.Effect<void, ContainerError>;
     /** Deletes the images, containers and volumes that a workspace's helper kept here. */
@@ -94,16 +108,6 @@ export class WorkspaceContainers extends Context.Service<
       args: ReadonlyArray<string>,
       terminal: boolean,
     ) => Effect.Effect<number, ContainerError>;
-    /**
-     * Prepares a running workspace for `install` and for the screens of agents. Does nothing the next time for the same
-     * claim, and can be repeated after an interruption.
-     */
-    readonly equip: (id: string, claim: string) => Effect.Effect<void, ContainerError>;
-    /**
-     * Installs Debian packages in a running workspace, and writes them down in it for its next start. The only thing
-     * that agents get done as root.
-     */
-    readonly install: (id: string, packages: ReadonlyArray<string>) => Effect.Effect<void, ContainerError>;
     /**
      * Starts an empty container that only the owner of `publicKey` can enter, over SSH. It gets
      * nothing of this machine. Gives its port on `address`, and the key of its SSH server.
@@ -144,16 +148,14 @@ export interface ContainerOptions {
   /** Where the Docker helper gets its user and group files. */
   readonly helperDir: string;
   readonly user: string;
+  /** Where the devices and NVIDIA's description of its files are. Only tests have another one than `/`. */
+  readonly root?: string;
 }
 
 const containerName = (id: string) => `roamspace-${id}`;
 const helperName = (id: string) => `${containerName(id)}-docker`;
-/** In the image. See `image/as-root.sh` and `image/session.sh`. */
-const AS_ROOT = ["/usr/bin/env", "-i", "/usr/local/lib/roamspace/as-root"];
-const SESSION = "/usr/local/lib/roamspace/session";
-/** `image/away.mjs` reads it after a start. */
-const REMEMBER = `cd /state && touch packages && printf '%s\\n' "$@" | sort -u - packages > packages.next && mv packages.next packages`;
-const EQUIP_TRIES = 3;
+/** In the image. See `image/as-root.sh`. */
+const KEEP = ["sudo", "-n", "/usr/local/lib/roamspace/as-root", "keep"];
 const LENT = "-lent";
 const LENT_NETWORK = "roamspace-lent-apart";
 
@@ -277,6 +279,8 @@ const make = Effect.fn("WorkspaceContainers.make")(function* (options: Container
   });
   const stop = Effect.fn("WorkspaceContainers.stop")(function* (id: string) {
     const { workspace, helper } = yield* both(id);
+    // What an agent changed in the system in the last moments. Nothing waits for one that does not answer.
+    if (workspace === "running") yield* Effect.ignore(execute(id, [], KEEP, { timeout: "2 minutes" }));
     // The agents first, so that none asks something while the helper stops. That can take half a minute.
     if (helper !== "absent" && workspace === "running")
       yield* Effect.ignore(call("stop the workspace", ["stop", "-t", "30", containerName(id)]));
@@ -395,28 +399,93 @@ const make = Effect.fn("WorkspaceContainers.make")(function* (options: Container
       ),
     );
 
-  /** Lets the workspace divide its own control group, for `equip`. Docker can do that since version 28. */
+  /**
+   * Agents are root in their container, and may do there what they want. These rights are only for the container itself:
+   * - With rootless Podman, its root is nobody on this machine.
+   * - With Docker, it is root in what it sees, which is nothing of this machine but the workspace's folder.
+   * Never SYS_ADMIN, which --privileged and --cap-add=ALL include. With it, an agent makes `asks.out` writable, puts a
+   * link there, and the service then writes to any file of this machine's user. And never run anything from the image
+   * with more rights than these: an agent can have changed it.
+   */
+  const rights = [
+    ...(podman && !options.user.startsWith("0:")
+      ? ["--cap-add=NET_ADMIN", "--cap-add=NET_RAW", "--cap-add=SYS_PTRACE", "--security-opt=unmask=ALL"]
+      : ["--cap-add=SYS_PTRACE", "--cap-drop=MKNOD"]),
+    // For browsers with a sandbox of their own, and for programs that debug others.
+    "--security-opt=seccomp=unconfined",
+    // Podman stops at 2,048, which several agents with browsers can reach.
+    "--pids-limit=16384",
+  ];
+
+  /** Lets the workspace divide its own control group, for screens. Docker can do that since version 28. */
   const ownGroups = podman
-    ? Effect.succeed(["--cgroupns=private", "--security-opt=unmask=/sys/fs/cgroup"])
+    ? Effect.succeed(["--cgroupns=private"])
     : Effect.map(call("tell its version", ["version", "-f", "{{.Server.Version}}"]), (version) =>
         Number.parseInt(version, 10) >= 28 ? ["--cgroupns=private", "--security-opt=writable-cgroups=true"] : [],
       );
-  /** How often this was tried for each claim. Another process can start a workspace again, and that is a new claim. */
-  const tries = new Map<string, number>();
-  const equip = Effect.fn("WorkspaceContainers.equip")(function* (id: string, claim: string) {
-    const tried = tries.get(claim) ?? 0;
-    // This machine or an own image may not have what it takes.
-    if (tried >= EQUIP_TRIES) return;
-    tries.set(claim, tried + 1);
-    yield* execute(id, ["--privileged", "--user=0:0"], [...AS_ROOT, "session", ...options.user.split(":")]);
-    // Not from the step before: what root starts from outside has no system call filter.
-    yield* execute(id, ["-d"], [SESSION]);
-    tries.set(claim, EQUIP_TRIES);
+  /**
+   * Looked up for each start, because a workspace moves between machines. Only what computes and draws: the device that
+   * controls the monitors of this machine (`card0`) stays out.
+   */
+  const devices = Effect.gen(function* () {
+    const root = options.root ?? "/";
+    const list = (directory: string) =>
+      Effect.orElseSucceed(fs.readDirectory(path.join(root, directory)), (): Array<string> => []);
+    const flags: Array<string> = [];
+    const found = new Set<string>();
+    const problems: Array<string> = [];
+    const groups = new Set<number>();
+    const wanted = [
+      { device: "/dev/kvm", name: "KVM", group: "kvm" },
+      ...(yield* list("dev/dri"))
+        .filter((name) => /^renderD\d+$/u.test(name))
+        .sort()
+        .map((name) => ({ device: `/dev/dri/${name}`, name: "GPU", group: "render" })),
+    ];
+    for (const { device, name, group } of wanted) {
+      const info = yield* Effect.orElseSucceed(fs.stat(path.join(root, device)), () => undefined);
+      if (info === undefined) continue;
+      const isOpen = (info.mode & 0o006) === 0o006;
+      // Rootless Podman can only hand on the groups that this user has. Docker can add any.
+      if (podman && !isOpen) {
+        const mine = yield* Effect.result(fs.access(path.join(root, device), { readable: true, writable: true }));
+        if (mine._tag === "Failure") {
+          problems.push(
+            `This user may not use ${device}. Run \`sudo usermod -aG ${group} "$USER"\`, restart this machine, and then the workspace.`,
+          );
+          continue;
+        }
+      }
+      if (!isOpen) groups.add(Option.getOrElse(info.gid, () => 0));
+      flags.push(`--device=${device}`);
+      found.add(name);
+    }
+    if (groups.size > 0)
+      flags.push(...(podman ? ["--group-add=keep-groups"] : [...groups].map((group) => `--group-add=${group}`)));
+    // Programs also need the files of NVIDIA's driver, in exactly its version. Its own tool describes them for engines.
+    if ((yield* list("dev")).includes("nvidiactl")) {
+      let isDescribed = false;
+      for (const directory of ["etc/cdi", "var/run/cdi"])
+        for (const name of yield* list(directory))
+          isDescribed ||= (yield* Effect.orElseSucceed(
+            fs.readFileString(path.join(root, directory, name)),
+            () => "",
+          )).includes("nvidia.com/gpu");
+      if (isDescribed) {
+        flags.push("--device=nvidia.com/gpu=all");
+        found.add("NVIDIA");
+      } else
+        problems.push(
+          "For its NVIDIA GPU, install NVIDIA's container toolkit, run `sudo nvidia-ctk cdi generate --output=/etc/cdi/nvidia.yaml`, and restart the workspace.",
+        );
+    }
+    return { flags, found: [...found], problems };
   });
 
   const launch = Effect.fn("WorkspaceContainers.launch")(function* (spec: ContainerSpec) {
     yield* stop(spec.id);
     const groups = yield* ownGroups;
+    const extra = spec.devices === true ? yield* devices : undefined;
     // Written again once this start is ready. A crash or a restore leaves an older one.
     const runtime = path.join(spec.directory, ...T3.RUNTIME);
     if (!staysInside(spec.directory, runtime))
@@ -452,9 +521,9 @@ const make = Effect.fn("WorkspaceContainers.make")(function* (options: Container
         ...options.dns.map((server) => `--dns=${server}`),
         "--user",
         options.user,
-        "--cap-drop=ALL",
-        "--security-opt=no-new-privileges",
+        ...rights,
         ...groups,
+        ...(extra?.flags ?? []),
         // Browsers and databases need more than the usual 64 MB.
         "--shm-size=1g",
         "--tmpfs",
@@ -567,11 +636,6 @@ const make = Effect.fn("WorkspaceContainers.make")(function* (options: Container
   });
 
   const exec: WorkspaceContainers["Service"]["exec"] = (id, args, options) => execute(id, [], args, options);
-  const install = Effect.fn("WorkspaceContainers.install")(function* (id: string, packages: ReadonlyArray<string>) {
-    yield* execute(id, ["--privileged", "--user=0:0"], [...AS_ROOT, "install", ...packages], { timeout: "30 minutes" });
-    // Not by whoever asked, because they can be gone by now.
-    yield* execute(id, [], ["flock", "/tmp/packages.lock", "sh", "-c", REMEMBER, "sh", ...packages], { timeout: "30 minutes" });
-  });
   const execute = Effect.fn("WorkspaceContainers.exec")(
     function* (
       id: string,
@@ -580,7 +644,7 @@ const make = Effect.fn("WorkspaceContainers.make")(function* (options: Container
       { stdin, show = false, timeout = "10 minutes" }: {
         readonly stdin?: string;
         readonly show?: boolean;
-        readonly timeout?: "10 minutes" | "30 minutes";
+        readonly timeout?: "2 minutes" | "10 minutes";
       } = {},
     ) {
       const operation = "run a command in the workspace";
@@ -598,8 +662,7 @@ const make = Effect.fn("WorkspaceContainers.make")(function* (options: Container
         ...(stdin === undefined ? {} : { stdin }),
       } as const;
       // The engine refuses while a save freezes the workspace, and the command never ran.
-      const most = timeout === "30 minutes" ? 3600 : 120;
-      for (let attempt = 0; attempt < most; attempt += 1) {
+      for (let attempt = 0; attempt < 120; attempt += 1) {
         if ((yield* status(id)) === "paused") {
           yield* Effect.sleep("500 millis");
           continue;
@@ -695,15 +758,14 @@ const make = Effect.fn("WorkspaceContainers.make")(function* (options: Container
         ...options.dns.map((server) => `--dns=${server}`),
         "--user",
         options.user,
-        "--cap-drop=ALL",
-        "--security-opt=no-new-privileges",
-        ...(podman ? [] : [`--network=${LENT_NETWORK}`]),
+        ...rights,
+        // With it, one could pretend to be another container on that network.
+        ...(podman ? [] : [`--network=${LENT_NETWORK}`, "--cap-drop=NET_RAW"]),
         // The owner's own work goes first, also when memory runs out.
         "--cpu-shares=128",
         "--oom-score-adj=500",
         `--memory=${memoryBytes}`,
         `--memory-swap=${memoryBytes}`,
-        "--pids-limit=16384",
         // What it writes to its log is on this machine's disk too.
         `--log-driver=${podman ? "k8s-file" : "json-file"}`,
         "--log-opt=max-size=10m",
@@ -756,6 +818,7 @@ const make = Effect.fn("WorkspaceContainers.make")(function* (options: Container
     loaded,
     prepare,
     launch,
+    devices,
     attachDocker,
     forgetDocker,
     erase,
@@ -763,8 +826,6 @@ const make = Effect.fn("WorkspaceContainers.make")(function* (options: Container
     unpause,
     stop,
     exec,
-    equip,
-    install,
     enter,
     lend,
     lent,
