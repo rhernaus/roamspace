@@ -9,7 +9,7 @@ import * as T3 from "../src/t3.ts";
 it("only what the user typed counts as theirs", () => {
   const db = new DatabaseSync(":memory:");
   db.exec("CREATE TABLE orchestration_v2_projection_messages (message_id TEXT, thread_id TEXT, role TEXT, created_at TEXT, payload_json TEXT)");
-  db.exec("CREATE TABLE orchestration_v2_projection_runtime_requests (runtime_request_id TEXT, thread_id TEXT, payload_json TEXT)");
+  db.exec("CREATE TABLE orchestration_v2_projection_turn_items (thread_id TEXT, type TEXT, payload_json TEXT)");
   const add = db.prepare("INSERT INTO orchestration_v2_projection_messages VALUES (?, ?, ?, ?, ?)");
   let count = 0;
   const say = (thread: string, role: string, createdBy: string | undefined, creationSource: string | undefined, text?: string) => {
@@ -41,21 +41,28 @@ it("only what the user typed counts as theirs", () => {
   assert.isTrue(all.every((one) => !("answers" in one)));
 
   // On a card, the question is of an agent. If the answer is only a picture, the text is only the question.
-  const card = db.prepare("INSERT INTO orchestration_v2_projection_runtime_requests VALUES (?, ?, ?)");
-  const answer = (id: string, thread: string, answers: object | undefined, createdBy = "user") => {
-    card.run(id, thread, JSON.stringify({ answers }));
+  const card = db.prepare("INSERT INTO orchestration_v2_projection_turn_items VALUES (?, 'user_input_request', ?)");
+  const questions = [
+    { id: "q1", options: [{ label: "Blue" }, { label: "Green" }] },
+    // What the user sees is not what comes back.
+    { id: "q2", options: [{ label: "No", value: "Approve" }, { label: "One", value: 1 }] },
+  ];
+  const answer = (requestId: string, thread: string, answers: object | undefined, createdBy = "user") => {
+    card.run(thread, JSON.stringify({ requestId, questions, ...(answers && { questionAnswer: { answers } }) }));
     count += 1;
-    add.run(`async-answer:${id}`, "cards", "user", new Date(count * 1000).toISOString(), JSON.stringify({ createdBy, creationSource: "web", text: "Question" }));
+    add.run(`async-answer:${requestId}`, "cards", "user", new Date(count * 1000).toISOString(), JSON.stringify({ createdBy, creationSource: "web", text: "Question" }));
   };
-  answer("r1", "cards", { Which: "Blue", "How many": ["1", "2"] });
+  answer("r1", "cards", { q1: "Blue" });
   answer("r2", "cards", undefined);
-  answer("r3", "another", { Which: "Red" });
-  answer("r4", "cards", { Which: "Green" }, "agent");
+  answer("r3", "another", { q1: "Blue" });
+  answer("r4", "cards", { q1: "Green" }, "agent");
+  answer("r5", "cards", { q1: ["Blue", "my own words"], q2: "Approve" });
   assert.deepStrictEqual(T3.readChat(db, "cards", 10).map(({ from, answers }) => [from, answers]), [
-    ["user", ["Blue", "1", "2"]],
+    ["user", ["Blue"]],
     ["user", []],
     ["user", []],
     ["agent", ["Green"]],
+    ["user", ["Blue", "my own words", "No"]],
   ]);
 });
 

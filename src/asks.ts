@@ -76,7 +76,7 @@ export interface Answer {
     }>;
     /** Why agents may not rent, or null if they may. */
     readonly closed: string | null;
-    /** Those with a budget for this workspace, or else all where agents could rent. */
+    /** All where agents can rent. Those without `month` have no budget for this workspace. */
     readonly providers?: ReadonlyArray<{
       readonly cloud: string;
       /** Without this, it does not answer now. */
@@ -86,6 +86,8 @@ export interface Answer {
       readonly month?: number;
       readonly hours?: number;
       readonly offers: ReadonlyArray<Offer>;
+      /** Sizes that the budget does not allow. */
+      readonly others?: ReadonlyArray<string>;
       readonly note?: string | null;
     }>;
     /** What all providers together may still cost. */

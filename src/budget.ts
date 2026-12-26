@@ -156,8 +156,13 @@ export interface Spent {
   readonly at: (time: number) => number;
 }
 /** Why a rental does not fit in what all providers together may cost, or undefined. */
-export const whyNotTotal = (total: Spent | undefined, { price, from, hours }: Pick<Wish, "price" | "from" | "hours">) => {
-  const cost = costOf(price, hours * HOUR_MS);
+export const whyNotTotal = (
+  total: Spent | undefined,
+  { price, from, hours }: Pick<Wish, "price" | "from" | "hours">,
+  /** It is among what was spent already. */
+  isIn = false,
+) => {
+  const cost = isIn ? 0 : costOf(price, hours * HOUR_MS);
   for (const time of total === undefined ? [] : [from, from + hours * HOUR_MS + LATE_MS])
     if (total!.at(time) + cost > total!.month)
       return `It could cost more than what is left of the maximum of this workspace for ${monthOf(time)}, for all providers together.`;
@@ -254,13 +259,10 @@ export const makeBudgets = (records: SharedRecords, clouds: ReadonlyArray<string
       });
       // Written down first and added up after that. So of two that rent from two providers at the same
       // time, at least one sees both.
-      const fits = Effect.flatMap(total(wish.workspace), (known) =>
-        known !== undefined &&
-        approved !== true &&
-        [entry.from, entry.from + hours * HOUR_MS + LATE_MS].some((time) => known.at(time) > known.month)
-          ? Effect.fail(refuse(whyNotTotal({ ...known, month: 0 }, wish)!))
-          : Effect.void,
-      );
+      const fits = Effect.flatMap(total(wish.workspace), (known) => {
+        const reason = approved === true ? undefined : whyNotTotal(known, wish, true);
+        return reason === undefined ? Effect.void : Effect.fail(refuse(reason));
+      });
       return Effect.retry(Effect.andThen(attempt, fits), { times: 2, while: (error) => !error.refused });
     },
     /** The provider made a machine that can cost more than what was set aside. */

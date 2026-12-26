@@ -1267,9 +1267,10 @@ it("shows how busy this machine is, and what can be rented", async () => {
 
 it("shows each provider with its own budget and sizes, and what all may cost together", async () => {
   const providers = [
-    { cloud: "boat", currency: "$", left: 4_928_000, month: 5_000_000, hours: 2, offers: [OFFERS[0]], note: "5 hours are left" },
+    { cloud: "boat", currency: "$", left: 4_928_000, month: 5_000_000, hours: 2, offers: [OFFERS[0]], others: ["large", "xlarge"], note: "5 hours are left" },
     { cloud: "aws", currency: "$", left: 0, month: 3_000_000, hours: 4, offers: [{ size: "c7i.xlarge", cpus: 4, memoryGb: 8, price: 203_565, unavailable: "over the budget, so the user has to approve it", asks: true }], note: null },
     { cloud: "google", left: 1, month: 1, hours: 1, offers: [] },
+    { cloud: "new", currency: "$", offers: [OFFERS[0], OFFERS[1]], note: "not for agents" },
   ];
   const total = { left: 1_500_000, month: 6_000_000, currency: "$" };
   const service = serve([
@@ -1280,9 +1281,10 @@ it("shows each provider with its own budget and sizes, and what all may cost tog
   const closed = await later(["--status"]);
   service.stop();
   assert.include(out, "You may rent for this workspace. For all providers together, $1.50 of $6.00 is left this month.");
-  assert.match(out, /^boat: \$4\.928 of \$5\.00 is left this month, 2 h at a time at most\.\n {2}small +2 CPUs .*\n {2}5 hours are left\.$/mu);
+  assert.match(out, /^boat: \$4\.928 of \$5\.00 is left this month, 2 h at a time at most\.\n {2}small +2 CPUs .*\n {2}Not allowed for this workspace: large, xlarge\.\n {2}5 hours are left\.$/mu);
   assert.match(out, /^aws: \$0\.00 of \$3\.00 is left this month, 4 h at a time at most\.\n {2}c7i\.xlarge +4 CPUs .*\(not now: over the budget, so the user has to approve it\)$/mu);
   assert.include(out, "google: does not answer now.");
+  assert.include(out, "new: not allowed for this workspace. It has small, huge. The user can allow that with `roamspace cloud budget new`.");
   assert.include(out, "question card");
   assert.include(closed.out, "`roamspace burst <workspace> --cloud <provider> --size <size>`:\nboat:\n  small");
   assert.notInclude(closed.out, "google");

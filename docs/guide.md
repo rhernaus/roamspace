@@ -295,7 +295,7 @@ roamspace burst demo --stop                   # or --stop --on rented-large
 ```sh
 roamspace cloud budget boat --month 5 --sizes small,default --hours 2 --for demo
 roamspace cloud budget aws --month 5 --sizes c7i-flex.large,c7i.xlarge --for demo   # a second provider, if you want
-roamspace cloud budget --total 8 --for demo   # at most, for all providers together
+roamspace cloud budget --total 8 --for demo   # at most, for all providers together. To end that: --total none
 ```
 
 Agents rent with `away --rent default`, and use it with `away --on rented-default <command>`. Asking again for the same
@@ -309,12 +309,12 @@ size gives the same machine, unless they add `--another`. [How that works](how-i
 | Spending limit | None | The budget per calendar month, and ten machines a day at each provider |
 
 - **If it goes over the budget or the maximum,** the agent asks you with a card in the chat, such as **Approve $0.41 for
-  c7i.xlarge at aws, 2 h (K7QF)**. That is for this one machine. If you see no card, type `approve K7QF`. For a size or
-  number of hours that you did not allow, change the budget. [How that works](how-it-works.md#how-an-agent-gets-one)
+  c7i.xlarge at aws, 2 h (K7QF)**. That is for this one machine. If you see no card, type `approve K7QF`. A size or number
+  of hours that you did not allow needs another budget. [How that works](how-it-works.md#how-an-agent-gets-one)
 - **`--for demo,site`** gives each workspace this budget for itself. `roamspace cloud budget` shows all budgets, what
   agents rented and what it cost.
 - **To stop it,** use `roamspace cloud budget --off`, or name a provider, or add `--for demo` for one workspace. What
-  agents rented is then deleted, also during a command. `--total none` only ends the maximum.
+  agents rented is then deleted, also during a command.
 - **The provider sees the projects that go there**, with their Git history. Agents with a budget send them without
   asking you. So keep a project that must stay on your machines in a workspace for which nobody rents.
 - **The budget is no limit on your bill.** It counts the price per hour of what agents rent, not taxes, the plan, or

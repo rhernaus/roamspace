@@ -446,12 +446,17 @@ const showStatus = async () => {
   if (closed !== null) print(closed);
   else if (total) print(`You may rent for this workspace. For all providers together, ${leftOf(total)}.`);
   else print("You may rent for this workspace.");
-  const offers = providers.flatMap((one) => one.offers);
+  const offers = providers.flatMap((one) => (closed === null && one.month === undefined ? [] : one.offers));
   if (closed !== null && offers.length > 0)
     print(`The owner can rent one with \`roamspace burst <workspace> ${providers.length > 1 ? "--cloud <provider> " : ""}--size <size>\`:`);
   const width = Math.max(10, ...offers.map(({ size }) => size.length));
-  for (const { cloud, currency, month, hours, note, ...one } of providers) {
+  for (const { cloud, currency, month, hours, note, others = [], ...one } of providers) {
     const name = cloud === undefined ? "" : `${cloud}: `;
+    // What they may not rent, they can still suggest.
+    if (closed === null && month === undefined) {
+      if (one.offers.length > 0) print(`${name}not allowed for this workspace. It has ${one.offers.map(({ size }) => size).join(", ")}. The user can allow that with \`roamspace cloud budget ${cloud}\`.`);
+      continue;
+    }
     if (currency === undefined) {
       if (closed === null) print(`${name}does not answer now.`);
       continue;
@@ -462,6 +467,7 @@ const showStatus = async () => {
       print(
         `  ${size.padEnd(width)}${String(there).padStart(3)} CPUs ${String(memoryGb).padStart(4)} GB  ${price === null ? "price unknown" : `${amount(price, currency)} per hour`}${unavailable === null ? "" : `  (not now: ${unavailable})`}`,
       );
+    if (others.length > 0) print(`  Not allowed for this workspace: ${others.join(", ")}.`);
     if (note) print(`  ${note}.`);
   }
   if (offers.length > 0) {

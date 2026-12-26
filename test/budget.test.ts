@@ -302,6 +302,13 @@ it.effect("the maximum of a workspace counts what it rents at all providers", ()
     const no = yield* settled(budgets.reserve("d", entry("b")));
     assert.isTrue(no._tag === "Failure" && no.failure.refused && no.failure.message.includes("for all providers together"));
     yield* budgets.settle("d", NOW, "b", "free");
+    // It names the month that is full.
+    const night = Date.UTC(2026, 11, 31, 23, 30);
+    yield* budgets.reserve("c", entry("jan", { from: Date.UTC(2027, 0, 1, 1), approved: true, hours: 2, price: 45_000 }));
+    const full = yield* settled(budgets.reserve("d", entry("late", { from: night, hours: 1, price: 20_000 })));
+    assert.isTrue(full._tag === "Failure" && full.failure.message.includes("for 2027-01"), JSON.stringify(full));
+    yield* budgets.settle("d", NOW, "late", "free");
+    yield* budgets.settle("c", NOW, "jan", "free");
     // Another workspace is not limited by it, and the user can go over it.
     assert.strictEqual((yield* settled(budgets.reserve("d", entry("s", { workspace: "w2" }))))._tag, "Success");
     assert.strictEqual((yield* settled(budgets.reserve("d", entry("ok", { approved: true }))))._tag, "Success");

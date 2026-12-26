@@ -9,6 +9,7 @@ import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
@@ -171,10 +172,15 @@ export class WorkspaceMachine extends Context.Service<
     ) => Effect.Effect<void, WorkspaceSetupError | CloudError>;
     /** The only provider that was added here, unless one is named. */
     readonly cloudNamed: (cloud: string | null) => Effect.Effect<string, WorkspaceSetupError>;
-    /** What agents may rent from a provider that was added, and what they rented. */
-    readonly budget: (
-      cloud: string,
-    ) => Effect.Effect<Budget & Offers, WorkspaceSetupError | CloudError | BudgetError>;
+    /** What agents may rent from each provider, and what they rented. */
+    readonly budgets: Effect.Effect<
+      ReadonlyArray<
+        Budget & { readonly cloud: string; readonly market: Offers | null; readonly problem: string | null }
+      >,
+      WorkspaceSetupError | BudgetError
+    >;
+    /** Who has a budget where. Needs no key and no provider. */
+    readonly mayRent: Effect.Effect<ReadonlyArray<string>, WorkspaceSetupError | BudgetError>;
     /**
      * Lets agents in these workspaces rent by themselves, each within these limits, wherever it runs.
      * Without limits, that ends, and so does what they rented. Null is every workspace.
@@ -200,8 +206,6 @@ export class WorkspaceMachine extends Context.Service<
       ReadonlyArray<Cap & { readonly spent: number }>,
       WorkspaceSetupError | BudgetError
     >;
-    /** The providers that were added here. */
-    readonly clouds: Effect.Effect<ReadonlyArray<string>, WorkspaceSetupError>;
     /** What a workspace here can use: the owner's machines that lend, and what each provider rents out. */
     readonly offers: Effect.Effect<
       ReadonlyArray<Pick<Offers, "currency" | "offers"> & { readonly cloud: string; readonly problem: string | null }>,
@@ -698,13 +702,34 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
       budget: makeBudgetPort(budgetsOf(ports), NodeOS.hostname()),
     };
   });
-  const budget: WorkspaceMachine["Service"]["budget"] = Effect.fn("WorkspaceMachine.budget")(
-    function* (name) {
-      const cloud = yield* cloudOf(name);
-      const known = yield* budgetsOf(yield* built).read(name);
-      return { ...known, ...(yield* cloud.offers) };
-    },
-  );
+  const budgetAt: WorkspaceMachine["Service"]["budgets"] = Effect.gen(function* () {
+    const budgets = budgetsOf(yield* built);
+    const added = (yield* load(files.clouds, Clouds)) ?? {};
+    const all = yield* Effect.forEach(
+      Object.keys(CLOUDS),
+      (cloud) =>
+        Effect.gen(function* () {
+          const known = yield* budgets.read(cloud);
+          // One that another machine set is here too, also without a key.
+          if (added[cloud] === undefined && known.policies.length === 0) return [];
+          const market = yield* Effect.result(Effect.flatMap(cloudOf(cloud), (one) => one.offers));
+          return [
+            market._tag === "Success"
+              ? { ...known, cloud, market: market.success, problem: null }
+              : { ...known, cloud, market: null, problem: market.failure.message },
+          ];
+        }),
+      { concurrency: "unbounded" },
+    );
+    return all.flat();
+  });
+  const mayRent: WorkspaceMachine["Service"]["mayRent"] = Effect.gen(function* () {
+    const budgets = budgetsOf(yield* built);
+    const all = yield* Effect.forEach(Object.keys(CLOUDS), (cloud) =>
+      Effect.map(budgets.read(cloud), ({ policies }) => policies.map(({ name }) => `${name} at ${cloud}`)),
+    );
+    return all.flat();
+  });
   const offers = Effect.gen(function* () {
     const own = ownOf(yield* built).offers;
     const added = Object.keys((yield* load(files.clouds, Clouds)) ?? {});
@@ -1204,7 +1229,8 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
       ),
       offers: (name) =>
         Effect.flatMap(load(files.clouds, Clouds), (added) =>
-          Cache.get(offersOf, `${name} ${added?.[name]?.region ?? ""}`),
+          // Whoever stops waiting does not stop this, so that it is there the next time.
+          Effect.flatMap(Effect.forkDetach(Cache.get(offersOf, `${name} ${added?.[name]?.region ?? ""}`)), Fiber.join),
         ),
       own: ownOf(ports).offers,
       getting: new Set(),
@@ -1322,11 +1348,11 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
     saveNow,
     addCloud,
     cloudNamed,
-    budget,
+    budgets: budgetAt,
+    mayRent,
     setBudget,
     setTotal,
     totals,
-    clouds: Effect.map(load(files.clouds, Clouds), (added) => Object.keys(added ?? {})),
     offers,
     burst,
     stopBurst: (rental) =>

@@ -7,12 +7,14 @@ import * as NodeCrypto from "node:crypto";
 
 import type { Said } from "./t3.ts";
 
-interface Wanted {
+export interface Wanted {
   readonly workspace: string;
   readonly thread: string;
   readonly cloud: string;
   readonly size: string;
   readonly hours: number;
+  /** Also if the workspace has one of that size already. */
+  readonly another: boolean;
   /** The most it can cost, as the user sees it. */
   readonly cost: string;
 }
@@ -35,18 +37,20 @@ export const labelFor = ({ cost, size, cloud, hours, code }: Approval) =>
 /** The question on a card can hold anything, because an agent wrote it. So only the answer counts. */
 export const isApproved = (chat: ReadonlyArray<Said>, approval: Approval) =>
   chat.some(
-    ({ from, text, answers }) =>
+    ({ at, from, text, answers }) =>
       from === "user" &&
+      // Older words were about something else.
+      at >= approval.at &&
       (answers === undefined
         ? text.trim().replace(/[.!]$/u, "").toLowerCase() === `approve ${approval.code.toLowerCase()}`
-        : answers.includes(labelFor(approval))),
+        : answers.length === 1 && answers[0] === labelFor(approval)),
   );
 
 /** Those that wait for the user. After a restart of the service, an agent has to ask again. */
 export const makeApprovals = () => {
   let open: ReadonlyArray<Approval> = [];
   const isSame = (one: Wanted, other: Wanted) =>
-    (["workspace", "thread", "cloud", "size", "hours", "cost"] as const).every((key) => one[key] === other[key]);
+    (["workspace", "thread", "cloud", "size", "hours", "another", "cost"] as const).every((key) => one[key] === other[key]);
   return {
     /** Whether the chat of this thread can have an answer. */
     waits: (workspace: string, thread: string) =>
@@ -56,14 +60,16 @@ export const makeApprovals = () => {
       open = open.filter(({ at }) => Math.abs(now - at) < KEEP_MS);
       const known = open.find((one) => isSame(one, wanted));
       if (known !== undefined) return known;
-      const code = Array.from({ length: 4 }, () => LETTERS[NodeCrypto.randomInt(LETTERS.length)]).join("");
+      let code: string;
+      do code = Array.from({ length: 4 }, () => LETTERS[NodeCrypto.randomInt(LETTERS.length)]).join("");
+      while (open.some((one) => one.code === code));
       const approval = { ...wanted, code, at: now };
       open = [...open.slice(1 - MOST), approval];
       return approval;
     },
-    /** It is for one rental. */
-    use: ({ code }: Approval) => {
-      open = open.filter((one) => one.code !== code);
+    /** Whoever rents this uses up the approval for it, also if there turned out to be enough money. */
+    use: (wanted: Wanted) => {
+      open = open.filter((one) => !isSame(one, wanted));
     },
   };
 };

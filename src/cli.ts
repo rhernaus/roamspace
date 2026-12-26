@@ -690,17 +690,16 @@ const cloudAddCommand = Command.make("add", {
 
 const listOf = (text: string) => [...new Set(text.split(",").map((one) => one.trim()).filter((one) => one !== ""))];
 
-const showBudget = Effect.fnUntraced(function* (
-  machine: WorkspaceMachine.WorkspaceMachine["Service"],
-  cloud: string,
-) {
-  const { policies, rentals, currency, left, offers } = yield* machine.budget(cloud);
+type KnownBudget = Effect.Success<WorkspaceMachine.WorkspaceMachine["Service"]["budgets"]>[number];
+const showBudget = Effect.fnUntraced(function* ({ cloud, policies, rentals, market, problem }: KnownBudget) {
+  const { currency = CAP_CURRENCY, left = null, offers = [] } = market ?? {};
   const now = Date.now();
   const why = CLOUDS[cloud]?.ownerOnly;
   if (why) return yield* Console.log(`Agents cannot rent from ${cloud}. ${why}`);
+  const sizes = offers.filter(({ price }) => price !== null).slice(0, 2).map(({ size }) => size).join(",");
   yield* Console.log(
     policies.length === 0
-      ? `Agents may not rent from ${cloud}. Let them with:\n  roamspace cloud budget ${cloud} --month 5 --sizes ${offers.filter(({ price }) => price !== null).slice(0, 2).map(({ size }) => size).join(",")} --hours 2 --for <workspace>`
+      ? `Agents may not rent from ${cloud}. Let them with:\n  roamspace cloud budget ${cloud} --month 5 --sizes ${sizes || "<sizes>"} --hours 2 --for <workspace>`
       : [
           `Agents may rent from ${cloud} in:`,
           ...policies.map(
@@ -709,6 +708,7 @@ const showBudget = Effect.fnUntraced(function* (
           ),
         ].join("\n"),
   );
+  if (problem !== null) yield* Console.log(`They cannot from here now: ${problem}`);
   for (const { size, unavailable } of offers)
     if (unavailable !== null && policies.some(({ sizes }) => sizes.includes(size)))
       yield* Console.log(`They cannot rent ${size} now: ${unavailable}`);
@@ -720,6 +720,8 @@ const showBudget = Effect.fnUntraced(function* (
       `  ${clockTime(one.from)}  ${one.size} for ${one.name} on ${one.host}: ${one.settled ? money(one.cost, currency) : `${money(one.cost, currency)} at most, not over yet`}`,
     );
 });
+/** In millionths, or undefined if it makes no sense. */
+const amountOf = (given: number) => (given >= 0.01 && given <= 10_000 ? Math.round(given * 1_000_000) : undefined);
 
 const cloudBudgetCommand = Command.make("budget", {
   ...homeFlag,
@@ -741,7 +743,7 @@ const cloudBudgetCommand = Command.make("budget", {
   ),
   total: Flag.String("total").pipe(
     Flag.withMetavar("amount"),
-    Flag.withDescription("What agents in each workspace may spend per calendar month at all providers together, in dollars. With `none`, only the budgets of the providers count."),
+    Flag.withDescription("What agents in each workspace may spend per calendar month at all providers together, in dollars. With `none`, that ends. Use it together with --for."),
     Flag.optional,
   ),
   for: Flag.String("for").pipe(
@@ -766,8 +768,14 @@ const cloudBudgetCommand = Command.make("budget", {
         for (const name of names ?? []) yield* checkName(name);
         if (names?.length === 0) return yield* usage("Name at least one workspace.");
         const asks = Option.isSome(flags.month) || Option.isSome(flags.sizes) || Option.isSome(flags.hours);
+        const total = Option.getOrNull(flags.total);
+        if ([off, asks, total !== null].filter(Boolean).length > 1)
+          return yield* usage("Use --off, --total and --month one at a time.");
+        if (total !== null && named !== null)
+          return yield* usage(`--total is for all providers together. Leave out ${named}.`);
+        if (names !== null && !off && !asks && total === null)
+          return yield* usage("Use --for together with --month, --total or --off.");
         if (off) {
-          if (asks || Option.isSome(flags.total)) return yield* usage("Use --off only with a provider and --for.");
           // At the same time, so that trouble with one does not hold up the others.
           const ended = yield* Effect.forEach(
             named === null ? Object.keys(CLOUDS) : [named],
@@ -778,46 +786,42 @@ const cloudBudgetCommand = Command.make("budget", {
           yield* Console.log(
             `✓ Agents${names === null ? "" : ` in ${names.join(", ")}`} may not rent${named === null ? "" : ` from ${named}`} anymore. The machine that rented one for them deletes it, normally within a minute. See \`roamspace list\` there.`,
           );
-          if (names === null || named === null) return;
-          // A name with a mistake in it ends nothing. This needs the provider, and ending it does not.
-          return yield* machine.budget(named).pipe(
-            Effect.flatMap(({ policies }) =>
-              Console.log(policies.length === 0 ? "Nobody else may." : `These still may: ${policies.map(({ name }) => name).join(", ")}.`),
+          // A name with a mistake in it ends nothing.
+          return yield* Effect.ignore(
+            Effect.flatMap(machine.mayRent, (left) =>
+              Console.log(left.length === 0 ? "Nobody else may." : `These still may: ${left.join(", ")}.`),
             ),
-            Effect.ignore,
           );
         }
-        const total = Option.getOrNull(flags.total);
-        const most = total === null || total === "none" ? null : Number(total);
         if (total !== null) {
-          if (most !== null && !(most > 0 && most <= 10_000))
-            return yield* usage("Use more than 0 and at most 10000 for --total, or `none`.");
-          if (most !== null && names === null) return yield* usage("Use --total together with --for.");
+          const most = total === "none" ? null : amountOf(Number(total));
+          if (most === undefined) return yield* usage("Use an amount from 0.01 to 10000 for --total, or `none`.");
+          if (names === null) return yield* usage("Say for which workspaces, with --for.");
+          yield* machine.setTotal(names, most);
+          if (most !== null)
+            yield* Console.log("✓ This holds on machines with roamspace 0.14.0 or newer. An older one does not know it.\n");
         }
-        const hours = Option.getOrElse(flags.hours, () => 2);
         if (asks) {
+          const hours = Option.getOrElse(flags.hours, () => 2);
           if (Option.isNone(flags.month) || Option.isNone(flags.sizes) || names === null)
             return yield* usage("Use --month, --sizes and --for together.");
-          const month = flags.month.value;
-          if (!(month > 0 && month <= 10_000)) return yield* usage("Use more than 0 and at most 10000 for --month.");
+          const month = amountOf(flags.month.value);
+          if (month === undefined) return yield* usage("Use an amount from 0.01 to 10000 for --month.");
           if (hours < 1 || hours > 72) return yield* usage("Use 1 to 72 for --hours.");
           const sizes = listOf(flags.sizes.value);
           if (sizes.length === 0) return yield* usage("Name at least one size.");
           const cloud = yield* machine.cloudNamed(named);
-          // Before agents may rent.
-          if (total !== null) yield* machine.setTotal(names, most === null ? null : Math.round(most * 1_000_000));
           // It rents, watches and deletes the machines.
           yield* machine.ensureService;
-          yield* machine.setBudget(cloud, names, { month: Math.round(month * 1_000_000), sizes, hours });
-        } else if (total !== null) yield* machine.setTotal(names, most === null ? null : Math.round(most * 1_000_000));
-        const clouds = named === null ? yield* machine.clouds : [named];
-        if (clouds.length === 0) return yield* usage("Add a cloud provider first, with `roamspace cloud add`.");
-        for (const [i, cloud] of clouds.entries()) {
+          yield* machine.setBudget(cloud, names, { month, sizes, hours });
+        }
+        const all = yield* machine.budgets;
+        const shown = named === null ? all : all.filter(({ cloud }) => cloud === named);
+        if (shown.length === 0)
+          return yield* usage(named === null ? "Add a cloud provider first, with `roamspace cloud add`." : `There is no key and no budget for ${named}.`);
+        for (const [i, one] of shown.entries()) {
           if (i > 0) yield* Console.log("");
-          // Without an answer from one, the others are still there.
-          yield* clouds.length === 1
-            ? showBudget(machine, cloud)
-            : Effect.catch(showBudget(machine, cloud), (error) => Console.log(`${cloud}: ${error.message}`));
+          yield* showBudget(one);
         }
         const totals = yield* machine.totals;
         if (totals.length > 0)

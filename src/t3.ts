@@ -57,7 +57,7 @@ export interface Said {
   readonly at: number;
   readonly from: "user" | "agent";
   readonly text: string;
-  /** What they chose or typed on a question card. Then `text` also has the questions, which an agent wrote. */
+  /** What they chose, as they saw it, or typed on a question card. Then `text` also has the questions of the agent. */
   readonly answers?: ReadonlyArray<string>;
 }
 /** An answer on a card is a message of whoever gave it, with this before the ID of the question. */
@@ -68,27 +68,41 @@ function mustBeTable(db: DatabaseSync, name: string): void {
     throw new Error(`there is no table ${name}`);
 }
 
+/** An agent makes the card, and can give an option another value than the text that is on it. */
+function answersOn(db: DatabaseSync, thread: string, request: string): ReadonlyArray<string> {
+  const card = db
+    .prepare(
+      `SELECT payload_json AS payload FROM orchestration_v2_projection_turn_items
+       WHERE thread_id = ? AND type = 'user_input_request' AND json_extract(payload_json, '$.requestId') = ?`,
+    )
+    .get(thread, request);
+  const { questions = [], questionAnswer } = JSON.parse(String(card?.payload ?? "{}"));
+  return Object.entries(questionAnswer?.answers ?? {}).flatMap(([id, chosen]) => {
+    const options = questions.find((one: { id: string }) => one.id === id)?.options ?? [];
+    return [chosen]
+      .flat()
+      .map((value) => String(options.find((one: { value?: string; label: string }) => (one.value ?? one.label) === value)?.label ?? value));
+  });
+}
+
 /** The last messages of a thread, the oldest first. Nothing that the user did not type counts as theirs. */
 export function readChat(db: DatabaseSync, thread: string, most: number): ReadonlyArray<Said> {
   mustBeTable(db, "orchestration_v2_projection_messages");
-  mustBeTable(db, "orchestration_v2_projection_runtime_requests");
+  mustBeTable(db, "orchestration_v2_projection_turn_items");
   return db
     .prepare(
-      `SELECT said.message_id AS id, role, said.created_at AS at, said.payload_json AS payload, asked.payload_json AS request
-       FROM orchestration_v2_projection_messages AS said
-       LEFT JOIN orchestration_v2_projection_runtime_requests AS asked
-         ON said.message_id = ? || asked.runtime_request_id AND asked.thread_id = said.thread_id
-       WHERE said.thread_id = ? ORDER BY said.created_at DESC, said.message_id DESC LIMIT ?`,
+      `SELECT message_id AS id, role, created_at AS at, payload_json AS payload FROM orchestration_v2_projection_messages
+       WHERE thread_id = ? ORDER BY created_at DESC, message_id DESC LIMIT ?`,
     )
-    .all(ANSWER, thread, most)
+    .all(thread, most)
     .reverse()
-    .map(({ id, role, at, payload, request }) => {
+    .map(({ id, role, at, payload }) => {
       const { text, createdBy, creationSource } = JSON.parse(String(payload));
       const isTyped = role === "user" && createdBy === "user" && TYPED.includes(creationSource);
       const said = { at: Date.parse(String(at)), from: isTyped ? "user" : "agent", text: String(text ?? "") } as const;
-      if (!String(id).startsWith(ANSWER)) return said;
-      const { answers } = JSON.parse(String(request ?? "{}")) as { readonly answers?: object };
-      return { ...said, answers: Object.values(answers ?? {}).flat().filter((one) => typeof one === "string") };
+      return String(id).startsWith(ANSWER)
+        ? { ...said, answers: answersOn(db, thread, String(id).slice(ANSWER.length)) }
+        : said;
     });
 }
 

@@ -1128,6 +1128,13 @@ it.effect("an agent rents from the provider that has the size, and sees all of t
 
     yield* service.ask({ ...RENT, size: "huge" });
     assert.include(last(world).text, "only these sizes: small (c), default (c), large (c), odd (c), big (d).");
+    // One without a budget is there too, and an older `away` sees one that agents can use.
+    const { budget } = world;
+    world.budget = { policies: [], rentals: [] };
+    known = yield* status;
+    assert.deepStrictEqual(known.providers!.map(({ cloud, month }) => [cloud, month]), [["c", undefined], ["d", 5_000_000]]);
+    assert.deepInclude(known, { closed: null, month: 5_000_000 });
+    world.budget = budget;
     // One that does not answer does not hide the other one.
     world.others = {};
     known = yield* status;
@@ -1180,6 +1187,23 @@ it.effect("above a budget or the maximum, only the user can say yes, and once", 
       yield* service.ask({ ...ask, another: true, hours: 3 });
       assert.include(last(world).text, "1 to 2 whole hours");
       assert.notInclude(last(world).text, "Approve");
+      // If there turns out to be money for it, the approval is used too, and not kept for the next one.
+      world.chat = [];
+      yield* service.ask({ ...ask, another: true });
+      const next = optionIn(last(world).text);
+      const { second, caps } = world;
+      world.second = { ...second, policies: [{ ...second.policies[0]!, month: 9_000_000 }] };
+      world.caps = [];
+      world.chat = [{ at: START + HOUR, from: "user", text: "Rent it?", answers: [next] }];
+      yield* Effect.forkDetach(service.ask({ ...ask, another: true }));
+      yield* pass(world, service, MINUTE, true);
+      assert.strictEqual(world.machines.length, 2);
+      assert.notInclude(last(world).text, "The user approved");
+      world.second = { ...world.second, policies: second.policies };
+      world.caps = caps;
+      yield* service.ask({ ...ask, another: true });
+      assert.strictEqual(last(world).state, "refused");
+      assert.strictEqual(world.machines.length, 2);
       // It ends as any other one.
       yield* pass(world, service, HOUR + 20 * MINUTE);
       assert.isTrue(world.machines.every(({ to }) => to !== null));
@@ -1198,6 +1222,8 @@ it.effect("tells what there is, and only offers what the owner allows", () =>
     let known = yield* status;
     assert.deepInclude(known, { machine: "home", used: [], closed: null, left: 5_000_000, hours: 2 });
     assert.deepStrictEqual(known.offers!.map(({ size }) => size), ["small"]);
+    // What they may not rent, they can still suggest.
+    assert.deepStrictEqual(known.providers![0]!.others, ["default", "large", "odd"]);
     yield* Effect.forkDetach(service.ask({ ...RENT, size: "small" }));
     yield* pass(world, service, 10 * MINUTE, true);
     known = yield* status;
