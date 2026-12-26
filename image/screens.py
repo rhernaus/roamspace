@@ -229,7 +229,8 @@ class Screens:
                 # Chrome can write its own command again, with spaces.
                 is_browser = re.search(r"--user-data-dir=/state/browser[\0 ]", file.read())
             if shown == display(n) and is_browser:
-                os.kill(int(pid), signal.SIGTERM)
+                # Not SIGTERM: Chrome then thinks that the whole computer stops, hurries, and can lose what it did not write yet.
+                os.kill(int(pid), signal.SIGINT)
                 # One of its helpers writes them, and ends some moments after the browser itself, and after its lock is free.
                 for _ in range(100):
                     if subprocess.run(["pgrep", "-f", "--", "--user-data-dir=/state/browser( |$)"], capture_output=True).returncode != 0:
