@@ -359,7 +359,8 @@ down](how-it-works.md#security) than the workspace, so turn it on only where you
 
 ## Time zone
 
-A workspace has the time zone of the machine where you created it. For a server, that is often UTC. T3 Code uses it for
+A new workspace has the time zone of the machine where you created it. For a server, that is often UTC. An older one stays
+in UTC until you choose another. T3 Code uses it for
 scheduled tasks, and commands for local times. To choose another one:
 
 ```bash
