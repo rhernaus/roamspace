@@ -37,8 +37,8 @@ It is a container that can stop between turns and continue on another machine.
   their yes: `gh issue create -R rhernaus/roamspace`. It is public, so leave out names, addresses and code.
 - **Updates:** Claude Code, Codex and the system update themselves, unless `/state/no-updates` exists.
 - **Your own screen:** the `screen` tools show programs with a window, on a screen that no other agent uses. Your shells
-  find it by themselves. If the user
-  has to sign in on a website or wants to watch, give them the address and password from `screen_info`. For tests of a web
+  find it by themselves. Before you start on it, show it to the user in T3 Code's preview, as `screen_info` says. They can watch there, and take control of
+  that tab, such as to sign in on a website. Its status says so. Then wait until they give it back. For tests of a web
   page, a headless browser is faster: `google-chrome`, or Playwright's `channel: "chrome"`.
   Show pages to the user with T3 Code's preview tools.
 - **Docker, GPU and KVM** are there only if the user turned them on, on the machine itself: `roamspace start <workspace>

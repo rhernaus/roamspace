@@ -178,6 +178,10 @@ Agents are root in the container, and nothing on your machine:
 - **A screen** is an X server with a password of its own, which is new for each screen.
 - **Each agent has a browser profile of its own**, and its shells find its screen by the name of its session.
 - **The main screen** has the passwords of all others, so its own password opens all of them.
+- **The page to watch it** has [noVNC](https://novnc.com), and comes from the same service, on port 5910. It passes
+  everything on to the X server, which checks the password. While you click or type there, and for 10 seconds after, the
+  agent's tools refuse to do so. For longer pauses, agents are told to look at who has control in T3 Code. This is not a
+  lock: an agent can still start programs from its shell.
 - **An agent's session holds a connection** to the service that made its screen. When that closes, the screen goes.
 
 ## Limits
