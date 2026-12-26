@@ -650,10 +650,6 @@ const execCommand = Command.make("exec", {
   ),
 );
 
-/** For a provider without a time limit of its own. */
-const staysOn = (cloud: string) =>
-  `${cloud} does not end a machine by itself: this machine deletes it. If this one is off then, the rented one costs money until it is back.`;
-
 const cloudAddCommand = Command.make("add", {
   ...homeFlag,
   cloud: Argument.String("cloud").pipe(
@@ -685,7 +681,7 @@ const cloudAddCommand = Command.make("add", {
           flags.forget,
         );
         yield* Console.log(
-          `✓ This machine can rent from ${flags.cloud}.\n\nRent one for a workspace's heavy commands with:\n  roamspace burst <name> --cloud ${flags.cloud} --size <size>${CLOUDS[flags.cloud]?.endsItself === false ? `\n\n${staysOn(flags.cloud)} So agents cannot rent there by themselves.` : ""}`,
+          `✓ This machine can rent from ${flags.cloud}.\n\nRent one for a workspace's heavy commands with:\n  roamspace burst <name> --cloud ${flags.cloud} --size <size>${CLOUDS[flags.cloud]?.ownerOnly ? `\n\nAgents cannot rent there by themselves. ${CLOUDS[flags.cloud]!.ownerOnly}` : ""}`,
         );
       }),
     ),
@@ -767,8 +763,8 @@ const cloudBudgetCommand = Command.make("budget", {
         const { policies, rentals, currency, left, offers } = yield* machine.budget(cloud);
         const now = Date.now();
         yield* Console.log(
-          CLOUDS[cloud]?.endsItself === false
-            ? `Agents cannot rent from ${cloud}. ${staysOn(cloud)}`
+          CLOUDS[cloud]?.ownerOnly
+            ? `Agents cannot rent from ${cloud}. ${CLOUDS[cloud]!.ownerOnly}`
             : policies.length === 0
             ? `Agents may not rent from ${cloud}. Let them with:\n  roamspace cloud budget ${cloud} --month 5 --sizes ${offers.filter(({ price }) => price !== null).slice(0, 2).map(({ size }) => size).join(",")} --hours 2 --for <workspace>`
             : [
@@ -936,7 +932,7 @@ const burstCommand = Command.make("burst", {
         // It watches the rented machine and deletes it.
         yield* machine.ensureService;
         const from = own === undefined ? yield* machine.cloudNamed(Option.getOrNull(flags.cloud)) : OWN;
-        if (CLOUDS[from]?.endsItself === false) yield* Console.log(staysOn(from));
+        if (CLOUDS[from]?.ownerOnly) yield* Console.log(`About ${from}: ${CLOUDS[from]!.ownerOnly}`);
         const rental = yield* machine.burst({
           name,
           cloud: own === undefined ? Option.getOrNull(flags.cloud) : OWN,

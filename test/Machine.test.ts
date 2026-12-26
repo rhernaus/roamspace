@@ -144,10 +144,10 @@ it.live("a workspace has one provider for its agents, also if this machine has n
     Effect.gen(function* () {
       const limits = { month: 5_000_000, sizes: ["small"], hours: 2 };
       budgets.set("boat", { policies: [{ name: "demo", workspace: "w", ...limits }], rentals: [] });
-      const no = yield* Effect.flip(machine.setBudget("aws", ["site", "demo"], limits));
+      const no = yield* Effect.flip(machine.setBudget("google", ["site", "demo"], limits));
       assert.include(no.message, "Agents in demo may already rent from boat");
       // This one gets further.
-      assert.include((yield* Effect.flip(machine.setBudget("aws", ["site"], limits))).message, "There is no key for aws");
+      assert.include((yield* Effect.flip(machine.setBudget("google", ["site"], limits))).message, "There is no key for google");
     }),
   ),
 );
@@ -159,6 +159,7 @@ it.live("agents get no budget and no machine where only the owner can end one", 
       const limits = { month: 5_000_000, sizes: ["cpx32"], hours: 2 };
       const budget = yield* Effect.flip(machine.setBudget("hetzner", ["demo"], limits));
       assert.include(budget.message, "Agents cannot rent from hetzner");
+      assert.include((yield* Effect.flip(machine.setBudget("aws", ["demo"], limits))).message, "Agents cannot rent from aws");
       const rented = yield* Effect.flip(
         machine.burst({
           ...{ name: "demo", cloud: "hetzner", size: "cpx32", hours: 1, idleMinutes: 15, tell: () => Effect.void },

@@ -11,6 +11,7 @@ import {
   LEAST_DISK_GB,
   makeOnce,
   millionths,
+  NO_LIMIT,
   type Provider,
 } from "./clouds.ts";
 
@@ -129,6 +130,6 @@ const connect = Effect.fn("hetzner.connect")(function* (key: string, location: s
 
 export const hetzner: Provider = {
   region: "a location, such as fsn1, nbg1 or hel1",
-  endsItself: false,
+  ownerOnly: NO_LIMIT,
   connect,
 };
