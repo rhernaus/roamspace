@@ -115,16 +115,48 @@ tar -c notes | ssh my-server '~/.local/bin/roamspace exec demo -- tar -x -C /sta
 ![roamspace saves a workspace when its agents are done, and about every five minutes. When machine A breaks, you continue from the last save on machine B. Work after that save stays on machine A.](images/saves.svg)
 
 A save usually stops the workspace for less than a second, or for a few seconds above 1 GB. With hundreds of thousands of
-files it can take 10 seconds or more, because each one is checked. After two minutes it
-gives up, and tries again later. `roamspace save demo` shows the last save and any
-problem. If the bucket cannot be reached, work goes on and saves resume later. Old saves stay in
-the bucket until you delete the workspace.
+files it can take 10 seconds or more, because each one is checked. T3 Code then says that the workspace **is
+reconnecting**, and goes on by itself. [A btrfs disk](#shorter-saves-with-btrfs) avoids that. After two minutes, a save
+gives up, and tries again later.
+
+`roamspace save demo` shows the last save and any problem. If the bucket cannot be reached, work goes on and saves resume
+later. Old saves stay in the bucket until you delete the workspace.
 
 **Not saved, and not moved:** what is in `/state/cache`, and Rust's `target` folders. Put other large build output in
 `/state/cache` too, because a save cannot finish while gigabytes keep changing.
 
 **After a large copy,** `roamspace save demo --now` saves the workspace at once, and waits until a save that has all of it
 is done.
+
+### Shorter saves with btrfs
+
+If `~/.roamspace/workspaces` is on btrfs, a save stops the workspace for a moment only, however many files it has.
+roamspace takes a snapshot, and uploads that while work goes on. You only have to set up the disk. This needs the package
+`btrfs-progs`.
+
+**Use a disk or partition of its own.** btrfs in a file on another file system also works, but makes databases that
+often write to disk several times slower.
+
+1. **Release** each workspace of this machine: `roamspace release demo`. That saves it.
+2. **Set up the disk.** This erases everything on it, so check its name with `lsblk` first. Here it is `/dev/sdb`:
+
+   ```bash
+   systemctl --user stop roamspace
+   cd ~/.roamspace && mv workspaces workspaces.old
+   sudo mkdir workspaces   # Of root, so nothing is written here while the disk is missing.
+   sudo mkfs.btrfs -L roamspace /dev/sdb
+   echo "LABEL=roamspace $PWD/workspaces btrfs noatime,nofail,user_subvol_rm_allowed 0 0" | sudo tee -a /etc/fstab
+   sudo systemctl daemon-reload && sudo mount "$PWD/workspaces"
+   sudo chown "$(id -u):$(id -g)" workspaces && chmod 700 workspaces
+   systemctl --user start roamspace
+   ```
+
+3. **Start** each workspace again: `roamspace start demo`. It comes back from its last save, as after a move. So sign in
+   to Claude Code and Codex again. The first save checks every file once.
+4. **Delete** `workspaces.old` when all works. It still has what no save holds, such as `/state/cache`.
+
+Is your home folder on btrfs already? Then new workspaces do this by themselves. For an existing one, do the same without
+the disk: release it, rename the folder, and start it.
 
 ## When a machine is lost
 

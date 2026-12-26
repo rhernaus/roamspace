@@ -56,6 +56,18 @@ export class WorkspaceContents extends Context.Service<
       directory: string,
       target: string,
     ) => Effect.Effect<void, WorkspaceContentsError>;
+    /** Makes an empty folder for a workspace's files. On btrfs, that is a subvolume, for `snapshot`. */
+    readonly create: (directory: string) => Effect.Effect<void, WorkspaceContentsError>;
+    readonly canSnapshot: (directory: string) => Effect.Effect<boolean>;
+    /**
+     * Copies everything at once, however much it is, without the sign-ins that no save holds. False if that did not
+     * work.
+     */
+    readonly snapshot: (directory: string, target: string) => Effect.Effect<boolean>;
+    /** Whether a snapshot misses something: it has an empty folder in place of a subvolume that was inside. */
+    readonly hasGaps: (snapshot: string) => Effect.Effect<boolean, WorkspaceContentsError>;
+    /** Deletes a subvolume at once. False if it is none, or if this user may not do that. */
+    readonly drop: (directory: string) => Effect.Effect<boolean>;
     /**
      * Forgets a copy's T3 Connect link and Tailscale device. After a loss, the other machine may
      * still answer there. The environment's own key stays, so the relay recognises it when linked
@@ -87,6 +99,22 @@ export const staysInside = (directory: string, file: string) => {
     if ((error as NodeJS.ErrnoException).code === "ENOENT") return true;
     throw error;
   }
+};
+
+const BTRFS = 0x9123683e;
+/** What btrfs gives the top folder of each subvolume, and the empty folder that a snapshot has in place of one. */
+const TOP = 256;
+const GAP = "2";
+const isOnBtrfs = (directory: string) => {
+  try {
+    return NodeFS.statfsSync(directory).type === BTRFS;
+  } catch {
+    return false;
+  }
+};
+const isSubvolume = (directory: string) => {
+  const found = NodeFS.lstatSync(directory, { throwIfNoEntry: false });
+  return found?.isDirectory() === true && found.ino === TOP && isOnBtrfs(directory);
 };
 
 const make = Effect.gen(function* () {
@@ -236,6 +264,58 @@ const make = Effect.gen(function* () {
     });
     yield* copyFolder("");
   });
+  /** Null if it worked, or else why not. */
+  const btrfs = (...args: ReadonlyArray<string>) =>
+    runner.run({ command: "btrfs", args: ["subvolume", ...args], timeout: "1 minute" }).pipe(
+      Effect.map(({ code, stderr }) => (code === 0 ? null : stderr.trim().slice(-300))),
+      Effect.catch(({ message }) => Effect.succeed(message)),
+    );
+  const create = Effect.fn("WorkspaceContents.create")(function* (directory: string) {
+    const failed = (cause: { readonly message: string }) =>
+      new WorkspaceContentsError({ detail: `Could not make a folder for the workspace. ${cause.message}`, cause });
+    if (isOnBtrfs(path.dirname(directory)) && (yield* btrfs("create", directory)) === null)
+      return yield* Effect.mapError(fs.chmod(directory, 0o700), failed);
+    yield* Effect.mapError(fs.makeDirectory(directory, { mode: 0o700 }), failed);
+  });
+  const canSnapshot = (directory: string) => Effect.sync(() => isSubvolume(directory));
+  const snapshot = Effect.fn("WorkspaceContents.snapshot")(function* (directory: string, target: string) {
+    // Not a read-only one: only root could delete that.
+    const problem = yield* btrfs("snapshot", directory, target);
+    if (problem !== null) {
+      yield* Effect.logWarning(`Could not make a snapshot, so this save holds the workspace still for longer. ${problem}`);
+      return false;
+    }
+    yield* Effect.sync(() => {
+      for (const one of T3.NOT_SAVED) {
+        const file = path.join(target, one);
+        try {
+          if (staysInside(target, file) && NodeFS.lstatSync(file).isFile()) NodeFS.unlinkSync(file);
+        } catch {
+          // Not there, or in a folder that nobody may change. The upload leaves it out too.
+        }
+      }
+    });
+    return true;
+  });
+  const hasGaps = Effect.fn("WorkspaceContents.hasGaps")(function* (directory: string) {
+    if (!isSubvolume(directory)) return false;
+    const { stdout } = yield* runner
+      .run({
+        command: "find",
+        args: [directory, "-path", `${directory}/cache`, "-prune", "-o", "-type", "d", "-inum", GAP, "-print", "-quit"],
+        timeout: "5 minutes",
+      })
+      .pipe(
+        Effect.mapError((cause) => new WorkspaceContentsError({ detail: "Could not read the workspace.", cause })),
+      );
+    return stdout !== "";
+  });
+  const drop = (directory: string) =>
+    Effect.suspend(() =>
+      isSubvolume(directory)
+        ? Effect.map(btrfs("delete", directory), (problem) => problem === null)
+        : Effect.succeed(false),
+    );
   const sync = (directory: string) =>
     Effect.asVoid(run("Could not write the workspace to disk.", "sync", ["-f", directory]));
 
@@ -286,6 +366,11 @@ const make = Effect.gen(function* () {
     unreadable,
     bytes,
     copy,
+    create,
+    canSnapshot,
+    snapshot,
+    hasGaps,
+    drop,
     forgetAddresses,
     separateHistory,
     sync,

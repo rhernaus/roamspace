@@ -42,7 +42,7 @@ export class WorkspaceSaves extends Context.Service<
       /** Absolute paths to leave out. */
       readonly without?: ReadonlyArray<string>;
     }) => Effect.Effect<string, SaveError>;
-    /** `directory` must not exist yet. */
+    /** `directory` is empty. */
     readonly restore: (
       workspace: string,
       snapshot: string,

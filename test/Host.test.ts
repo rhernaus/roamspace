@@ -34,6 +34,10 @@ const makeWorld = Effect.gen(function* () {
   let messageDuringStop = false;
   let size = 1;
   let unreadable: ReadonlyArray<string> = [];
+  /** What the disk can do: nothing special, a snapshot, one that misses something, or one that fails. */
+  let disk: "plain" | "snapshots" | "gaps" | "full" = "plain";
+  /** Each upload, and whether the workspace went on meanwhile. */
+  const uploads: Array<{ directory: string; frozen: boolean; without: ReadonlyArray<string> }> = [];
   const docker = new Set<string>();
   const equipped = new Set<string>();
   const installed: string[] = [];
@@ -188,6 +192,11 @@ const makeWorld = Effect.gen(function* () {
           external(
             Effect.map(readWork(input.directory), (work) => {
               backups += 1;
+              uploads.push({
+                directory: input.directory,
+                frozen: [...containers.values()].some((one) => one.status === "paused"),
+                without: input.without ?? [],
+              });
               const id = String(backups).padStart(64, "0");
               snapshots.set(id, { workspace: input.workspace, work });
               return id;
@@ -197,7 +206,7 @@ const makeWorld = Effect.gen(function* () {
           external(
             Effect.orDie(
               Effect.andThen(
-                fs.makeDirectory(target),
+                fs.readDirectory(target).pipe(Effect.map((found) => assert.lengthOf(found, 0))),
                 fs.writeFileString(file(target), snapshots.get(snapshot)!.work),
               ),
             ),
@@ -228,7 +237,7 @@ const makeWorld = Effect.gen(function* () {
           }),
         chat: () => Effect.succeed([]),
         check: () => Effect.void,
-        unreadable: () => Effect.sync(() => unreadable),
+        unreadable: (directory) => Effect.sync(() => unreadable.map((one) => path.resolve(directory, one))),
         bytes: () => Effect.sync(() => size),
         copy: (source, target) =>
           external(
@@ -236,6 +245,21 @@ const makeWorld = Effect.gen(function* () {
               copyTakes === 0 ? Effect.void : Effect.sleep(copyTakes),
               Effect.orDie(fs.copy(source, target, { overwrite: true })),
             ),
+          ),
+        create: (state) => Effect.orDie(fs.makeDirectory(state, { mode: 0o700 })),
+        canSnapshot: () => Effect.sync(() => disk !== "plain"),
+        snapshot: (source, target) =>
+          external(
+            Effect.suspend(() =>
+              disk === "full" ? Effect.succeed(false) : Effect.as(Effect.orDie(fs.copy(source, target)), true),
+            ),
+          ),
+        hasGaps: () => Effect.sync(() => disk === "gaps"),
+        drop: (directory) =>
+          Effect.suspend(() =>
+            disk === "plain"
+              ? Effect.succeed(false)
+              : external(Effect.as(Effect.orDie(fs.remove(directory, { recursive: true, force: true })), true)),
           ),
         forgetAddresses: (state) =>
           Effect.orDie(fs.writeFileString(path.join(state, "unlinked"), "")),
@@ -320,6 +344,10 @@ const makeWorld = Effect.gen(function* () {
     },
     slowCopy: (ms: number) => {
       copyTakes = ms;
+    },
+    uploads,
+    useDisk: (kind: typeof disk) => {
+      disk = kind;
     },
     grow: (bytes: number) => {
       size = bytes;
@@ -425,14 +453,16 @@ it.effect("an interrupted release loses nothing and never leaves two copies runn
 );
 
 it.effect.each([
-  ["small", 1],
-  ["large", 5 * 1024 ** 3],
-] as const)("an interrupted save of a %s workspace never leaves it frozen", ([, bytes]) =>
+  ["small", 1, "plain"],
+  ["large", 5 * 1024 ** 3, "plain"],
+  ["large, on a disk with snapshots,", 5 * 1024 ** 3, "snapshots"],
+] as const)("an interrupted save of a %s workspace never leaves it frozen", ([, bytes, disk]) =>
   atEveryStep((at, when) =>
     Effect.scoped(
       Effect.gen(function* () {
         const world = yield* makeWorld;
         world.grow(bytes);
+        world.useDisk(disk);
         const a = world.machine("a");
         yield* a.start({ create: { image } });
         yield* a.write("one");
@@ -449,6 +479,91 @@ it.effect.each([
       }),
     ),
   ).pipe(provide),
+);
+
+const stageOf = (machine: { readonly disk: string }) => `${machine.disk}/${NAME}/stage`;
+
+it.effect("a snapshot is uploaded while the workspace goes on, and tells what nobody can read by its real place", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const world = yield* makeWorld;
+    world.grow(5 * 1024 ** 3);
+    world.useDisk("snapshots");
+    const a = world.machine("a");
+    yield* a.start({ create: { image } });
+    yield* a.write("one");
+    world.makeUnreadable(["secret"]);
+    const { without } = yield* a.save;
+    const [container] = yield* a.running;
+    assert.deepStrictEqual(without, [`${container!.directory}/secret`]);
+    assert.deepStrictEqual(world.uploads, [{ directory: stageOf(a), frozen: false, without: [`${stageOf(a)}/secret`] }]);
+    assert.isFalse(yield* fs.exists(stageOf(a)));
+  }).pipe(Effect.scoped, provide),
+);
+
+it.effect.each(["gaps", "full"] as const)("a snapshot that is no complete copy (%s) is not used, and the save still happens", (disk) =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const world = yield* makeWorld;
+    world.useDisk(disk);
+    const a = world.machine("a");
+    yield* a.start({ create: { image } });
+    yield* a.write("one");
+    yield* a.save;
+    const [container] = yield* a.running;
+    assert.deepStrictEqual(world.uploads.map(({ directory, frozen }) => [directory, frozen]), [[container!.directory, false], [container!.directory, true]]);
+    assert.strictEqual([...world.snapshots.values()].at(-1)?.work, "one\n");
+    assert.isFalse(yield* fs.exists(stageOf(a)));
+  }).pipe(Effect.scoped, provide),
+);
+
+it.effect("what an interrupted save left goes, also when the workspace does not run here anymore", () =>
+  atEveryStep((at, when) =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const world = yield* makeWorld;
+        world.useDisk("snapshots");
+        const a = world.machine("a");
+        yield* a.start({ create: { image } });
+        const crashed = yield* world.crashing(at, when, a.save);
+        yield* a.supervise;
+        yield* a.release;
+        yield* a.supervise;
+        assert.isFalse(yield* fs.exists(stageOf(a)), `step ${at} ${when}`);
+        return crashed;
+      }),
+    ),
+  ).pipe(provide),
+);
+
+it.effect("a workspace whose files are gone does not start empty, and can continue from its last save", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const world = yield* makeWorld;
+    const a = world.machine("a");
+    yield* a.start({ create: { image } });
+    yield* a.write("one");
+    yield* a.save;
+    const [container] = yield* a.running;
+    // As after a restart of the machine, without the disk that has them.
+    world.containers.clear();
+    yield* fs.rename(container!.directory, `${a.disk}/elsewhere`);
+    for (const attempt of [Effect.asVoid(a.supervise), Effect.asVoid(a.start())]) {
+      const refused = yield* Effect.flip(attempt);
+      assert.include(refused.message, "--continue-from-last-save");
+      assert.lengthOf(yield* a.running, 0);
+    }
+    assert.isFalse(yield* fs.exists(container!.directory));
+    // The disk is back.
+    yield* fs.rename(`${a.disk}/elsewhere`, container!.directory);
+    assert.strictEqual(yield* a.supervise, "started");
+    assert.strictEqual(yield* a.work, "one\n");
+    world.containers.clear();
+    yield* fs.remove(container!.directory, { recursive: true });
+    yield* a.start({ continueFromLastSave: true });
+    assert.strictEqual(yield* a.work, "one\n");
+  }).pipe(Effect.scoped, provide),
 );
 
 it.effect("continuing after a loss fences the lost machine and keeps its later work", () =>

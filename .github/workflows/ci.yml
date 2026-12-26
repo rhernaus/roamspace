@@ -31,6 +31,8 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm check
       - run: pnpm test --project '!relay *'
+      - run: command -v mkfs.btrfs || sudo apt-get install -qy btrfs-progs
+      - run: test/snapshot.sh
       - run: pnpm build && ./dist/roamspace --version
       - run: cd dist && mv roamspace roamspace-linux-x64 && sha256sum roamspace-linux-x64 > SHA256SUMS
       - uses: actions/upload-artifact@v7
