@@ -75,11 +75,14 @@ install_again() {
   comm -13 <(installed) <(sort -u "$own/missing") > "$own/missing.next"
   mv "$own/missing.next" "$own/missing"
   [ ! -s "$own/missing" ] || echo "These packages could not be installed again: $(paste -sd' ' "$own/missing")"
-  [ ! -e "$new/first.tar" ] || "$own_programs/changes" packaged "$new/first.tar" || true
-  # Now the users of these packages are there, who own some of the files.
-  [ ! -e "$whose" ] || "$own_programs/changes" owners "$whose" "$own/back" || true
-  # And the next archive has their names again.
-  rm -f "$new/first.tar" "$own/state.kept" "$own/kept"
+  (
+    flock 8 # not during a save
+    [ ! -e "$new/first.tar" ] || "$own_programs/changes" packaged "$new/first.tar" || true
+    # Now the users of these packages are there, who own some of the files.
+    [ ! -e "$whose" ] || "$own_programs/changes" owners "$whose" "$own/back" || true
+    # And the next archive has their names again.
+    rm -f "$new/first.tar" "$own/state.kept" "$own/kept"
+  ) 8> "$own/lock"
 }
 
 watch() {

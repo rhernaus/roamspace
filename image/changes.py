@@ -175,7 +175,7 @@ def names(archive: str, file: str) -> None:
         waiting = json.load(old)
     with contextlib.suppress(OSError, EOFError, tarfile.TarError), tarfile.open(archive) as tar:
         for one in tar:
-            if one.uname and one.gname:
+            if one.uname and one.gname and not NEVER.fullmatch(one.name) and not OURS.fullmatch(one.name):
                 try:
                     pwd.getpwnam(one.uname), grp.getgrnam(one.gname)
                     waiting.pop(one.name, None)
