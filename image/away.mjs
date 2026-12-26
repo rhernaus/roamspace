@@ -725,7 +725,8 @@ const takeSnapshot = async (project, send) => {
   const env = {
     GIT_INDEX_FILE: index,
     GIT_OBJECT_DIRECTORY: objects,
-    GIT_ALTERNATE_OBJECT_DIRECTORIES: project.objects,
+    // Without quotes, a colon separates two folders.
+    GIT_ALTERNATE_OBJECT_DIRECTORIES: `"${project.objects.replace(/["\\]/gu, "\\$&")}"`,
     // A file can be called `file[1].txt`.
     GIT_LITERAL_PATHSPECS: "1",
     // The same files always make the same commit, so they are sent once.
@@ -765,7 +766,8 @@ const takeSnapshot = async (project, send) => {
           fs.accessSync(path.join(project.root, file), fs.constants.R_OK);
         return true;
       } catch (error) {
-        if (error.code !== "ENOENT") staying.push(file);
+        // Git knows it, and here it is not there: its name is not UTF-8. With its folder, it does go.
+        if (error.code !== "ENOENT" || (file.includes("\ufffd") && !within(file, send))) staying.push(file);
         return false;
       }
     };
@@ -827,7 +829,7 @@ const copyThere = async (project, paths, id) => {
     const stays = isPrivate(path.basename(file)) && !paths.includes(file);
     if (stays || !(stat.isSymbolicLink() || mayRead(path.join(project.root, file)))) staying.push(file);
     else files.add(file);
-  });
+  }, (file) => staying.push(file));
   // Git sent the ones that it knows.
   const known =
     project.common && staying.length > 0
@@ -944,8 +946,8 @@ const isLinked = (folder) => {
     return true;
   }
 };
-/** Calls `see` for every file, link and such at these paths. */
-const walk = (root, paths, see) => {
+/** Calls `see` for every file, link and such at these paths, and `lost` for a name that is not UTF-8. */
+const walk = (root, paths, see, lost = () => {}) => {
   for (const one of paths) {
     const stat = statOf(path.join(root, one), { bigint: true });
     if (stat?.isDirectory()) {
@@ -956,8 +958,9 @@ const walk = (root, paths, see) => {
         // Such as a folder that a container made as another user. Nothing can be written there either.
         if (error.code !== "EACCES") throw error;
       }
-      walk(root, entries.map((entry) => path.join(one, entry)), see);
+      walk(root, entries.map((entry) => path.join(one, entry)), see, lost);
     } else if (stat) see(one, stat);
+    else if (one.includes("\ufffd")) lost(one);
   }
 };
 /** What is in it. */
@@ -981,6 +984,8 @@ const bringBack = async (project, snapshot, wanted, extra, states, id) => {
     const files = path.join(box, "files");
     fs.mkdirSync(files);
     const archive = path.join(box, "files.tar.gz");
+    const came = new Set();
+    const others = new Set();
     const get = async (mode, input, list) => {
       await withConnection(async () => {
         const out = fs.openSync(archive, "w");
@@ -991,24 +996,35 @@ const bringBack = async (project, snapshot, wanted, extra, states, id) => {
         }
       });
       await call("tar", ["-xzf", archive, "-C", files, "--no-same-owner"]);
+      await call("chmod", ["-R", "u+rwX", files]);
+      walk(files, fs.readdirSync(files), (file, stat) => stat.isFile() || others.add(file));
+      // Before anything else is read, removed or unpacked here: a link can lead out of this folder. Not by the names
+      // from above, because one that is not UTF-8 is damaged there.
+      await call("find", [files, "!", "-type", "f", "!", "-type", "d", "-delete"]);
     };
     await get("fetch", { id });
-    const packed = JSON.parse(await withConnection(() => askThere("packed", { id })));
+    const answer = await withConnection(() => askThere("packed", { id }));
+    // The other machine can say anything.
+    let packed;
+    try {
+      packed = JSON.parse(answer);
+      if (!Array.isArray(packed.names) || Object.values(packed.files).includes(null)) throw new Error("incomplete");
+    } catch {
+      throw new Failure(`${place} gave an answer that makes no sense.`);
+    }
+    if (!Object.keys(packed.files).every((file) => path.normalize(file) === file && !file.includes("\0") && within(file, wanted)))
+      throw new Failure(`${place} named files that were not asked for.`);
     // What an earlier command made comes too, if it is not here.
     const missing = Object.keys(packed.files).filter((file) => !packed.files[file].touched && !statOf(path.join(project.root, file)));
     if (missing.length > 0) await get("more", { root: project.root }, missing.join("\0"));
     const late = [];
     for (const file of missing) {
       const source = path.join(files, file);
-      const stat = statOf(source);
-      if (stat?.isSymbolicLink() || (stat?.isFile() && (await digest(source)) === packed.files[file].start)) continue;
+      if (others.has(file) || (statOf(source)?.isFile() && (await digest(source)) === packed.files[file].start)) continue;
       fs.rmSync(source, { recursive: true, force: true });
       late.push(`${file} changed there meanwhile. Try again.`);
     }
-    await call("chmod", ["-R", "u+rwX", files]);
-    const came = new Set();
-    const others = new Set();
-    walk(files, fs.readdirSync(files), (file, stat) => (stat.isFile() ? came : others).add(file));
+    walk(files, fs.readdirSync(files), (file) => came.add(file));
     const sent = new Set(
       snapshot
         ? lines(await snapshot.git(["ls-tree", "-r", "-z", "--name-only", snapshot.commit, "--", ...wanted], { raw: true }))
@@ -1093,6 +1109,8 @@ const bringBack = async (project, snapshot, wanted, extra, states, id) => {
     if (refused.length > 20) say(`not brought back: ${refused.length - 20} more.`);
     return refused.length === 0;
   } finally {
+    // If the unpacking failed, there can be closed folders in it.
+    await call("chmod", ["-R", "u+rwX", box]).catch(() => {});
     fs.rmSync(box, { recursive: true, force: true });
   }
 };
@@ -1394,6 +1412,8 @@ const there = {
     const own = path.join(STORE, hash(wanted));
     const running = runningIn(wanted);
     const current = path.join(own, "commit");
+    const wants = [commit, upstream?.ref, upstream?.commit].join(" ");
+    const ref = `refs/heads/${branch ?? "away"}`;
     const others = () =>
       fs.readdirSync(running).filter((pid) => {
         if (!isAlive(pid)) fs.rmSync(path.join(running, pid), { force: true });
@@ -1440,12 +1460,23 @@ const there = {
         }
       }
     };
+    /** Another command can end just now. If it began before this folder had Git, there is no commit. */
+    const textOf = (file) => {
+      try {
+        return fs.readFileSync(file, "utf8");
+      } catch (error) {
+        if (error.code === "ENOENT") return undefined;
+        throw error;
+      }
+    };
     const mayJoin = async () =>
       !alone &&
       arrived.length === 0 &&
       (tools === undefined || tools === workspaceTools()) &&
-      !others().some((pid) => fs.readFileSync(path.join(running, pid), "utf8") === "alone") &&
-      (commit === undefined || fs.readFileSync(current, "utf8") === commit) &&
+      !others().some((pid) => textOf(path.join(running, pid)) === "alone") &&
+      (commit === undefined || textOf(current) === wants) &&
+      // Two branches can be at the same commit, and the command that runs can have changed it there.
+      (commit === undefined || (await git(["rev-parse", "--symbolic-full-name", "HEAD"]).catch(() => "")) === ref) &&
       (commit === undefined || (await git(["ls-files", "--modified", "--others", "--exclude-standard"])) === "");
     const join = () => fs.writeFileSync(path.join(running, String(runner)), alone ? "alone" : "");
     if (others().length > 0 && !(await mayJoin())) {
@@ -1470,8 +1501,8 @@ const there = {
       fs.writeFileSync(path.join(dot, "info/exclude"), ignored());
       await git(["read-tree", "--reset", "-u", commit]);
       await git(["clean", "-fdq"]);
-      fs.writeFileSync(current, commit);
-      await git(["symbolic-ref", "HEAD", `refs/heads/${branch ?? "away"}`]);
+      fs.writeFileSync(current, wants);
+      await git(["symbolic-ref", "HEAD", ref]);
       if (head !== null) await git(["update-ref", "HEAD", head]);
       if (upstream) await git(["update-ref", upstream.ref, upstream.commit]);
       // Uncommitted work at home is uncommitted here too. The file times stay known, which saves Git much reading.
@@ -1587,20 +1618,23 @@ const there = {
         lines(await call("git", ["-C", root, "ls-files", "-z", ...what], { env, raw: true }));
       try {
         // What Git ignores, such as installed packages, only if it is named itself.
+        const lost = new Set();
         const packed = { names: input.back.filter((one) => statOf(path.join(root, one)) && !one.split(path.sep).includes(".git")), files: {} };
         walk(root, names, (file, stat) => {
           const start = before.get(file);
           if (!file.split(path.sep).includes(".git")) packed.files[file] = { start: start?.sum, touched: stateOf(stat) !== start?.state };
-        });
+        }, (file) => lost.add(file));
         fs.writeFileSync(`${result}.json`, JSON.stringify(packed));
         const files = Object.keys(packed.files).filter((file) => packed.files[file].touched);
         const rest = input.commit === undefined ? [] : input.back.filter((one) => !names.includes(one) || !statOf(path.join(root, one)));
         if (rest.length > 0) {
           const changed = await list("--modified", "--others", "--exclude-standard", "--", ...rest);
           files.push(...changed.filter((one) => statOf(path.join(root, one))?.isDirectory() === false));
+          for (const one of changed) if (one.includes("\ufffd") && !statOf(path.join(root, one))) lost.add(one);
           const gone = await list("--deleted", "--", ...rest);
           if (gone.length > 0) say(`gone there, but kept here: ${gone.slice(0, 20).join(", ")}${gone.length > 20 ? ", …" : ""}`);
         }
+        if (lost.size > 0) say(`not brought back, because their names are not UTF-8: ${[...lost].slice(0, 5).join(", ")}${lost.size > 5 ? ", …" : ""}.`);
         await call("tar", ["-czf", archive, "-C", root, "--exclude=.git", "--null", "--files-from=-"], {
           input: files.map((one) => `./${one}\0`).join(""),
         });
@@ -1639,6 +1673,8 @@ const there = {
     const file = `${resultOf(id)}.json`;
     if (!fs.existsSync(file)) throw new Failure("the command was killed, or its files could not be packed.");
     await call("cat", [file], { stdio: ["ignore", "inherit", "pipe"] });
+    // Whoever asks for this has the archive. It can be large, and a machine can be used for a long time.
+    fs.rmSync(`${resultOf(id)}.tar.gz`, { force: true });
     return 0;
   },
   /** What no command touches now, so it need not be packed before the next one. */

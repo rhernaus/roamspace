@@ -20,6 +20,8 @@ export type WorkspaceStorage = typeof WorkspaceStorage.Type;
 /** Whoever has the bucket's key can write the record, and these end up in commands. */
 const plain = (pattern: RegExp) => Schema.String.check(Schema.isPattern(pattern));
 
+const IMAGE = /^\w[\w.:/@+-]*$/u;
+
 /** Who may run a workspace. Exactly one conditional write wins each change. */
 export const WorkspaceRecord = Schema.Struct({
   version: Schema.Literal(1),
@@ -28,7 +30,7 @@ export const WorkspaceRecord = Schema.Struct({
   epoch: Schema.Int,
   claim: Schema.NonEmptyString,
   machine: Schema.NonEmptyString,
-  image: plain(/^\w[\w.:/@+-]*$/u),
+  image: plain(IMAGE),
   /** Runs a helper beside it, so containers work inside. */
   docker: Schema.optionalKey(Schema.Boolean),
   /**
@@ -39,6 +41,8 @@ export const WorkspaceRecord = Schema.Struct({
   snapshot: Schema.NullOr(plain(/^[0-9a-f]{64}$/u)),
   savedAt: Schema.NullOr(Schema.String),
 });
+/** Stricter than what a record can have, for what someone types: after a colon comes a port or a version. */
+export const isImage = (image: string) => IMAGE.test(image) && !/:(?!\w)/u.test(image);
 export type WorkspaceRecord = typeof WorkspaceRecord.Type;
 
 const decodeRecord = Schema.decodeUnknownEffect(Schema.fromJsonString(WorkspaceRecord));
@@ -176,12 +180,16 @@ const make = Effect.fn("WorkspaceRecords.make")(function* (storage: WorkspaceSto
   });
 
   const put = (key: string, body: string, etag: string | null) =>
-    Effect.map(
+    Effect.flatMap(
       request("PUT", key, {
         body,
         headers: etag === null ? { "if-none-match": "*" } : { "if-match": etag },
       }),
-      ({ status }) => status === 200 || status === 204,
+      ({ status }) =>
+        // With an ETag, it can also mean that the object is gone.
+        status === 404 && etag === null
+          ? Effect.fail(new StorageUnavailableError({ detail: "there is no bucket with this name", rejected: false }))
+          : Effect.succeed(status === 200 || status === 204),
     );
 
   const get = Effect.fn("WorkspaceRecords.get")(function* (key: string) {

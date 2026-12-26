@@ -89,8 +89,8 @@ create a machine that runs a script and ends by itself, tell its address, find o
 [The six steps of a command](guide.md#run-commands-on-other-machines) are in the guide. Some details:
 
 - **The commit is in no branch**, and its objects stay out of the project's repository.
-- **A command joins one that still runs** only if it needs the same files, and those are unchanged there. Otherwise it
-  waits.
+- **A command joins one that still runs** only if it needs the same files and branch, and those are unchanged there.
+  Otherwise it waits.
 - **For what Git ignores, `--send` uses `rsync`**, because Git would compress large files for minutes and keep them
   twice. The files wait next to the copy until no other command uses it.
 - **`--back` replaces a file at home** only with what the command wrote, and only if the command started with that same

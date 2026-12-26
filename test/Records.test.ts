@@ -42,3 +42,20 @@ it.effect("reads the names of all workspaces from the bucket's list, or says why
     assert.include((yield* Effect.flip(names)).message, "refused this machine's credentials");
   }),
 );
+
+it.effect("a missing bucket is not taken for another machine that was first", () =>
+  Effect.gen(function* () {
+    const http = HttpClient.make((request) => Effect.succeed(HttpClientResponse.fromWeb(request, new Response("", { status: 404 }))));
+    const records = yield* WorkspaceRecords.WorkspaceRecords.pipe(
+      Effect.provide(
+        WorkspaceRecords.layer(storage).pipe(
+          Layer.provide(Layer.mergeAll(Layer.succeed(HttpClient.HttpClient, http), NodeCrypto.layer)),
+        ),
+      ),
+    );
+    assert.include((yield* Effect.flip(records.writeShared("x", "{}", null))).message, "there is no bucket with this name");
+    assert.include((yield* Effect.flip(records.verify)).message, "there is no bucket with this name");
+    // Here, someone can have removed the object.
+    assert.isFalse(yield* records.writeShared("x", "{}", "etag"));
+  }),
+);

@@ -63,6 +63,7 @@ export class WorkspaceRefusedError extends Schema.TaggedError<WorkspaceRefusedEr
       "unreadable",
       "changed",
       "local-state",
+      "image",
     ]),
     detail: Schema.String,
   },
@@ -118,7 +119,7 @@ export interface StartResult {
 
 export interface SaveResult {
   readonly snapshot: string;
-  /** Files that a container made and the owner cannot read. */
+  /** Files that the owner cannot read, such as those that a container made. */
   readonly without: ReadonlyArray<string>;
 }
 
@@ -359,6 +360,9 @@ const make = Effect.fn("WorkspaceHost.make")(function* (options: {
     // A claim on an image that cannot run would take the workspace from a machine that can.
     yield* prepare(base.image, base.docker === true);
     const { workspace } = base;
+    // The one that had this name here was deleted, perhaps on another machine. The new one gets nothing of its Docker.
+    if (stored !== undefined && lease.current !== null && lease.current.workspace !== workspace)
+      yield* containers.forgetDocker(lease.id);
     const mine = { claim: yield* uuid, workspace, state, from: base.snapshot };
     const waiting = yield* keep(name, { ...lease, pending: [...lease.pending, mine] });
     const record: WorkspaceRecords.WorkspaceRecord = {
@@ -435,6 +439,9 @@ const make = Effect.fn("WorkspaceHost.make")(function* (options: {
   const start: WorkspaceHost["Service"]["start"] = Effect.fn("WorkspaceHost.start")(
     function* (input) {
       const { name } = input;
+      const image = input.create?.image ?? input.image;
+      if (image !== undefined && !WorkspaceRecords.isImage(image))
+        return yield* refuse("image", `This is not the name of an image, or not a T3 Code version: ${JSON.stringify(image)}`);
       return yield* exclusively(
         name,
         Effect.gen(function* () {
@@ -468,7 +475,14 @@ const make = Effect.fn("WorkspaceHost.make")(function* (options: {
             });
             return { continuedFrom: null };
           }
-          if (input.create !== undefined && !(owned && stored.record.epoch === 1))
+          // Repeating one that was interrupted is fine.
+          const isRepeated =
+            owned &&
+            stored.record.state === "active" &&
+            stored.record.epoch === 1 &&
+            input.create?.image === stored.record.image &&
+            (input.create.docker === true) === (stored.record.docker === true);
+          if (input.create !== undefined && !isRepeated)
             return yield* refuse("exists", `A workspace named ${name} already exists.`);
 
           const record = {
@@ -655,7 +669,9 @@ const make = Effect.fn("WorkspaceHost.make")(function* (options: {
       Effect.gen(function* () {
         const { record, lease, directory } = yield* saveable(name);
         yield* local(discard(stage));
-        yield* frozen(lease, contents.copy(directory, stage));
+        yield* frozen(lease, contents.copy(directory, stage)).pipe(
+          Effect.onError(() => Effect.ignore(discard(stage))),
+        );
         return record;
       }),
     );
@@ -666,7 +682,7 @@ const make = Effect.fn("WorkspaceHost.make")(function* (options: {
       directory: stage,
       parents: [record.snapshot],
       source: "still",
-    });
+    }).pipe(Effect.ensuring(Effect.ignore(discard(stage))));
     yield* exclusively(name, publish(name, "active", snapshot, record.claim));
     return { snapshot, without: [] };
   });
@@ -863,7 +879,6 @@ const make = Effect.fn("WorkspaceHost.make")(function* (options: {
         );
     }
     yield* containers.stop(lease.id);
-    yield* containers.forgetDocker(lease.id);
     // Before the bucket learns about it, so an interruption always shows up in the list here.
     yield* keep(name, { ...lease, deleting: plan.workspace });
     // From here no machine can start it, and a repeated command finishes the rest.
@@ -878,6 +893,8 @@ const make = Effect.fn("WorkspaceHost.make")(function* (options: {
       if (!(yield* records.write(name, deleting, stored.etag)))
         return yield* refuse("claimed-first", `${name} changed hands, so it was not deleted.`);
     }
+    // Not earlier: no save has it, and until here the workspace can go on.
+    yield* containers.forgetDocker(lease.id);
     yield* keep(name, {
       id: lease.id,
       phase: "released",
