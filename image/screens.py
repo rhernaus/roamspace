@@ -772,7 +772,7 @@ def view() -> None:
     # On the page, and not in a VNC viewer: the page tells the agent to wait while someone clicks or types.
     for n, _, password in once("addresses")["screens"]:
         if n == int(sys.argv[2]):
-            os.execvp("google-chrome", ["google-chrome", f"--app=http://127.0.0.1:{port(0)}/{n}#{password}"])
+            os.execvp("google-chrome", ["google-chrome", f"--user-data-dir={DIR}/{MAIN}/view", f"--app=http://127.0.0.1:{port(0)}/{n}#{password}"])
 
 
 def menu() -> None:

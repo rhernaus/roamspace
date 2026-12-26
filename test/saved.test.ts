@@ -200,7 +200,7 @@ it("files that nobody fetched do not stay", async () => {
   for (const one of ["one/deep", "two.part"]) fs.mkdirSync(path.join(folder, one), { recursive: true });
   fs.chmodSync(path.join(folder, "one"), 0o500);
   const after = async (hours: number) => (await Effect.runPromise(asks.tidy("demo", Date.now() + hours * 3_600_000)), fs.readdirSync(folder));
-  assert.deepStrictEqual([await after(0.9), await after(1.1), await after(12.1)], [["one", "two.part"], ["two.part"], []]);
+  assert.deepStrictEqual([await after(0.9), await after(1.1)], [["one", "two.part"], []]);
   fs.mkdirSync(path.join(folder, "three"));
   await Effect.runPromise(asks.prepare("demo"));
   assert.isFalse(fs.existsSync(folder));

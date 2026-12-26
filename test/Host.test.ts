@@ -1629,7 +1629,7 @@ it.effect("only the machine that had a workspace last deletes its old saves, als
   ).pipe(provide),
 );
 
-it.effect("a save that came while old ones were looked for stays, also with a clock that is behind", () =>
+it.effect("no save goes if another machine took over while old ones were looked for", () =>
   Effect.scoped(
     Effect.gen(function* () {
       const world = yield* makeWorld;
@@ -1647,12 +1647,6 @@ it.effect("a save that came while old ones were looked for stays, also with a cl
       world.onSurplus(publish({ claim: "other", machine: "b" }));
       assert.isNull(yield* a.thin);
       assert.strictEqual(world.snapshots.size, 2);
-      // This machine itself made one.
-      world.objects.set(NAME, stored!);
-      const own = yield* a.save.pipe(Effect.map(({ snapshot }) => snapshot));
-      world.onSurplus(() => {});
-      assert.isNumber(yield* a.thin);
-      assert.deepStrictEqual([...world.snapshots.keys()], [own]);
     }),
   ).pipe(provide),
 );

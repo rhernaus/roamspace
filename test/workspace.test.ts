@@ -459,7 +459,10 @@ describe.skipIf(IMAGE === undefined)("a workspace", () => {
     const third = agent("third");
     assert.include((await third.use("open_url", { url })).text, "you have a copy");
     await shows(third, "Site knows who=user");
-    assert.notInclude((await second.use("windows")).text, "about:blank");
+    // Their pages do not get mixed up.
+    await third.use("open_url", { url: "data:text/html,<title>Only of the third</title>" });
+    await shows(third, "Only of the third");
+    assert.notInclude((await second.use("windows")).text, "Only of the third");
     for (const one of [third, second]) one.end();
     assert.isTrue(await gone());
     assert.strictEqual(sh("ls /state/cache/screens | wc -l; ls /state/browser | grep -c Default; pkill -f 4567"), "0\n1");
@@ -480,6 +483,9 @@ describe.skipIf(IMAGE === undefined)("a workspace", () => {
     assert.include(job.errors, "/state/logs/convert.log");
     assert.isTrue(await until(15, () => sh("grep -c Ended /state/logs/convert.log") === "1"));
     assert.match(sh("cat /state/logs/convert.log"), /^one\ntwo\nEnded: exit-code, exit code 4, at /u);
+    // The same name again, although that one failed, and one with a slash.
+    assert.strictEqual(inside("bash", "-c", "systemd-run --user --unit=convert true && systemd-run --user --unit=a/b true").status, 0);
+    assert.isTrue(await until(15, () => sh("grep -c 'Ended: success' /state/logs/convert.log /state/logs/a-b.log") === "/state/logs/convert.log:1\n/state/logs/a-b.log:1"));
 
     await launch();
     assert.isTrue(await until(20, () => sh("systemctl --user is-active mine; grep -c began /state/logs/mine.log") === "active\n2"), sh("cat /tmp/session.log"));

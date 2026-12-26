@@ -11,6 +11,7 @@ import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import type * as PlatformError from "effect/PlatformError";
 import * as Schema from "effect/Schema";
+import * as Semaphore from "effect/Semaphore";
 
 import { acquireLock } from "./lock.ts";
 import * as WorkspaceContainers from "./Containers.ts";
@@ -930,6 +931,8 @@ const make = Effect.fn("WorkspaceHost.make")(function* (options: {
     },
   );
 
+  /** One at a time, so that each knows how much room there is. */
+  const copying = yield* Semaphore.make(1);
   const bring: WorkspaceHost["Service"]["bring"] = Effect.fn("WorkspaceHost.bring")(
     function* ({ name, file, save, directory, copies }) {
       const { workspace } = (yield* existing(name)).record;
@@ -943,21 +946,25 @@ const make = Effect.fn("WorkspaceHost.make")(function* (options: {
           "missing",
           save === undefined ? `None of the last ${chosen.length} saves of ${name} has /state${file}.` : `Save ${save} does not have /state${file}.`,
         );
-      const bytes = yield* saves.weigh(workspace, found.id, file, directory);
-      const free = yield* Effect.try({
-        try: () => {
-          const { bavail, bsize } = NodeFS.statfsSync(directory);
-          return bavail * bsize;
-        },
-        catch: (cause) => localFailure(cause as Error),
-      });
-      if (bytes * copies + ROOM_LEFT > free)
-        return yield* refuse(
-          "local-state",
-          `The disk has no room for it: /state${file} has ${WorkspaceSaves.sizeOf(bytes)} in that save, and only ${WorkspaceSaves.sizeOf(free)} are free. Restore a part of it.`,
-        );
-      yield* saves.bring(workspace, found.id, file, directory);
-      return found;
+      return yield* copying.withPermits(1)(
+        Effect.gen(function* () {
+          const bytes = yield* saves.weigh(workspace, found.id, file, directory);
+          const free = yield* Effect.try({
+            try: () => {
+              const { bavail, bsize } = NodeFS.statfsSync(directory);
+              return bavail * bsize;
+            },
+            catch: (cause) => localFailure(cause as Error),
+          });
+          if (bytes * copies + ROOM_LEFT > free)
+            return yield* refuse(
+              "local-state",
+              `The disk has no room for it: /state${file} has ${WorkspaceSaves.sizeOf(bytes)} in that save, and only ${WorkspaceSaves.sizeOf(free)} are free. Restore a part of it.`,
+            );
+          yield* saves.bring(workspace, found.id, file, directory);
+          return found;
+        }),
+      );
     },
   );
 
@@ -993,15 +1000,15 @@ const make = Effect.fn("WorkspaceHost.make")(function* (options: {
         if (before === undefined) return undefined;
         const { workspace } = before.record;
         const surplus = yield* saves.surplus(workspace, keep, before.needed);
-        // Meanwhile, another machine can have made a save, perhaps with a clock that is behind.
+        // Another machine can have taken over meanwhile, and made a save with a clock that is behind.
         const now = yield* thinnable(name);
         if (now === undefined || now.record.claim !== before.record.claim) return undefined;
-        return { workspace, gone: surplus.filter((id) => !now.needed.includes(id)) };
+        return { workspace, surplus };
       }),
     );
     if (chosen === undefined) return null;
-    yield* saves.thin(chosen.workspace, chosen.gone);
-    return chosen.gone.length;
+    yield* saves.thin(chosen.workspace, chosen.surplus);
+    return chosen.surplus.length;
   });
 
   const release = Effect.fn("WorkspaceHost.release")(function* (name: string) {

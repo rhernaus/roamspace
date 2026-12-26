@@ -161,7 +161,6 @@ const discard = (file: string, isFolder: boolean) => {
 
 /** A copy takes much shorter. */
 const KEEP_RESTORED_MS = 3_600_000;
-const KEEP_PART_MS = 12 * 3_600_000;
 /** Deletes a folder that only the service writes to. Some programs make folders that nobody may change. */
 export const erase = (folder: string) =>
   // With many files, the service has to go on with other things meanwhile.
@@ -188,6 +187,8 @@ export const makeAsks = (root: string) => {
           NodeFS.mkdirSync(at(name, side), { recursive: true, mode: 0o700 });
         for (const left of NodeFS.readdirSync(at(name, "in"), { withFileTypes: true }))
           discard(NodePath.join(at(name, "in"), left.name), left.isDirectory());
+        // How the last save went, before this start.
+        NodeFS.rmSync(NodePath.join(at(name, "out"), "save"), { force: true });
       }).pipe(Effect.andThen(erase(NodePath.join(at(name, "out"), RESTORED)))),
     /** Deletes what came from a save, if nobody said that they copied it. */
     tidy: (name: string, now: number) =>
@@ -197,7 +198,7 @@ export const makeAsks = (root: string) => {
           return NodeFS.readdirSync(folder).flatMap((one) => {
             // The moment that it got its name. The other time is from the save.
             const age = now - NodeFS.lstatSync(NodePath.join(folder, one)).ctimeMs;
-            return age > (one.endsWith(".part") ? KEEP_PART_MS : KEEP_RESTORED_MS) ? [NodePath.join(folder, one)] : [];
+            return age > KEEP_RESTORED_MS ? [NodePath.join(folder, one)] : [];
           });
         } catch {
           return [];

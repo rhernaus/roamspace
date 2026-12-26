@@ -21,9 +21,10 @@ job() {
     esac
     last=$word
   done
-  own=(--user)
+  # Or the same name could not be used again after a job that failed.
+  own=(--user --collect)
   [ -n "$unit" ] || { unit=job-$(date +%H%M%S)-$$; own+=("--unit=$unit"); }
-  log=$logs/${unit%.service}.log
+  unit=${unit%.service} log=$logs/${unit//\//-}.log
   mkdir -p "$logs"
   own+=(-p "StandardOutput=append:$log" -p "StandardError=append:$log"
     -p 'ExecStopPost=/bin/sh -c "echo Ended: $$SERVICE_RESULT, exit code $$EXIT_STATUS, at $$(date)"')

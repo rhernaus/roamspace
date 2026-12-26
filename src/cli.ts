@@ -748,7 +748,7 @@ const thinCommand = Command.make("thin", {
               const problem = given ? undefined : yield* problemOf(machine, workspace);
               const what = surplus === 0 ? "none to delete" : given ? `this deletes ${surplus} for good` : `${surplus} to delete at the next daily run`;
               yield* Console.log(
-                `  ${name}: ${saves} saves, ${what}${owned ? "" : `, by ${record?.machine}`}${problem === undefined ? "" : `\n    problem: ${problem}`}`,
+                `  ${name}: ${saves} saves, ${what}${owned || surplus === 0 ? "" : `, by ${record?.machine}`}${problem === undefined ? "" : `\n    problem: ${problem}`}`,
               );
             }),
           { concurrency: 4, discard: true },
