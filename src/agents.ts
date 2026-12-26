@@ -227,7 +227,7 @@ export const answerAsk = Effect.fn("agents.answerAsk")(function* (
   }
 
   const { record, owned } = yield* ports.workspaces.status(name);
-  if (record === undefined) return yield* refuse("The owner's bucket does not answer now.");
+  if (record === undefined) return yield* refuse("The owner's storage does not answer now.");
   if (record?.state !== "active" || !owned) return yield* refuse("This workspace is not active here.");
   const { workspace } = record;
 

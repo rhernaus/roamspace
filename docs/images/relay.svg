@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="720" height="497" viewBox="0 0 720 497" role="img" aria-labelledby="title desc">
   <title id="title">How an agent works where only you can log in</title>
-  <desc id="desc">An agent in the workspace asks for one command, and says why. roamspace on your machine uploads it to your S3 bucket, encrypted, with what a second AI says about it. relay.sh on the other machine, where you logged in yourself, fetches it. Nothing connects to that machine. The command runs if you asked for it in the chat, or if you allow it. relay.sh sends the output, by itself or if you say so. roamspace reads the answer, and tells the agent.</desc>
+  <desc id="desc">An agent in the workspace asks for one command, and says why. roamspace on your machine uploads it to your storage, encrypted, with what a second AI says about it. relay.sh on the other machine, where you logged in yourself, fetches it. Nothing connects to that machine. The command runs if you asked for it in the chat, or if you allow it. relay.sh sends the output, by itself or if you say so. roamspace reads the answer, and tells the agent.</desc>
   <style>
     text { font-family: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", system-ui, sans-serif; fill: #f5f5f5; }
     .label { font-size: 16px; font-weight: 600; }
@@ -50,7 +50,7 @@
   <text x="130.5" y="185.2" class="num">7</text>
   <text x="147.5" y="185.5" class="word" text-anchor="start">tells</text>
   <rect x="300.5" y="16.5" width="150" height="276" rx="14" class="host"/>
-  <text x="316.5" y="41" class="note">Your S3 bucket</text>
+  <text x="316.5" y="41" class="note">Your storage</text>
   <rect x="312.5" y="56.5" width="126" height="64" rx="10" class="card"/>
   <text x="326" y="82.5" class="label">Command</text>
   <text x="326" y="102.5" class="note">Encrypted</text>

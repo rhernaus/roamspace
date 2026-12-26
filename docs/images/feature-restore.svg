@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="720" height="163" viewBox="0 0 720 163" role="img" aria-labelledby="title desc">
   <title id="title">Restore a workspace when its machine dies</title>
-  <desc id="desc">Machine A saved the workspace demo in your S3 bucket, and then died. Machine B restores the workspace from the last save.</desc>
+  <desc id="desc">Machine A saved the workspace demo in your storage, and then died. Machine B restores the workspace from the last save.</desc>
   <style>
     text { font-family: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", system-ui, sans-serif; fill: #f5f5f5; }
     .label { font-size: 16px; font-weight: 600; }
@@ -38,7 +38,7 @@
   <text x="46" y="102.5" class="note">Died with it</text>
   <path d="M175 30 L189 44 M189 30 L175 44" class="bad"/>
   <rect x="277.5" y="16.5" width="165" height="130" rx="14" class="host"/>
-  <text x="293.5" y="41" class="note">Your S3 bucket</text>
+  <text x="293.5" y="41" class="note">Your storage</text>
   <rect x="293.5" y="56.5" width="133" height="70" rx="10" class="card"/>
   <text x="307" y="82.5" class="label">Last save</text>
   <text x="307" y="102.5" class="note">Encrypted</text>

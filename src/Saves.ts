@@ -10,6 +10,7 @@ import * as Semaphore from "effect/Semaphore";
 
 import * as ProcessRunner from "./ProcessRunner.ts";
 import * as WorkspaceContainers from "./Containers.ts";
+import { installTool } from "./tool.ts";
 import * as T3 from "./t3.ts";
 import { WorkspaceStorage } from "./Records.ts";
 
@@ -148,20 +149,9 @@ const make = Effect.fn("WorkspaceSaves.make")(function* (options: {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const containers = yield* WorkspaceContainers.WorkspaceContainers;
-  // The image's binary is static, so it runs on the host and needs no user mapping.
   const installing = yield* Semaphore.make(1);
   const install = installing.withPermits(1)(
-    Effect.gen(function* () {
-      if (yield* fs.exists(options.binary)) return;
-      const extracted = `${options.binary}.extracted`;
-      const partial = `${options.binary}.partial`;
-      yield* containers.extract(RESTIC_IMAGE, "/usr/bin/restic", extracted);
-      // The engine may run as root and own what it wrote. A copy is ours.
-      yield* fs.copyFile(extracted, partial);
-      yield* fs.remove(extracted, { force: true });
-      yield* fs.chmod(partial, 0o700);
-      yield* fs.rename(partial, options.binary);
-    }).pipe(
+    installTool(fs, containers, { image: RESTIC_IMAGE, source: "/usr/bin/restic", binary: options.binary }).pipe(
       Effect.mapError(
         (cause) =>
           new SaveError({ operation: "fetch the save tool for", detail: cause.message, cause }),

@@ -3,7 +3,7 @@
 **Let your [T3 Code](https://github.com/pingdotgg/t3code) agents use the free compute on your other machines, and move
 whole workspaces between them.**
 
-![Your devices reach each workspace through T3 Connect or Tailscale. Agents in a workspace run builds and tests on another machine of yours, my-server, which has free compute. roamspace runs the workspaces on each machine and keeps ownership and encrypted saves in your S3 bucket.](docs/images/overview.svg)
+![Your devices reach each workspace through T3 Connect or Tailscale. Agents in a workspace run builds and tests on another machine of yours, my-server, which has free compute. roamspace runs the workspaces on each machine and keeps ownership and encrypted saves in your storage.](docs/images/overview.svg)
 
 A **workspace** is a container with T3 Code, your agents, their tools and your projects. It is not tied to one machine.
 
@@ -72,10 +72,13 @@ roamspace move demo my-server
 
 ### Restore a workspace when its machine dies
 
-![Machine A saved the workspace demo in your S3 bucket, and then died. Machine B restores it from the last save.](docs/images/feature-restore.svg)
+![Machine A saved the workspace demo in your storage, and then died. Machine B restores it from the last save.](docs/images/feature-restore.svg)
 
 roamspace saves a workspace when its agents are done, and about every five minutes. You decide when to continue
 elsewhere: nothing takes over by itself. Work after the last save is missing, and Docker's volumes are too.
+
+The saves are on one of your machines. For when that one dies, [keep a second copy](docs/guide.md#a-second-copy) or use
+an S3 bucket.
 
 ```sh
 # On another machine that you added
@@ -110,7 +113,7 @@ for it. You watch in T3 Code, beside the chat, and take control when you want, s
 
 ### Run commands where only you can log in
 
-![The workspace demo cannot connect to a machine where only you can log in. Its agent asks for a command, which waits encrypted in your S3 bucket. relay.sh, which you started on that machine, fetches it. It runs if you asked for it in the chat, or if you allow it.](docs/images/feature-relay.svg)
+![The workspace demo cannot connect to a machine where only you can log in. Its agent asks for a command, which waits encrypted in your storage. relay.sh, which you started on that machine, fetches it. It runs if you asked for it in the chat, or if you allow it.](docs/images/feature-relay.svg)
 
 For a server behind a jump host, for example. Log in there as you always do, paste one line, and type a short code. You
 approve each command, or only those that do not follow from what you asked in the chat.
@@ -131,14 +134,15 @@ Set up roamspace on this machine by following https://raw.githubusercontent.com/
 
 It follows [these instructions](docs/agent-setup.md). Your existing T3 Code and its threads stay as they are.
 
-**By hand:** you need Docker or Podman, and a private S3 bucket, such as Cloudflare R2.
+**By hand:** you need Docker or Podman. The first machine keeps the saves of all your workspaces, so nothing leaves your
+machines. You can also [use an S3 bucket](docs/guide.md#your-own-storage).
 
 ```sh
 mkdir -p ~/.local/bin
 curl -fLo ~/.local/bin/roamspace https://github.com/rhernaus/roamspace/releases/latest/download/roamspace-linux-x64
 chmod +x ~/.local/bin/roamspace
 
-roamspace setup --storage bucket.json --login agents.env
+roamspace setup --login agents.env   # your API keys. With a subscription, leave out --login
 roamspace create demo
 roamspace connect demo --for you@example.com   # or --tailscale
 ```

@@ -13,6 +13,7 @@ import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
+import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import { HttpClient } from "effect/http";
 
@@ -34,11 +35,27 @@ import { type Answer, ASKS, makeAsks } from "./asks.ts";
 import { type Budget, type BudgetError, type Cap, type Limits, makeBudgets, type Policy } from "./budget.ts";
 import { localImage } from "./image.ts";
 import { type Lending, makeLender } from "./lending.ts";
+import {
+  isOnInternet,
+  freePort,
+  portOf,
+  makeOwnStorage,
+  OwnStorage,
+  readServe,
+  SERVER_IMAGE,
+  SERVER_PATH,
+  SERVER_VERSION,
+  serverArgs,
+  serverSettings,
+  serveCommand,
+  storageOf,
+} from "./ownStorage.ts";
 import { ASKED_WITHIN_MS, type Heard, type Lender, makeOwn, makePool, OWN } from "./pool.ts";
 import { CLOUDS, forAgents } from "./providers.ts";
 import { type Access, bootScript, enter, imagesOnly, sshFiles } from "./rented.ts";
 import { type Answer as SaveAnswer, makeSaveNow } from "./saveNow.ts";
 import * as WorkspaceSaves from "./Saves.ts";
+import { installTool } from "./tool.ts";
 
 const Machine = Schema.Struct({
   name: Schema.NonEmptyString,
@@ -106,6 +123,7 @@ const LendingFile = Schema.Struct({ address: Schema.NonEmptyString });
 const Problem = Schema.Struct({ detail: Schema.String });
 
 const SERVICE = "roamspace.service";
+const STORAGE_SERVICE = "roamspace-storage.service";
 const SHARE_IMAGES_EVERY_MS = 60_000;
 const SHARE_IMAGES_RETRY_MS = 2 * 60 * 60_000;
 const SUPERVISE_EVERY = "10 seconds";
@@ -121,12 +139,22 @@ export class WorkspaceMachine extends Context.Service<
   {
     /**
      * Checks the engine and bucket before this machine counts as set up. Without a save key it
-     * makes one, or keeps the one an earlier attempt made.
+     * makes one, or keeps the one an earlier attempt made. Without storage it keeps what it has,
+     * and a new machine then runs the storage itself.
      */
     readonly setup: (
-      invite: Omit<MachineInvite, "saveKey"> & { readonly saveKey: string | null },
+      invite: Omit<MachineInvite, "saveKey" | "storage"> & {
+        readonly saveKey: string | null;
+        readonly storage: WorkspaceRecords.WorkspaceStorage | null;
+      },
     ) => Effect.Effect<
-      { readonly name: string; readonly saveKey: string; readonly first: boolean },
+      {
+        readonly name: string;
+        readonly saveKey: string;
+        readonly first: boolean;
+        /** The folder with the storage, if this machine keeps it. */
+        readonly keeps: string | null;
+      },
       | WorkspaceSetupError
       | WorkspaceRecords.StorageUnavailableError
       | WorkspaceRecords.StorageUnsafeError
@@ -149,6 +177,8 @@ export class WorkspaceMachine extends Context.Service<
       name: string,
       peer: WorkspacePeer,
     ) => Effect.Effect<void, WorkspaceSetupError>;
+    /** Null if machines outside the owner's network can reach the storage, and otherwise how to change that. */
+    readonly notPublic: Effect.Effect<string | null, WorkspaceSetupError>;
     /** Installs and starts the user service that supervises this machine's workspaces. */
     readonly ensureService: Effect.Effect<void, WorkspaceSetupError>;
     /** Keeps this machine's workspaces running and saved. Never returns. */
@@ -296,6 +326,9 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
   const root = options.home;
   const files = {
     storage: path.join(root, "storage.json"),
+    /** Only on the machine that keeps the storage of all. */
+    ownStorage: path.join(root, "storage"),
+    ownStorageKeys: path.join(root, "storage", "keys.json"),
     saveKey: path.join(root, "save.key"),
     login: path.join(root, "login.env"),
     machine: path.join(root, "machine.json"),
@@ -427,10 +460,15 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
       const existing = yield* load(files.storage, WorkspaceRecords.WorkspaceStorage);
       const at = (storage: WorkspaceRecords.WorkspaceStorage) =>
         [storage.endpoint, storage.bucket, storage.prefix].join("/");
+      // The owner's own has a name that no other has, and can move to another machine.
+      const isSame = (one: WorkspaceRecords.WorkspaceStorage, other: WorkspaceRecords.WorkspaceStorage) =>
+        at(one) === at(other) || (one.own === true && other.own === true && one.bucket === other.bucket);
+      const kept = yield* load(files.ownStorageKeys, OwnStorage);
       // Local copies would lose the record they are fenced by.
-      if (existing !== undefined && at(existing) !== at(invite.storage))
+      const named = invite.storage ?? (kept === undefined ? undefined : storageOf(kept));
+      if (existing !== undefined && named !== undefined && !isSame(existing, named))
         return yield* new WorkspaceSetupError({
-          detail: `This machine already keeps its workspaces in ${at(existing)}. Changing the bucket is not supported.`,
+          detail: `This machine already keeps its workspaces in ${at(existing)}. Changing the storage is not supported.`,
         });
       const enrolled = yield* load(files.machine, Machine);
       // Another engine cannot see the containers this one runs.
@@ -449,6 +487,35 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
         return yield* new WorkspaceSetupError({
           detail: `Another of your machines is also named ${machine.name}. Give this one its own hostname, then try again.`,
         });
+      const port = Effect.tryPromise({
+        try: freePort,
+        catch: (cause) => failed("Could not start the storage.")(cause as Error),
+      });
+      const isHere = kept !== undefined && existing?.endpoint === storageOf(kept).endpoint;
+      // One that this machine gave to others can come back to it, with its own address.
+      const isBack = isHere && invite.storage?.own === true && invite.storage.endpoint === existing.address;
+      const own =
+        (invite.storage !== null && !isBack) || (kept === undefined && existing !== undefined)
+          ? undefined
+          : kept === undefined
+            ? makeOwnStorage(yield* port)
+            : isHere
+              ? kept
+              : // A copy from the machine that kept it before. Its port can be in use here.
+                { ...kept, port: yield* port };
+      if (own !== undefined && kept === undefined && invite.saveKey !== null)
+        return yield* new WorkspaceSetupError({
+          detail: `That key opens saves that exist, and this machine has none. If they are in an S3 bucket, add --storage. If you have a copy of the storage folder, first put it in ${files.ownStorage}.`,
+        });
+      const data = path.join(files.ownStorage, "data");
+      if (own !== undefined && kept !== undefined && !(yield* Effect.orElseSucceed(fs.exists(path.join(data, own.bucket)), () => false)))
+        return yield* new WorkspaceSetupError({
+          detail: `${data} is not complete, so the saves are not there. Copy the whole storage folder again.`,
+        });
+      const storage: WorkspaceRecords.WorkspaceStorage =
+        own === undefined
+          ? (invite.storage ?? existing!)
+          : { ...storageOf(own), ...(existing?.address === undefined ? {} : { address: existing.address }) };
       yield* fs
         .makeDirectory(files.workspaces, { recursive: true, mode: 0o700 })
         .pipe(Effect.mapError(failed(`Could not create ${root}.`)));
@@ -468,20 +535,47 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
       const saveKey =
         storedKey ?? invite.saveKey ?? (yield* makeSaveKey.pipe(Effect.provideContext(context)));
       if (storedKey === undefined) yield* storeText(files.saveKey, saveKey);
-      const ports = yield* Layer.build(services(machine, invite.storage)).pipe(
+      const ports = yield* Layer.build(services(machine, storage)).pipe(
         Effect.provideContext(context),
         Effect.scoped,
       );
+      if (own !== undefined) {
+        // With the keys, it counts as one that has saves.
+        yield* fs
+          .makeDirectory(path.join(data, own.bucket), { recursive: true, mode: 0o700 })
+          .pipe(Effect.mapError(failed(`Could not create ${data}.`)));
+        yield* store(files.ownStorageKeys, OwnStorage, own);
+        yield* runStorage(own, Context.get(ports, WorkspaceContainers.WorkspaceContainers));
+      }
       // A rented machine cannot write to the bucket.
       if (invite.rented !== true)
         yield* Context.get(ports, WorkspaceRecords.WorkspaceRecords).verify;
-      yield* Context.get(ports, WorkspaceSaves.WorkspaceSaves).prepare;
+      yield* Context.get(ports, WorkspaceSaves.WorkspaceSaves).prepare.pipe(
+        // A wrong one must not be in the way of the right one. The owner still has it.
+        Effect.tapError(() =>
+          storedKey === undefined && invite.saveKey !== null ? Effect.ignore(fs.remove(files.saveKey)) : Effect.void,
+        ),
+      );
+      // Another machine keeps it now. This older copy must never decide again who runs what. If this breaks off,
+      // nothing starts here until the machine is added again.
+      if (own === undefined && kept !== undefined) {
+        yield* succeeds(["systemctl", "--user", "disable", "--now", STORAGE_SERVICE]);
+        if (yield* succeeds(["systemctl", "--user", "is-active", STORAGE_SERVICE]))
+          return yield* new WorkspaceSetupError({
+            detail: `The old storage on this machine does not stop. Run \`systemctl --user stop ${STORAGE_SERVICE}\`, and try again.`,
+          });
+        if (existing?.address !== undefined)
+          yield* succeeds(["tailscale", "serve", `--https=${portOf(existing.address)}`, "off"]);
+        yield* fs
+          .rename(files.ownStorage, `${files.ownStorage}-until-${yield* Clock.currentTimeMillis}`)
+          .pipe(Effect.mapError(failed(`Could not set ${files.ownStorage} aside.`)));
+      }
       if (invite.images !== undefined)
         yield* store(files.images, WorkspaceSaves.ImagesAccess, invite.images);
       if (invite.login !== null) yield* storeText(files.login, invite.login);
       else if (!(yield* fs.exists(files.login).pipe(Effect.orElseSucceed(() => false))))
         yield* storeText(files.login, "");
-      yield* store(files.storage, WorkspaceRecords.WorkspaceStorage, invite.storage);
+      yield* store(files.storage, WorkspaceRecords.WorkspaceStorage, storage);
       yield* store(files.machine, Machine, machine);
       // A running service keeps the settings it started with.
       if (
@@ -491,7 +585,10 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
         return yield* new WorkspaceSetupError({
           detail: `The settings are saved, but the running service still uses the old ones. Run \`systemctl --user restart ${SERVICE}\`.`,
         });
-      return { name: machine.name, saveKey, first: existing === undefined };
+      return {
+        ...{ name: machine.name, saveKey, first: existing === undefined },
+        keeps: own === undefined ? null : files.ownStorage,
+      };
     },
   );
 
@@ -500,11 +597,12 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
     target: string,
     withLogin: boolean,
   ) {
-    const { machine, storage } = yield* configured;
+    const { machine } = yield* configured;
+    const { address, ...storage } = yield* shareStorage;
     const read = (file: string) =>
       fs.readFileString(file).pipe(Effect.mapError(failed(`Could not read ${file}.`)));
     return {
-      storage,
+      storage: address === undefined ? storage : { ...storage, endpoint: address },
       saveKey: yield* read(files.saveKey),
       login: withLogin ? yield* Effect.tap(read(files.login), refuseSubscription) : null,
       dns: machine.dns,
@@ -524,8 +622,18 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
     yield* store(files.peers, Peers, { ...(yield* peers), [name]: peer });
   });
 
-  const ensureService = Effect.gen(function* () {
-    const manual = `Keep \`${command} run\` running yourself instead.`;
+  /** Installs a user service, starts it, and restarts it if its text changed. */
+  const keepRunning = Effect.fn("WorkspaceMachine.keepRunning")(function* (service: {
+    readonly name: string;
+    readonly lines: ReadonlyArray<string>;
+    /** In the text of ours. Without it, the service is of another folder. */
+    readonly mark: string;
+    /** What to do on a machine without systemd. */
+    readonly manual: string;
+    /** Something that it reads when it starts is new. */
+    readonly isChanged?: boolean;
+  }) {
+    const { name, manual } = service;
     if (!(yield* succeeds(["systemctl", "--user", "show-environment"])))
       return yield* new WorkspaceSetupError({
         detail: `This user has no systemd user manager, so nothing would keep workspaces running and saved. ${manual}`,
@@ -541,37 +649,160 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
         detail:
           'Workspaces would stop when you log out. Run `sudo loginctl enable-linger "$(id -un)"` on this machine, then try again.',
       });
-    const unit = path.join(NodeOS.homedir(), ".config/systemd/user", SERVICE);
-    const text = [
-      "[Unit]",
-      "Description=roamspace: keeps workspaces running and saved",
-      "",
-      "[Service]",
-      `Environment=${quoteUnit(`ROAMSPACE_HOME=${options.home}`)}`,
-      `ExecStart=${[...program, "run"].map(quoteUnit).join(" ")}`,
-      // Stopping the supervisor must not stop the workspaces' containers.
-      "KillMode=process",
-      "Restart=always",
-      "RestartSec=5",
-      "",
-      "[Install]",
-      "WantedBy=default.target",
-      "",
-    ].join("\n");
+    const unit = path.join(NodeOS.homedir(), ".config/systemd/user", name);
+    const text = [...service.lines, "", "[Install]", "WantedBy=default.target", ""].join("\n");
     const current = yield* fs.readFileString(unit).pipe(Effect.orElseSucceed(() => ""));
-    if (current !== text) {
-      if (current !== "" && !current.includes(quoteUnit(`ROAMSPACE_HOME=${options.home}`)))
+    if (current !== text || service.isChanged === true) {
+      if (current !== "" && !current.includes(service.mark))
         return yield* new WorkspaceSetupError({
           detail: `${unit} already runs workspaces from another folder. ${manual}`,
         });
       yield* storeText(unit, text);
-      yield* succeeds(["systemctl", "--user", "daemon-reload"]);
-      yield* succeeds(["systemctl", "--user", "restart", SERVICE]);
+      if (
+        !(yield* succeeds(["systemctl", "--user", "daemon-reload"])) ||
+        !(yield* succeeds(["systemctl", "--user", "restart", name]))
+      ) {
+        // The next try then does this again.
+        yield* Effect.ignore(fs.remove(unit));
+        return yield* new WorkspaceSetupError({
+          detail: `${name} did not start. See \`journalctl --user -u ${name}\`, and try again.`,
+        });
+      }
     }
-    if (!(yield* succeeds(["systemctl", "--user", "enable", "--now", SERVICE])))
+    if (!(yield* succeeds(["systemctl", "--user", "enable", "--now", name])))
       return yield* new WorkspaceSetupError({
-        detail: `The workspace service did not start. See \`systemctl --user status ${SERVICE}\`.`,
+        detail: `${name} did not start. See \`systemctl --user status ${name}\`.`,
       });
+  });
+
+  /** Installs the storage's server and keeps it running. A newer roamspace can bring a newer one. */
+  const runStorage = Effect.fn("WorkspaceMachine.runStorage")(function* (
+    own: OwnStorage,
+    containers: WorkspaceContainers.WorkspaceContainers["Service"],
+  ) {
+    const binary = path.join(files.ownStorage, `versitygw-${SERVER_VERSION}`);
+    const data = path.join(files.ownStorage, "data");
+    const settings = path.join(files.ownStorage, "server.env");
+    yield* installTool(fs, containers, { image: SERVER_IMAGE, source: SERVER_PATH, binary }).pipe(
+      Effect.mapError(failed("Could not get the storage server.")),
+    );
+    const before = yield* fs.readFileString(settings).pipe(Effect.orElseSucceed(() => ""));
+    yield* storeText(settings, serverSettings(own));
+    yield* keepRunning({
+      isChanged: before !== serverSettings(own),
+      name: STORAGE_SERVICE,
+      mark: quoteUnit(data),
+      manual: "Use an S3 bucket instead, with `roamspace setup --storage <file>`.",
+      lines: [
+        "[Unit]",
+        "Description=roamspace: keeps the storage of all your workspaces",
+        "",
+        "[Service]",
+        // systemd takes quotes here for a part of the name.
+        `EnvironmentFile=${settings.replaceAll("%", "%%")}`,
+        `ExecStart=${[binary, ...serverArgs(own, data)].map(quoteUnit).join(" ")}`,
+        "UMask=0077",
+        "Restart=always",
+        "RestartSec=2",
+      ],
+    });
+    // It needs a moment to start. Without a key it refuses, which is an answer too.
+    yield* HttpClient.get(storageOf(own).endpoint).pipe(
+      Effect.timeout("5 seconds"),
+      Effect.retry({ times: 20, schedule: Schedule.spaced("500 millis") }),
+      Effect.provideContext(context),
+      Effect.mapError(
+        () =>
+          new WorkspaceSetupError({
+            detail: `The storage on this machine does not answer. See \`journalctl --user -u ${STORAGE_SERVICE}\`.`,
+          }),
+      ),
+    );
+  });
+
+  /** Its keys, if this machine keeps the storage. A copied folder only counts after `setup`. */
+  const keptHere = Effect.gen(function* () {
+    const { storage } = yield* configured;
+    const own = yield* load(files.ownStorageKeys, OwnStorage);
+    return own !== undefined && storage.endpoint === storageOf(own).endpoint ? own : undefined;
+  });
+
+  const ensureService = Effect.gen(function* () {
+    const own = yield* keptHere;
+    if (own !== undefined)
+      yield* runStorage(own, Context.get(yield* built, WorkspaceContainers.WorkspaceContainers));
+    yield* keepRunning({
+      name: SERVICE,
+      mark: quoteUnit(`ROAMSPACE_HOME=${options.home}`),
+      manual: `Keep \`${command} run\` running yourself instead.`,
+      lines: [
+        "[Unit]",
+        "Description=roamspace: keeps workspaces running and saved",
+        "",
+        "[Service]",
+        `Environment=${quoteUnit(`ROAMSPACE_HOME=${options.home}`)}`,
+        `ExecStart=${[...program, "run"].map(quoteUnit).join(" ")}`,
+        // Stopping the supervisor must not stop the workspaces' containers.
+        "KillMode=process",
+        "Restart=always",
+        "RestartSec=5",
+      ],
+    });
+  });
+
+  const lookAtServe = (own: OwnStorage) =>
+    runner.run({ command: "tailscale", args: ["serve", "status", "--json"], timeout: "10 seconds" }).pipe(
+      Effect.flatMap(({ code, stdout }) =>
+        code === 0 ? Effect.try(() => readServe(stdout, own.port)) : Effect.fail(undefined),
+      ),
+      Effect.mapError(
+        () =>
+          new WorkspaceSetupError({
+            detail:
+              "Your workspaces are stored on this machine, and others reach that over Tailscale, which does not work here. Set it up on all of them, and try again.",
+          }),
+      ),
+    );
+
+  /** Gives the storage that runs here an address on the tailnet, unless it has one. Any other storage has its own. */
+  const shareStorage = Effect.gen(function* () {
+    const { storage } = yield* configured;
+    const own = yield* keptHere;
+    if (own === undefined) return storage;
+    const refuse = (detail: string) => new WorkspaceSetupError({ detail });
+    const look = lookAtServe(own);
+    let { address, free } = yield* look;
+    if (address === undefined) {
+      if (free === undefined) return yield* refuse("Tailscale already serves something else on every port that roamspace would use for the storage.");
+      const serve = serveCommand("serve", free, own.port);
+      // It asks for a click in the browser if the tailnet has no HTTPS yet, and waits for that.
+      yield* succeeds(serve);
+      ({ address } = yield* look);
+      if (address === undefined)
+        return yield* refuse(
+          `Your other machines cannot reach the storage on this one yet. Run this, do what it asks, and try again:\n  sudo ${serve.join(" ")}`,
+        );
+      // Tailscale gets a certificate at the first request, which can take longer than others wait.
+      yield* Effect.ignore(Effect.timeout(Effect.provideContext(HttpClient.get(address), context), "1 minute"));
+    }
+    const shared = { ...storage, address };
+    if (storage.address !== address) yield* store(files.storage, WorkspaceRecords.WorkspaceStorage, shared);
+    return shared;
+  });
+
+  const notPublic = Effect.gen(function* () {
+    const storage = yield* shareStorage;
+    const address = storage.address ?? storage.endpoint;
+    if (storage.own !== true) return null;
+    const own = yield* keptHere;
+    // A name server that is asked too early remembers for minutes that there is nothing.
+    const isOff = own !== undefined && !(yield* lookAtServe(own)).isFunnel;
+    if (!isOff && (yield* Effect.promise(() => isOnInternet(address)))) return null;
+    if (own === undefined)
+      return "Your storage cannot be reached from the internet. See Your own storage in the guide. If you just turned that on, try again in a few minutes.";
+    return !isOff
+      ? "Tailscale Funnel is on for your storage, but it does not answer from the internet yet. That can take 10 minutes. Try again then."
+      : `Your storage cannot be reached from the internet. To change that, run:\n  sudo ${serveCommand("funnel", portOf(address), own.port).join(" ")}`;
   });
 
   const cloudOf = Effect.fn("WorkspaceMachine.cloudOf")(function* (name: string) {
@@ -760,7 +991,7 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
     const found: Array<{ readonly name: string; readonly workspace: string }> = [];
     for (const name of names) {
       const { record } = yield* workspaces.status(name);
-      if (record === undefined) return yield* refuse("The bucket cannot be reached.");
+      if (record === undefined) return yield* refuse("The storage cannot be reached.");
       if (record === null || record.state === "deleted" || record.state === "deleting")
         return yield* refuse(`There is no workspace ${name}.`);
       found.push({ name, workspace: record.workspace });
@@ -892,13 +1123,17 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
     function* (input) {
       const { name } = input;
       const refuse = (detail: string) => new WorkspaceSetupError({ detail });
+      const cloudName = yield* cloudNamed(input.cloud);
+      // It could not say that it is ready, and would cost money until it ends.
+      const problem = cloudName === OWN ? null : yield* notPublic;
+      if (problem !== null) return yield* refuse(`A rented machine has to report to your storage. ${problem}`);
+      // After that, because it can have given the storage its address.
       const ports = yield* built;
       const workspaces = Context.get(ports, WorkspaceHost.WorkspaceHost);
-      const cloudName = yield* cloudNamed(input.cloud);
       if (input.agent !== undefined && cloudName !== OWN && CLOUDS[cloudName]?.ownerOnly !== null)
         return yield* refuse(`Agents cannot rent from ${cloudName}.`);
       const { record, owned } = yield* workspaces.status(name);
-      if (record === undefined) return yield* refuse("The bucket cannot be reached.");
+      if (record === undefined) return yield* refuse("The storage cannot be reached.");
       if (record?.state !== "active" || !owned)
         return yield* refuse(
           record?.state === "active"
@@ -1142,14 +1377,14 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
         Effect.andThen(cannotSave(name, state, detail), report(name, state, detail));
       if (supervised === "offline")
         return yield* cannot(
-          "The bucket cannot be reached. Work continues, but nothing is saved.",
+          "The storage cannot be reached. Work continues, but nothing is saved.",
         );
       if (supervised === "storage-refused")
         return yield* cannot(
-          "The bucket refuses this machine's credentials. Work continues, but nothing is saved. Run `roamspace setup` with new ones.",
+          "The storage refuses this machine's credentials. Work continues, but nothing is saved. Run `roamspace setup` with new ones.",
         );
       if (supervised === "record-missing")
-        return yield* cannot("Its ownership record is gone from the bucket.");
+        return yield* cannot("Its ownership record is gone from the storage.");
       if (supervised === "fenced" || supervised === "released" || supervised === "not-here") {
         state.savedAt = 0;
         state.savedRuns = -1;
@@ -1197,7 +1432,7 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
         const result = yield* workspaces.shareImage(record.image);
         if (result === "not here yet") continue;
         if (result === "kept")
-          yield* Effect.logInfo("The bucket has a copy of the workspace image", { name });
+          yield* Effect.logInfo("The storage has a copy of the workspace image", { name });
         shared.add(record.image);
       }
     }).pipe(
@@ -1379,6 +1614,8 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
         ? Number.parseInt(yield* says(engine!, ...prefix, "version", "-f", "{{.Server.Version}}"), 10) || undefined
         : undefined,
       service: yield* succeeds(["systemctl", "--user", "is-active", SERVICE]),
+      storage:
+        (yield* keptHere) === undefined ? undefined : yield* succeeds(["systemctl", "--user", "is-active", STORAGE_SERVICE]),
       watches: numberIn("/proc/sys/fs/inotify/max_user_watches"),
       instances: numberIn("/proc/sys/fs/inotify/max_user_instances"),
       // Docker's own daemon divides them.
@@ -1399,6 +1636,7 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
     prepareImage,
     peers,
     addPeer,
+    notPublic,
     ensureService,
     run,
     problem,

@@ -41,6 +41,8 @@ const Lease = Schema.Struct({
    * machine's disk.
    */
   saved: Schema.Array(Schema.String),
+  /** When the last one of those was published. Missing in a lease of before 0.18.0. */
+  savedAt: Schema.optionalKey(Schema.String),
   /** Directories with work that no save contains. */
   kept: Schema.Array(Schema.String),
   /** The workspace whose deletion began here. The name can belong to a newer one before it ends. */
@@ -297,7 +299,18 @@ const make = Effect.fn("WorkspaceHost.make")(function* (options: {
   ): boolean =>
     stored !== undefined &&
     lease?.current?.claim === stored.record.claim &&
-    [lease.current.from, ...lease.saved].includes(stored.record.snapshot);
+    ([lease.current.from, ...lease.saved].includes(stored.record.snapshot) || wentBack(stored, lease));
+
+  /**
+   * The storage is an older copy, as after its machine broke: it has this claim, with a save from before the last one
+   * that this machine wrote down. Then the files here are the newest, and the next save repairs it. After a release, the
+   * newest can be elsewhere. With an older disk here, it is this lease that has the older time.
+   */
+  const wentBack = ({ record }: WorkspaceRecords.StoredRecord, lease: Lease) =>
+    lease.phase === "running" &&
+    lease.savedAt !== undefined &&
+    record.savedAt !== null &&
+    Date.parse(record.savedAt) < Date.parse(lease.savedAt);
 
   /** False if they are gone, such as with a disk that is not mounted or a backup that left them out. */
   const hasFiles = Effect.fn("WorkspaceHost.hasFiles")(function* (
@@ -334,8 +347,10 @@ const make = Effect.fn("WorkspaceHost.make")(function* (options: {
     kept: [],
     deleting: null,
   }));
-  const adopt = (lease: Lease, won: typeof Claim.Type): Lease => ({
+  const adopt = ({ savedAt, ...lease }: Lease, won: typeof Claim.Type): Lease => ({
     ...lease,
+    // Of the same files. Another copy has its own.
+    ...(savedAt !== undefined && lease.current?.state === won.state ? { savedAt } : {}),
     phase: "running",
     current: won,
     pending: [],
@@ -363,7 +378,7 @@ const make = Effect.fn("WorkspaceHost.make")(function* (options: {
     if (built?.present === false) {
       const copy = yield* saves.findImage(built.tag).pipe(Effect.orElseSucceed(() => undefined));
       if (copy !== undefined) {
-        yield* Effect.logInfo("Getting the workspace image from the bucket.");
+        yield* Effect.logInfo("Getting the workspace image from the storage.");
         yield* saves.loadImage(copy, built.load).pipe(
           Effect.andThen(containers.loaded(built.tag)),
           Effect.catch((error) => Effect.logWarning(error.message)),
@@ -514,7 +529,7 @@ const make = Effect.fn("WorkspaceHost.make")(function* (options: {
               return yield* refuse(
                 "missing",
                 stored === undefined
-                  ? `There is no workspace named ${name} in this bucket. Create it with \`roamspace create ${name}\`.`
+                  ? `There is no workspace named ${name} in your storage. Create it with \`roamspace create ${name}\`.`
                   : `${name} was deleted. To use the name again, run \`roamspace create ${name}\`.`,
               );
             // The deleted workspace may still run here. Its container must not pass for the new one.
@@ -685,7 +700,7 @@ const make = Effect.fn("WorkspaceHost.make")(function* (options: {
       return yield* refuse(
         !exists(stored) ? "missing" : "owned-elsewhere",
         !exists(stored)
-          ? `There is no workspace named ${name} in this bucket.`
+          ? `There is no workspace named ${name} in your storage.`
           : `${name} does not belong to this machine. It is on ${stored.record.machine}.`,
       );
     return { stored, lease };
@@ -705,7 +720,7 @@ const make = Effect.fn("WorkspaceHost.make")(function* (options: {
     const noted = yield* keep(name, { ...lease, saved: [...new Set([...lease.saved, snapshot])] });
     if (!(yield* records.write(name, { ...stored.record, state, snapshot, savedAt }, stored.etag)))
       return yield* changed;
-    return yield* keep(name, { ...noted, saved: [snapshot] });
+    return yield* keep(name, { ...noted, saved: [snapshot], savedAt });
   });
 
   /** Holds the container still while `use` reads its files. */
@@ -870,7 +885,7 @@ const make = Effect.fn("WorkspaceHost.make")(function* (options: {
     lease: Lease | undefined,
   ) {
     if (stored === undefined)
-      return yield* refuse("missing", `There is no workspace named ${name} in this bucket.`);
+      return yield* refuse("missing", `There is no workspace named ${name} in your storage.`);
     const { record } = stored;
     const here =
       lease?.current?.workspace ??

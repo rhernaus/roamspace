@@ -398,7 +398,7 @@ it.effect("nothing is rented without a budget, for another workspace or above th
     yield* refused({}, "not active here");
     world.owned = true;
     world.record = undefined;
-    yield* refused({}, "bucket does not answer");
+    yield* refused({}, "storage does not answer");
     world.record = { state: "active", workspace: "w1", machine: "home" };
     world.providerDown = true;
     yield* refused({}, "c does not answer");
