@@ -475,20 +475,29 @@ echo fs.inotify.max_user_watches=524288 | sudo tee /etc/sysctl.d/60-watches.conf
 
 ## Screens for agents
 
-![Two agents in the workspace demo each use a screen of their own. You watch the second screen from your laptop, and can take over.](images/feature-screens.svg)
+![Two agents in the workspace demo each use a screen of their own. You watch the second screen in T3 Code, and can take control.](images/feature-screens.svg)
 
 Claude Code and Codex have tools to look at a screen, click and type. Each session gets a screen of its own at its first
 use, with a browser. It goes away with all programs on it when the session ends, and so do its sign-ins.
 
-**To watch, or to sign in somewhere yourself:** ask the agent for the address and the password of its screen. Open the
-address in a VNC viewer. On a Mac, that is **Finder → Go → Connect to Server**. This needs a workspace [on
-Tailscale](#reach-a-workspace). The password is only for that screen.
+**Ask for it in your own words:**
+
+- "Open this site on your screen. I'll sign in, then you continue."
+- "Start the app on your screen, and click through the new flow while I watch."
+- "Install LibreOffice, and check how this document looks." It comes [from Debian](#debian-packages).
+
+**To watch:** the agent opens its screen in T3 Code's preview, beside the chat. If it does not, ask: "Show me your screen."
+
+**To take control:** press **Take control** above it, as for any page in the preview, and use the screen. The agent waits.
+Give control back when you are done. If the agent stopped meanwhile, tell it to go on.
 
 | | |
 | --- | --- |
+| **Outside T3 Code** | Ask the agent for the address of its screen. It opens in any browser on your tailnet. This needs a workspace [on Tailscale](#reach-a-workspace). There is also one for a VNC viewer, where you and the agent share one mouse |
+| **Who can see it** | Whoever has its address, which has a password in it. It is only for that screen. Agents in one workspace are not shielded from each other |
 | **The machine needs** | Podman, or Docker 28 or newer. Without that, the workspace works, but has no screens |
 | **Memory** | About 100 MB for each screen, and what runs on it, up to 6 GB |
-| **A workspace from before 0.13.0** | Restart it once: `roamspace restart demo` |
+| **A workspace from before 0.15.0** | Restart it once: `roamspace restart demo` |
 | **You do not want the tools** | For Claude Code: `claude mcp remove --scope user screen`. For Codex, `enabled = false` below `[mcp_servers.screen]` in `/state/codex/config.toml` |
 
 ## Debian packages

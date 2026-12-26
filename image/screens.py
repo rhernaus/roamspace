@@ -1,7 +1,8 @@
 #!/usr/bin/python3
 """A private screen for each agent session, with its own mouse, keyboard, window manager and browser.
 
-  screens serve   the service that makes and removes screens. The user's own systemd runs it, see session.sh
+  screens serve   the service that makes and removes screens, and shows them on a web page (screen.html). The user's own
+                  systemd runs it, see session.sh
   screens tools   the MCP server that gives one agent session the tools to see and use its screen
   screens list    the open screens
 
@@ -14,6 +15,8 @@ From t3os-space and desktop_mcp.py of t3os (https://github.com/pingdotgg/t3os), 
 
 import base64
 import contextlib
+import hashlib
+import http.server
 import inspect
 import json
 import os
@@ -32,8 +35,13 @@ DIR = os.environ.get("SCREENS_DIR", "/tmp/roamspace-screens")
 SOCK = f"{DIR}/service.sock"
 # Of the browser. It can get large, so it is not in memory, and not in a save.
 PROFILES = "/state/cache/screens"
+# The page to watch a screen on, and noVNC, which it uses.
+PAGE = os.environ.get("SCREENS_PAGE", "/usr/local/share/roamspace/screen.html")
+NOVNC = os.environ.get("SCREENS_NOVNC", "/usr/local/share/novnc")
 MOST = 40
 SIZE = "1440x900"
+# How long the agent's own input waits after the user's last click or key, in seconds.
+PAUSE = 10
 
 
 def display(n: int) -> str:
@@ -41,6 +49,7 @@ def display(n: int) -> str:
 
 
 def port(n: int) -> int:
+    """Of its VNC server. Number 0 is the web page's."""
     return 5910 + n
 
 
@@ -76,6 +85,9 @@ class Screens:
         self.live: dict[int, str] = {}
         self.last = 0
         self.lock = threading.Lock()
+        self.passwords: dict[int, str] = {}
+        self.used: dict[int, float] = {}  # until when it counts as in use by the user
+        self.has_page = False
 
     def create(self, label: str) -> dict:
         with self.lock:
@@ -103,12 +115,15 @@ class Screens:
             file.write(hidden.stdout)
         start_on(n, "Xtigervnc", display(n), "-geometry", SIZE, "-depth", "24", "-localhost", "-rfbport", str(port(n)),
                  "-SecurityTypes", "VncAuth", "-PasswordFile", f"{folder}/password", "-AlwaysShared",
+                 # To the server, everyone comes from this machine. Some wrong passwords would keep the user out too.
+                 "-UseBlacklist=0",
                  "-desktop", f"{os.uname().nodename}, screen {n}", log=f"{folder}/x.log")
         self.until(lambda: answers(n), f"{folder}/x.log")
         # It would miss the window of a program that starts before it is ready.
         start_on(n, "openbox", "--startup", f"touch {folder}/ready", log=f"{folder}/openbox.log")
         self.until(lambda: os.path.exists(f"{folder}/ready"), f"{folder}/openbox.log")
-        return {"n": n, "display": display(n), "password": password}
+        self.passwords[n] = password
+        return {"n": n, "display": display(n), "password": password, "has_page": self.has_page}
 
     @staticmethod
     def until(is_ready, log: str) -> None:
@@ -121,6 +136,8 @@ class Screens:
 
     def remove(self, n: int) -> None:
         """Programs from an agent's own shell are not in the slice. They lose their screen, and end by that."""
+        self.passwords.pop(n, None)
+        self.used.pop(n, None)
         subprocess.run(["systemctl", "--user", "stop", f"screen-{n}.slice"], capture_output=True)
         for folder in (f"{DIR}/{n}", f"{PROFILES}/{n}"):
             shutil.rmtree(folder, ignore_errors=True)
@@ -146,6 +163,8 @@ class Session(socketserver.StreamRequestHandler):
                         log = f"{DIR}/{n}/{uuid.uuid4().hex[:8]}.log"
                         start_on(n, *asked["argv"], cwd=asked["cwd"], log=log)
                         reply = {"log": log}
+                    elif asked["op"] == "control":
+                        reply = {"user": screens.used.get(n, 0) > time.monotonic()}
                     elif asked["op"] == "list":
                         reply = {"screens": sorted(screens.live.items())}
                     else:
@@ -166,6 +185,124 @@ class Server(socketserver.ThreadingMixIn, socketserver.UnixStreamServer):
     daemon_threads = True
 
 
+class Page(http.server.BaseHTTPRequestHandler):
+    """The web page of a screen, and the connection from it to the screen's VNC server, which asks for the password."""
+
+    protocol_version = "HTTP/1.1"
+    timeout = 60  # for a request
+
+    def log_message(self, *_) -> None:
+        pass
+
+    def do_GET(self) -> None:
+        path = self.path.partition("?")[0]
+        screen_page = re.fullmatch(r"/([1-9][0-9]?)", path)
+        if screen_page and self.headers.get("Upgrade", "").lower() == "websocket":
+            return self.connect(int(screen_page[1]))
+        file = PAGE if screen_page else None
+        if path.startswith("/novnc/") and path.endswith(".js"):
+            file = os.path.realpath(NOVNC + path.removeprefix("/novnc"))
+            if not file.startswith(os.path.realpath(NOVNC) + "/"):
+                file = None
+        try:
+            with open(file or "", "rb") as opened:
+                body = opened.read()
+        except OSError:
+            return self.send_error(404)
+        self.send_response(200)
+        self.send_header("Content-Type", "text/html; charset=utf-8" if screen_page else "text/javascript")
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-cache")
+        self.end_headers()
+        self.wfile.write(body)
+
+    def connect(self, n: int) -> None:
+        screens: Screens = self.server.screens  # type: ignore[attr-defined]
+        if n not in screens.passwords:  # another program could have that port
+            return self.send_error(404)
+        try:
+            vnc = socket.create_connection(("127.0.0.1", port(n)), timeout=5)
+        except OSError:
+            return self.send_error(404)
+        vnc.settimeout(None)
+        self.connection.settimeout(None)
+        self.close_connection = True
+        self.sending = threading.Lock()
+        with vnc:
+            key = self.headers.get("Sec-WebSocket-Key", "") + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
+            self.send_response(101)
+            self.send_header("Upgrade", "websocket")
+            self.send_header("Connection", "Upgrade")
+            self.send_header("Sec-WebSocket-Accept", base64.b64encode(hashlib.sha1(key.encode()).digest()).decode())
+            self.end_headers()
+            threading.Thread(target=self.show, args=(vnc,), daemon=True).start()
+            try:
+                self.listen(n, screens, vnc)
+            except (OSError, EOFError):
+                pass  # one of the two is gone
+            finally:
+                for one in (vnc, self.connection):
+                    with contextlib.suppress(OSError):
+                        one.shutdown(socket.SHUT_RDWR)
+
+    def frame(self, kind: int, data: bytes) -> None:
+        size = len(data)
+        head = bytes([0x80 | kind]) + (bytes([size]) if size < 126 else b"\x7e" + size.to_bytes(2, "big"))
+        with self.sending:
+            self.connection.sendall(head + data)
+
+    def show(self, vnc: socket.socket) -> None:
+        with contextlib.suppress(OSError):
+            while data := vnc.recv(65535):
+                self.frame(2, data)
+            self.frame(8, b"")
+        with contextlib.suppress(OSError):
+            self.connection.shutdown(socket.SHUT_RDWR)
+
+    def read(self, size: int) -> bytes:
+        data = self.rfile.read(size)
+        if len(data) < size:
+            raise EOFError
+        return data
+
+    def listen(self, n: int, screens: Screens, vnc: socket.socket) -> None:
+        message = 0
+        while True:
+            first, second = self.read(2)
+            size = second & 0x7F
+            if size > 125:
+                size = int.from_bytes(self.read(2 if size == 126 else 8), "big")
+            if size > (125 if first & 0x08 else 1 << 20) or not second & 0x80:
+                return
+            mask = self.read(4)
+            data = self.read(size)
+            data = (int.from_bytes(data, "big") ^ int.from_bytes((mask * (size // 4 + 1))[:size], "big")).to_bytes(size, "big")
+            kind = first & 0x0F
+            if kind == 0:  # goes on with the message before it
+                kind = message
+            elif kind < 8:
+                message = kind
+            if kind == 2:
+                vnc.sendall(data)
+            elif kind == 1:
+                word, _, password = data.decode(errors="replace").partition(" ")
+                known = screens.passwords.get(n)
+                if word == "active" and known and secrets.compare_digest(password.encode(), known.encode()):
+                    # The page repeats this. So one that sleeps or loses its connection cannot hold the agent back.
+                    screens.used[n] = time.monotonic() + PAUSE
+            elif kind == 9:
+                self.frame(10, data)
+            elif kind == 8:
+                return self.frame(8, b"")
+
+
+class Pages(http.server.ThreadingHTTPServer):
+    daemon_threads = True
+
+    def handle_error(self, *_) -> None:
+        pass  # a browser that went away
+
+
 def serve() -> None:
     os.makedirs(DIR, mode=0o700, exist_ok=True)
     # Two X servers that start at the same moment would both make it, and then one of them fails.
@@ -182,6 +319,13 @@ def serve() -> None:
         os.remove(SOCK)
     with Server(SOCK, Session) as server:
         server.screens = screens  # type: ignore[attr-defined]
+        try:
+            pages = Pages(("127.0.0.1", port(0)), Page)
+            pages.screens = screens  # type: ignore[attr-defined]
+            screens.has_page = True
+            threading.Thread(target=pages.serve_forever, daemon=True).start()
+        except OSError as error:
+            print(f"Nobody can watch the screens: {error}", file=sys.stderr)
         server.serve_forever()
 
 
@@ -189,7 +333,8 @@ def serve() -> None:
 
 ABOUT = """You have a private screen, with its own mouse, keyboard and browser. It starts when you first use one of these
 tools. Use it for programs with a window, and for a website where the user has to sign in or wants to watch. For your own
-tests of a web page, a headless browser is faster. The screen and all programs on it stop when your session ends."""
+tests of a web page, a headless browser is faster. The screen and all programs on it stop when your session ends.
+Before you start on it, show it to the user: screen_info says how. They can take control of that tab, as its status says. Then wait until they give it back."""
 
 BUTTONS = {"left": "1", "middle": "2", "right": "3"}
 WHEEL = {"up": "4", "down": "5", "left": "6", "right": "7"}
@@ -246,7 +391,8 @@ def screen() -> dict:
     mine.update(ask({"op": "create", "label": os.path.basename(os.getcwd())}))
     if had_one:
         had_one = False
-        raise RuntimeError("Your screen was gone, with all programs on it. You have a new, empty one now.")
+        raise RuntimeError("Your screen was gone, with all programs on it. You have a new, empty one now. "
+                           "Call screen_info to show it to the user again.")
     return dict(mine)
 
 
@@ -261,9 +407,19 @@ def run(*args: str, timeout: float = 30) -> bytes:
     return out.stdout
 
 
+def may_act() -> None:
+    """For whoever has the lock. Two mice at the same time help nobody, as with the browser of T3 Code."""
+    screen()
+    if ask({"op": "control"})["user"]:
+        raise RuntimeError("The user is using your screen now. You can still look. Use wait, and go on when it says ok. If you "
+                           "showed the screen in T3 Code's preview, its status also has to say that they do not have control of "
+                           "the tab. If they have more to do, such as to sign in, end your turn, and ask them to tell you when "
+                           "they are done.")
+
+
 def spawn(*argv: str) -> str:
     with lock:
-        screen()
+        may_act()
         return ask({"op": "run", "argv": argv, "cwd": os.getcwd()})["log"]
 
 
@@ -288,21 +444,29 @@ def tool(fn):
 
 @tool
 def screen_info() -> str:
-    """Get your screen: its DISPLAY for programs that you start from a shell, and how the user can watch it and take over.
-    Give the user the address and the password only if they want to watch or have to sign in somewhere."""
+    """Get your screen: its DISPLAY for programs that you start from a shell, and how to show it to the user, who can then
+    watch and take control."""
     with lock:
         s = screen()
     # Tailscale passes every port of the workspace on to the tailnet, so the password is what keeps others out.
-    address = ""
+    name = ""
     with contextlib.suppress(OSError, subprocess.TimeoutExpired, ValueError, KeyError, TypeError):
         status = subprocess.run(["tailscale", "status", "--json"], capture_output=True, timeout=10).stdout
         known = json.loads(status)
-        name = known["Self"]["DNSName"].rstrip(".")
-        address = f"vnc://{name}:{port(s['n'])}" if name and known["BackendState"] == "Running" else ""
-    watch = (f"The user can watch and take over with a VNC viewer on their tailnet: {address}, password {s['password']}. "
-             "On a Mac: Finder, Go, Connect to Server." if address else
-             "The user cannot watch it: this workspace is not on Tailscale. Show them screenshots.")
-    return f"Your screen is {SIZE}. For a program that you start from a shell, set DISPLAY={s['display']}. {watch}"
+        name = known["Self"]["DNSName"].rstrip(".") if known["BackendState"] == "Running" else ""
+    lines = [f"Your screen is {SIZE}. For a program that you start from a shell, set DISPLAY={s['display']}."]
+    path = f"/{s['n']}#{s['password']}"
+    if s["has_page"]:
+        lines.append("To show it to the user, so that they can watch and take control: open this workspace's port "
+                     f"{port(0)} with the path {path} in a new tab of T3 Code's preview. Leave that tab open while you use the screen, "
+                     "and do not click in it yourself: use these tools.")
+    if name:
+        page = f"in a browser at http://{name}:{port(0)}{path}, or " if s["has_page"] else ""
+        lines.append(f"If they want an address, they can also open it from their tailnet, {page}with a VNC viewer at "
+                     f"vnc://{name}:{port(s['n'])}, password {s['password']}.")
+    if len(lines) == 1:
+        lines.append("The user cannot watch it. Show them screenshots.")
+    return "\n".join(lines)
 
 
 @tool
@@ -311,9 +475,15 @@ def screenshot():
     return run("import", "-window", "root", "png:-")
 
 
+def act(*args: str, timeout: float = 30) -> None:
+    with lock:
+        may_act()
+    run("xdotool", *args, timeout=timeout)
+
+
 def point(x: int, y: int, *args: str) -> str:
     with input_lock:
-        run("xdotool", "mousemove", str(x), str(y), *args)
+        act("mousemove", str(x), str(y), *args)
     return "ok"
 
 
@@ -347,14 +517,18 @@ def scroll(x: int, y: int, direction: str = "down", amount: int = 3) -> str:
 def type_text(text: str) -> str:
     """Type text into the window that has the focus."""
     with input_lock:
-        # xdotool sends no key for a line break in some programs. A letter that is not on the keyboard gets one for a
-        # moment, and slow programs need that moment.
-        for i, line in enumerate(text.split("\n")):
-            if i > 0:
-                run("xdotool", "key", "Return")
-            if line:
-                delay = 12 if line.isascii() else 60
-                run("xdotool", "type", "--delay", str(delay), "--", line, timeout=30 + len(line) * delay / 250)
+        # In short parts, because the user can take over meanwhile. xdotool sends no key for a line break in some programs.
+        # A letter that is not on the keyboard gets one for a moment, and slow programs need that moment.
+        done = 0
+        try:
+            for part in re.findall(r"\n|[^\n]{1,20}", text):
+                if part == "\n":
+                    act("key", "Return")
+                else:
+                    act("type", "--delay", "12" if part.isascii() else "60", "--", part)
+                done += len(part)
+        except RuntimeError as error:
+            raise RuntimeError(f"{error} Only the first {done} of {len(text)} characters are typed.") from None
     return "ok"
 
 
@@ -362,7 +536,7 @@ def type_text(text: str) -> str:
 def key(keys: str) -> str:
     """Press keys, such as "Return", "ctrl+l" or "alt+Tab". With spaces, one after the other: "ctrl+a BackSpace"."""
     with input_lock:
-        run("xdotool", "key", "--clearmodifiers", "--", *keys.split())
+        act("key", "--clearmodifiers", "--", *keys.split())
     return "ok"
 
 
@@ -399,9 +573,12 @@ def launch(command: str) -> str:
 
 @tool
 def wait(seconds: float = 1.0) -> str:
-    """Wait for up to 30 seconds, while something loads."""
+    """Wait for up to 30 seconds, while something loads or the user uses your screen. If they still do, this says so."""
     time.sleep(max(0, min(seconds, 30)))
-    return "ok"
+    with lock:
+        # Not a reason to make a screen.
+        user = "n" in mine and is_open() and ask({"op": "control"})["user"]
+    return "The user is using your screen now." if user else "ok"
 
 
 output_lock = threading.Lock()

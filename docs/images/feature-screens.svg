@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="720" height="317" viewBox="0 0 720 317" role="img" aria-labelledby="title desc">
   <title id="title">Give each agent its own screen</title>
-  <desc id="desc">Two agents in the workspace demo each use a screen of their own, with a mouse, a keyboard and a browser. One tests a desktop app, and the other fills in a form on a website. You watch the second screen from your laptop, and can take over.</desc>
+  <desc id="desc">Two agents in the workspace demo each use a screen of their own, with a mouse, a keyboard and a browser. One tests a desktop app, and the other fills in a form on a website. You watch the second screen in T3 Code, and can take control.</desc>
   <style>
     text { font-family: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", system-ui, sans-serif; fill: #f5f5f5; }
     .label { font-size: 16px; font-weight: 600; }
@@ -54,8 +54,8 @@
   <path d="M282 226 L287.5 231.5 L282 237" class="line"/>
   <text x="239.5" y="215.5" class="word" text-anchor="middle">types</text>
   <rect x="545.5" y="178.5" width="158" height="106" rx="10" class="card"/>
-  <text x="559" y="204.5" class="label">Your laptop</text>
-  <text x="559" y="224.5" class="note">Watch, or take over</text>
+  <text x="559" y="204.5" class="label">You, in T3 Code</text>
+  <text x="559" y="224.5" class="note">Take control</text>
   <path d="M544.5 231.5 L467.5 231.5" class="line"/>
   <path d="M473 237 L467.5 231.5 L473 226" class="line"/>
   <text x="513.5" y="215.5" class="word" text-anchor="middle">watches</text>
