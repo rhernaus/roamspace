@@ -42,8 +42,9 @@ export class WorkspaceContents extends Context.Service<
     /** Fails when a restored T3 database is damaged. */
     readonly check: (directory: string) => Effect.Effect<void, WorkspaceContentsError>;
     /**
-     * What the owner cannot read, because a container inside made it as another user. No save can
-     * hold it. The whole folder counts when that is what cannot be read.
+     * What the owner cannot read: a container inside made it as another user, or it has no read
+     * permission. GNU tar makes such files for links, until it is done. No save can hold it. The whole
+     * folder counts when that is what cannot be read.
      */
     readonly unreadable: (
       directory: string,
@@ -155,7 +156,8 @@ const make = Effect.gen(function* () {
         command: "find",
         args: [
           directory, "-xdev", "-path", `${directory}/cache`, "-prune", "-o",
-          "!", "-uid", String(process.getuid?.()), "!", "-readable", "-prune", "-print0",
+          // A link can be read, also when it leads nowhere.
+          "!", "-type", "l", "(", "!", "-readable", "-o", "-type", "d", "!", "-executable", ")", "-prune", "-print0",
         ],
         timeout: "5 minutes",
       })

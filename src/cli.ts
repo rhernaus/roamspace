@@ -235,7 +235,7 @@ const tellLeftBehind = (without: ReadonlyArray<string>) =>
   without.length === 0
     ? Effect.void
     : Console.log(
-        `\nContainers made these files, and you cannot read them. They are in no save and stay on this machine:\n${without.map((file) => `  ${file}`).join("\n")}`,
+        `\nThis user cannot read these files. They are in no save and stay on this machine:\n${without.map((file) => `  ${file}`).join("\n")}`,
       );
 
 /** The service ends them when the workspace stops here. */

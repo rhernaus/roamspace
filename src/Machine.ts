@@ -975,7 +975,7 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
       state.without =
         first === undefined
           ? null
-          : `Containers made files that you cannot read, so they are in no save and do not move: ${first}${result.success.without.length > 1 ? ` and ${result.success.without.length - 1} more` : ""}.`;
+          : `This user cannot read some files, so they are in no save and do not move: ${first}${result.success.without.length > 1 ? ` and ${result.success.without.length - 1} more` : ""}.`;
       yield* report(name, state, trouble(state));
     });
 

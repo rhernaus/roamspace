@@ -118,7 +118,7 @@ export interface StartResult {
 
 export interface SaveResult {
   readonly snapshot: string;
-  /** Files that a container made and the owner cannot read. */
+  /** Files that the owner cannot read. */
   readonly without: ReadonlyArray<string>;
 }
 
