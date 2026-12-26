@@ -1,3 +1,7 @@
+import * as NodeFS from "node:fs";
+import * as NodeOS from "node:os";
+import * as NodePath from "node:path";
+
 import { assert, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 
@@ -26,5 +30,20 @@ it.live("a command that hangs is stopped and is an error, not a result", () =>
     assert.include(error.message, "did not finish");
     const missing = yield* Effect.flip(run("", { command: "/nonexistent" }));
     assert.include(missing.message, "did not start");
+  }),
+);
+
+it.live("a command that hangs takes along what it started, if it has a group of its own", () =>
+  Effect.gen(function* () {
+    const file = NodePath.join(NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "runner-")), "late");
+    // The first one of the pipe does not even listen.
+    const script = `(trap '' TERM; sleep 1.5; echo x > ${file}) | (sleep 1.5; echo x > ${file})`;
+    yield* Effect.flip(run(script, { timeout: "300 millis", group: true }));
+    // Also if the command itself ended, and only what it started holds the output.
+    yield* Effect.flip(run(`(sleep 1.5; echo x > ${file}) & exit 0`, { timeout: "300 millis", group: true }));
+    yield* Effect.sleep("2 seconds");
+    assert.isFalse(NodeFS.existsSync(file));
+    NodeFS.rmSync(NodePath.dirname(file), { recursive: true });
+    assert.deepInclude(yield* run("echo one | cat; exit 2", { group: true }), { code: 2, stdout: "one\n" });
   }),
 );
