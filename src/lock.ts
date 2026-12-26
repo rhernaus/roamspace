@@ -26,7 +26,8 @@ export async function acquireLock(
   const boot = bootOf();
   const owner = `${process.pid}.${boot}.${NodeCrypto.randomUUID()}`;
   const candidate = `${lock}.${owner}`;
-  const deadline = performance.now() + 30_000;
+  // Longer than a save may hold the workspace still.
+  const deadline = performance.now() + 150_000;
   const windows = NodeOS.platform() === "win32";
   const removeEmptyLock = () => {
     try {
