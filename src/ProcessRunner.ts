@@ -24,6 +24,8 @@ export interface ProcessInput {
   /** Replaces the inherited environment when given. */
   readonly env?: Readonly<Record<string, string>>;
   readonly timeout?: Duration.Input;
+  /** Also stops what the command started. It then has no terminal, so not for one that can ask something. */
+  readonly group?: boolean;
   readonly stdin?: string | { readonly file: string };
 }
 
@@ -53,7 +55,14 @@ const launch = (input: ProcessInput, output: "collect" | "show") =>
       stdio,
       ...(input.cwd === undefined ? {} : { cwd: input.cwd }),
       ...(input.env === undefined ? {} : { env: { ...input.env } }),
+      ...(input.group === true ? { detached: true } : {}),
     });
+    const stop = (signal: "SIGTERM" | "SIGKILL") => {
+      if (input.group !== true) return void child.kill(signal);
+      try {
+        process.kill(-child.pid!, signal);
+      } catch {} // Nothing is left.
+    };
     const collect = (stream: NodeJS.ReadableStream | null) => {
       let text = "";
       stream?.setEncoding("utf8");
@@ -77,7 +86,7 @@ const launch = (input: ProcessInput, output: "collect" | "show") =>
       else if (input.stdin !== undefined)
         createReadStream(input.stdin.file)
           .on("error", (error) => {
-            child.kill();
+            stop("SIGTERM");
             failed(`got no input: ${error.message}`);
           })
           .pipe(child.stdin);
@@ -85,14 +94,18 @@ const launch = (input: ProcessInput, output: "collect" | "show") =>
     return Effect.promise(
       () =>
         new Promise<void>((resolve) => {
-          if (child.pid === undefined || child.exitCode !== null || child.signalCode !== null)
+          if (child.pid === undefined || child.exitCode !== null || child.signalCode !== null) {
+            // What it started can still hold its output.
+            if (child.pid !== undefined && input.group === true) stop("SIGKILL");
             return resolve();
-          const force = setTimeout(() => child.kill("SIGKILL"), KILL_AFTER_MS);
+          }
+          const force = setTimeout(() => stop("SIGKILL"), KILL_AFTER_MS);
           child.once("exit", () => {
             clearTimeout(force);
+            if (input.group === true) stop("SIGKILL");
             resolve();
           });
-          child.kill("SIGTERM");
+          stop("SIGTERM");
         }),
     );
   }).pipe(
