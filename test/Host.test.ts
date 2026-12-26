@@ -974,8 +974,6 @@ it.live("a command from outside starts once, and never while a save holds the wo
     const world = yield* makeWorld;
     const a = world.machine("a");
     yield* a.start({ create: { image } });
-    const fs = yield* FileSystem.FileSystem;
-    yield* fs.makeDirectory(`${(yield* a.running)[0]!.directory}/cache`);
     world.slowCopy(300);
     const during = Effect.delay(a.enter, "100 millis");
     const [, code] = yield* Effect.all([a.save, during], { concurrency: 2 });

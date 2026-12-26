@@ -925,6 +925,8 @@ const make = Effect.fn("WorkspaceHost.make")(function* (options: {
         // The command removes this file when it starts. The engine does not tell.
         const waiting = path.join("cache", `.starts-${yield* uuid}`);
         const file = path.join(stateDir(name, current.state), waiting);
+        // Anyone may empty the cache, also while the workspace runs.
+        yield* local(fs.makeDirectory(path.dirname(file), { recursive: true, mode: 0o700 }));
         yield* local(fs.writeFileString(file, ""));
         const command = yield* containers
           .enter(id, ["sh", "-c", 'rm -f "$1"; shift; exec "$@"', "sh", `/state/${waiting}`, ...args], terminal)
