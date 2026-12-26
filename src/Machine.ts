@@ -1428,6 +1428,8 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
       const until = yield* Clock.currentTimeMillis;
       const runs = yield* workspaces.runs(name);
       if (asked.length === 0 && !isSaveDue(state, runs, now)) return;
+      // Deleting old saves can have begun meanwhile.
+      if (state.savingSince !== null) return;
       state.savingSince = now;
       yield* Effect.forkDetach(
         save(name, state, runs).pipe(

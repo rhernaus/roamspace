@@ -140,8 +140,8 @@ const restore = async (args) => {
   try {
     const isThere = isAt(real);
     const target = isThere ? `${real}.from-${restored.save}` : real;
-    const part = `${target}.part-${process.pid}`;
     fs.mkdirSync(path.dirname(target), { recursive: true });
+    const part = `${target}.part-${randomUUID()}`;
     // It gets its name when it is whole, and never in place of something that came meanwhile.
     const { status, stderr } = spawnSync(
       "sh",

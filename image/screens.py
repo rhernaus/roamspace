@@ -224,9 +224,8 @@ class Screens:
         holder = ""
         with contextlib.suppress(OSError), open(BROWSER_LOCK) as file:
             holder = file.read().strip()
-        # Not while this has the file open itself.
         if holder == display(n):
-            subprocess.run(["fuser", "-k", "-TERM", BROWSER_LOCK], capture_output=True)
+            subprocess.run(["pkill", "-TERM", "-f", "--", "--user-data-dir=/state/browser( |$)"], capture_output=True)
             subprocess.run(["flock", "-w", "5", BROWSER_LOCK, "true"], capture_output=True)
         subprocess.run(["systemctl", "--user", "stop", f"screen-{n}.slice"], capture_output=True)
         for file in glob.glob(f"{SESSIONS}/*"):

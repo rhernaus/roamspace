@@ -472,8 +472,9 @@ describe.skipIf(IMAGE === undefined)("a workspace", () => {
     assert.strictEqual(news(here, "startup"), "");
     assert.strictEqual(news(here, "resume"), "", "nothing happened since");
 
-    sh(`mkdir -p ~/.config/systemd/user && printf '[Service]\\nExecStart=/bin/sh -c "echo began; exec sleep 9999"\\nStandardOutput=append:/state/logs/mine.log\\n[Install]\\nWantedBy=default.target\\n' > ~/.config/systemd/user/mine.service && mkdir -p /state/logs && systemctl --user daemon-reload && systemctl --user enable --now mine`);
-    assert.strictEqual(sh("systemctl --user is-active mine"), "active");
+    // Its program is a package, which is only back some time after the start.
+    sh(`apt-get install -y cowsay && mkdir -p ~/.config/systemd/user && printf '[Service]\\nExecStart=/bin/sh -c "/usr/games/cowsay began && exec sleep 9999"\\nStandardOutput=append:/state/logs/mine.log\\n[Install]\\nWantedBy=default.target\\n' > ~/.config/systemd/user/mine.service && mkdir -p /state/logs && systemctl --user daemon-reload && systemctl --user enable --now mine`);
+    assert.strictEqual(sh("systemctl --user is-active mine; grep -c began /state/logs/mine.log"), "active\n1");
     // Its command is cut off, and the job is not.
     const job = inside("bash", "-c", "timeout 1 bash -c 'systemd-run --user --unit=convert -d -E PATH bash -c \"echo one; sleep 3; echo two >&2; exit 4\"; sleep 9'");
     assert.include(job.errors, "/state/logs/convert.log");

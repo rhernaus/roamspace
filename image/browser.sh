@@ -18,7 +18,9 @@ case " $* " in
           rm -f "$kept"/Singleton*
           own=$kept
         elif [ "$(cat "$lock")" = "${DISPLAY%.0}" ]; then own=$kept
-        else mkdir -p "$own" && cp -a --reflink=auto "$kept/." "$own" && rm -f "$own"/Singleton*
+        else mkdir -p "$own"
+          # Also if a file disappeared meanwhile: with these, it would hand the page to the other browser.
+          cp -a --reflink=auto "$kept/." "$own"; rm -f "$own"/Singleton*
         fi
         [ "$own" = "$kept" ] || exec 9>&-
       fi

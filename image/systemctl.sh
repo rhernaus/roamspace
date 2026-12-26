@@ -9,7 +9,7 @@ job() {
   for word; do
     case $last in
       -u | --unit) unit=$word last=''; continue ;;
-      -E | --setenv | --slice | --description | --working-directory | --service-type) last=''; continue ;;
+      -E | --setenv | --slice | --description | --working-directory | --service-type | --nice | --on-*) last=''; continue ;;
     esac
     case $word in
       # It shows its output itself, or says where that goes.

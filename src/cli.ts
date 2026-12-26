@@ -661,10 +661,15 @@ const restoreCommand = Command.make("restore", {
           return NodeFS.mkdtempSync(NodePath.join(folder, ".roamspace-"));
         });
         const found = yield* Effect.ensuring(
-          Effect.tap(host.bring({ name, file, save, directory: part, copies: 1 }), () =>
+          Effect.tap(host.bring({ name, file, save, directory: part, copies: 1 }), (found) =>
             local(() => {
               if (NodeFS.lstatSync(target, { throwIfNoEntry: false }) !== undefined) throw new Error(`${target} is there already now.`);
-              NodeFS.renameSync(NodePath.join(part, NodePath.basename(file)), target);
+              const from = NodePath.join(part, NodePath.basename(file));
+              const { mode } = NodeFS.lstatSync(from);
+              // A folder that nobody may change cannot move either.
+              if (found.kind === "folder") NodeFS.chmodSync(from, mode | 0o200);
+              NodeFS.renameSync(from, target);
+              if (found.kind === "folder") NodeFS.chmodSync(target, mode);
             }),
           ),
           erase(part),

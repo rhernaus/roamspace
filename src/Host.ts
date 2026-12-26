@@ -985,16 +985,23 @@ const make = Effect.fn("WorkspaceHost.make")(function* (options: {
     return state === "active" || rests > RESTS_MS ? { record: stored.record, needed: needed(stored.record, lease) } : undefined;
   });
   const thin: WorkspaceHost["Service"]["thin"] = Effect.fn("WorkspaceHost.thin")(function* (name, keep) {
-    const before = yield* thinnable(name);
-    if (before === undefined) return null;
-    const { workspace } = before.record;
-    const surplus = yield* saves.surplus(workspace, keep, before.needed);
-    // Meanwhile, a release or another machine can have made a save, perhaps with a clock that is behind.
-    const now = yield* thinnable(name);
-    if (now === undefined || now.record.claim !== before.record.claim) return null;
-    const gone = surplus.filter((id) => !now.needed.includes(id));
-    yield* saves.thin(workspace, gone);
-    return gone.length;
+    // Under the lock, so that no release is between its upload and the record of it.
+    const chosen = yield* exclusively(
+      name,
+      Effect.gen(function* () {
+        const before = yield* thinnable(name);
+        if (before === undefined) return undefined;
+        const { workspace } = before.record;
+        const surplus = yield* saves.surplus(workspace, keep, before.needed);
+        // Meanwhile, another machine can have made a save, perhaps with a clock that is behind.
+        const now = yield* thinnable(name);
+        if (now === undefined || now.record.claim !== before.record.claim) return undefined;
+        return { workspace, gone: surplus.filter((id) => !now.needed.includes(id)) };
+      }),
+    );
+    if (chosen === undefined) return null;
+    yield* saves.thin(chosen.workspace, chosen.gone);
+    return chosen.gone.length;
   });
 
   const release = Effect.fn("WorkspaceHost.release")(function* (name: string) {

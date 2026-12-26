@@ -65,9 +65,10 @@ export const makeThinning = (ports: {
   /** When each is due again, unless the owner chooses something else. */
   const next = new Map<string, { readonly policy: string; readonly at: number }>();
   return Effect.gen(function* () {
-    const keep = yield* ports.policy;
-    const policy = JSON.stringify(keep);
     for (const name of yield* ports.names) {
+      // Each time again: one workspace can take long, and the owner can change their mind.
+      const keep = yield* ports.policy;
+      const policy = JSON.stringify(keep);
       if (keep === null) {
         yield* ports.report(name, null);
         continue;

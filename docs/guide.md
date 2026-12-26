@@ -246,7 +246,7 @@ roamspace thin --days 2 --daily 30 --monthly 12
 ```
 
 It keeps all saves of the last 2 days, then the last one of each day for 30 days, and then the last one of each month for
-12 months. The newest save of a workspace always stays. First it says how many saves this deletes, and asks.
+12 months. The newest save of a workspace always stays, and so does the last one from before those 2 days. First it says how many saves this deletes, and asks.
 
 **roamspace then does it every day,** on the machine that has the workspace. `roamspace thin` shows your choice, and
 counts in the storage how many saves still have to go. If deleting fails, `roamspace list` says why, and it is tried again
