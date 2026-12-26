@@ -77,7 +77,9 @@ ok "Codex gets the new note, above the user's own rules"
 for agent in "claude @anthropic-ai/claude-code" "codex @openai/codex"; do
   read -r command package <<< "$agent"
   # What T3 Code runs: npm, in the folder where it finds the agent.
-  inside sh -c 'at=$(readlink -f "$(command -v "$1")") && "$1" --version && npm install -g --prefix "${at%%/lib/node_modules/*}" "--allow-scripts=$2" "$2@latest" && "$1" --version' \
+  inside sh -c 'own() { [ "$(command -v "$1")" = "$HOME/.local/bin/$1" ] && "$1" --version; }
+    own "$1" && at=$(readlink -f "$(command -v "$1")") &&
+    npm install -g --prefix "${at%%/lib/node_modules/*}" "--allow-scripts=$2" "$2@latest" && own "$1"' \
     sh "$command" "$package" > "$work/update.log" 2>&1 || { cat "$work/update.log"; fail "T3 Code can update $command"; }
 done
 ok "T3 Code can update the agents"
