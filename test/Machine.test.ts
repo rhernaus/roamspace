@@ -150,8 +150,9 @@ it.live("a workspace has one provider for its agents, also if this machine has n
       budgets.set("boat", { policies: [{ name: "demo", workspace: "w", ...limits }], rentals: [] });
       const no = yield* Effect.flip(machine.setBudget("google", ["site", "demo"], limits));
       assert.include(no.message, "Agents in demo may already rent from boat");
-      // This one gets further.
-      assert.include((yield* Effect.flip(machine.setBudget("google", ["site"], limits))).message, "There is no key for google");
+      // These get further.
+      for (const cloud of ["google", "aws"])
+        assert.include((yield* Effect.flip(machine.setBudget(cloud, ["site"], limits))).message, `There is no key for ${cloud}`);
     }),
   ),
 );

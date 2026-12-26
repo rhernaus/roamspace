@@ -37,6 +37,8 @@ const GROUP = "roamspace";
 /** Canonical keeps the number of its newest image here. */
 const IMAGE = "resolve:ssm:/aws/service/canonical/ubuntu/server/24.04/stable/current/amd64/hvm/ebs-gp3/ami-id";
 const DAY_MS = 24 * 3_600_000;
+/** Seconds. Shutting down takes a while, and costs money too. */
+const EARLIER = 60;
 /** AWS says these with a status that normally leaves open what happened. */
 const NOT_MADE = ["InsufficientInstanceCapacity", "InsufficientHostCapacity", "InsufficientCapacity"];
 
@@ -207,7 +209,7 @@ const connect = Effect.fn("aws.connect")(function* (key: string, region: string)
       MaxCount: "1",
       // Together with the timer of `firstStart`, this ends the costs.
       InstanceInitiatedShutdownBehavior: "terminate",
-      UserData: Buffer.from(firstStart(boot, seconds)).toString("base64"),
+      UserData: Buffer.from(firstStart(boot, seconds - EARLIER)).toString("base64"),
       "SecurityGroupId.1": group,
       "BlockDeviceMapping.1.DeviceName": "/dev/sda1",
       "BlockDeviceMapping.1.Ebs.VolumeSize": String(DISK_GB),

@@ -422,7 +422,8 @@ it.effect("a machine at AWS ends itself, and what runs there cannot read its sta
     assert.strictEqual(run.get("BlockDeviceMapping.1.Ebs.DeleteOnTermination"), "true");
     assert.strictEqual(run.get("MetadataOptions.HttpPutResponseHopLimit"), "1");
     const first = Buffer.from(run.get("UserData")!, "base64").toString();
-    assert.include(first, "+ 7200)) ]");
+    // A minute earlier, for shutting down.
+    assert.include(first, "+ 7140)) ]");
     assert.strictEqual(bootOf(first), "echo hi");
   }),
 );
@@ -513,7 +514,12 @@ it.effect("AWS's prices have the disk and address in them, and are unknown where
       if (wanted.volumeApiName === "gp3") return { body: { PriceList: [product("0.1760000000", "EU-EBS:VolumeUsage.MULTI_AZ_1.gp3"), product("0.0880000000")] } };
       return {
         body: {
-          PriceList: wanted.instanceType === "c7i.xlarge" ? [product("0.0000000000"), product("0.2000000000")] : [],
+          PriceList:
+            wanted.instanceType === "c7i.xlarge"
+              ? [product("0.0000000000"), product("0.2000000000")]
+              : wanted.instanceType === "c7i-flex.large"
+                ? [product("0.0900000000")]
+                : [],
         },
       };
     });
@@ -521,6 +527,8 @@ it.effect("AWS's prices have the disk and address in them, and are unknown where
     const known = yield* offers;
     // 0.2 + 60 × 0.088 / 672 + 0.005
     assert.deepInclude(known.offers[2], { size: "c7i.xlarge", price: 212_858, unavailable: null });
+    // The one of the free plan.
+    assert.deepInclude(known.offers[0], { size: "c7i-flex.large", cpus: 2, memoryGb: 4, price: 102_858 });
     assert.deepInclude(known.offers[1], { size: "c7i.large", price: null });
     assert.isTrue(known.withoutTraffic);
     assert.match(sent[0]!.headers.authorization!, /us-east-1\/pricing\/aws4_request/u);
