@@ -1518,7 +1518,7 @@ it.effect("files older than the latest save never replace it, even with a matchi
     yield* fs.rename(`${a.disk}.backup`, a.disk);
 
     assert.strictEqual(yield* a.supervise, "fenced");
-    assert.isTrue(Exit.isFailure(yield* Effect.exit(a.start())));
+    assert.include((yield* Effect.flip(a.start())).message, "This machine's files of demo are not its latest, as after restoring a disk.");
     assert.lengthOf(yield* a.running, 0);
     yield* a.start({ continueFromLastSave: true });
     assert.strictEqual(yield* a.work, "one\ntwo\n");
