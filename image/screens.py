@@ -28,6 +28,7 @@ import os
 import re
 import secrets
 import shutil
+import signal
 import socket
 import socketserver
 import subprocess
@@ -221,12 +222,14 @@ class Screens:
         self.passwords.pop(n, None)
         self.used.pop(n, None)
         # The browser writes down new sign-ins when it ends, and cannot do that anymore without its screen.
-        holder = ""
-        with contextlib.suppress(OSError), open(BROWSER_LOCK) as file:
-            holder = file.read().strip()
-        if holder == display(n):
-            subprocess.run(["pkill", "-TERM", "-f", "--", "--user-data-dir=/state/browser( |$)"], capture_output=True)
-            subprocess.run(["flock", "-w", "5", BROWSER_LOCK, "true"], capture_output=True)
+        with contextlib.suppress(OSError, ValueError):
+            with open(BROWSER_LOCK) as file:
+                shown, pid = file.read().split()
+            with open(f"/proc/{pid}/cmdline") as file:
+                is_browser = "--user-data-dir=/state/browser\0" in file.read()
+            if shown == display(n) and is_browser:
+                os.kill(int(pid), signal.SIGTERM)
+                subprocess.run(["flock", "-w", "5", BROWSER_LOCK, "true"], capture_output=True)
         subprocess.run(["systemctl", "--user", "stop", f"screen-{n}.slice"], capture_output=True)
         for file in glob.glob(f"{SESSIONS}/*"):
             with contextlib.suppress(OSError), open(file) as named:

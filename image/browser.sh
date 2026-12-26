@@ -13,11 +13,12 @@ case " $* " in
         # The browser itself holds this lock, until it ends. screens.py ends it before its screen.
         exec 9<> "$lock"
         if flock -n 9; then
-          echo "${DISPLAY%.0}" > "$lock"
+          # This process becomes the browser. screens.py ends only that one, because its helpers write down new sign-ins.
+          echo "${DISPLAY%.0} $$" > "$lock"
           # Of a browser before a restart, perhaps on another machine.
           rm -f "$kept"/Singleton*
           own=$kept
-        elif [ "$(cat "$lock")" = "${DISPLAY%.0}" ]; then own=$kept
+        elif [[ $(cat "$lock") = "${DISPLAY%.0} "* ]]; then own=$kept
         else mkdir -p "$own"
           # Also if a file disappeared meanwhile: with these, it would hand the page to the other browser.
           cp -a --reflink=auto "$kept/." "$own"; rm -f "$own"/Singleton*
