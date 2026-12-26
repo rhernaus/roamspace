@@ -32,6 +32,7 @@ it.effect(
       write("storage.json", { endpoint: "https://s3.example.com", bucket: "b", prefix: "p", region: "auto", accessKeyId: "id", secretAccessKey: "secret" });
       write("save.key", "key");
       write("restic", "");
+      NodeFS.mkdirSync(NodePath.join(home, "asks/demo/out"), { recursive: true });
       const bucket = new Map<string, { text: string; etag: number }>();
       const put = (key: string, value: unknown) =>
         bucket.set(key, { text: typeof value === "string" ? value : JSON.stringify(value), etag: (bucket.get(key)?.etag ?? 0) + 1 });
@@ -58,7 +59,24 @@ it.effect(
       );
       let isLocked = true;
       let made = 0;
-      const run: ProcessRunner.ProcessRunner["Service"]["run"] = ({ command, args, env }) =>
+      /** What restic does now. A save fails during a prune, and two at once use the same folder. */
+      const busy = new Set<string>();
+      let overlaps = "";
+      const run: ProcessRunner.ProcessRunner["Service"]["run"] = (input) =>
+        Effect.suspend(() => {
+          const what = ["backup", "prune"].find((one) => input.args.includes(one));
+          if (what === undefined || !input.command.endsWith("/restic")) return answerTo(input);
+          // Each workspace has saves of its own.
+          const where = input.env!.RESTIC_REPOSITORY!;
+          if (busy.has(where)) overlaps = `${what} in ${where}`;
+          busy.add(where);
+          // A prune takes longer than the time between two saves.
+          return Effect.promise(() => new Promise((resolve) => setTimeout(resolve, what === "prune" ? 800 : 15))).pipe(
+            Effect.andThen(answerTo(input)),
+            Effect.ensuring(Effect.sync(() => busy.delete(where))),
+          );
+        });
+      const answerTo: typeof run = ({ command, args, env }) =>
         Effect.sync(() => {
           const answer = (stdout: string, code = 0, stderr = "") => ({ code, stdout, stderr });
           if (!command.endsWith("/restic")) {
@@ -102,17 +120,22 @@ it.effect(
         assert.isAbove(made, 0, `the one that runs is saved meanwhile: ${yield* machine.problem("demo")}`);
 
         yield* (yield* machine.policy).write({ days: 3, daily: 0, monthly: 0 });
-        yield* pass(10);
-        // Only those of the last three days stay. What failed is told.
-        assert.deepStrictEqual(old(), [2, 2]);
-        yield* pass(2);
+        yield* pass(60, () => old().every((count) => count === 3));
+        // Only those of the last three days stay, and the one before. What failed is told.
+        assert.deepStrictEqual(old(), [3, 3]);
+        yield* pass(20);
         assert.include(yield* machine.problem("demo"), "Deleting old saves did not finish");
+        // The workspace itself hears it too, for `workspace-doctor`.
+        const heard = () => NodeFS.readFileSync(NodePath.join(home, "asks/demo/out/save"), "utf8");
+        assert.match(heard(), /^\d{10}\nDeleting old saves did not finish.*\n$/u);
         isLocked = false;
-        yield* pass(75);
+        yield* pass(100);
         assert.isUndefined(yield* machine.problem("demo"));
+        assert.match(heard(), /^\d{10}\n\n$/u);
         const count = made;
         yield* pass(15);
         assert.isAbove(made, count, "and it is still saved after that");
+        assert.strictEqual(overlaps, "");
       }).pipe(Effect.scoped, Effect.provide(WorkspaceMachine.layer({ home }).pipe(Layer.provideMerge(ports))));
       NodeFS.rmSync(home, { recursive: true, force: true });
     }),

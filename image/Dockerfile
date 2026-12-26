@@ -93,8 +93,8 @@ COPY --from=docker.io/library/docker:29.10.2-cli@sha256:cc8dfc3346c62e18fef4a763
 COPY --from=docker.io/library/docker:29.10.2-cli@sha256:cc8dfc3346c62e18fef4a763004e6a4a09edbe23c2796b5a531bc416fea27439 \
     /usr/local/libexec/docker/cli-plugins /usr/local/libexec/docker/cli-plugins
 # See screens.py. A program that uses too much memory ends on its own screen, and leaves the workspace alone.
-RUN cd /etc/systemd/user && mkdir -p screen-.slice.d /etc/codex \
-    && printf '[Unit]\nDescription=What runs beside T3 Code\nWants=screens.service dbus.socket\n' > roamspace.target \
+RUN cd /etc/systemd/user && mkdir -p screen-.slice.d default.target.wants /etc/codex \
+    && ln -s ../screens.service default.target.wants/ \
     && printf '[Service]\nExecStart=/usr/local/bin/screens serve\nRestart=always\nRestartSec=2\n' > screens.service \
     && printf '[Slice]\nMemoryMax=6G\nMemorySwapMax=1G\n' > screen-.slice.d/limit.conf \
     && printf '[mcp_servers.screen]\ncommand = "/usr/local/bin/screens"\nargs = ["tools"]\ndefault_tools_approval_mode = "approve"\n' > /etc/codex/config.toml \

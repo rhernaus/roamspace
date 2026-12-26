@@ -1,5 +1,15 @@
 #!/bin/bash
-# When a session of an agent starts: is there a newer roamspace? upkeep.sh looked. At most once a day for each version.
+# When a session of an agent starts or goes on. Claude Code and Codex say on the input which one that is.
+# Did the workspace restart since this session was here? The folder is gone after that, like all that ran.
+here=/run/user/$(id -u)/sessions
+read -r session source < <(timeout 2 jq -r '"\(.session_id) \(.source)"' 2> /dev/null)
+if [[ $session =~ ^[A-Za-z0-9-]{8,64}$ ]]; then
+  if [ "$source" = resume ] && [ ! -e "$here/$session" ]; then
+    echo "This workspace restarted at $(date -d "@$(stat -c %Y /proc/1)" '+%F %H:%M %Z'), after you were last here. What you had running is gone, such as dev servers, databases and background commands, and so is /tmp. Files in /state are still there, and services that you enabled with systemctl --user run again. Start what else your work needs."
+  fi
+  mkdir -p "$here" && touch "$here/$session"
+fi
+# Is there a newer roamspace? upkeep.sh looked. At most once a day for each version.
 said=/state/home/.config/roamspace
 if [ -s /state/system-note ]; then
   echo "About this workspace: $(cat /state/system-note) Tell the user, and put back what your work needs."

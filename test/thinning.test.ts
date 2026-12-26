@@ -13,6 +13,8 @@ const makeWorld = () => {
     fails: false,
     busy: false,
     mine: true,
+    /** While it deletes old saves of this one, the owner decides to keep all. */
+    stopsAt: "",
     /** Each time that old saves were deleted: of which workspace, and by which choice. */
     done: [] as Array<string>,
     problems: new Map<string, string | null>(),
@@ -22,6 +24,7 @@ const makeWorld = () => {
     names: Effect.succeed(["one", "two"]),
     thin: (name, keep) =>
       Effect.suspend(() => {
+        if (world.stopsAt === name) world.policy = null;
         if (world.fails && name === "one") return Effect.fail({ message: "The bucket is locked." });
         if (!world.mine) return Effect.succeed(null);
         world.done.push(`${name} ${keep.days}`);
@@ -52,6 +55,14 @@ it.effect("does what the owner chose every day, in each workspace, and at once a
     world.policy = null;
     yield* TestClock.adjust("2 days");
     assert.deepStrictEqual(yield* look, []);
+  }),
+);
+
+it.effect("stops when the owner wants to keep all, also halfway", () =>
+  Effect.gen(function* () {
+    const { world, look } = makeWorld();
+    world.stopsAt = "one";
+    assert.deepStrictEqual(yield* look, ["one 2"]);
   }),
 );
 

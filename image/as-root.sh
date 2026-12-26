@@ -143,6 +143,8 @@ watch() {
   install_again
   touch "$own/installed"
   [ ! -e /state/startup.sh ] || bash /state/startup.sh || echo "/state/startup.sh failed."
+  # An agent's own services can need one of these programs, and failed without it.
+  runuser -u t3 -- env XDG_RUNTIME_DIR="/run/user/$(cut -d: -f1 "$own/user")" /usr/bin/systemctl --user --no-block start default.target || true
   while sleep 5; do
     # Not halfway through an installation, but do not wait forever for a program that stays.
     if others_use_sudo; then waited=$((waited + 1)); [ "$waited" -ge 12 ] || continue; else unkept || continue; fi

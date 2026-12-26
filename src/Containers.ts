@@ -547,7 +547,7 @@ const make = Effect.fn("WorkspaceContainers.make")(function* (options: Container
         ),
       );
     yield* options.asks.prepare(spec.name);
-    yield* options.asks.tell(spec.name, packageJson.version);
+    yield* options.asks.tell(spec.name, "version", packageJson.version);
     const asks = options.asks.folders(spec.name);
     // Created first: that can take a while, and a created container does not run.
     const run = Effect.fnUntraced(function* (given: ReadonlyArray<string>) {

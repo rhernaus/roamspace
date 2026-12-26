@@ -426,11 +426,83 @@ describe.skipIf(IMAGE === undefined)("a workspace", () => {
     await two.use("launch", { command: "xterm -T mine1" });
     await shows(two, "mine1");
     assert.isTrue(await until(10, () => sh("pgrep -fc 'xterm -T shell$'; pgrep -fc 'sleep 1234$'") === "0\n1"));
-    assert.strictEqual(sh("pgrep -fc -- '--user-data-dir=/state/cache/screens/1( |$)'"), "0");
+    assert.strictEqual(sh("pgrep -fc -- '--user-data-dir=(/state/browser|/state/cache/screens/[0-9]+)( |$)'"), "0");
     assert.include((await two.use("windows")).text, "mine1");
     two.child.kill("SIGKILL");
     sh("pkill -KILL -f 'screens tools'");
     assert.isTrue(await until(20, () => sh("screens list | wc -l; pgrep -c Xtigervnc") === "0\n0"), sh("screens list; ps -eo args"));
+  });
+
+  it("keeps the sign-ins of the browser on a screen, and gives a second agent a copy", { timeout: 180_000 }, async () => {
+    // A site that knows who was there before.
+    const site = `require("http").createServer((asked, answer) => { const who = new URL(asked.url, "http://x").searchParams.get("who"); if (who) answer.setHeader("set-cookie", "who=" + who + "; Max-Age=99999"); answer.setHeader("content-type", "text/html"); answer.end("<title>Site knows " + (asked.headers.cookie || "nobody") + "</title>"); }).listen(4567)`;
+    sh(`setsid node -e '${site}' > /dev/null 2>&1 &`);
+    const url = "http://127.0.0.1:4567/";
+    const gone = () => until(30, () => sh("screens list | wc -l") === "0");
+
+    const first = agent("first");
+    assert.notInclude((await first.use("open_url", { url: `${url}?who=user` })).text, "copy");
+    await shows(first, "Site knows nobody");
+    first.end();
+    // It ended at once after the sign-in, so this also checks that the browser had time to write that down.
+    assert.isTrue(await gone());
+
+    // As after a start on another machine: there is no cache, and the lock of the browser names the first one.
+    assert.strictEqual(sh("[ -n \"$(ls /state/cache/browser)\" ] && rm -rf /state/cache/browser && ln -sfn other-machine-1 /state/browser/SingletonLock && echo yes"), "yes");
+    const second = agent("second");
+    assert.notInclude((await second.use("open_url", { url })).text, "copy");
+    await shows(second, "Site knows who=user");
+    // Another page of the same agent, also from its shell, is in the same browser.
+    sh(`CLAUDE_CODE_SESSION_ID=second bash -c 'setsid google-chrome "data:text/html,<title>From a shell</title>" > /dev/null 2>&1 &'`);
+    await shows(second, "From a shell");
+
+    const third = agent("third");
+    assert.include((await third.use("open_url", { url })).text, "you have a copy");
+    await shows(third, "Site knows who=user");
+    // Their pages do not get mixed up.
+    await third.use("open_url", { url: "data:text/html,<title>Only of the third</title>" });
+    await shows(third, "Only of the third");
+    assert.notInclude((await second.use("windows")).text, "Only of the third");
+    for (const one of [third, second]) one.end();
+    assert.isTrue(await gone());
+    assert.strictEqual(sh("ls /state/cache/screens | wc -l; ls /state/browser | grep -c Default; pkill -f 4567"), "0\n1");
+  });
+
+  it("goes on with an agent's services after a start, keeps what a job printed, and tells the agent", { timeout: 180_000 }, async () => {
+    const news = (id: string, source: string) =>
+      sh(`echo '{"session_id":"${id}","source":"${source}"}' | /usr/local/lib/roamspace/news`);
+    const [here, later] = ["00000000-0000-4000-8000-000000000001", "00000000-0000-4000-8000-000000000002"];
+    assert.strictEqual(news(here, "startup"), "");
+    assert.strictEqual(news(here, "resume"), "", "nothing happened since");
+
+    // Its program is a package, which is only back some time after the start.
+    sh(`apt-get install -y cowsay && mkdir -p ~/.config/systemd/user && printf '[Service]\\nExecStart=/bin/sh -c "/usr/games/cowsay began && exec sleep 9999"\\nStandardOutput=append:/state/logs/mine.log\\n[Install]\\nWantedBy=default.target\\n' > ~/.config/systemd/user/mine.service && mkdir -p /state/logs && systemctl --user daemon-reload && systemctl --user enable --now mine`);
+    assert.strictEqual(sh("systemctl --user is-active mine; grep -c began /state/logs/mine.log"), "active\n1");
+    // Its command is cut off, and the job is not.
+    const job = inside("bash", "-c", "timeout 1 bash -c 'systemd-run --user --unit=convert -d -E PATH bash -c \"echo one; sleep 3; echo two >&2; exit 4\"; sleep 9'");
+    assert.include(job.errors, "/state/logs/convert.log");
+    assert.isTrue(await until(15, () => sh("grep -c Ended /state/logs/convert.log") === "1"));
+    assert.match(sh("cat /state/logs/convert.log"), /^one\ntwo\nEnded: exit-code, exit code 4, at /u);
+    // The same name again, although that one failed, and one with a slash.
+    assert.strictEqual(inside("bash", "-c", "systemd-run --user --unit=convert true && systemd-run --user --unit=a/b true").status, 0);
+    assert.isTrue(await until(15, () => sh("grep -c 'Ended: success' /state/logs/convert.log /state/logs/a-b.log") === "/state/logs/convert.log:1\n/state/logs/a-b.log:1"));
+
+    await launch();
+    assert.isTrue(await until(20, () => sh("systemctl --user is-active mine; grep -c began /state/logs/mine.log") === "active\n2"), sh("cat /tmp/session.log"));
+    assert.match(news(here, "resume"), /^This workspace restarted at \d{4}-\d\d-\d\d \d\d:\d\d \w+, after you were last here\./u);
+    assert.strictEqual(news(here, "resume"), "", "once is enough");
+    assert.strictEqual(news(later, "startup"), "", "it was not here before");
+    sh("systemctl --user disable --now mine");
+  });
+
+  it("knows how its last save went", () => {
+    const doctor = (at: number, problem: string) => {
+      fs.writeFileSync(path.join(asks.folders("demo").out, "save"), `${Math.floor(Date.now() / 1000) - at}\n${problem}\n`);
+      return sh("workspace-doctor");
+    };
+    assert.include(doctor(125, ""), "ok    the last save: 2 minutes ago");
+    assert.include(doctor(125, "The bucket cannot be reached."), "WARN  the last save: 2 minutes ago\n      The bucket cannot be reached.");
+    assert.include(doctor(3000, ""), "WARN  the last save: 50 minutes ago");
   });
 
   it("still has an apt-get for an image that is made from it", { timeout: 120_000 }, () => {

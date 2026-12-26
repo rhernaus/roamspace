@@ -210,7 +210,10 @@ export const sizeOf = (bytes: number) => {
   return `${unit === 0 ? bytes : bytes.toFixed(1)} ${units[unit]}`;
 };
 
-/** What `keep` does not need of these, the oldest first. Never the newest one. */
+/**
+ * What `keep` does not need of these, the oldest first. Never the newest one, and never the last one from before `days`:
+ * after a rest, that is how the workspace was until just now.
+ */
 export const surplusOf = (saves: ReadonlyArray<Save>, keep: Keep, now: number): ReadonlyArray<Save> => {
   const [days, months] = [new Map<string, Save>(), new Map<string, Save>()];
   // The later ones replace the earlier ones, so what stays is the last of each.
@@ -223,9 +226,10 @@ export const surplusOf = (saves: ReadonlyArray<Save>, keep: Keep, now: number): 
     { until: keep.daily * DAY_MS, saves: new Set(days.values()) },
     { until: keep.monthly * 31 * DAY_MS, saves: new Set(months.values()) },
   ];
+  const before = saves.findLast(({ at }) => now - at > keep.days * DAY_MS);
   return saves.filter((save) => {
     const age = now - save.at;
-    return save !== saves.at(-1) && age > keep.days * DAY_MS && !lasts.some((last) => age <= last.until && last.saves.has(save));
+    return save !== saves.at(-1) && save !== before && age > keep.days * DAY_MS && !lasts.some((last) => age <= last.until && last.saves.has(save));
   });
 };
 

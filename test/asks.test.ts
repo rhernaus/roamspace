@@ -148,7 +148,7 @@ it("does not know what an older `away` asked", () => {
 });
 
 it("keeps the version of roamspace when it clears old answers", () => {
-  Effect.runSync(asks.tell("demo", "0.17.0"));
+  Effect.runSync(asks.tell("demo", "version", "0.17.0"));
   const file = (name: string) => path.join(asks.folders("demo").out, name);
   fs.writeFileSync(file("old.json"), "{}");
   const long = new Date(Date.now() - 24 * 60 * 60_000);

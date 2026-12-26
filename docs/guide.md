@@ -246,7 +246,7 @@ roamspace thin --days 2 --daily 30 --monthly 12
 ```
 
 It keeps all saves of the last 2 days, then the last one of each day for 30 days, and then the last one of each month for
-12 months. The newest save of a workspace always stays. First it says how many saves this deletes, and asks.
+12 months. The newest save of a workspace always stays, and so does the last one from before those 2 days. First it says how many saves this deletes, and asks.
 
 **roamspace then does it every day,** on the machine that has the workspace. `roamspace thin` shows your choice, and
 counts in the storage how many saves still have to go. If deleting fails, `roamspace list` says why, and it is tried again
@@ -607,7 +607,11 @@ echo fs.inotify.max_user_watches=524288 | sudo tee /etc/sysctl.d/60-watches.conf
 ![Two agents in the workspace demo each use a screen of their own. You watch the second screen in T3 Code, and can take control.](images/feature-screens.svg)
 
 Claude Code and Codex have tools to look at a screen, click and type. Each session gets a screen of its own at its first
-use, with a browser. It goes away with all programs on it when the session ends, and so do its sign-ins.
+use, with a browser. It goes away with all programs on it when the session ends.
+
+**The browser stays signed in,** for all agents of the workspace, and also after a move. While one agent uses it, a second
+one gets a copy, with the sign-ins of that moment. What you sign in to in a copy is gone when that session ends, and the
+agent tells you so first.
 
 **Ask for it in your own words:**
 
@@ -643,7 +647,10 @@ packages, change files in `/etc` and start services, as on a computer of their o
 | --- | --- |
 | **Packages** that were installed, also from other sources | Installed again, some moments after the start |
 | **Changed files** in `/etc`, `/opt`, `/root`, `/srv` and `/usr/local` | Back |
-| **`/state/startup.sh`**, for all else, such as a service | Runs as root at each start |
+| **An agent's own services**, with `systemctl --user enable` | Run again |
+| **`/state/startup.sh`**, for all else | Runs as root at each start |
+| **Other running programs** | Gone. An agent hears that when you go on with its thread |
+| **Long jobs** with `systemd-run --user` | Gone too, but what they printed is in `/state/logs` |
 | **The rest of the system**, such as `/var` | As new. So keep databases and large files in `/state` |
 | **Deleted files of the image**, and users made with `useradd` | The files are back, the users are gone |
 

@@ -2,8 +2,45 @@
 # systemctl, service, systemd-run and journalctl. A workspace has a systemd for its user, which programs do not find by
 # themselves, and none for the whole system. For that, the start scripts in /etc/init.d do the same.
 name=${0##*/}
+# There is no journal here, so what a job of systemd-run prints goes to a file, with how it ended.
+logs=/state/logs
+job() {
+  local word last='' unit=''
+  for word; do
+    case $last in
+      -u | --unit) unit=$word last=''; continue ;;
+      -E | --setenv | --slice | --description | --working-directory | --service-type | --nice | --on-*) last=''; continue ;;
+    esac
+    case $word in
+      # It shows its output itself, or says where that goes.
+      --wait | --pipe | --pty | --shell | --scope | -t | -P | -S | *StandardOutput=*) return 1 ;;
+      --unit=*) unit=${word#*=} ;;
+      --) break ;;
+      -*) ;;
+      *) [[ $last = -p || $last = --property ]] || break ;; # the command
+    esac
+    last=$word
+  done
+  # Or the same name could not be used again after a job that failed.
+  own=(--user --collect)
+  [ -n "$unit" ] || { unit=job-$(date +%H%M%S)-$$; own+=("--unit=$unit"); }
+  unit=${unit%.service} log=$logs/${unit//\//-}.log
+  mkdir -p "$logs"
+  own+=(-p "StandardOutput=append:$log" -p "StandardError=append:$log"
+    -p 'ExecStopPost=/bin/sh -c "echo Ended: $$SERVICE_RESULT, exit code $$EXIT_STATUS, at $$(date)"')
+}
 [ "$name" = service ] || for word; do
-  case $word in --user | --user-unit*) export XDG_RUNTIME_DIR=${XDG_RUNTIME_DIR:-/run/user/$(id -u)}; exec "/usr/bin/$name" "$@" ;; esac
+  case $word in
+    --user | --user-unit*)
+      export XDG_RUNTIME_DIR=${XDG_RUNTIME_DIR:-/run/user/$(id -u)}
+      if [ "$name" = systemd-run ] && job "$@"; then
+        "/usr/bin/$name" "${own[@]}" "$@" && echo "What it prints, and how it ends: $log" >&2
+        exit
+      fi
+      [ "$name" != journalctl ] || echo "There is no journal here. Jobs of systemd-run write to $logs. In a unit of your own, use StandardOutput=append:$logs/<name>.log" >&2
+      exec "/usr/bin/$name" "$@"
+      ;;
+  esac
 done
 root() { if [ "$(id -u)" = 0 ]; then "$@"; else sudo -n "$@"; fi; }
 run() {

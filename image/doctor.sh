@@ -15,6 +15,13 @@ check "its own systemd" WARN "See /tmp/session.log." systemctl --user is-active 
 if [ ! -e /run/roamspace/installed ]; then echo "-     Packages are still being installed again"
 elif [ -s /run/roamspace/missing ]; then bad WARN "packages" "Not installed again: $(paste -sd' ' /run/roamspace/missing). See /var/log/roamspace.log."; else ok "packages"; fi
 if [ ! -e /run/roamspace/incomplete ]; then ok "changes to the system"; else bad WARN "changes to the system" "$(cat /run/roamspace/incomplete)"; fi
+if { read -r at && read -r problem; } 2> /dev/null < /run/away/out/save; then
+  ago=$((($(date +%s) - at) / 60))
+  if [ "$at" = 0 ]; then ago="not since the service started"; else ago="$ago minutes ago"; fi
+  if [ -n "$problem" ]; then bad WARN "the last save: $ago" "$problem"
+  elif [ $((($(date +%s) - at) / 60)) -ge 20 ]; then bad WARN "the last save: $ago" "It should be saved every five minutes. Tell the user: \`roamspace list\` on the machine says more."
+  else ok "the last save: $ago"; fi
+else echo "-     When it was last saved is not known yet"; fi
 looked=/state/cache/roamspace/looked
 if [ -e /state/no-updates ]; then echo "-     Automatic updates are off, because of /state/no-updates"
 elif long=$(find /state/cache/roamspace -maxdepth 1 -name "failed-*" -mmin +1440 -exec cat {} + 2> /dev/null) && [ -n "$long" ]; then bad WARN "automatic updates" "For more than a day, they fail for: $(paste -sd, <<< "$long"). See /state/cache/roamspace/upkeep.log."

@@ -98,21 +98,21 @@ it("a deleted folder comes back, also by a path from inside the project or throu
   put(saved, "workspaces/site/docs/a.md", "a");
   put(saved, "workspaces/site/docs/deep/b.md", "b");
   // As Go does it.
-  fs.chmodSync(path.join(saved, "workspaces/site/docs/deep"), 0o555);
+  for (const one of ["docs/deep", "docs"]) fs.chmodSync(path.join(saved, "workspaces/site", one), 0o555);
   fs.mkdirSync(path.join(state, "workspaces/site"), { recursive: true });
   fs.symlinkSync("workspaces/site", path.join(state, "link"));
   const { code, out } = await run("workspace-restore", ["docs"], { cwd: path.join(state, "workspaces/site") });
   assert.deepStrictEqual([code, out], [0, "Restored docs from the save of 2026-12-26 12:00:00 (abababab).\n"]);
   assert.deepStrictEqual([read("workspaces/site/docs/a.md"), read("workspaces/site/docs/deep/b.md")], ["a", "b"]);
   // The project folder is gone too.
-  fs.chmodSync(path.join(state, "workspaces/site/docs/deep"), 0o755);
+  for (const one of ["docs", "docs/deep"]) fs.chmodSync(path.join(state, "workspaces/site", one), 0o755);
   fs.rmSync(path.join(state, "workspaces/site/docs"), { recursive: true });
   assert.strictEqual((await run("workspace-restore", [path.join(state, "link/docs/deep/b.md")])).code, 0);
   assert.strictEqual(read("workspaces/site/docs/deep/b.md"), "b");
   assert.deepStrictEqual(brought.map(({ file }) => file), ["/workspaces/site/docs", "/workspaces/site/docs/deep/b.md"]);
   // The copy that the service made is gone.
   assert.deepStrictEqual(leftovers(), []);
-  fs.chmodSync(path.join(saved, "workspaces/site/docs/deep"), 0o755);
+  for (const one of ["docs", "docs/deep"]) fs.chmodSync(path.join(saved, "workspaces/site", one), 0o755);
 });
 
 it("nothing that is there is ever replaced: the older one comes beside it", async () => {
@@ -200,7 +200,7 @@ it("files that nobody fetched do not stay", async () => {
   for (const one of ["one/deep", "two.part"]) fs.mkdirSync(path.join(folder, one), { recursive: true });
   fs.chmodSync(path.join(folder, "one"), 0o500);
   const after = async (hours: number) => (await Effect.runPromise(asks.tidy("demo", Date.now() + hours * 3_600_000)), fs.readdirSync(folder));
-  assert.deepStrictEqual([await after(0.9), await after(1.1), await after(12.1)], [["one", "two.part"], ["two.part"], []]);
+  assert.deepStrictEqual([await after(0.9), await after(1.1)], [["one", "two.part"], []]);
   fs.mkdirSync(path.join(folder, "three"));
   await Effect.runPromise(asks.prepare("demo"));
   assert.isFalse(fs.existsSync(folder));
@@ -223,12 +223,15 @@ it("keeps every save of the last days, then the last of each day, then of each m
   };
   const kept = left({ days: 2, daily: 30, monthly: 12 }).map(({ at }) => new Date(at).toISOString().slice(0, 13));
   assert.lengthOf(kept.filter((at) => at >= "2026-12-24T18"), 9);
-  assert.deepStrictEqual(kept.filter((at) => at < "2026-12-24T18" && at >= "2026-12-22"), ["2026-12-22T18", "2026-12-23T18"]);
+  assert.deepStrictEqual(kept.filter((at) => at < "2026-12-24T18" && at >= "2026-12-22"), ["2026-12-22T18", "2026-12-23T18", "2026-12-24T12"], "the last of each day, and the last one from before the two days");
   assert.deepStrictEqual(kept.slice(0, 3), ["2025-12-31T18", "2026-01-31T18", "2026-02-28T18"]);
   assert.strictEqual(left({ days: 1, daily: 0, monthly: 0 }).at(-1)!.at, newest);
   // One with a date in the future does not make the others old, and after a long rest the newest one stays.
   assert.strictEqual(left({ days: 2, daily: 30, monthly: 12 }, [...saves, { id: "later", at: newest + 40 * 24 * hour }]).length, kept.length + 1);
   assert.deepStrictEqual(left({ days: 1, daily: 0, monthly: 0 }, saves, newest + 9000 * hour).map(({ id }) => id), ["1699"]);
+  // After ten days of rest, someone starts it, and an agent deletes something. The save from before that has to stay.
+  const rested = [...saves.slice(-40).map((one) => ({ ...one, at: one.at - 240 * hour })), { id: "mistake", at: newest }];
+  assert.deepStrictEqual(left({ days: 7, daily: 0, monthly: 0 }, rested).map(({ id }) => id), ["1699", "mistake"]);
   // Doing it every day leaves the same as doing it once.
   let daily = saves.slice(0, 1000);
   for (let i = 1000; i <= saves.length; i += 4) daily = left({ days: 2, daily: 30, monthly: 12 }, [...daily, ...saves.slice(i, i + 4)], saves[Math.min(i + 3, saves.length - 1)]!.at);
