@@ -472,6 +472,23 @@ it.effect("while the provider is down, commands run here and the deletion is rep
   ),
 );
 
+it.effect("a machine is deleted by its ID, also while the provider cannot say what there is", () =>
+  withWorld((world) =>
+    Effect.gen(function* () {
+      const { machines, files, file, ports, rent } = world;
+      yield* rent;
+      yield* files.change((yield* file)!, { ending: true });
+      const blind = { ...ports, cloud: { ...ports.cloud, find: () => Effect.fail(new CloudError({ detail: "down" })) } };
+      yield* Effect.flip(Rentals.tend(blind, (yield* file)!));
+      assert.strictEqual(machines.size, 0);
+      // Until the provider says that it is gone.
+      assert.isDefined(yield* file);
+      yield* world.tend;
+      assert.isUndefined(yield* file);
+    }),
+  ),
+);
+
 it.effect("a problem that is over is not shown anymore", () =>
   withWorld(({ files, file, tend, rent, use }) =>
     Effect.gen(function* () {

@@ -351,8 +351,8 @@ Docker](https://docs.docker.com/engine/security/rootless/) of their own, in a se
 of your machine. Published ports are on the workspace's `localhost`.
 
 **Images, containers and volumes do not move, and are not saved.** So do not keep a database in one that you care about.
-The Postgres in the image does move along. Files in your project that a container wrote as another user, and that you
-cannot read, are not saved either. `roamspace list` warns you about them.
+The Postgres in the image does move along. Files that you cannot read, such as those that a
+container wrote in your project as another user, are not saved either. `roamspace list` warns you about them.
 
 It needs `/dev/net/tun` and unprivileged user namespaces, which roamspace checks. The second container is [less locked
 down](how-it-works.md#security) than the workspace, so turn it on only where you need it.
