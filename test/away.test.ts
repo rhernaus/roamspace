@@ -439,6 +439,32 @@ const overlap = async (first: string[], change: () => void, second: string[]) =>
   return { together: b.out === "together", out: b.out, said: b.said };
 };
 
+it("waits for a command that began before the folder had Git", async () => {
+  const root = path.join(env.AWAY_PROJECTS!, "plain");
+  fs.mkdirSync(root, { recursive: true });
+  fs.writeFileSync(path.join(root, "a.txt"), "one\n");
+  const running = later(["--send", "a.txt", `touch up; ${waits("go")}`], root);
+  await until(() => fs.existsSync(path.join(there, root, "up")));
+  git("init", "-q", "-b", "main", root);
+  const next = later(["cat a.txt"], root);
+  await new Promise((resolve) => setTimeout(resolve, 1500));
+  fs.writeFileSync(path.join(there, root, "go"), "");
+  assert.strictEqual((await running).code, 0);
+  const { code, out, said } = await next;
+  assert.deepStrictEqual([code, out], [0, "one"], said);
+  assert.include(said, "waiting for another command");
+});
+
+it("runs when another command ends just as it looks at that one", () => {
+  assert.strictEqual(away(["true"]).code, 0);
+  const running = path.join(env.TMPDIR!, "away-running");
+  const [project] = fs.readdirSync(running);
+  // In the list, but gone when it is read. The number has to be of a program that runs.
+  fs.symlinkSync("gone", path.join(running, project!, String(process.pid)));
+  const { code, out, said } = away(["cat a.txt"]);
+  assert.deepStrictEqual([code, out], [0, "one"], said);
+});
+
 it("lets commands run at the same time only if they need the same files and no others", async () => {
   assert.isTrue((await overlap([], () => {}, [])).together);
   const { together, out, said } = await overlap([], () => write("a.txt", "newer\n"), []);

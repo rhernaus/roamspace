@@ -1372,12 +1372,21 @@ const there = {
         }
       }
     };
+    /** Another command can end just now. If it began before this folder had Git, there is no commit. */
+    const textOf = (file) => {
+      try {
+        return fs.readFileSync(file, "utf8");
+      } catch (error) {
+        if (error.code === "ENOENT") return undefined;
+        throw error;
+      }
+    };
     const mayJoin = async () =>
       !alone &&
       arrived.length === 0 &&
       (tools === undefined || tools === workspaceTools()) &&
-      !others().some((pid) => fs.readFileSync(path.join(running, pid), "utf8") === "alone") &&
-      (commit === undefined || fs.readFileSync(current, "utf8") === commit) &&
+      !others().some((pid) => textOf(path.join(running, pid)) === "alone") &&
+      (commit === undefined || textOf(current) === commit) &&
       (commit === undefined || (await git(["ls-files", "--modified", "--others", "--exclude-standard"])) === "");
     const join = () => fs.writeFileSync(path.join(running, String(runner)), alone ? "alone" : "");
     if (others().length > 0 && !(await mayJoin())) {
