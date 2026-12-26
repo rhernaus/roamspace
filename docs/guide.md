@@ -524,6 +524,7 @@ packages, change files in `/etc` and start services, as on a computer of their o
   installed at their first use.
 - **Files that root makes in `/state`** go to the workspace's user, so that they are saved. Those of other users, such as
   of a database that runs as `postgres`, are not saved. So start databases without `sudo`.
+- **An updated image goes first:** what belongs to roamspace and T3 Code is never kept.
 - **To start again with a clean system**, run `touch /state/clean-system` in the workspace, and restart it. Does it not
   start anymore? Then make that file on the machine, in the newest folder of `~/.roamspace/workspaces/demo/states`.
 - **Other machines do not have these changes.** There, use `away sudo apt-get install -y <package>`.

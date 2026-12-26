@@ -4,18 +4,22 @@
 # restart or a move, although only /state is kept. The service on the owner's machine never runs this with more rights
 # than the container has, because an agent can change it.
 #   start <uid> <gid>     at each start, before T3 Code
-#   keep [changed]        writes the changes down now, and gives what root made in /state to the workspace's user. With
-#                         `changed`, only if someone used sudo since the last time
+#   keep                  writes the changes down now, and gives what root made in /state to the workspace's user
 set -euo pipefail
 export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin HOME=/root LC_ALL=C.UTF-8 DEBIAN_FRONTEND=noninteractive
 umask 022
-own=/run/roamspace
+own=/run/roamspace own_programs=/usr/local/lib/roamspace
 changes=/state/system.tar packages=/state/packages
 # A half one is not in a save.
 new=/state/cache/roamspace
 
+# Those of another architecture are called `name:i386`.
+installed() { dpkg-query -W -f '${Package}\n${Package}:${Architecture}\n' | sort -u; }
 give() { chown "$(cat "$own/user")" "$@"; }
 
+others_use_sudo() { pgrep -ax sudo | grep -qv roamspace/as-root; }
+# The log has only the start of a command. So while one runs, it is not known whether this has all of it.
+finished() { others_use_sudo || mv "$own/keeping" "$own/kept"; }
 keep() {
   [ ! -e /state/clean-system ] || return 0
   exec 8> "$own/lock"
@@ -27,28 +31,31 @@ keep() {
   # Those that could not be installed again were not removed by anybody.
   apt-mark showmanual | sort > "$own/manual"
   [ -s "$own/manual" ]
-  { comm -13 /usr/local/lib/roamspace/packages "$own/manual"; cat "$own/missing"; } | sort -u > "$new/packages"
+  { comm -13 "$own_programs/packages" "$own/manual"; cat "$own/missing"; } | sort -u > "$new/packages"
   give "$new/packages"
   mv "$new/packages" "$packages"
 
-  # The old ones could not all be put back, so do not replace them.
-  [ -e "$own/restored" ] || { echo "$changes could not be put back, so it is not replaced." >&2; return 1; }
-  # Users come back with their packages, and the engine writes the names of this machine. What a package brought is there
-  # again anyway, except for settings.
-  sed 's|^/||' /var/lib/dpkg/info/*.list | grep -v '^etc/' | sort -u > "$own/known"
-  { cd / && find etc opt root srv usr/local usr/share/keyrings var/lib/dpkg/arch -xdev ! -type s -cnewer "$own/began" 2> /dev/null || true; } \
-    | { grep -vE '^(etc/(passwd|group|g?shadow|subuid|subgid)-?|etc/(hosts|hostname|resolv\.conf|mtab|machine-id|ld\.so\.cache|\.pwd\.lock)|root/\.cache(/.*)?)$' || true; } \
-    | sort -u | comm -23 - "$own/known" > "$own/changed"
-  # It can be large, so not if nothing is different.
-  (cd / && tr '\n' '\0' < "$own/changed" | xargs -0r stat -c '%n %Z %s' 2> /dev/null || true) > "$own/state"
-  if [ -e "$changes" ] && cmp -s "$own/state" "$own/state.kept"; then mv "$own/keeping" "$own/kept"; return 0; fi
-  # 1 is for a file that changed meanwhile. The next time has it.
-  tar cSf "$new/system.tar" -C / --no-recursion --ignore-failed-read -T "$own/changed" 2> "$own/tar" || [ $? = 1 ] || { tail -n 2 "$own/tar" >&2; rm -f "$new/system.tar"; return 1; }
-  give "$new/system.tar"
-  mv "$new/system.tar" "$changes"
-  mv "$own/state" "$own/state.kept"
-  mv "$own/keeping" "$own/kept"
+  local code
+  for _ in 1 2 3; do
+    code=0
+    "$own_programs/changes" list "$own/began" "$own/state" "$own/state.kept" > "$own/changed" || code=$?
+    # It can be large, so not if nothing is different.
+    if [ "$code" = 3 ]; then finished; return 0; fi
+    # 1 is for a file that changed meanwhile. The next time has it.
+    if [ "$code" = 0 ] && { tar cSf "$new/system.tar" -C / --no-recursion --null --verbatim-files-from -T "$own/changed" 2> "$own/tar" || [ $? = 1 ]; }; then
+      give "$new/system.tar"
+      mv "$new/system.tar" "$changes"
+      mv "$own/state" "$own/state.kept"
+      finished
+      return 0
+    fi
+    # A file can be gone since it was found, so look again. The old copy stays.
+    rm -f "$new/system.tar"
+  done
+  tail -n 2 "$own/tar" >&2
+  return 1
 }
+# Only for `watch`, which looks often. A root shell that was opened before goes on without a line in the log.
 unkept() { [ ! -e "$own/kept" ] || [ /var/log/sudo.log -nt "$own/kept" ]; }
 
 # Those that are not from Ubuntu also need their source, which is back already.
@@ -64,11 +71,13 @@ install_again() {
   done
   # One of them can be gone.
   apt-get "${options[@]}" install -- "${names[@]}" || for name in "${names[@]}"; do apt-get "${options[@]}" install -- "$name" || true; done
-  comm -13 <(dpkg-query -W -f '${Package}\n' | sort -u) <(sort -u "$own/missing") > "$own/missing.next"
+  comm -13 <(installed) <(sort -u "$own/missing") > "$own/missing.next"
   mv "$own/missing.next" "$own/missing"
   [ ! -s "$own/missing" ] || echo "These packages could not be installed again: $(paste -sd' ' "$own/missing")"
-  # Now the users of these packages are there, who own some of the files. What someone changed meanwhile stays.
-  [ ! -s "$changes" ] || tar xpf "$changes" -C / --keep-newer-files 2> /dev/null || true
+  # Now the users of these packages are there, who own some of the files.
+  [ ! -e "$new/first.tar" ] || "$own_programs/changes" owners "$new/first.tar" "$own/back" || true
+  # And the archive gets their names again.
+  rm -f "$new/first.tar" "$own/state.kept" "$own/kept"
 }
 
 watch() {
@@ -78,9 +87,9 @@ watch() {
   [ ! -e /state/startup.sh ] || bash /state/startup.sh || echo "/state/startup.sh failed."
   while sleep 5; do
     # Not halfway through an installation, but do not wait forever for a program that stays.
-    if pgrep -ax sudo | grep -qv roamspace/as-root; then waited=$((waited + 1)); [ "$waited" -ge 12 ] || continue; else unkept || [ "$waited" -gt 0 ] || continue; fi
+    if others_use_sudo; then waited=$((waited + 1)); [ "$waited" -ge 12 ] || continue; else unkept || continue; fi
     waited=0
-    nice "$0" keep || echo "The changes could not be written down."
+    nice "$0" keep || { echo "The changes could not be written down."; sleep 60; }
   done
 }
 
@@ -113,11 +122,14 @@ case $1 in
     [ ! -e /state/clean-system ] || rm -f "$changes" "$packages" /state/clean-system
     # It asks for a right that a container may not have, and then does not start at all. It can do without.
     /usr/bin/ping -V > /dev/null 2>&1 || setcap -r /usr/bin/ping || true
-    if [ ! -s "$changes" ] || tar xpf "$changes" -C /; then touch "$own/restored"; else echo "The changes in $changes could not all be put back."; fi
-    comm -13 <(dpkg-query -W -f '${Package}\n' | sort -u) <(sort -u "$packages" 2> /dev/null) > "$own/missing"
+    [ ! -s "$changes" ] || "$own_programs/changes" restore "$changes" || { cp "$changes" /state/system-old.tar && give /state/system-old.tar; touch "$own/incomplete"; echo "All of it is still in /state/system-old.tar."; }
+    touch "$own/back"
+    # A save before the packages are back writes numbers instead of the names of their users. This one has the names.
+    mkdir -p "$new" && rm -f "$new/first.tar" && { [ ! -s "$changes" ] || ln "$changes" "$new/first.tar" || cp "$changes" "$new/first.tar"; }
+    comm -13 <(installed) <(sort -u "$packages" 2> /dev/null) > "$own/missing"
     divide "$2" "$3" || echo "So there are no screens in this workspace."
     setsid "$0" watch > /var/log/roamspace.log 2>&1 < /dev/null &
     ;;
-  keep) [ "${2:-}" = changed ] && ! unkept || keep ;;
+  keep) keep ;;
   watch) watch ;;
 esac

@@ -13,7 +13,7 @@ check "screens" WARN "The machine needs Podman, or Docker 28 or newer. See /tmp/
 check "the browser's own sandbox" WARN "Chromium starts without it here." unshare -Ur chroot / true
 check "its own systemd" WARN "See /tmp/session.log." systemctl --user is-active screens.service
 if [ -s /run/roamspace/missing ]; then bad WARN "packages" "Not installed again: $(paste -sd' ' /run/roamspace/missing). See /var/log/roamspace.log."; else ok "packages"; fi
-if [ -e /run/roamspace/restored ]; then ok "changes to the system"; else bad WARN "changes to the system" "They could not be put back. See /var/log/roamspace.log."; fi
+if [ ! -e /run/roamspace/incomplete ]; then ok "changes to the system"; else bad WARN "changes to the system" "Not all of them could be put back. They are still in /state/system-old.tar."; fi
 for at in /state /tmp; do
   gb=$(free $at)
   if [ "$gb" -ge 10 ]; then ok "disk for $at: $gb GB free"; else bad "$([ "$gb" -ge 2 ] && echo WARN || echo FAIL)" "disk for $at: $gb GB free" "Look for large folders: du -xhd2 $at | sort -h | tail"; fi

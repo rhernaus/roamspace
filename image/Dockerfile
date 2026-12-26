@@ -150,13 +150,15 @@ COPY --chmod=755 doctor.sh /usr/local/bin/workspace-doctor
 COPY hooks /etc/claude-code/managed-settings.json
 COPY hooks /etc/codex/hooks.json
 COPY --chmod=755 as-root.sh /usr/local/lib/roamspace/as-root
+COPY --chmod=755 changes.py /usr/local/lib/roamspace/changes
 COPY --chmod=755 session.sh /usr/local/lib/roamspace/session
-# The last list is what as-root.sh compares with: what is not in it, an agent added.
+# The last two are what as-root.sh compares with: what is not in them, an agent added or changed.
 RUN cd /usr/local/bin && ln -s apt-get apt && ln -s apt-get apt-cache \
     && ln -s systemctl service && ln -s systemctl systemd-run && ln -s systemctl journalctl \
     && echo '. /usr/local/lib/roamspace/bash-env' >> /etc/bash.bashrc && visudo -cq \
     && for part in main universe; do curl -fsS http://archive.ubuntu.com/ubuntu/dists/resolute/$part/cnf/Commands-amd64.xz | xz -dc; done \
        | awk '/^name: / {name = $2} /^commands: / {n = split($2, all, ","); for (i = 1; i <= n; i++) print all[i], name}' > /usr/local/lib/roamspace/commands \
     && grep -qx 'xxd xxd' /usr/local/lib/roamspace/commands \
-    && apt-mark showmanual | sort > /usr/local/lib/roamspace/packages
+    && apt-mark showmanual | sort > /usr/local/lib/roamspace/packages \
+    && /usr/local/lib/roamspace/changes image
 ENTRYPOINT ["/usr/bin/tini", "--", "/usr/local/bin/start-workspace"]

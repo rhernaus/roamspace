@@ -160,13 +160,21 @@ const setupCommand = Command.make("setup", {
 );
 
 /** Which of them it gets differs for each machine. */
-const tellDevices = (host: WorkspaceHost["Service"]) =>
-  Effect.map(host.devices, ({ found, problems }) =>
-    [
-      found.length === 0 ? "It gets no devices here." : `It can use this machine's ${found.join(" and ")}.`,
-      ...(found.length === 0 && problems.length === 0 ? ["This machine has no KVM and no GPU."] : problems),
-    ].join("\n"),
-  );
+const tellDevices = Effect.fn("cli.tellDevices")(function* (host: WorkspaceHost["Service"], name: string) {
+  const { found, problems } = yield* host.devices;
+  // It starts without them if the engine refuses one.
+  const there = yield* host.exec(name, ["sh", "-c", "[ ! -e /dev/kvm ] || echo KVM; [ ! -e /dev/dri ] || echo GPU; [ ! -e /dev/nvidiactl ] || echo NVIDIA"]);
+  const got = found.filter((one) => there.split("\n").includes(one));
+  return [
+    got.length === 0 ? "It gets no devices here." : `It can use this machine's ${got.join(" and ")}.`,
+    ...(got.length < found.length
+      ? [`The container engine refused ${found.filter((one) => !got.includes(one)).join(" and ")}, so it started without. The lines above say why.`]
+      : found.length === 0 && problems.length === 0
+        ? ["This machine has no KVM and no GPU."]
+        : []),
+    ...problems,
+  ].join("\n");
+});
 
 const createCommand = Command.make("create", {
   ...homeFlag,
@@ -207,7 +215,7 @@ const createCommand = Command.make("create", {
         const image = Option.getOrElse(flags.image, () => imageForT3(flags.t3));
         yield* host.start({ name: flags.name, create: { image, docker: flags.docker, devices: flags.devices, ...(timeZone === undefined ? {} : { timeZone }) } });
         yield* Console.log(
-          `✓ ${flags.name} is running here, with ${describeImage(image)}.${flags.devices ? `\n${yield* tellDevices(host)}` : ""}\n\nReach it from your devices with:\n  roamspace connect ${flags.name} --for you@example.com   (T3 Connect)\n  roamspace connect ${flags.name} --tailscale             (your tailnet)`,
+          `✓ ${flags.name} is running here, with ${describeImage(image)}.${flags.devices ? `\n${yield* tellDevices(host, flags.name)}` : ""}\n\nReach it from your devices with:\n  roamspace connect ${flags.name} --for you@example.com   (T3 Connect)\n  roamspace connect ${flags.name} --tailscale             (your tailnet)`,
         );
       }),
     ),
@@ -218,7 +226,7 @@ const tellRunning = (host: WorkspaceHost["Service"], name: string) =>
   Effect.gen(function* () {
     const { record } = yield* host.status(name);
     yield* Console.log(`✓ ${name} is running here${record ? `, with ${describeImage(record.image)}` : ""}.`);
-    if (record?.devices === true) yield* Console.log(yield* tellDevices(host));
+    if (record?.devices === true) yield* Console.log(yield* tellDevices(host, name));
   });
 
 const interruptFlag = Flag.Boolean("interrupt").pipe(
@@ -764,7 +772,7 @@ const updateCommand = Command.make("update", {
           for (const [name, peer] of peers)
             yield* runOn(peer.target, `${peer.command} update --yes`).pipe(
               Effect.andThen(Console.log(`✓ ${name}`)),
-              // Before 0.16.0, it does not have this command.
+              // Before 0.17.0, it does not have this command.
               Effect.catch((error) => Console.log(`✗ ${name}: ${error.message.slice(-300)}\n  Update it there: ${NOTES}`)),
             );
         yield* Console.log("\nThen restart each workspace once, when its agents are done: roamspace restart <workspace>");

@@ -98,7 +98,7 @@ export class WorkspaceContainers extends Context.Service<
      * Writes down what changed in the system of a running workspace, so that a save has it. Never fails. Not a part of
      * `stop`, because a copy that lost its workspace has to stop at once.
      */
-    readonly keepChanges: (id: string, isLast: boolean) => Effect.Effect<void>;
+    readonly keepChanges: (id: string) => Effect.Effect<void>;
     readonly pause: (id: string) => Effect.Effect<void, ContainerError>;
     readonly unpause: (id: string) => Effect.Effect<void, ContainerError>;
     /** Returns only after the engine confirms the container is gone. */
@@ -160,8 +160,8 @@ export interface ContainerOptions {
 
 const containerName = (id: string) => `roamspace-${id}`;
 const helperName = (id: string) => `${containerName(id)}-docker`;
-/** An image from before 0.15.0 has nothing to keep. See `image/as-root.sh`. */
-const KEEP = '[ ! -e /run/roamspace/began ] || exec sudo -n /usr/local/lib/roamspace/as-root keep "$@"';
+/** An image from before 0.16.0 has nothing to keep. See `image/as-root.sh`. */
+const KEEP = '[ ! -e /run/roamspace/began ] || exec sudo -n /usr/local/lib/roamspace/as-root keep';
 /**
  * What a container may ask of the kernel: all, for browsers with a sandbox of their own and programs that debug others.
  * But for two things, the kernel does not look at which container asks:
@@ -305,8 +305,8 @@ const make = Effect.fn("WorkspaceContainers.make")(function* (options: Container
     });
   });
   // A workspace that cannot do this, such as when its disk is full, must still be able to stop, save and move.
-  const keepChanges = (id: string, isLast: boolean) =>
-    execute(id, [], ["sh", "-c", KEEP, "sh", ...(isLast ? [] : ["changed"])]).pipe(
+  const keepChanges = (id: string) =>
+    execute(id, [], ["sh", "-c", KEEP]).pipe(
       Effect.asVoid,
       Effect.catch((error) =>
         Effect.logWarning(`The last changes to the system of this workspace are not kept. ${error.detail}`, { id }),
@@ -441,12 +441,15 @@ const make = Effect.fn("WorkspaceContainers.make")(function* (options: Container
    * link there, and the service then writes to any file of this machine's user. And never run anything from the image
    * with more rights than these: an agent can have changed it.
    */
+  let written = 0;
   const rights = Effect.gen(function* () {
     const file = path.join(options.buildDir, "seccomp.json");
-    const text = JSON.stringify(SYSTEM_CALLS);
-    // Not each time, because another container can be starting with it.
-    if ((yield* Effect.orElseSucceed(fs.readFileString(file), () => "")) !== text)
-      yield* writeFiles("prepare a container", options.buildDir, { "seccomp.json": text });
+    // Under another name first, because another container can be starting with it.
+    const next = `seccomp-${process.pid}-${(written += 1)}.json`;
+    yield* writeFiles("prepare a container", options.buildDir, { [next]: JSON.stringify(SYSTEM_CALLS) });
+    yield* fs.rename(path.join(options.buildDir, next), file).pipe(
+      Effect.mapError((cause) => new ContainerError({ operation: "prepare a container", detail: cause.message, cause })),
+    );
     return [
       ...(podman && !options.user.startsWith("0:")
         ? ["--cap-add=NET_ADMIN", "--cap-add=NET_RAW", "--cap-add=SYS_PTRACE"]

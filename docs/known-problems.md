@@ -10,7 +10,7 @@ Agents look here too. Run `roamspace doctor` on the machine first. In a workspac
 | **A workspace does not start anymore** after an agent changed the system | [Start with a clean system](guide.md#what-agents-can-change). Your projects stay |
 | **A package is gone after a restart** | `workspace-doctor` names it. Its source is gone, or it was installed from a file: install it again, or put that in `/state/startup.sh` |
 | **T3 Code says "is reconnecting"** during a save | Use [btrfs](guide.md#shorter-saves-with-btrfs) |
-| **`psql` or a Python environment breaks** after the update to 0.16.0 | The system is Ubuntu 26.04 now, with Postgres 18 and Python 3.14. [What to do](updates.md#notes-for-each-version) |
+| **`psql` or a Python environment breaks** after the update to 0.17.0 | The system is Ubuntu 26.04 now, with Postgres 18 and Python 3.14. [What to do](updates.md#notes-for-each-version) |
 
 **Something else?** Ask an agent to "report this to roamspace". It writes the report and shows you the text. Only after
 your yes, it opens a [public issue](https://github.com/rhernaus/roamspace/issues).

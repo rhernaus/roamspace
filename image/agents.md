@@ -10,7 +10,8 @@ It is a container that can stop between turns and continue on another machine.
 - **Do not break the workspace:** T3 Code itself runs here, on port 3773. Never kill programs by name, such as
   `pkill node`. Stop only what you started. Leave `/state/t3` alone.
 - **Installing:** `apt-get install -y <package>`: this is Ubuntu 26.04. `mise use -g <tool>@<version>` for languages and
-  other tools, also Rust, Java and `kubectl`. `pip`, `uv`, `npm install -g`, `go install` and `bun` work as usual. For
+  other tools, also Rust, Java, `kubectl` and
+  another version of Go. `pip`, `uv`, `npm install -g`, `go install` and `bun` work as usual. For
   once: `uvx`, `npx` or `mise x <tool>@latest -- <command>`.
 - **Services:** there is no systemd for the whole system. `sudo service <name> start` works for those with a script in `/etc/init.d`, such as Redis.
   For your own, use `systemd-run --user -d -E PATH <command>`. Keep databases in `/state`, such as

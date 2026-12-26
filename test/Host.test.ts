@@ -45,8 +45,8 @@ const makeWorld = Effect.gen(function* () {
   let isSnapshot = false;
   const subvolumes = new Set<string>();
   const docker = new Set<string>();
-  /** Each time that the changes to a system were written down, and whether it was for a stop. */
-  const kept: boolean[] = [];
+  /** Each time that the changes to a system were written down, and of which container. */
+  const kept: string[] = [];
   /** What Docker in a workspace keeps, for each container. No save has it. */
   const volumes = new Set<string>();
   // Writes that left this machine without an answer and may still arrive.
@@ -174,10 +174,10 @@ const makeWorld = Effect.gen(function* () {
           ),
         forgetDocker: (id) => engine(Effect.sync(() => void volumes.delete(id))),
         erase: () => Effect.void,
-        keepChanges: (id, isLast) =>
+        keepChanges: (id) =>
           Effect.sync(() => {
             assert.strictEqual(containers.get(id)?.status, "running");
-            kept.push(isLast);
+            kept.push(id);
           }),
         stop: (id) => engine(Effect.sync(() => void containers.delete(id))),
         exec: () => Effect.succeed(""),
@@ -1332,14 +1332,14 @@ it.effect("what changed in the system is written down before a save and a stop, 
     yield* a.start({ create: { image } });
     yield* a.write("one");
     yield* a.save;
-    assert.deepStrictEqual(world.kept.splice(0), [false]);
+    assert.lengthOf(world.kept.splice(0), 1);
     yield* a.start({ restart: true });
-    assert.deepStrictEqual(world.kept.splice(0), [true]);
+    assert.lengthOf(world.kept.splice(0), 1);
     yield* b.start({ continueFromLastSave: true });
     assert.strictEqual(yield* a.supervise, "fenced");
-    assert.deepStrictEqual(world.kept, []);
+    assert.lengthOf(world.kept, 0);
     yield* b.release;
-    assert.deepStrictEqual(world.kept, [true]);
+    assert.lengthOf(world.kept, 1);
   }).pipe(Effect.scoped, provide),
 );
 
