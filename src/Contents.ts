@@ -174,7 +174,7 @@ const make = Effect.gen(function* () {
   const bytes = (directory: string) =>
     Effect.map(run("Could not measure the workspace.", "du", [
       "-sxk",
-      `--exclude=${directory}/cache`,
+      ...T3.NOT_SAVED.map((left) => `--exclude=${directory}/${left}`),
       directory,
     ]), (output) => {
       const kilobytes = Number.parseInt(output, 10);
