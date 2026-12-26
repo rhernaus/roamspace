@@ -1,3 +1,5 @@
+import * as NodeCrypto from "node:crypto";
+
 import * as Context from "effect/Context";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -440,11 +442,10 @@ const make = Effect.fn("WorkspaceContainers.make")(function* (options: Container
    * link there, and the service then writes to any file of this machine's user. And never run anything from the image
    * with more rights than these: an agent can have changed it.
    */
-  let written = 0;
   const rights = Effect.gen(function* () {
     const file = path.join(options.buildDir, "seccomp.json");
     // Under another name first, because another container can be starting with it.
-    const next = `seccomp-${process.pid}-${(written += 1)}.json`;
+    const next = `seccomp-${NodeCrypto.randomUUID()}.json`;
     yield* writeFiles("prepare a container", options.buildDir, { [next]: JSON.stringify(SYSTEM_CALLS) });
     yield* fs.rename(path.join(options.buildDir, next), file).pipe(
       Effect.mapError((cause) => new ContainerError({ operation: "prepare a container", detail: cause.message, cause })),
