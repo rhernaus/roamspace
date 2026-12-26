@@ -6,7 +6,7 @@
 | Work faster | [Commands on other machines](#run-commands-on-other-machines) · [Lend](#lend-your-own-machines) · [Rent](#rent-a-machine) |
 | Change machines | [Move](#add-a-machine-move-a-workspace) · [Bring projects and threads](#bring-projects-and-threads-along) · [Bring a large project](import.md) · [After a breakdown](#when-a-machine-is-lost) |
 | Work elsewhere | [Commands where only you can log in](#run-commands-where-only-you-can-log-in) |
-| Change a workspace | [Agents](#other-agents-and-accounts) · [Screens](#screens-for-agents) · [Debian packages](#debian-packages) · [Docker](#docker-in-a-workspace) · [Your own image](#your-own-image) |
+| Change a workspace | [Agents](#other-agents-and-accounts) · [Screens](#screens-for-agents) · [What agents can change](#what-agents-can-change) · [GPU](#gpu-and-virtual-machines) · [Docker](#docker-in-a-workspace) · [Your own image](#your-own-image) |
 | Look after it | [Update](updates.md) · [Delete](#delete) · [Remove roamspace](#remove-roamspace) |
 
 ## Set up the first machine
@@ -444,13 +444,11 @@ Command:    truncate -s 0 /var/log/shop/debug.log
 
 ## Other agents and accounts
 
-Claude Code and Codex are in the image. A workspace gets its own copy of both, which T3 Code can update. Enable T3
-Code's other providers under **Settings → Providers**, and [install
+Claude Code, Codex and OpenCode are in the image. A workspace gets its own copy, which T3 Code can update. For OpenCode, that is at the first start after you used it. Enable
+OpenCode and T3 Code's other providers under **Settings → Providers**, and [install
 them](https://github.com/pingdotgg/t3code/blob/main/docs/user/install.md#providers) in a T3 Code terminal if T3 Code
 does not do that itself. roamspace's own tests only start threads with Claude Code.
 
-- **OpenCode:** install it with `npm install -g @opencode/cli`. T3 Code does not find it after
-  OpenCode's own install script.
 - **Grok Build:** with Docker, it only works with **Full access** in T3 Code, because its sandbox cannot start. With
   Podman, the sandbox can work too.
 
@@ -463,7 +461,7 @@ does not do that itself. roamspace's own tests only start threads with Claude Co
 
 So use one Claude account for each workspace.
 
-Agents install languages and tools without root, with [mise](https://mise.jdx.dev), `uv` and `npm`. Those move along. A
+Agents install languages and tools with [mise](https://mise.jdx.dev), `uv`, `npm` and `apt-get`. Those move along. A
 [short note](../image/agents.md) tells them how a workspace works. Your own rules for Claude Code go in
 `/state/claude/CLAUDE.md`. For Codex, put them below the note in `/state/codex/AGENTS.md`.
 
@@ -484,12 +482,13 @@ use, with a browser. It goes away with all programs on it when the session ends,
 
 - "Open this site on your screen. I'll sign in, then you continue."
 - "Start the app on your screen, and click through the new flow while I watch."
-- "Install LibreOffice, and check how this document looks." It comes [from Debian](#debian-packages).
+- "Install LibreOffice, and check how this document looks." It can [install what it needs](#what-agents-can-change).
 
 **To watch:** the agent opens its screen in T3 Code's preview, beside the chat. If it does not, ask: "Show me your screen."
 
 **To take control:** press **Take control** above it, as for any page in the preview, and use the screen. The agent waits.
-Give control back when you are done. If the agent stopped meanwhile, tell it to go on.
+The bar at the bottom shows all windows, also minimized
+ones. Give control back when you are done. If the agent stopped meanwhile, tell it to go on.
 
 | | |
 | --- | --- |
@@ -500,13 +499,27 @@ Give control back when you are done. If the agent stopped meanwhile, tell it to 
 | **A workspace from before 0.15.0** | Restart it once: `roamspace restart demo` |
 | **You do not want the tools** | For Claude Code: `claude mcp remove --scope user screen`. For Codex, `enabled = false` below `[mcp_servers.screen]` in `/state/codex/config.toml` |
 
-## Debian packages
+## What agents can change
 
-Agents install them as anywhere else, with `apt-get install`. There is still no root in the workspace: roamspace on your
-machine installs them from outside, and only from Debian's own sources.
+Agents have a workspace for themselves. They are root in it, with `sudo` and without a password. They install Debian
+packages, change files in `/etc` and start services, as on a computer of their own. They are not root on your machine.
 
-- **They come back** after a restart or a move, some moments after the start. The list is in `/state/packages`.
-- **Other machines do not have them.** A command with `away` that needs one fails there.
+| | After a restart or a move |
+| --- | --- |
+| **Debian packages** that were installed, also from other sources | Installed again, some moments after the start |
+| **Changed files** in `/etc`, `/opt`, `/root`, `/srv` and `/usr/local` | Back |
+| **`/state/startup.sh`**, for all else, such as a service | Runs as root at each start |
+| **The rest of the system**, such as `/var` | As new. So keep databases and large files in `/state` |
+| **Deleted files of the image**, and users made with `useradd` | The files are back, the users are gone |
+
+- **A command that is not there** says how to get it. About 45 well-known tools, such as `kubectl` and `terraform`, are
+  installed at their first use.
+- **Files that root makes in `/state`** go to the workspace's user, so that they are saved. Those of other users, such as
+  of a database that runs as `postgres`, are not saved. So start databases without `sudo`.
+- **An updated image goes first:** what belongs to roamspace and T3 Code is never kept.
+- **To start again with a clean system**, run `touch /state/clean-system` in the workspace, and restart it. Does it not
+  start anymore? Then make that file on the machine, in the newest folder of `~/.roamspace/workspaces/demo/states`.
+- **Other machines do not have these changes.** There, use `away sudo apt-get install -y <package>`.
 
 ## Docker in a workspace
 
@@ -524,6 +537,25 @@ container wrote in your project as another user, are not saved either. `roamspac
 
 It needs `/dev/net/tun` and unprivileged user namespaces, which roamspace checks. The second container is [less locked
 down](how-it-works.md#security) than the workspace, so turn it on only where you need it.
+
+## GPU and virtual machines
+
+```sh
+roamspace start demo --devices     # it restarts. With --no-devices, it is off again
+```
+
+Agents can then use KVM, for Android emulators and virtual machines, and the GPU, as far as the machine has them. This
+moves along: each machine gives what it has, and without any, the workspace works as before. The command shows what
+it got, and what you can do about the rest:
+
+| | |
+| --- | --- |
+| **With Podman** | Your user needs the groups: `sudo usermod -aG kvm,render "$USER"`. Then restart the machine |
+| **With an NVIDIA GPU** | Install [NVIDIA's container toolkit](https://docs.nvidia.com/datacenter/cloud-native/container-toolkit/latest/install-guide.html), and run `sudo nvidia-ctk cdi generate --output=/etc/cdi/nvidia.yaml`, again after each update of the driver |
+| **Commands with `away`** | They run without these devices |
+
+A bug in KVM or in the driver of the GPU is [easier to reach](how-it-works.md#security) from such a workspace, so turn it
+on only where you need it.
 
 ## Time zone
 
@@ -563,8 +595,8 @@ run this in the workspace, and again after a move:
 npx playwright install chromium
 ```
 
-Playwright starts it as it should. If you start a browser in another way, add `--no-sandbox`, because its own sandbox
-does not work in a workspace. The browser of T3 Code's preview is another one. T3 Code gets it by itself.
+A project that asks Playwright for `channel: "chrome"` gets the image's Chromium, without a download. The browser of T3
+Code's preview is another one. T3 Code gets it by itself.
 
 ## Delete
 

@@ -32,7 +32,7 @@ mkdir "$work/state"
 start() {
   docker rm -f "$name" > /dev/null 2>&1 || true
   rm -f "$work/state/t3/userdata/server-runtime.json"
-  docker run -d --name "$name" --user "$(id -u):$(id -g)" --cap-drop=ALL --security-opt=no-new-privileges \
+  docker run -d --name "$name" --user "$(id -u):$(id -g)" --cap-add=SYS_PTRACE --cap-drop=MKNOD --security-opt=seccomp=unconfined \
     --tmpfs /tmp:rw,exec,mode=1777 --env-file "$work/login.env" -v "$work/state:/state" "$tag" > /dev/null
   for _ in $(seq 240); do
     [ -e "$work/state/t3/userdata/server-runtime.json" ] && return
@@ -89,6 +89,7 @@ ok "a device resumes from the server's own position"
 for _ in $(seq 60); do probe delivered && break; sleep 0.5; done
 docker stop -t 30 "$name" > /dev/null
 probe continue
+mkdir -p "$work/state/home/.local/share/opencode"
 printf 'An older note\n' > "$work/state/codex/.roamspace-agents.md"
 printf 'An older note\nMy own rule\n' > "$work/state/codex/AGENTS.md"
 start
@@ -97,7 +98,7 @@ ok "Codex gets the new note, above the user's own rules"
 for _ in $(seq 60); do probe resumed && break; sleep 0.5; done
 probe resumed || fail "T3 Code continues a turn that a stop cut short"
 ok "T3 Code continues a turn that a stop cut short"
-for agent in "claude @anthropic-ai/claude-code" "codex @openai/codex"; do
+for agent in "claude @anthropic-ai/claude-code" "codex @openai/codex" "opencode @opencode/cli"; do
   read -r command package <<< "$agent"
   # What T3 Code runs: npm, in the folder where it finds the agent.
   inside sh -c 'own() { [ "$(command -v "$1")" = "$HOME/.local/bin/$1" ] && "$1" --version; }
@@ -126,6 +127,6 @@ wait "$lent" && grep -E 'Tests .*passed' "$work/lent.log" ||
   { cat "$work/lent.log"; fail "a lent container keeps others out of the machine"; }
 ok "a lent container keeps others out of the machine, and ends by itself"
 wait "$agents" && grep -E 'Tests .*passed' "$work/agents.log" ||
-  { cat "$work/agents.log"; fail "agents get screens and packages in a workspace"; }
-ok "agents get screens and packages in a workspace"
+  { cat "$work/agents.log"; fail "agents are root in a workspace, and have screens"; }
+ok "agents are root in a workspace, and have screens"
 echo "T3 Code $version works."

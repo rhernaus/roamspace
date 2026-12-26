@@ -30,3 +30,11 @@ declare module "*.md" {
   const text: string;
   export default text;
 }
+declare module "*/sudoers" {
+  const text: string;
+  export default text;
+}
+declare module "*/tint2rc" {
+  const text: string;
+  export default text;
+}

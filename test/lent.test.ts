@@ -92,15 +92,17 @@ describe.skipIf(IMAGE === undefined)("a lent container", () => {
     fs.rmSync(folder, { recursive: true, force: true });
   });
 
-  it("lets one key in, to an empty container without any rights", { timeout: 120_000 }, async () => {
+  it("lets one key in, to an empty container with nothing of the machine", { timeout: 120_000 }, async () => {
     const to = await lend(600, 60);
-    const { stdout, status, stderr } = ssh(to, "id -u; hostname; echo $PATH; echo $MISE_DATA_DIR; grep -E '^(CapEff|NoNewPrivs)' /proc/self/status; env | grep -c LENT_; which away git node");
+    const { stdout, status, stderr } = ssh(to, "id -u; hostname; echo $PATH; echo $MISE_DATA_DIR; sudo id -u; sudo sh -c 'mknod /tmp/disk b 8 0 && head -c1 /tmp/disk' > /dev/null 2>&1; echo $?; ping -c1 127.0.0.1 > /dev/null; echo $?; sudo sh -c 'echo max > /sys/fs/cgroup/memory.max' 2> /dev/null; echo $?; sudo python3 -c 'import socket; socket.socket(socket.AF_PACKET, socket.SOCK_RAW)' 2> /dev/null; echo $?; sudo python3 -c 'import ctypes; c = ctypes.CDLL(None, use_errno=True); c.syscall(250, 0, -4, 0); print(ctypes.get_errno())'; env | grep -c LENT_; which away git node");
     assert.strictEqual(status, 0, stderr);
-    const [uid, host, PATH, mise, caps, privileges, leaked, ...tools] = stdout.trim().split("\n");
+    const [uid, host, PATH, mise, root, disk, ping, memory, raw, keys, leaked, ...tools] = stdout.trim().split("\n");
     assert.deepStrictEqual([uid, host, mise, leaked, tools.length], ["1000", "lender", "/state/mise", "0", 3]);
     assert.include(PATH, "/state/mise/shims");
-    assert.match(caps!, /CapEff:\s+0+$/u);
-    assert.match(privileges!, /NoNewPrivs:\s+1$/u);
+    assert.strictEqual(root, "0");
+    // Not the disk, its own limit of memory, the traffic of others, or the machine's keys.
+    for (const one of [disk, memory, raw]) assert.notStrictEqual(one, "0");
+    assert.deepStrictEqual([ping, keys], ["0", "38"]);
 
     const [known] = JSON.parse(docker("inspect", `${MACHINE}-lent`));
     assert.deepStrictEqual(known.Mounts, []);

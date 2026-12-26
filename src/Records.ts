@@ -33,6 +33,8 @@ export const WorkspaceRecord = Schema.Struct({
   image: plain(IMAGE),
   /** Runs a helper beside it, so containers work inside. */
   docker: Schema.optionalKey(Schema.Boolean),
+  /** Gets KVM and the GPU of the machine where it runs, as far as that has them. */
+  devices: Schema.optionalKey(Schema.Boolean),
   /** Such as `Europe/Amsterdam`. Without it, the container's own, which is UTC. */
   timeZone: Schema.optionalKey(plain(/^[A-Za-z][\w+-]*(?:\/[\w+-]+)*$/u)),
   /**

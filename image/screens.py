@@ -122,6 +122,8 @@ class Screens:
         # It would miss the window of a program that starts before it is ready.
         start_on(n, "openbox", "--startup", f"touch {folder}/ready", log=f"{folder}/openbox.log")
         self.until(lambda: os.path.exists(f"{folder}/ready"), f"{folder}/openbox.log")
+        # For whoever takes over the screen.
+        start_on(n, "tint2", "-c", "/etc/xdg/tint2/tint2rc", log=f"{folder}/tint2.log")
         self.passwords[n] = password
         return {"n": n, "display": display(n), "password": password, "has_page": self.has_page}
 
@@ -307,7 +309,8 @@ def serve() -> None:
     os.makedirs(DIR, mode=0o700, exist_ok=True)
     # Two X servers that start at the same moment would both make it, and then one of them fails.
     os.makedirs("/tmp/.X11-unix", exist_ok=True)
-    os.chmod("/tmp/.X11-unix", 0o1777)
+    with contextlib.suppress(PermissionError):  # root made it, with the same rights
+        os.chmod("/tmp/.X11-unix", 0o1777)
     screens = Screens()
     # Of a service that ended before this one. Their sessions make new ones.
     left = [int(one) for one in os.listdir(DIR) if one.isdigit()]
@@ -549,7 +552,8 @@ def windows() -> str:
             about = run("xwininfo", "-id", wid).decode(errors="replace")
             place = re.findall(r"^  (?:Absolute upper-left [XY]|Width|Height): +(-?\d+)$", about, re.M)
             title = re.search(r'^xwininfo: Window id: \S+ "(.*)"$', about, re.M)
-            rows.append(f"{' '.join(place)} {title[1] if title else ''}")
+            if not title or title[1] != "tint2":  # the bar
+                rows.append(f"{' '.join(place)} {title[1] if title else ''}")
     return "\n".join(rows) or "There are no windows."
 
 
@@ -560,7 +564,7 @@ def open_url(url: str) -> str:
         raise RuntimeError("Give the whole address, such as https://example.com.")
     with lock:
         n = screen()["n"]
-    spawn("chromium", "--no-sandbox", "--test-type", "--ozone-platform=x11", "--password-store=basic", "--no-first-run",
+    spawn("chromium", "--ozone-platform=x11", "--password-store=basic", "--no-first-run",
           "--no-default-browser-check", "--start-maximized", f"--user-data-dir={PROFILES}/{n}", url)
     return "It is opening. Take a screenshot in a moment."
 

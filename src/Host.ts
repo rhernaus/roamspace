@@ -85,12 +85,14 @@ export interface StartInput {
   readonly name: string;
   /** Only `create` may write a workspace's first record. */
   readonly create?:
-    | { readonly image: string; readonly docker?: boolean; readonly timeZone?: string }
+    | { readonly image: string; readonly docker?: boolean; readonly devices?: boolean; readonly timeZone?: string }
     | undefined;
   /** Switches to this image, which is how T3 Code inside is updated. */
   readonly image?: string | undefined;
   /** Switches Docker inside it on or off. */
   readonly docker?: boolean | undefined;
+  /** Gives it KVM and the GPU of its machine, or takes them away. */
+  readonly devices?: boolean | undefined;
   /** Switches to this time zone. */
   readonly timeZone?: string | undefined;
   /** Also if it runs here already, with nothing to change. */
@@ -163,6 +165,8 @@ export class WorkspaceHost extends Context.Service<
     readonly start: (input: StartInput) => Effect.Effect<StartResult, WorkspaceHostError>;
     /** Gets an image ahead of time: from the bucket if it has a copy, or by building or pulling it. */
     readonly prepare: (image: string, docker: boolean) => Effect.Effect<void, WorkspaceHostError>;
+    /** What a workspace with `devices` gets on this machine. */
+    readonly devices: Effect.Effect<WorkspaceContainers.Devices, WorkspaceHostError>;
     /** Gives the bucket a copy of an image that is built here, once this machine has it. */
     readonly shareImage: (
       image: string,
@@ -194,11 +198,6 @@ export class WorkspaceHost extends Context.Service<
       args: ReadonlyArray<string>,
       options?: { readonly stdin?: string; readonly show?: boolean },
     ) => Effect.Effect<string, WorkspaceHostError>;
-    /** Debian packages, for an agent. */
-    readonly install: (
-      name: string,
-      packages: ReadonlyArray<string>,
-    ) => Effect.Effect<void, WorkspaceHostError>;
     /** Runs a command with this program's own input and output. Gives its exit code. */
     readonly enter: (
       name: string,
@@ -355,6 +354,7 @@ const make = Effect.fn("WorkspaceHost.make")(function* (options: {
     image: record.image,
     directory: stateDir(name, lease.current!.state),
     docker: record.docker === true,
+    devices: record.devices === true,
     timeZone: record.timeZone,
   });
 
@@ -392,7 +392,7 @@ const make = Effect.fn("WorkspaceHost.make")(function* (options: {
     stored: WorkspaceRecords.StoredRecord | undefined,
     base: Pick<
       WorkspaceRecords.WorkspaceRecord,
-      "workspace" | "image" | "docker" | "timeZone" | "snapshot" | "savedAt"
+      "workspace" | "image" | "docker" | "devices" | "timeZone" | "snapshot" | "savedAt"
     >,
   ) {
     // A claim on an image that cannot run would take the workspace from a machine that can.
@@ -413,6 +413,7 @@ const make = Effect.fn("WorkspaceHost.make")(function* (options: {
       state: "active",
       image: base.image,
       ...(base.docker === true ? { docker: true } : {}),
+      ...(base.devices === true ? { devices: true } : {}),
       ...(base.timeZone === undefined ? {} : { timeZone: base.timeZone }),
       snapshot: base.snapshot,
       savedAt: base.savedAt,
@@ -460,6 +461,8 @@ const make = Effect.fn("WorkspaceHost.make")(function* (options: {
     });
 
   const stopIdle = Effect.fn("WorkspaceHost.stopIdle")(function* (name: string, lease: Lease, hint = "") {
+    // Before the look at the turns: it can take a while, and one that starts meanwhile must not be cut off.
+    if ((yield* containers.status(lease.id)) === "running") yield* containers.keepChanges(lease.id);
     const directory = stateDir(name, lease.current!.state);
     const before = yield* contents.runs(directory);
     if (before.busy > 0)
@@ -478,6 +481,7 @@ const make = Effect.fn("WorkspaceHost.make")(function* (options: {
 
   /** Only for a start right after it, with the same files: elsewhere, an agent has no sign-in to continue with. */
   const stopBusy = Effect.fn("WorkspaceHost.stopBusy")(function* (name: string, lease: Lease) {
+    if ((yield* containers.status(lease.id)) === "running") yield* containers.keepChanges(lease.id);
     if ((yield* contents.asking(stateDir(name, lease.current!.state))) > 0)
       return yield* refuse(
         "busy",
@@ -521,6 +525,7 @@ const make = Effect.fn("WorkspaceHost.make")(function* (options: {
               workspace: yield* uuid,
               image: input.create.image,
               docker: input.create.docker === true,
+              devices: input.create.devices === true,
               ...(input.create.timeZone === undefined ? {} : { timeZone: input.create.timeZone }),
               snapshot: null,
               savedAt: null,
@@ -534,6 +539,7 @@ const make = Effect.fn("WorkspaceHost.make")(function* (options: {
             stored.record.epoch === 1 &&
             input.create?.image === stored.record.image &&
             (input.create.docker === true) === (stored.record.docker === true) &&
+            (input.create.devices === true) === (stored.record.devices === true) &&
             input.create.timeZone === stored.record.timeZone;
           if (input.create !== undefined && !isRepeated)
             return yield* refuse("exists", `A workspace named ${name} already exists.`);
@@ -542,6 +548,7 @@ const make = Effect.fn("WorkspaceHost.make")(function* (options: {
             ...stored.record,
             image: input.image ?? stored.record.image,
             docker: input.docker ?? stored.record.docker === true,
+            devices: input.devices ?? stored.record.devices === true,
             ...(input.timeZone === undefined ? {} : { timeZone: input.timeZone }),
           };
           // Repeating a takeover that worked must not roll back the work since.
@@ -553,6 +560,7 @@ const make = Effect.fn("WorkspaceHost.make")(function* (options: {
                 input.restart !== true &&
                 record.image === stored.record.image &&
                 record.docker === (stored.record.docker === true) &&
+                record.devices === (stored.record.devices === true) &&
                 record.timeZone === stored.record.timeZone
               )
                 return { continuedFrom: null };
@@ -645,10 +653,6 @@ const make = Effect.fn("WorkspaceHost.make")(function* (options: {
             return "released" as const;
           }
           if ((yield* containers.status(lease.id)) === "running") {
-            // Work goes on without screens and packages.
-            yield* Effect.catch(containers.equip(lease.id, stored.record.claim), (error) =>
-              Effect.logWarning(`Agents have no screens in it. ${error.message}`, { name }),
-            );
             if (stored.record.docker !== true) return "running" as const;
             const attached = yield* Effect.result(
               containers.attachDocker(specOf(name, lease, stored.record)),
@@ -805,7 +809,8 @@ const make = Effect.fn("WorkspaceHost.make")(function* (options: {
   });
 
   const save = Effect.fn("WorkspaceHost.save")(function* (name: string) {
-    const { directory } = yield* saveable(name);
+    const { directory, lease } = yield* saveable(name);
+    if ((yield* containers.status(lease.id)) === "running") yield* containers.keepChanges(lease.id);
     if (yield* contents.canSnapshot(directory)) {
       // What is written now does not have to be written while the workspace stands still.
       yield* Effect.ignore(contents.sync(directory));
@@ -1019,10 +1024,6 @@ const make = Effect.fn("WorkspaceHost.make")(function* (options: {
   ) {
     return yield* containers.exec((yield* requireLocal(name)).id, args, options);
   });
-  const install = Effect.fn("WorkspaceHost.install")(function* (name: string, packages: ReadonlyArray<string>) {
-    yield* containers.install((yield* requireLocal(name)).id, packages);
-  });
-
   const enter: WorkspaceHost["Service"]["enter"] = Effect.fn("WorkspaceHost.enter")(
     function* (name, args, terminal) {
       const start = Effect.gen(function* () {
@@ -1104,6 +1105,7 @@ const make = Effect.fn("WorkspaceHost.make")(function* (options: {
 
   return WorkspaceHost.of({
     prepare,
+    devices: containers.devices,
     shareImage,
     start,
     release,
@@ -1115,7 +1117,6 @@ const make = Effect.fn("WorkspaceHost.make")(function* (options: {
     chat,
     status,
     exec,
-    install,
     enter,
     local: localNames,
     all,

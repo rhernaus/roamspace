@@ -43,6 +43,7 @@ const homeFlag = {
 const t3Flag = Flag.String("t3").pipe(Flag.withMetavar("version"));
 const CONTINUE_FLAG = "continue-from-last-save";
 const dockerFlag = Flag.Boolean("docker");
+const devicesFlag = Flag.Boolean("devices");
 const timeZoneFlag = Flag.String("time-zone").pipe(Flag.withMetavar("zone"));
 const OVERDUE_MS = 15 * 60_000;
 
@@ -155,6 +156,23 @@ const setupCommand = Command.make("setup", {
   ),
 );
 
+/** Which of them it gets differs for each machine. */
+const tellDevices = Effect.fn("cli.tellDevices")(function* (host: WorkspaceHost["Service"], name: string) {
+  const { found, problems } = yield* host.devices;
+  // It starts without them if the engine refuses one.
+  const there = yield* host.exec(name, ["sh", "-c", "[ ! -e /dev/kvm ] || echo KVM; [ ! -e /dev/dri ] || echo GPU; [ ! -e /dev/nvidiactl ] || echo NVIDIA"]);
+  const got = found.filter((one) => there.split("\n").includes(one));
+  return [
+    got.length === 0 ? "It gets no devices here." : `It can use this machine's ${got.join(" and ")}.`,
+    ...(got.length < found.length
+      ? [`The container engine refused ${found.filter((one) => !got.includes(one)).join(" and ")}, so it started without. The lines above say why.`]
+      : found.length === 0 && problems.length === 0
+        ? ["This machine has no KVM and no GPU."]
+        : []),
+    ...problems,
+  ].join("\n");
+});
+
 const createCommand = Command.make("create", {
   ...homeFlag,
   name: nameArgument,
@@ -170,6 +188,10 @@ const createCommand = Command.make("create", {
   ),
   docker: dockerFlag.pipe(
     Flag.withDescription("Let agents run containers in it, with docker and docker compose."),
+    Flag.withDefault(false),
+  ),
+  devices: devicesFlag.pipe(
+    Flag.withDescription("Let agents use KVM and the GPU of the machine where it runs, for Android emulators and VMs."),
     Flag.withDefault(false),
   ),
   timeZone: timeZoneFlag.pipe(
@@ -188,9 +210,9 @@ const createCommand = Command.make("create", {
         yield* machine.ensureService;
         const host = yield* machine.host;
         const image = Option.getOrElse(flags.image, () => imageForT3(flags.t3));
-        yield* host.start({ name: flags.name, create: { image, docker: flags.docker, ...(timeZone === undefined ? {} : { timeZone }) } });
+        yield* host.start({ name: flags.name, create: { image, docker: flags.docker, devices: flags.devices, ...(timeZone === undefined ? {} : { timeZone }) } });
         yield* Console.log(
-          `✓ ${flags.name} is running here, with ${describeImage(image)}.\n\nReach it from your devices with:\n  roamspace connect ${flags.name} --for you@example.com   (T3 Connect)\n  roamspace connect ${flags.name} --tailscale             (your tailnet)`,
+          `✓ ${flags.name} is running here, with ${describeImage(image)}.${flags.devices ? `\n${yield* tellDevices(host, flags.name)}` : ""}\n\nReach it from your devices with:\n  roamspace connect ${flags.name} --for you@example.com   (T3 Connect)\n  roamspace connect ${flags.name} --tailscale             (your tailnet)`,
         );
       }),
     ),
@@ -198,9 +220,11 @@ const createCommand = Command.make("create", {
 );
 
 const tellRunning = (host: WorkspaceHost["Service"], name: string) =>
-  Effect.flatMap(host.status(name), ({ record }) =>
-    Console.log(`✓ ${name} is running here${record ? `, with ${describeImage(record.image)}` : ""}.`),
-  );
+  Effect.gen(function* () {
+    const { record } = yield* host.status(name);
+    yield* Console.log(`✓ ${name} is running here${record ? `, with ${describeImage(record.image)}` : ""}.`);
+    if (record?.devices === true) yield* Console.log(yield* tellDevices(host, name));
+  });
 
 const interruptFlag = Flag.Boolean("interrupt").pipe(
   Flag.withDescription(
@@ -230,13 +254,17 @@ const startCommand = Command.make("start", {
     Flag.withDescription("Turn containers inside it on, or off with --no-docker."),
     Flag.optional,
   ),
+  devices: devicesFlag.pipe(
+    Flag.withDescription("Let agents use KVM and the GPU of its machine, or not anymore with --no-devices."),
+    Flag.optional,
+  ),
   timeZone: timeZoneFlag.pipe(
     Flag.withDescription("Change its time zone, such as Europe/Amsterdam, also for scheduled tasks."),
     Flag.optional,
   ),
   interrupt: interruptFlag,
 }).pipe(
-  Command.withDescription("Run a saved workspace on this machine. Or change the T3 Code version, image, Docker or time zone of one that runs here."),
+  Command.withDescription("Run a saved workspace on this machine. Or change the T3 Code version, image, Docker, devices or time zone of one that runs here."),
   Command.withHandler((flags) =>
     withMachine(
       flags,
@@ -247,7 +275,7 @@ const startCommand = Command.make("start", {
         const host = yield* machine.host;
         const before = yield* host.status(flags.name);
         const isSame =
-          Option.isNone(flags.image) && Option.isNone(flags.t3) && Option.isNone(flags.docker) && Option.isNone(flags.timeZone);
+          Option.isNone(flags.image) && Option.isNone(flags.t3) && Option.isNone(flags.docker) && Option.isNone(flags.devices) && Option.isNone(flags.timeZone);
         if (isSame && before.owned && before.container === "running")
           return yield* Console.log(
             `${flags.name} runs here already. To restart it:\n  roamspace restart ${flags.name}`,
@@ -259,6 +287,7 @@ const startCommand = Command.make("start", {
             Option.orElse(flags.image, () => Option.map(flags.t3, imageForT3)),
           ),
           docker: Option.getOrUndefined(flags.docker),
+          devices: Option.getOrUndefined(flags.devices),
           timeZone,
           interrupt: flags.interrupt,
         });
