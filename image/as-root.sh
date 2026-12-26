@@ -102,10 +102,11 @@ install_again() {
   [ ! -s "$own/missing" ] || echo "These packages could not be installed again: $(paste -sd' ' "$own/missing")"
   (
     flock 8 # not during a save
-    # The newest first, because this leaves alone what is not as the package made it.
+    # The newest first, because this leaves alone what is not as the package made it. If that one does not fit, an older
+    # one must not take its place.
     local one
     local left=''
-    while read -r one; do "$own_programs/changes" packaged "$one" || left=1; done < <(find "$pending" -name '*.tar' 2> /dev/null | sort -r)
+    while read -r one; do "$own_programs/changes" packaged "$one" || { left=1; break; }; done < <(find "$pending" -name '*.tar' 2> /dev/null | sort -r)
     # Now the users of these packages are there, who own some of the files.
     [ ! -e "$whose" ] || "$own_programs/changes" owners "$whose" "$own/back" || true
     # And the next archive has their names again.
@@ -174,9 +175,10 @@ case $1 in
     if [ "$system" = "$before" ]; then "$own_programs/changes" names "$changes" "$whose"; else "$own_programs/changes" names "$changes" "$whose" other; fi || true
     [ "$system" = "$before" ] || rm -rf "$pending"
     if [ -s "$changes" ] && [ "$system" = "$before" ]; then
-      last=$(ls "$pending" 2> /dev/null | tail -n 1)
-      [ -n "$last" ] && [ "$pending/$last" -ef "$changes" ] || { mkdir -p "$pending" && ln "$changes" "$pending/$(date +%s%N).tar"; } || true
-      [ ! -d "$pending" ] || give "$pending"
+      mkdir -p "$pending"
+      last=$(find "$pending" -name '*.tar' | sort | tail -n 1)
+      [ -n "$last" ] && [ "$last" -ef "$changes" ] || ln "$changes" "$pending/$(date +%s%N).tar" || true
+      give "$pending"
     fi
     comm -13 <(installed) <(sort -u "$packages" 2> /dev/null) > "$own/missing"
     divide "$2" "$3" || echo "So there are no screens in this workspace."

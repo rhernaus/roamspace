@@ -202,7 +202,7 @@ def names(archive: str, file: str, system: str = "") -> None:
     """A save before the packages are back writes numbers in the archive. This has the names until then, also after a move."""
     waiting = {}
     with contextlib.suppress(OSError, ValueError), open(file) as old:
-        waiting = json.load(old)
+        waiting = {name: owner for name, owner in json.load(old).items() if system != "other" or not SETTINGS.match(name)}
     with contextlib.suppress(OSError, EOFError, tarfile.TarError), tarfile.open(archive) as tar:
         for one in tar:
             if system == "other" and SETTINGS.match(one.name):

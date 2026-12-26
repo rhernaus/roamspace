@@ -154,6 +154,11 @@ it("remembers whose files they are until their package is back, also after an ea
   named("service-of-a-package");
   run("names", at("a.tar"), at("others"), "other");
   assert.isFalse(fs.existsSync(at("others")));
+  // Also what was waiting before.
+  run("names", at("a.tar"), at("others"));
+  assert.isTrue(fs.existsSync(at("others")));
+  run("names", at("a.tar"), at("others"), "other");
+  assert.isFalse(fs.existsSync(at("others")));
   // One that is there needs no reminder.
   named(me);
   run("names", at("a.tar"), at("owners"));
