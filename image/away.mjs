@@ -442,9 +442,10 @@ const showStatus = async () => {
   else print(`You may rent for this workspace. ${amount(left, currency)} of ${amount(month, currency)} is left this month, ${hours} h at a time at most.`);
   if (offers.length > 0) {
     if (closed !== null) print("The owner can rent one with `roamspace burst <workspace> --size <size>`:");
+    const width = Math.max(10, ...offers.map(({ size }) => size.length));
     for (const { size, cpus: there, memoryGb, price, unavailable } of offers)
       print(
-        `  ${size.padEnd(10)}${String(there).padStart(3)} CPUs ${String(memoryGb).padStart(4)} GB  ${price === null ? "price unknown" : `${amount(price, currency)} per hour`}${unavailable === null ? "" : `  (not now: ${unavailable})`}`,
+        `  ${size.padEnd(width)}${String(there).padStart(3)} CPUs ${String(memoryGb).padStart(4)} GB  ${price === null ? "price unknown" : `${amount(price, currency)} per hour`}${unavailable === null ? "" : `  (not now: ${unavailable})`}`,
       );
     if (provider) print(`  ${provider}.`);
     const best = Math.max(0, ...offers.filter((one) => one.unavailable === null).map((one) => one.cpus));

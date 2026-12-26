@@ -10,7 +10,9 @@ name=roamspace-compat-$$
 tag=roamspace-compat:$version
 ok() { echo "ok    $1"; }
 fail() { echo "FAIL  $1"; docker logs "$name" 2>&1 | grep -E 'WARN|ERROR' | tail -n 20 || true; exit 1; }
-trap 'docker rm -f "$name" > /dev/null 2>&1 || true; rm -rf "$work"' EXIT
+lent= agents=
+# These containers are removed by the tests that made them, so those have to end first.
+trap '[ -z "$lent" ] || wait "$lent" || cat "$work/lent.log"; [ -z "$agents" ] || wait "$agents" || cat "$work/agents.log"; docker rm -f "$name" > /dev/null 2>&1 || true; rm -rf "$work"' EXIT
 
 # The tested release has a known hash, which every new workspace depends on.
 hash=
@@ -18,6 +20,11 @@ hash=
   hash=$(sed -n 's/.*TESTED_T3_SHA256 = "\(.*\)".*/\1/p' src/image.ts)
 docker build -q --build-arg T3_VERSION="$version" --build-arg T3_SHA256="$hash" -t "$tag" image > /dev/null || fail "the image builds"
 ok "the image builds with T3 Code $version"
+# Mostly waiting, so these run beside the other checks. Their results come last.
+LENT_IMAGE=$tag npx vitest run test/lent.test.ts > "$work/lent.log" 2>&1 &
+lent=$!
+LENT_IMAGE=$tag npx vitest run test/workspace.test.ts > "$work/agents.log" 2>&1 &
+agents=$!
 
 # An agent's provider that accepts a request and never answers, so a turn stays busy.
 printf 'ANTHROPIC_BASE_URL=http://127.0.0.1:9099\nANTHROPIC_AUTH_TOKEN=none\n' > "$work/login.env"
@@ -99,8 +106,10 @@ for secret in $(probe secrets); do
 done
 ok "T3 Code still stores its T3 Connect link under the same names"
 
-LENT_IMAGE=$tag npx vitest run test/lent.test.ts || fail "a lent container keeps others out of the machine"
+wait "$lent" && grep -E 'Tests .*passed' "$work/lent.log" ||
+  { cat "$work/lent.log"; fail "a lent container keeps others out of the machine"; }
 ok "a lent container keeps others out of the machine, and ends by itself"
-LENT_IMAGE=$tag npx vitest run test/workspace.test.ts || fail "agents get screens and packages in a workspace"
+wait "$agents" && grep -E 'Tests .*passed' "$work/agents.log" ||
+  { cat "$work/agents.log"; fail "agents get screens and packages in a workspace"; }
 ok "agents get screens and packages in a workspace"
 echo "T3 Code $version works."

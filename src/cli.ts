@@ -19,10 +19,11 @@ import packageJson from "../package.json" with { type: "json" };
 import relayScript from "../relay.sh" with { type: "text" };
 import { money } from "./agents.ts";
 import { spentIn } from "./budget.ts";
-import { CLOUDS, type Offer } from "./clouds.ts";
+import type { Offer } from "./clouds.ts";
 import type { WorkspaceHost, WorkspaceStatus } from "./Host.ts";
 import { describeImage, imageForT3 } from "./image.ts";
 import { OWN } from "./pool.ts";
+import { CLOUDS } from "./providers.ts";
 import { labelOf, type Rental } from "./Rentals.ts";
 import * as ProcessRunner from "./ProcessRunner.ts";
 import * as WorkspaceMachine from "./Machine.ts";
@@ -560,6 +561,10 @@ const connectCommand = Command.make("connect", {
   ),
 );
 
+/** For a provider without a time limit of its own. */
+const staysOn = (cloud: string) =>
+  `${cloud} does not end a machine by itself: this machine deletes it. If this one is off then, the rented one costs money until it is back.`;
+
 const cloudAddCommand = Command.make("add", {
   ...homeFlag,
   cloud: Argument.String("cloud").pipe(
@@ -568,15 +573,30 @@ const cloudAddCommand = Command.make("add", {
   key: Flag.String("key").pipe(
     Flag.withDescription("File with an API key that may create, list and delete machines."),
   ),
+  region: Flag.String("region").pipe(
+    Flag.withDescription(
+      `Where to rent. ${Object.entries(CLOUDS).flatMap(([name, { region }]) => (region === null ? [] : [`For ${name}: ${region}.`])).join(" ")}`,
+    ),
+    Flag.optional,
+  ),
+  forget: Flag.Boolean("forget").pipe(
+    Flag.withDescription("Also if the new key does not find what is rented there now. Only if you deleted that at the provider yourself."),
+    Flag.withDefault(false),
+  ),
 }).pipe(
   Command.withDescription("Let this machine rent others from a cloud provider."),
   Command.withHandler((flags) =>
     withMachine(
       flags,
       Effect.fnUntraced(function* (machine) {
-        yield* machine.addCloud(flags.cloud, (yield* readFile(flags.key)).trim());
+        yield* machine.addCloud(
+          flags.cloud,
+          (yield* readFile(flags.key)).trim(),
+          Option.getOrNull(flags.region),
+          flags.forget,
+        );
         yield* Console.log(
-          `✓ This machine can rent from ${flags.cloud}.\n\nRent one for a workspace's heavy commands with:\n  roamspace burst <name> --size <size>`,
+          `✓ This machine can rent from ${flags.cloud}.\n\nRent one for a workspace's heavy commands with:\n  roamspace burst <name> --cloud ${flags.cloud} --size <size>${CLOUDS[flags.cloud]?.endsItself === false ? `\n\n${staysOn(flags.cloud)} So agents cannot rent there by themselves.` : ""}`,
         );
       }),
     ),
@@ -658,8 +678,10 @@ const cloudBudgetCommand = Command.make("budget", {
         const { policies, rentals, currency, left, offers } = yield* machine.budget(cloud);
         const now = Date.now();
         yield* Console.log(
-          policies.length === 0
-            ? `Agents may not rent from ${cloud}. Let them with:\n  roamspace cloud budget ${cloud} --month 5 --sizes small,default --hours 2 --for <workspace>`
+          CLOUDS[cloud]?.endsItself === false
+            ? `Agents cannot rent from ${cloud}. ${staysOn(cloud)}`
+            : policies.length === 0
+            ? `Agents may not rent from ${cloud}. Let them with:\n  roamspace cloud budget ${cloud} --month 5 --sizes ${offers.filter(({ price }) => price !== null).slice(0, 2).map(({ size }) => size).join(",")} --hours 2 --for <workspace>`
             : [
                 `Agents may rent from ${cloud} in:`,
                 ...policies.map(
@@ -750,7 +772,7 @@ const burstCommand = Command.make("burst", {
     Flag.optional,
   ),
   hours: Flag.Int("hours").pipe(
-    Flag.withDescription("It ends after this long, whatever happens. 1 to 72, or 4 if you do not say."),
+    Flag.withDescription("It ends after this long, also during a command. 1 to 72, or 4 if you do not say."),
     Flag.optional,
   ),
   idle: Flag.Int("idle").pipe(
@@ -806,6 +828,8 @@ const burstCommand = Command.make("burst", {
         if (Option.getOrUndefined(flags.cloud) === OWN)
           return yield* usage("Name one of your own machines with --on.");
         const size = Option.getOrUndefined(flags.size);
+        // Before every provider is asked for its prices.
+        if (own === undefined) yield* machine.cloudNamed(Option.getOrNull(flags.cloud));
         const providers = (own === undefined ? yield* machine.offers : []).filter(
           ({ cloud }) => cloud !== OWN && Option.getOrElse(flags.cloud, () => cloud) === cloud,
         );
@@ -818,6 +842,8 @@ const burstCommand = Command.make("burst", {
         const price = providers.length === 1 && offer ? `, for ${priceOf(offer, provider!.currency)}` : "";
         // It watches the rented machine and deletes it.
         yield* machine.ensureService;
+        const from = own === undefined ? yield* machine.cloudNamed(Option.getOrNull(flags.cloud)) : OWN;
+        if (CLOUDS[from]?.endsItself === false) yield* Console.log(staysOn(from));
         const rental = yield* machine.burst({
           name,
           cloud: own === undefined ? Option.getOrNull(flags.cloud) : OWN,

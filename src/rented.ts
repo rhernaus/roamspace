@@ -112,7 +112,15 @@ report() { curl -fsS --retry 8 --retry-all-errors -X PUT -H 'content-type:' --da
 trap 'code=$?; [ $code = 0 ] || report "exit code $code
 $(tail -c 2000 "$log")"' EXIT
 mkdir -p "$HOME/.ssh" "$HOME/.local/bin" "$HOME/away"
-echo ${quote(input.publicKey)} >> "$HOME/.ssh/authorized_keys"
+# An agent has this key. It opens the container and not this machine, where it could stop the timer that ends it.
+cat > "$HOME/.local/bin/enter-away" <<'END'
+#!/bin/bash
+inside=\${SSH_ORIGINAL_COMMAND#docker exec -i away }
+[ "$inside" != "$SSH_ORIGINAL_COMMAND" ] || { echo "Only commands in the container can run here." >&2; exit 1; }
+exec docker exec -i away sh -c "exec $inside"
+END
+chmod 700 "$HOME/.local/bin/enter-away"
+echo "restrict,command=\\"$HOME/.local/bin/enter-away\\" "${quote(input.publicKey)} >> "$HOME/.ssh/authorized_keys"
 # Many commands share one connection, and a save at home silences it for a moment.
 printf 'MaxSessions 200\\nMaxStartups 200\\nClientAliveInterval 30\\nClientAliveCountMax 10\\nPasswordAuthentication no\\n' \\
   | sudo tee /etc/ssh/sshd_config.d/00-away.conf > /dev/null

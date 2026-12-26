@@ -3,7 +3,9 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 
-import { afterAll, assert, beforeEach, it } from "@effect/vitest";
+import { afterAll, assert, beforeEach } from "@effect/vitest";
+
+import { it } from "./part.ts";
 
 const AWAY = path.resolve(import.meta.dirname, "../image/away.mjs");
 const base = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "away-")));
@@ -505,16 +507,23 @@ it("does not replace a file with secrets because its folder is named", () => {
   assert.strictEqual(read("conf/.env") + read("conf/a"), "SECRET=1\nb\n");
 });
 
+/** Starts a command beside another one, and comes back when it ended or says that it waits. */
+const beside = async (args: string[]) => {
+  let heard = "";
+  const ended = later(args, home, (said) => (heard = said));
+  await Promise.race([ended, until(() => heard.includes("waiting for another command"))]);
+  return { ended };
+};
+
 /** Two commands in one project. True if the second one ran while the first one did. */
 const overlap = async (first: string[], change: () => void, second: string[]) => {
   away(["mkdir -p dist; rm -f dist/*"]);
   const one = later([...first, `touch dist/up; ${waits("dist/go")}; cat a.txt; rm -f dist/up`]);
   await until(() => fs.existsSync(copy("dist/up")));
   change();
-  const two = later([...second, "[ -e dist/up ] && echo together || cat a.txt"]);
-  await new Promise((resolve) => setTimeout(resolve, 2500));
+  const two = await beside([...second, "[ -e dist/up ] && echo together || cat a.txt"]);
   fs.writeFileSync(copy("dist/go"), "");
-  const [a, b] = await Promise.all([one, two]);
+  const [a, b] = await Promise.all([one, two.ended]);
   assert.deepStrictEqual([a.code, b.code], [0, 0], a.said + b.said);
   assert.strictEqual(a.out, "one");
   return { together: b.out === "together", out: b.out, said: b.said };
@@ -562,11 +571,10 @@ it("runs on the branch of here, also if another one is at the same commit", asyn
     const long = later([`touch dist/up; git checkout -qB ${change === "there" ? "other" : "main"}; ${waits("dist/go")}; rm dist/*`]);
     await until(() => fs.existsSync(copy("dist/up")));
     if (change === "here") git("checkout", "-qb", "feature");
-    const next = later(["git branch --show-current"]);
-    await new Promise((resolve) => setTimeout(resolve, 2500));
+    const next = await beside(["git branch --show-current"]);
     fs.writeFileSync(copy("dist/go"), "");
     await long;
-    const { out, said } = await next;
+    const { out, said } = await next.ended;
     assert.strictEqual(out, change === "here" ? "feature" : "main");
     // Otherwise it came too late to join.
     assert.include(said, "waiting for another command");
@@ -939,11 +947,10 @@ it("does not change the files under a command that still runs", async () => {
   const one = later([`touch dist/up; ${waits("dist/go")}; cat dist/in; rm dist/up`]);
   await until(() => fs.existsSync(copy("dist/up")));
   write("dist/in", "new\n");
-  const two = later(["--send", "dist/in", "cat dist/in"]);
-  await new Promise((resolve) => setTimeout(resolve, 2500));
+  const two = await beside(["--send", "dist/in", "cat dist/in"]);
   fs.writeFileSync(copy("dist/go"), "");
-  assert.deepStrictEqual([(await one).out, (await two).out], ["old", "new"]);
-  assert.include((await two).said, "waiting for another command");
+  assert.deepStrictEqual([(await one).out, (await two.ended).out], ["old", "new"]);
+  assert.include((await two.ended).said, "waiting for another command");
 }, 30_000);
 
 it("takes a file name as it is, not as a pattern", () => {

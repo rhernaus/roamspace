@@ -95,7 +95,7 @@ export interface AgentPorts {
   readonly machine: string;
   readonly workspaces: Pick<WorkspaceHost["Service"], "status">;
   readonly rentals: Effect.Effect<ReadonlyArray<Rental>>;
-  /** The providers that this machine has a key for. */
+  /** The providers that this machine has a key for, and that end a machine by themselves. */
   readonly clouds: Effect.Effect<ReadonlyArray<string>>;
   readonly offers: (cloud: string) => Effect.Effect<Offers, Trouble | CloudError>;
   /** The owner's other machines that lend. */
@@ -149,7 +149,7 @@ export const money = (millionths: number, currency: string) =>
 /** The user can do something about it, so this says what. */
 const mayNot = ([cloud]: ReadonlyArray<string>) =>
   cloud === undefined
-    ? "Agents cannot rent, because the owner has not added a cloud provider. They can, with `roamspace cloud add`."
+    ? "Agents cannot rent, because the owner has not added a cloud provider that agents can use. They can, with `roamspace cloud add`."
     : `The owner has not allowed agents in this workspace to rent. They can, with \`roamspace cloud budget ${cloud}\`.`;
 
 export const answerAsk = Effect.fn("agents.answerAsk")(function* (
@@ -359,7 +359,7 @@ export const answerAsk = Effect.fn("agents.answerAsk")(function* (
     if (reason !== undefined) return yield* refuse(reason);
     if (offer.unavailable !== null) return yield* refuse(`${size} is not available: ${offer.unavailable}`);
     price = offer.price;
-    most = `It costs ${money(costOf(price, hours * HOUR_MS), market.currency)} at most.`;
+    most = `It costs ${money(costOf(price, hours * HOUR_MS), market.currency)} at most${market.withoutTraffic === true ? ", and data that it sends out can cost extra" : ""}.`;
   }
   if (decidedAt - now > DECIDED_WITHIN_MS)
     return yield* refuse("The provider took too long to answer. Try again.");
