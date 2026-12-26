@@ -841,13 +841,45 @@ it.effect("storage from before a release does not bring back the files of the ma
   }).pipe(Effect.scoped, provide),
 );
 
-it.effect("an old workspace that died during a turn can be released, also where it cannot start again", () =>
+it.effect("after a release and with storage from before it, the newest files stay, also if someone continues from the last save", () =>
+  atEveryStep((at, when) =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const world = yield* makeWorld;
+        const a = world.machine("a");
+        const label = `step ${at} ${when}`;
+        yield* a.start({ create: { image } });
+        yield* a.write("one");
+        yield* a.save;
+        yield* a.start({ restart: true });
+        const copy = world.objects.get(NAME)!;
+        yield* a.write("two");
+        const { directory } = (yield* a.running)[0]!;
+        yield* a.release;
+        world.objects.set(NAME, copy);
+        assert.include((yield* Effect.flip(a.start())).message, `${directory}/state`, label);
+        const again = a.start({ continueFromLastSave: true });
+        const crashed = yield* world.crashing(at, when, again);
+        yield* a.supervise;
+        yield* again;
+        assert.strictEqual(yield* a.work, "one\n", label);
+        yield* a.save;
+        assert.deepStrictEqual((yield* a.status).kept, [directory], label);
+        assert.strictEqual(yield* fs.readFileString(`${directory}/state/work.txt`), "one\ntwo\n", label);
+        return crashed;
+      }),
+    ),
+  ).pipe(provide),
+);
+
+it.effect.each(["old", "new"])("an %s workspace that died during a turn can be released, also where it cannot start again", (kind) =>
   Effect.gen(function* () {
     const world = yield* makeWorld;
     const [a, b] = [world.machine("a"), world.machine("b")];
     yield* a.start({ create: { image } });
     yield* a.write("one");
-    yield* a.age;
+    if (kind === "old") yield* a.age;
     world.setBusy(1);
     // While it runs, that turn counts.
     assert.include((yield* Effect.flip(a.release)).message, "A turn in demo");

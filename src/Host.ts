@@ -667,6 +667,13 @@ const make = Effect.fn("WorkspaceHost.make")(function* (options: {
             yield* claim(name, lease, lease.current!, stored, record, ready);
             return { continuedFrom: null };
           }
+          // The storage went back to before this machine released it, or lost it. Then nobody can tell which files are the newest.
+          const mine = record.state === "active" && lease.phase !== "running" && lease.current?.claim === record.claim ? lease.current : undefined;
+          if (mine !== undefined && input.continueFromLastSave !== true)
+            return yield* refuse(
+              "owned-elsewhere",
+              `The storage has an older state of ${name} than this machine. The newest files can be here, in ${homeDir(name, mine)}, or on a machine that ran it later. If no other machine has it, continue from the last save (${record.savedAt ?? "none"}) with --continue-from-last-save. These files then stay here.`,
+            );
           if (record.state === "active" && input.continueFromLastSave !== true)
             return yield* refuse(
               "owned-elsewhere",
@@ -681,6 +688,7 @@ const make = Effect.fn("WorkspaceHost.make")(function* (options: {
             );
 
           yield* prepare(record.image, record.docker);
+          if (mine !== undefined) lease = yield* keep(name, { ...lease, kept: [...new Set([...lease.kept, mine.state])] });
           // Something of ours may still run here after a takeover.
           yield* containers.stop(lease.id);
           let from: Pick<typeof Claim.Type, "state" | "disk"> = lease.current!;
@@ -989,9 +997,9 @@ const make = Effect.fn("WorkspaceHost.make")(function* (options: {
       // Old saves can be on their way out for minutes. The workspace goes on meanwhile.
       yield* saves.free(stored.record.workspace);
       yield* mustHaveFiles(name, lease, stored);
-      // With Docker, one from before 0.18.0 cannot start here again. If it died during a turn, that turn never ends.
-      if (lease.current!.disk !== true && !["running", "paused"].includes(yield* containers.status(lease.id))) yield* containers.stop(lease.id);
-      else yield* stopIdle(name, lease);
+      // If it died during a turn and cannot start here again, that turn never ends.
+      if (["running", "paused"].includes(yield* containers.status(lease.id))) yield* stopIdle(name, lease);
+      else yield* containers.stop(lease.id);
       const snapshot = yield* saves.backup({
         name,
         workspace: stored.record.workspace,
