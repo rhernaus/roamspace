@@ -1,6 +1,11 @@
 import { readFileSync } from "node:fs";
 import { defineConfig } from "vitest/config";
 
+/** These take minutes, so each runs in this many parts at once. See test/part.ts. */
+const PARTS = { relay: 10, away: 5 };
+/** One test by its line, such as `test/away.test.ts:74`, is only in one of the parts, and Vitest wants it in all. */
+const isLine = process.argv.some((one) => /\.test\.ts:\d+$/u.test(one));
+
 export default defineConfig({
   plugins: [
     {
@@ -12,6 +17,21 @@ export default defineConfig({
           : null,
     },
   ],
-  // Some tests repeat a scenario with a crash at each step.
-  test: { include: ["test/**/*.test.ts"], testTimeout: 60_000 },
+  test: {
+    // Some tests repeat a scenario with a crash at each step, and they are slower beside others.
+    testTimeout: 120_000,
+    projects: [
+      {
+        extends: true,
+        test: { name: "short", include: ["test/**/*.test.ts"], exclude: Object.keys(PARTS).map((name) => `test/${name}.test.ts`) },
+      },
+      ...Object.entries(PARTS).flatMap(([name, count]) => {
+        const parts = isLine ? 1 : count;
+        return Array.from({ length: parts }, (_, i) => ({
+          extends: true as const,
+          test: { name: `${name} ${i + 1}`, include: [`test/${name}.test.ts`], env: { TEST_PART: `${i + 1}/${parts}` } },
+        }));
+      }),
+    ],
+  },
 });

@@ -3,7 +3,9 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 
-import { afterAll, assert, beforeEach, it } from "@effect/vitest";
+import { afterAll, assert, beforeEach } from "@effect/vitest";
+
+import { it } from "./part.ts";
 
 const AWAY = path.resolve(import.meta.dirname, "../image/away.mjs");
 const base = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "away-")));

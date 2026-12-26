@@ -10,13 +10,14 @@ import type { AddressInfo } from "node:net";
 import * as os from "node:os";
 import * as path from "node:path";
 
-import { afterAll, afterEach, assert, beforeAll, beforeEach, describe, it } from "@effect/vitest";
+import { afterAll, afterEach, assert, beforeAll, beforeEach, describe } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 
 import { type Answer, makeAsks } from "../src/asks.ts";
 import { StorageUnavailableError } from "../src/Records.ts";
 import { lineFor, makeRelay, type RelayPorts, REVIEWER, seal, startOf } from "../src/relay.ts";
 import type { Said } from "../src/t3.ts";
+import { it } from "./part.ts";
 
 const RELAY_SH = path.resolve("relay.sh");
 const AWAY = path.resolve("image/away.mjs");
