@@ -330,6 +330,6 @@ const connect = Effect.fn("google.connect")(function* (key: string, zone: string
 
 export const google: Provider = {
   region: "a zone, such as europe-west4-a or us-central1-a",
-  endsItself: true,
+  ownerOnly: null,
   connect,
 };

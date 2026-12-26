@@ -64,16 +64,17 @@ const bootOf = (first: string) =>
 
 it("agents can rent only where a machine ends without anyone at home", () => {
   assert.deepStrictEqual(
-    Object.entries(CLOUDS).map(([name, { endsItself }]) => [name, endsItself]),
+    Object.entries(CLOUDS).map(([name, { ownerOnly }]) => [name, ownerOnly === null]),
     [
       ["boat", true],
-      ["aws", true],
+      // Until a real machine there was seen to end by itself.
+      ["aws", false],
       ["google", true],
       ["hetzner", false],
       ["digitalocean", false],
     ],
   );
-  assert.deepStrictEqual(forAgents(["hetzner", "aws", "digitalocean", "unknown", "boat"]), ["aws", "boat"]);
+  assert.deepStrictEqual(forAgents(["hetzner", "aws", "google", "digitalocean", "unknown", "boat"]), ["google", "boat"]);
 });
 
 const hetzner = (answer: (sent: Sent) => Reply) => play("hetzner", "token", "fsn1", answer);

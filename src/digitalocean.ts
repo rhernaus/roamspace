@@ -11,6 +11,7 @@ import {
   LEAST_DISK_GB,
   makeOnce,
   millionths,
+  NO_LIMIT,
   type Provider,
 } from "./clouds.ts";
 
@@ -122,6 +123,6 @@ const connect = Effect.fn("digitalocean.connect")(function* (key: string, region
 
 export const digitalocean: Provider = {
   region: "a region, such as fra1, ams3 or nyc3",
-  endsItself: false,
+  ownerOnly: NO_LIMIT,
   connect,
 };

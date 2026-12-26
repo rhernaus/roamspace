@@ -216,19 +216,20 @@ This needs a key of a cloud provider. The key stays on this machine, so run this
 
 ```sh
 roamspace cloud add boat --key boat.key
-roamspace cloud add aws --key aws.key --region eu-central-1   # or another one
+roamspace cloud add hetzner --key hetzner.key --region fsn1   # or another one
 ```
 
 | Provider | What is in the key file | `--region` | Who can rent |
 | --- | --- | --- | --- |
 | [Boat](https://boat.dev): `boat` | A key with the preset `ci` | None | You and agents |
-| AWS: `aws` | [An access key](#a-key-for-aws) | Such as `eu-central-1` | You and agents |
+| AWS: `aws` | [An access key](#a-key-for-aws) | Such as `eu-central-1` | Only you |
 | Google Cloud: `google` | [The JSON key of a service account](#a-key-for-google-cloud) | A zone, such as `europe-west4-a` | You and agents |
 | Hetzner: `hetzner` | An API token of a project, with **Read & Write** | Such as `fsn1` | Only you |
 | DigitalOcean: `digitalocean` | A token with the scopes `droplet:create` and `droplet:delete`, and what DigitalOcean adds to those | Such as `fra1` | Only you |
 
 **Why only you?** Hetzner and DigitalOcean do not end a machine by themselves: your machine at home deletes it. If that
-one is off, the rented one costs money until it is back. An agent's budget would then be no limit.
+one is off, the rented one costs money until it is back. An agent's budget would then be no limit. At AWS, a machine
+should end by itself, but nobody has tried that with a real account yet.
 
 **You can rent one for a workspace:**
 
@@ -261,12 +262,12 @@ size gives the same machine, unless they add `--another`. [How that works](how-i
 - **The provider sees the projects that go there**, with their Git history. Agents with a budget send them without
   asking you. So keep a project that must stay on your machines in a workspace for which nobody rents.
 - **The budget is no limit on your bill.** It counts the price per hour of what agents rent, not taxes, the plan, or
-  your own `burst`. At AWS and Google, it also does not count data that leaves the machine. Check the provider's dashboard
+  your own `burst`. At AWS and Google, data that leaves the machine can cost extra. Check the provider's dashboard
   now and then. Agents only rent at Boat while it cannot charge for extra starts. Boat's own tool turns that off:
   `boat billing extra-starts fail`.
-- **If the machine at home is off,** a rented one still ends when its hours are over, except at Hetzner and DigitalOcean.
-  Boat and Google delete it. At AWS, it shuts itself down, and AWS then deletes it.
-- **Did you add more providers?** Then name one: `roamspace burst demo --cloud aws --size c7i.xlarge`.
+- **If the machine at home is off,** Boat and Google still delete a rented one when its hours are over. At AWS, it should
+  shut itself down, and AWS then deletes it. At Hetzner and DigitalOcean, it stays until your machine is back.
+- **Did you add more providers?** Then name one: `roamspace burst demo --cloud hetzner --size cpx32`.
 - **A workspace has one provider for its agents.** To change it, first use `--off` for the old one.
 - **To use another key or region,** run `roamspace cloud add` again. While something is rented there, the new key has to
   be of the same project or account, or nothing would end that machine.
