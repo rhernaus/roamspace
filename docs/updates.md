@@ -37,6 +37,7 @@ update.
 
 | From | What changes |
 | --- | --- |
+| **0.12.3** | Two commands at the same time in one project: `away` could stop the second one with `ENOENT` |
 | **0.12.2** | T3 Code can update Claude Code and Codex in a workspace, after a restart. Before, that failed with `EACCES`. They are now in `/state/home/.local`, which makes saves about 320 MB larger. From then on, update them in T3 Code: a new roamspace version no longer does |
 | **0.12.1** | New workspaces start with T3 Code 0.1.18. An existing one keeps its release until you [update it](#t3-code-in-a-workspace) |
 | **0.12.0** | `roamspace relay` shows one line to paste, and a short code to type. On the other machine, you choose what needs your approval: every command, or only what you [did not ask for in the chat](guide.md#run-commands-where-only-you-can-log-in). Commands can be longer than one line. Restart each workspace once, and start open sessions again. An older `relay.sh` does not work with this version |

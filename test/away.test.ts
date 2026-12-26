@@ -283,11 +283,11 @@ it("stops the command there when it is stopped here, also the hard way", async (
 });
 
 /** Runs one in the background, for tests with several. */
-const later = (args: string[], cwd = home) => {
+const later = (args: string[], cwd = home, hear = (_said: string) => {}) => {
   const child = spawn(process.execPath, [AWAY, ...args], { cwd, env });
   let [out, said] = ["", ""];
   child.stdout.on("data", (data) => (out += data));
-  child.stderr.on("data", (data) => (said += data));
+  child.stderr.on("data", (data) => hear((said += data)));
   return new Promise<{ code: number | null; out: string; said: string }>((resolve) =>
     child.on("close", (code) => resolve({ code, out: out.trim(), said })),
   );
@@ -296,7 +296,7 @@ const until = async (ready: () => boolean) => {
   for (let i = 0; i < 400 && !ready(); i += 1) await new Promise((resolve) => setTimeout(resolve, 50));
   assert.isTrue(ready());
 };
-const waits = (file: string) => `for i in $(seq 200); do [ -e ${file} ] && break; sleep 0.05; done`;
+const waits = (file: string, times = 200) => `for i in $(seq ${times}); do [ -e ${file} ] && break; sleep 0.05; done`;
 
 it("sets variables as a shell does", () => {
   const show = 'echo "$A-$B-$1"';
@@ -438,6 +438,34 @@ const overlap = async (first: string[], change: () => void, second: string[]) =>
   assert.strictEqual(a.out, "one");
   return { together: b.out === "together", out: b.out, said: b.said };
 };
+
+it("waits for a command that began before the folder had Git", async () => {
+  const root = path.join(env.AWAY_PROJECTS!, "plain");
+  fs.mkdirSync(root, { recursive: true });
+  fs.writeFileSync(path.join(root, "a.txt"), "one\n");
+  const running = later(["--send", "a.txt", `touch up; ${waits("go", 500)}`], root);
+  await until(() => fs.existsSync(path.join(there, root, "up")));
+  git("init", "-q", "-b", "main", root);
+  let heard = "";
+  const next = later(["cat a.txt"], root, (said) => (heard = said));
+  // If it stops instead, this must not wait for nothing.
+  await Promise.race([next, until(() => heard.includes("waiting for another command"))]);
+  fs.writeFileSync(path.join(there, root, "go"), "");
+  assert.strictEqual((await running).code, 0);
+  const { code, out, said } = await next;
+  assert.deepStrictEqual([code, out], [0, "one"], said);
+  assert.include(said, "waiting for another command");
+}, 30_000);
+
+it("runs when another command ends just as it looks at that one", () => {
+  assert.strictEqual(away(["true"]).code, 0);
+  const running = path.join(env.TMPDIR!, "away-running");
+  const [project] = fs.readdirSync(running);
+  // In the list, but gone when it is read. The number has to be of a program that runs.
+  fs.symlinkSync("gone", path.join(running, project!, String(process.pid)));
+  const { code, out, said } = away(["cat a.txt"]);
+  assert.deepStrictEqual([code, out], [0, "one"], said);
+});
 
 it("lets commands run at the same time only if they need the same files and no others", async () => {
   assert.isTrue((await overlap([], () => {}, [])).together);
