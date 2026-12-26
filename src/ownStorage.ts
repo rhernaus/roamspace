@@ -4,6 +4,7 @@
  */
 import * as NodeCrypto from "node:crypto";
 import * as NodeDns from "node:dns/promises";
+import * as NodeHttps from "node:https";
 import * as NodeNet from "node:net";
 
 import * as Schema from "effect/Schema";
@@ -103,19 +104,33 @@ export const readServe = (json: string, port: number) => {
   };
 };
 
-export const serveCommand = (what: "serve" | "funnel", tailnetPort: number, port: number) => [
-  ...["tailscale", what, "--bg", `--https=${tailnetPort}`, localOf(port)],
-];
+export const portOf = (address: string) => Number(new URL(address).port || 443);
+/** `serve` is for the tailnet, and `funnel` for everyone. */
+export const serveCommand = (what: "serve" | "funnel", tailnetPort: number, port: number) =>
+  ["tailscale", what, "--bg", `--https=${tailnetPort}`, localOf(port)] as const;
 
 /**
- * Whether machines outside the tailnet can reach it. Tailscale gives a name a public address only while Funnel is on,
- * and this machine can be another one than where that was turned on. So it asks public name servers.
+ * Whether machines outside the tailnet can reach it. Funnel can be on for another port of the same name, and this
+ * machine can be another one than where it was turned on. So this goes the way that they go: a public name server, and
+ * then the public address.
  */
 export const isOnInternet = async (address: string): Promise<boolean> => {
+  const { hostname } = new URL(address);
   const resolver = new NodeDns.Resolver({ timeout: 3000, tries: 2 });
   resolver.setServers(["1.1.1.1", "8.8.8.8"]);
-  return resolver.resolve4(new URL(address).hostname).then(
-    (found) => found.length > 0,
-    () => false,
-  );
+  const [host] = await resolver.resolve4(hostname).catch(() => []);
+  if (host === undefined) return false;
+  return new Promise((resolve) => {
+    const asked = NodeHttps.request(
+      { host, port: portOf(address), servername: hostname, headers: { host: new URL(address).host }, timeout: 10_000 },
+      (answer) => {
+        answer.resume();
+        // Without a key, the storage refuses.
+        resolve(answer.statusCode === 403);
+      },
+    );
+    asked.on("timeout", () => asked.destroy());
+    asked.on("error", () => resolve(false));
+    asked.end();
+  });
 };

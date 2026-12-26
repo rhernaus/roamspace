@@ -1183,8 +1183,11 @@ const relayCommand = Command.make("relay", {
       Effect.fnUntraced(function* (machine) {
         const { name } = flags;
         yield* checkName(name);
+        // What an agent or a script runs ends up in a transcript.
+        if (Option.isSome(flags.request) && !(process.stdin.isTTY && process.stdout.isTTY))
+          return yield* usage("Run this yourself, in a terminal. It shows a secret that only you may have.");
         // Before the relay reads where the storage is.
-        const isPublic = Option.isNone(flags.request) || (yield* machine.isPublic);
+        const problem = Option.isNone(flags.request) ? null : yield* machine.notPublic;
         const relay = yield* machine.relay;
         if (Option.isNone(flags.request)) {
           const session = yield* relay.history(name);
@@ -1198,12 +1201,8 @@ const relayCommand = Command.make("relay", {
             );
           return;
         }
-        // What an agent or a script runs ends up in a transcript.
-        if (!(process.stdin.isTTY && process.stdout.isTTY))
-          return yield* usage("Run this yourself, in a terminal. It shows a secret that only you may have.");
         yield* machine.ensureService;
-        if (!isPublic)
-          yield* Console.log("Your storage is only on your tailnet, so the other machine has to be on it too.\n");
+        if (problem !== null) yield* Console.log(`The other machine has to be on your tailnet. ${problem}\n`);
         const { id, link, code, minutes, hours, unknown } = yield* relay.start(name, flags.request.value);
         if (unknown !== undefined)
           yield* Console.log(

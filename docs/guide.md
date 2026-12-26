@@ -58,25 +58,36 @@ not allow that, roamspace shows the command to run.
 On the machine that keeps the storage, with `my-server` as the one that gets the copy:
 
 ```sh
-systemctl --user stop roamspace-storage
-rsync -aX --delete ~/.roamspace/storage/ my-server:roamspace-storage-copy/
+systemctl --user stop roamspace-storage &&
+  rsync -aX --delete ~/.roamspace/storage/ my-server:roamspace-storage-copy/ && echo Copied
 systemctl --user start roamspace-storage
 ```
 
 Stopping it makes the copy whole. Work goes on meanwhile, and saves wait. `-X` is needed: it copies the details that the
 server keeps with each file. Keep [the save key](#set-up-the-first-machine) somewhere else too.
 
-**Did the machine with the storage break, or do you want another one to keep it?** On the machine with the copy:
+### Another machine for the storage
+
+**Only one copy may be in use,** or two machines can run the same workspace. So does the old machine still work? Then stop
+its storage first, make the last copy, and set the folder aside:
 
 ```sh
-mv ~/.roamspace/storage ~/.roamspace/storage-before 2> /dev/null   # only if there is one
-mv ~/roamspace-storage-copy ~/.roamspace/storage
-roamspace setup                     # a new machine also needs --save-key <file>
+systemctl --user disable --now roamspace-storage &&
+  rsync -aX --delete ~/.roamspace/storage/ my-server:roamspace-storage-copy/ &&
+  mv ~/.roamspace/storage ~/.roamspace/storage-old
+```
+
+**Then, or if the old machine broke,** on the machine with the copy:
+
+```sh
+mkdir -p -m 700 ~/.roamspace && mv ~/roamspace-storage-copy ~/.roamspace/storage &&
+  roamspace setup                   # a new machine also needs --save-key <file>
 roamspace machine add <machine>     # for each of your others
 ```
 
-Then [continue the workspaces](#when-a-machine-is-lost) that ran on the broken machine. If that one comes back, first add
-it in the same way. Until then, it still uses its old storage, and can run its old copies of your workspaces.
+If the old one broke, now [continue its workspaces](#when-a-machine-is-lost). **Does it come back later?** It then starts
+its old copies of them, with its old storage. So first run `systemctl --user disable --now roamspace roamspace-storage`
+there, and then `roamspace machine add` for it, on the machine that has the storage now.
 
 ### An address on the internet
 
@@ -86,7 +97,7 @@ Machines that are not on your tailnet can only reach the storage with this, on t
 sudo tailscale funnel --bg --https=8443 http://127.0.0.1:7171
 ```
 
-`tailscale serve status` shows the right two ports, if yours are others. Everyone can then reach the address, but only
+If your ports are others, `roamspace burst` and `roamspace relay` show the right command. Everyone can then reach the address, but only
 your machines have the keys. Your tailnet must [allow Funnel](https://tailscale.com/docs/features/tailscale-funnel).
 
 ### An S3 bucket instead
@@ -260,7 +271,8 @@ Nothing takes over by itself, because a silent machine may still be working. If 
 3. Run `roamspace connect demo` again, with the option you used before. If a device still shows the workspace as
    offline, press **Reconnect**.
 
-If the lost machine returns, it stops its copy and keeps the files. `roamspace list` there shows where. **Was it
+If the lost machine returns, it stops its copy and keeps the files. `roamspace list` there shows where. If it also had the
+storage, it [needs your help for that](#another-machine-for-the-storage). **Was it
 stolen?** Then also replace the bucket's keys, the key of your cloud provider and your agents' sign-in, and revoke its
 devices under **Settings → Sharing & access**.
 
@@ -714,5 +726,5 @@ rm -r ~/.roamspace ~/.local/bin/roamspace ~/.config/systemd/user/roamspace.servi
 ```
 
 **Does this machine keep the storage?** Then this also deletes the saves of all your workspaces, so first
-[let another machine keep it](#a-second-copy). Also run `systemctl --user disable --now roamspace-storage`, and remove
-`~/.config/systemd/user/roamspace-storage.service`. An S3 bucket is not touched.
+[let another machine keep it](#another-machine-for-the-storage). Also run `systemctl --user disable --now roamspace-storage` and
+`sudo tailscale serve --https=8443 off`, and remove `~/.config/systemd/user/roamspace-storage.service`. An S3 bucket is not touched.
