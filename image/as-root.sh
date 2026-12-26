@@ -138,7 +138,8 @@ case $1 in
       local old=/state/system-old.tar
       [ ! -e "$old" ] || old=/state/system-old-$(date +%Y%m%d-%H%M%S).tar
       ln "$changes" "$old" || { touch "$own/untouchable"; old=$changes; }
-      echo "$1 All of it is in $old." | tee "$own/incomplete"
+      echo "$1 All of it is in $old." | tee "$own/incomplete" /state/system-note # until news.sh has told it
+      give /state/system-note
     }
     if [ -s "$changes" ] && [ "$system" != "$before" ]; then
       set_aside "The system was $before and is $system now. So your changes in /etc and the sources of packages are not put back." || true

@@ -17,7 +17,7 @@ const read = (name: string) => fs.readFileSync(at("root", name), "utf8");
 const run = (...args: string[]) => {
   const { status, stdout, stderr } = spawnSync("python3", [path.resolve("image/changes.py"), ...args], {
     encoding: "utf8",
-    env: { ...process.env, CHANGES_ROOT: at("root"), CHANGES_IMAGE: at("image.json") },
+    env: { ...process.env, CHANGES_ROOT: at("root"), CHANGES_IMAGE: at("image.json"), CHANGES_OWNER: `${process.getuid!()}` },
   });
   assert.strictEqual(stderr, "");
   return { status, out: stdout };
@@ -135,6 +135,10 @@ it("leaves out settings that are as their package made them", () => {
   fs.symlinkSync("One.pem", at("root/etc/ssl/certs/0a1b2c3d.0"));
   write("var/lib/dpkg/status", `Package: app\nConffiles:\n /etc/theirs.conf ${createHash("md5").update(theirs).digest("hex")}\nDescription: x\n`);
   assert.deepStrictEqual(list().names.filter((name) => !name.endsWith("/certs") && name !== "etc" && name !== "etc/ssl"), []);
+  // The same text, but not for everyone anymore.
+  fs.chmodSync(at("root/etc/theirs.conf"), 0o600);
+  assert.include(list().names, "etc/theirs.conf");
+  fs.chmodSync(at("root/etc/theirs.conf"), 0o644);
   write("etc/theirs.conf", "mine\n");
   write("etc/ssl/certs/my-server.pem", "nobody else has this one");
   assert.includeMembers(list().names, ["etc/theirs.conf", "etc/ssl/certs/my-server.pem"]);

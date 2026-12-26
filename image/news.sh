@@ -1,9 +1,9 @@
 #!/bin/bash
 # When a session of an agent starts: is there a newer roamspace? upkeep.sh looked. At most once a day for each version.
 said=/state/home/.config/roamspace
-if [ -s /run/roamspace/incomplete ] && ! cmp -s /run/roamspace/incomplete "$said/told-incomplete"; then
-  mkdir -p "$said" && cp /run/roamspace/incomplete "$said/told-incomplete"
-  echo "About this workspace: $(cat /run/roamspace/incomplete) Tell the user, and put back what your work needs."
+if [ -s /state/system-note ]; then
+  echo "About this workspace: $(cat /state/system-note) Tell the user, and put back what your work needs."
+  rm -f /state/system-note
 fi
 version=$(cat /state/cache/roamspace/newest 2> /dev/null) || exit 0
 mine=$(cat /run/away/out/version 2> /dev/null) || exit 0

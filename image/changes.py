@@ -25,6 +25,7 @@ import sys
 import tarfile
 
 ROOT = os.environ.get("CHANGES_ROOT", "/")
+OWNER = int(os.environ.get("CHANGES_OWNER", "0"))
 IMAGE = os.environ.get("CHANGES_IMAGE", "/usr/local/lib/roamspace/image.json")
 PLACES = ["etc", "opt", "root", "srv", "usr/local", "usr/share/keyrings", "var/lib/dpkg/arch"]
 # The engine writes the names of this machine, users come back with their packages, and as-root.sh makes the list of
@@ -131,7 +132,9 @@ def changed(since: str, state: str, last: str) -> int:
                 if name in known and content(path) == known[name]:
                     continue
                 # What a package brought is there again anyway. Also a newer one, which must not become an old one later.
-                if stat.S_ISREG(about.st_mode) and name in original and is_as_packaged(path, original[name]):
+                # Unless someone changed who may read it.
+                usual = not name.startswith("etc/") or (about.st_uid, about.st_gid, stat.S_IMODE(about.st_mode)) == (OWNER, OWNER, 0o644)
+                if stat.S_ISREG(about.st_mode) and usual and name in original and is_as_packaged(path, original[name]):
                     continue
                 if not name.startswith("etc/") and name in packaged and name not in original:
                     continue
