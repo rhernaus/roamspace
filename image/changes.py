@@ -219,7 +219,8 @@ def names(archive: str, file: str) -> None:
 
 def packaged(archive: str) -> None:
     theirs, original = packages(), sums()
-    with tarfile.open(archive) as tar:
+    # What comes after a damaged part is not there.
+    with contextlib.suppress(OSError, EOFError, tarfile.TarError), tarfile.open(archive) as tar:
         tar.extraction_filter = getattr(tarfile, "fully_trusted_filter", None)
         for one in tar:
             if one.isfile() and not one.name.startswith("etc/") and one.name in theirs and not OURS.fullmatch(one.name):
@@ -227,8 +228,14 @@ def packaged(archive: str) -> None:
                 # Not if someone changed it since the package came back.
                 with contextlib.suppress(OSError, tarfile.TarError):
                     if one.name in original and is_as_packaged(path, original[one.name]):
-                        os.remove(path)
-                        tar.extract(one, ROOT)
+                        # Beside it first, because the archive can be damaged.
+                        one.name += ".roamspace-next"
+                        try:
+                            tar.extract(one, ROOT)
+                            os.replace(f"{path}.roamspace-next", path)
+                        finally:
+                            with contextlib.suppress(OSError):
+                                os.remove(f"{path}.roamspace-next")
 
 
 def owners(file: str, since: str) -> None:

@@ -110,6 +110,20 @@ it("keeps what an agent changed in a file of a package, and puts it back over th
   assert.deepStrictEqual(["start", "other", "later"].map((name) => read(`opt/app/${name}`)), ["echo mine\n", theirs, "echo newer\n"]);
 });
 
+it("leaves the file of a package alone if the archive has only half of the change", () => {
+  const theirs = "of the package\n";
+  write("opt/app/start", theirs);
+  write("var/lib/dpkg/info/vendor.list", "/opt/app/start\n");
+  write("var/lib/dpkg/info/vendor.md5sums", `${createHash("md5").update(theirs).digest("hex")}  opt/app/start\n`);
+  write("opt/app/start", "mine\n".repeat(10_000));
+  pack(["opt/app/start"]);
+  write("opt/app/start", theirs);
+  fs.truncateSync(at("a.tar"), 17_000);
+  run("packaged", at("a.tar"));
+  assert.strictEqual(read("opt/app/start"), theirs);
+  assert.deepStrictEqual(fs.readdirSync(at("root/opt/app")), ["start"]);
+});
+
 it("remembers whose files they are until their package is back, also after an early save and a move", () => {
   const me = os.userInfo().username;
   const named = (user: string) => spawnSync("tar", ["cf", at("a.tar"), "-C", at("root"), `--owner=${user}:4711`, `--group=${user}:4711`, "etc/app.conf"]);
