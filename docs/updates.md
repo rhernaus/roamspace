@@ -70,6 +70,7 @@ can keep Docker, and needs no btrfs. So first look what each machine with worksp
 - **The first start** takes a minute longer. It makes a disk with a new system, and copies `/state` to it, without `/state/cache`.
   Packages that agents installed with `apt-get` are installed once more, and an agent hears which ones do not exist anymore.
 - **The old files stay** until the first save has the new disk. That save is some GB larger, once.
+- **[Your own image](guide.md#your-own-image)** has to be made again from the new one, before the first start.
 - **Caches are in `/tmp` now,** and empty after each restart. `/state/cache` is an ordinary folder.
 
 ## Notes for each version
