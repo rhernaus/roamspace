@@ -12,6 +12,7 @@ import knownHosts from "../image/known_hosts" with { type: "text" };
 import lent from "../image/lent.sh" with { type: "text" };
 import missing from "../image/missing.sh" with { type: "text" };
 import profile from "../image/profile.sh" with { type: "text" };
+import screen from "../image/screen.html" with { type: "text" };
 import screens from "../image/screens.py" with { type: "text" };
 import session from "../image/session.sh" with { type: "text" };
 import start from "../image/start.sh" with { type: "text" };
@@ -34,6 +35,7 @@ export const RECIPE: Readonly<Record<string, string>> = {
   "lent.sh": lent,
   "missing.sh": missing,
   "profile.sh": profile,
+  "screen.html": screen,
   "screens.py": screens,
   "session.sh": session,
   "start.sh": start,

@@ -41,7 +41,10 @@ RUN get() { curl -fsSLo /tmp/dl "$1" && echo "$2  /tmp/dl" | sha256sum -c -; } \
     && install -m 755 /tmp/dl /usr/local/bin/yq \
     && get https://github.com/jdx/mise/releases/download/v2026.12.15/mise-v2026.12.15-linux-x64 \
        4c77424757584f22625ded67881298f1a7131da2284ad60aab6b765f24c96b2d \
-    && install -m 755 /tmp/dl /usr/local/bin/mise && rm /tmp/dl
+    && install -m 755 /tmp/dl /usr/local/bin/mise \
+    && get https://registry.npmjs.org/@novnc/novnc/-/novnc-1.7.0.tgz \
+       32689f18d6abe96bc6530828a6bd0b9ae33bda07c083a6575ed255b5a8f2e903 \
+    && mkdir /usr/local/share/novnc && tar xzf /tmp/dl -C /usr/local/share/novnc --strip-components=1 && rm /tmp/dl
 # For projects that ask for no version. What mise installs for a project comes first in PATH.
 RUN get() { curl -fsSLo /tmp/dl "$1" && echo "$2  /tmp/dl" | sha256sum -c -; } \
     && get https://go.dev/dl/go1.27.5.linux-amd64.tar.gz \
@@ -118,6 +121,7 @@ COPY --chmod=755 lent.sh /usr/local/bin/start-lent
 COPY --chmod=755 tailscale.sh /usr/local/bin/tailscale
 COPY --chmod=755 away.mjs /usr/local/bin/away
 COPY --chmod=755 screens.py /usr/local/bin/screens
+COPY screen.html /usr/local/share/roamspace/screen.html
 COPY --chmod=755 apt.sh /usr/local/bin/apt-get
 COPY --chmod=755 systemctl.sh /usr/local/bin/systemctl
 COPY --chmod=440 sudoers /etc/sudoers.d/roamspace

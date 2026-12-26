@@ -10,7 +10,7 @@ await build({
   platform: "node",
   target: "node26",
   format: "cjs",
-  loader: { ".sh": "text", ".md": "text", ".py": "text" },
+  loader: { ".sh": "text", ".md": "text", ".py": "text", ".html": "text" },
   plugins: [
     {
       name: "text-without-extension",
