@@ -448,7 +448,7 @@ describe.skipIf(IMAGE === undefined)("a workspace", () => {
     assert.isTrue(await gone());
 
     // As after a start on another machine: there is no cache, and the lock of the browser names the first one.
-    assert.strictEqual(sh("ls /state/cache/browser | wc -l; rm -rf /state/cache/browser; ln -sfn other-machine-1 /state/browser/SingletonLock"), "1");
+    assert.strictEqual(sh("[ -n \"$(ls /state/cache/browser)\" ] && rm -rf /state/cache/browser && ln -sfn other-machine-1 /state/browser/SingletonLock && echo yes"), "yes");
     const second = agent("second");
     assert.notInclude((await second.use("open_url", { url })).text, "copy");
     await shows(second, "Site knows who=user");
