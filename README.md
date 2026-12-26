@@ -14,8 +14,8 @@ A **workspace** is a container with T3 Code, your agents, their tools and your p
 
 [Your other machines](#use-your-other-machines-for-free) · [Rented machines](#rent-a-machine-when-you-need-more) ·
 [Move](#move-a-workspace-to-another-machine) · [Restore](#restore-a-workspace-when-its-machine-dies) · [Several on one
-machine](#run-several-workspaces-on-one-machine) · [Where only you can log in](#run-commands-where-only-you-can-log-in)
-· **[Set it up](#set-it-up)**
+machine](#run-several-workspaces-on-one-machine) · [Own screens](#give-each-agent-its-own-screen) · [Where only you can
+log in](#run-commands-where-only-you-can-log-in) · **[Set it up](#set-it-up)**
 
 ### Use your other machines for free
 
@@ -99,6 +99,15 @@ roamspace connect work --for you@example.com   # or --tailscale
 
 [Give a workspace an address](docs/guide.md#reach-a-workspace)
 
+### Give each agent its own screen
+
+![Two agents in the workspace demo each use a screen of their own, with a mouse, a keyboard and a browser. You watch the second screen from your laptop, and can take over.](docs/images/feature-screens.svg)
+
+Agents can test desktop apps and use websites without getting in each other's way. Claude Code and Codex have the tools
+for it. Ask an agent for the address of its screen, to watch it or to sign in somewhere yourself.
+
+[Watch a screen, and what agents can do there](docs/guide.md#screens-for-agents)
+
 ### Run commands where only you can log in
 
 ![The workspace demo cannot connect to a machine where only you can log in. Its agent asks for a command, which waits encrypted in your S3 bucket. relay.sh, which you started on that machine, fetches it. It runs if you asked for it in the chat, or if you allow it.](docs/images/feature-relay.svg)
@@ -141,7 +150,8 @@ step in the guide](docs/guide.md#set-up-the-first-machine)
 
 - **Agents:** Claude Code and Codex are in the image. T3 Code's other providers [work
   too](docs/guide.md#other-agents-and-accounts).
-- **Tools:** compilers, Postgres, Redis, `git`, `gh`, `glab` and T3 Code's browser. Agents install more without root.
+- **Tools:** compilers, Postgres, Redis, `git`, `gh`, `glab` and T3 Code's browser. Agents install more without root, also
+  [Debian packages](docs/guide.md#debian-packages).
 - **Docker:** with `--docker`, a workspace gets [a Docker of its own](docs/guide.md#docker-in-a-workspace).
 
 ## Good to know
@@ -161,4 +171,4 @@ step in the guide](docs/guide.md#set-up-the-first-machine)
 roamspace depends on a few details inside T3 Code, all in [`src/t3.ts`](src/t3.ts). [A daily
 check](.github/workflows/t3-nightly.yml) tests them against the newest T3 Code, and opens an issue when one changes.
 
-[MIT license](LICENSE). Some parts come from T3 Code.
+[MIT license](LICENSE). Some parts come from T3 Code and t3os.

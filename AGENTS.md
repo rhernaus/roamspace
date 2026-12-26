@@ -6,6 +6,8 @@
   scenarios with a crash at every step.
 - `src/Containers.ts` (`lend`) and `image/lent.sh` keep others out of a machine that lends. A change there needs a
   check in `test/lent.test.ts`, which `test/compat.sh` runs with a real container.
+- `image/as-root.sh` is all that runs as root in a workspace, and agents can ask for it. A change there needs a check in
+  `test/workspace.test.ts`, which `test/compat.sh` runs too.
 - Run `pnpm check`, `pnpm test`, and `test/compat.sh <T3 Code version>` (needs Docker).
 - `test/relay.test.ts` and `test/away.test.ts` run in parts at the same time (`test/part.ts`). So a test there uses
   nothing outside its own folder, or it is `alone`. Only relay has a run for that, in `vitest.config.ts`.

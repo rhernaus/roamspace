@@ -17,6 +17,7 @@ import { HttpClient } from "effect/http";
 
 import packageJson from "../package.json" with { type: "json" };
 import type { CloudError, Offers } from "./clouds.ts";
+import { answerInstall } from "./packages.ts";
 import * as ProcessRunner from "./ProcessRunner.ts";
 import { makeRelay, REVIEWER, startOf } from "./relay.ts";
 import * as WorkspaceContainers from "./Containers.ts";
@@ -1209,7 +1210,11 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
           count(name, 1);
           yield* Effect.forkDetach(
             Effect.ensuring(
-              ask?.ask === "relay" ? relay.answer(name, ask, reply) : answerAsk(agentPorts, name, ask, reply),
+              ask?.ask === "relay"
+                ? relay.answer(name, ask, reply)
+                : ask?.ask === "install"
+                  ? answerInstall(workspaces, name, ask, reply)
+                  : answerAsk(agentPorts, name, ask, reply),
               Effect.sync(() => count(name, -1)),
             ),
           );
