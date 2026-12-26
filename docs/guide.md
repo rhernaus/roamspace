@@ -479,7 +479,7 @@ Claude Code and Codex have tools to look at a screen, click and type. Each sessi
 use, with a browser. It goes away with all programs on it when the session ends, and so do its sign-ins.
 
 **To watch, or to sign in somewhere yourself:** ask the agent for the address and the password of its screen. Open the
-address in a VNC viewer. On a Mac, that is **Finder → Go → Connect to Server**. This needs a workspace [on
+address in a VNC viewer. On a Mac, that is **Finder → Go → Connect to Server**. A bar at the bottom shows all windows, also minimized ones. This needs a workspace [on
 Tailscale](#reach-a-workspace). The password is only for that screen.
 
 | | |

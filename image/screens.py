@@ -377,7 +377,8 @@ def windows() -> str:
             about = run("xwininfo", "-id", wid).decode(errors="replace")
             place = re.findall(r"^  (?:Absolute upper-left [XY]|Width|Height): +(-?\d+)$", about, re.M)
             title = re.search(r'^xwininfo: Window id: \S+ "(.*)"$', about, re.M)
-            rows.append(f"{' '.join(place)} {title[1] if title else ''}")
+            if not title or title[1] != "tint2":  # the bar
+                rows.append(f"{' '.join(place)} {title[1] if title else ''}")
     return "\n".join(rows) or "There are no windows."
 
 
