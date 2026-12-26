@@ -447,8 +447,8 @@ describe.skipIf(IMAGE === undefined)("a workspace", () => {
     // It ended at once after the sign-in, so this also checks that the browser had time to write that down.
     assert.isTrue(await gone());
 
-    // As after a start on another machine, where the lock of the browser names the first one.
-    sh("ln -sfn other-machine-1 /state/browser/SingletonLock");
+    // As after a start on another machine: there is no cache, and the lock of the browser names the first one.
+    assert.strictEqual(sh("ls /state/cache/browser | wc -l; rm -rf /state/cache/browser; ln -sfn other-machine-1 /state/browser/SingletonLock"), "1");
     const second = agent("second");
     assert.notInclude((await second.use("open_url", { url })).text, "copy");
     await shows(second, "Site knows who=user");
