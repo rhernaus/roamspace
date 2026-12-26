@@ -168,9 +168,10 @@ def serve() -> None:
     os.chmod("/tmp/.X11-unix", 0o1777)
     screens = Screens()
     # Of a service that ended before this one. Their sessions make new ones.
-    for one in os.listdir(DIR):
-        if one.isdigit():
-            screens.remove(int(one))
+    left = [int(one) for one in os.listdir(DIR) if one.isdigit()]
+    for n in left:
+        screens.remove(n)
+    screens.last = max(left, default=0)
     shutil.rmtree(PROFILES, ignore_errors=True)
     with contextlib.suppress(FileNotFoundError):
         os.remove(SOCK)

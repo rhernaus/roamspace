@@ -215,31 +215,29 @@ const install = async (names) => {
 };
 /** After a start. The service may not be ready for it yet, or Debian not answer. One package can also be gone there. */
 const installAgain = async () => {
-  /** Those that did not work. */
+  const end = Date.now() + AGAIN_MS;
+  /** Those that did not work yet. */
   const attempt = async (names) => {
-    try {
-      // The service can restart meanwhile. Asking again is safe, because each waits for the one before.
-      for (let slow = true; slow; )
-        slow = await install(names).then(
-          () => false,
-          (error) => {
-            if (error instanceof Slow) return true;
-            throw error;
-          },
-        );
-      return [];
-    } catch (error) {
-      if (!(error instanceof Failure)) throw error;
-      say(`${names.join(" ")}: ${error.message}`);
-      return names;
+    // The service can restart meanwhile. Asking again is safe, because each waits for the one before.
+    while (Date.now() < end) {
+      try {
+        await install(names);
+        return [];
+      } catch (error) {
+        if (!(error instanceof Failure)) throw error;
+        say(`${names.join(" ")}: ${error.message}`);
+        if (!(error instanceof Slow)) break;
+      }
     }
+    return names;
   };
   let left = packagesHere();
-  for (const end = Date.now() + AGAIN_MS; left.length > 0; await sleep(AGAIN_MS / 40)) {
+  while (left.length > 0 && Date.now() < end) {
     // The service takes no more at once.
-    left = (await Promise.all([left.slice(0, 200), left.slice(200)].filter((some) => some.length > 0).map(attempt))).flat();
-    if (left.length > 1) for (const name of left.splice(0)) left.push(...(await attempt([name])));
-    if (Date.now() > end) break;
+    const failed = [...(await attempt(left.slice(0, 200))), ...(left.length > 200 ? await attempt(left.slice(200)) : [])];
+    left = failed.length > 1 ? [] : failed;
+    if (failed.length > 1) for (const name of failed) left.push(...(await attempt([name])));
+    if (left.length > 0) await sleep(AGAIN_MS / 40);
   }
   return left.length === 0 ? 0 : 1;
 };

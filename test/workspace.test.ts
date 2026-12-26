@@ -91,11 +91,18 @@ describe.skipIf(IMAGE === undefined)("a workspace", () => {
     assert.include(last, title);
   };
 
+  let starts = 0;
   const launch = async () => {
     await use((containers) => containers.launch({ id: ID, name: "demo", image: IMAGE!, directory: state, docker: false }));
     // The service does this at its next look, and again if it was interrupted.
-    await use((containers) => containers.equip(ID));
-    await use((containers) => containers.equip(ID));
+    starts += 1;
+    // Interrupted at its worst moment: all programs are in another group, and nothing says that it is done.
+    if (starts === 1) {
+      spawnSync(engine, [...prefix, "exec", "--privileged", "--user=0:0", NAME, "sh", "-c", "cd /sys/fs/cgroup && mkdir main && for p in $(cat cgroup.procs); do echo $p > main/cgroup.procs; done"]);
+      assert.strictEqual(sh("cat /proc/1/cgroup"), "0::/main");
+    }
+    await use((containers) => containers.equip(ID, `${starts}`));
+    await use((containers) => containers.equip(ID, `${starts}`));
   };
 
   beforeAll(async () => {
@@ -152,6 +159,12 @@ describe.skipIf(IMAGE === undefined)("a workspace", () => {
     // Two at the same time are both remembered.
     await use((containers) => Effect.all([containers.install(ID, ["sl"]), containers.install(ID, ["cowsay"])], { concurrency: 2 }));
     assert.strictEqual(sh("cat /state/packages"), "cowsay\ngraphviz\nsl\nxxd");
+    // A service that restarts does this again. Users of packages stay.
+    await use((containers) => containers.install(ID, ["uuid-runtime"]));
+    sh("sed -i /uuid/d /state/packages");
+    spawnSync(engine, [...prefix, "exec", "--user=0:0", NAME, "rm", "/run/roamspace/ready"]);
+    await use((containers) => containers.equip(ID, "again"));
+    assert.strictEqual(sh("id -un uuidd"), "uuidd");
     // What only looks does no more than that.
     assert.include(sh("apt-get -s install bsdgames 2>&1"), "Inst bsdgames");
     assert.strictEqual(sh("sudo -n true 2>&1; ls /usr/games"), "sudo: there is no root in this workspace. Only `apt-get install <package>` works.\ncowsay\ncowthink\nsl");

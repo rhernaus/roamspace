@@ -575,7 +575,7 @@ const make = Effect.fn("WorkspaceHost.make")(function* (options: {
           }
           if ((yield* containers.status(lease.id)) === "running") {
             // Work goes on without screens and packages.
-            yield* Effect.catch(containers.equip(lease.id), (error) =>
+            yield* Effect.catch(containers.equip(lease.id, stored.record.claim), (error) =>
               Effect.logWarning(`Agents have no screens in it. ${error.message}`, { name }),
             );
             if (stored.record.docker !== true) return "running" as const;

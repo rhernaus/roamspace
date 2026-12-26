@@ -146,10 +146,10 @@ const makeWorld = Effect.gen(function* () {
               containers.get(id)!.status = "running";
             }),
           ),
-        equip: (id) =>
+        equip: (id, claim) =>
           engine(
             Effect.sync(() => {
-              if (containers.has(id)) equipped.add(id);
+              if (containers.has(id)) equipped.add(claim);
             }),
           ),
         install: (id, packages) =>
@@ -998,7 +998,11 @@ it.effect("agents get what a start leaves to the supervisor, also after a crash,
     yield* a.start({ create: { image } });
     assert.strictEqual(world.equipped.size, 0);
     assert.strictEqual(yield* a.supervise, "running");
-    assert.deepStrictEqual([...world.equipped], [...world.containers.keys()]);
+    assert.deepStrictEqual([...world.equipped], [world.objects.get(NAME)!.record.claim]);
+    // The same container name, and a new container.
+    yield* a.start({ restart: true });
+    yield* a.supervise;
+    assert.strictEqual(world.equipped.size, 2);
     yield* a.install(["xxd"]);
     assert.deepStrictEqual(world.installed, ["xxd"]);
   }).pipe(Effect.scoped, provide),

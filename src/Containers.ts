@@ -86,10 +86,10 @@ export class WorkspaceContainers extends Context.Service<
       options?: { readonly stdin?: string; readonly show?: boolean },
     ) => Effect.Effect<string, ContainerError>;
     /**
-     * Prepares a running workspace for `install` and for the screens of agents. Does nothing the next time, and can
-     * be repeated after an interruption.
+     * Prepares a running workspace for `install` and for the screens of agents. Does nothing the next time for the same
+     * claim, and can be repeated after an interruption.
      */
-    readonly equip: (id: string) => Effect.Effect<void, ContainerError>;
+    readonly equip: (id: string, claim: string) => Effect.Effect<void, ContainerError>;
     /**
      * Installs Debian packages in a running workspace, and writes them down in it for its next start. The only thing
      * that agents get done as root.
@@ -144,6 +144,7 @@ const AS_ROOT = ["/usr/bin/env", "-i", "/usr/local/lib/roamspace/as-root"];
 const SESSION = "/usr/local/lib/roamspace/session";
 /** `image/away.mjs` reads it after a start. */
 const REMEMBER = `cd /state && touch packages && printf '%s\\n' "$@" | sort -u - packages > packages.next && mv packages.next packages`;
+const EQUIP_TRIES = 3;
 const LENT = "-lent";
 const LENT_NETWORK = "roamspace-lent-apart";
 
@@ -388,19 +389,21 @@ const make = Effect.fn("WorkspaceContainers.make")(function* (options: Container
     : Effect.map(call("tell its version", ["version", "-f", "{{.Server.Version}}"]), (version) =>
         Number.parseInt(version, 10) >= 28 ? ["--cgroupns=private", "--security-opt=writable-cgroups=true"] : [],
       );
-  const equipped = new Set<string>();
-  const equip = Effect.fn("WorkspaceContainers.equip")(function* (id: string) {
-    if (equipped.has(id)) return;
-    // Once for each start, also if it fails: this machine or its own image may not have what it takes.
-    equipped.add(id);
+  /** How often this was tried for each claim. Another process can start a workspace again, and that is a new claim. */
+  const tries = new Map<string, number>();
+  const equip = Effect.fn("WorkspaceContainers.equip")(function* (id: string, claim: string) {
+    const tried = tries.get(claim) ?? 0;
+    // This machine or an own image may not have what it takes.
+    if (tried >= EQUIP_TRIES) return;
+    tries.set(claim, tried + 1);
     yield* execute(id, ["--privileged", "--user=0:0"], [...AS_ROOT, "session", ...options.user.split(":")]);
     // Not from the step before: what root starts from outside has no system call filter.
     yield* execute(id, ["-d"], [SESSION]);
+    tries.set(claim, EQUIP_TRIES);
   });
 
   const launch = Effect.fn("WorkspaceContainers.launch")(function* (spec: ContainerSpec) {
     yield* stop(spec.id);
-    equipped.delete(spec.id);
     const groups = yield* ownGroups;
     // Written again once this start is ready. A crash or a restore leaves an older one.
     const runtime = path.join(spec.directory, ...T3.RUNTIME);
@@ -549,7 +552,7 @@ const make = Effect.fn("WorkspaceContainers.make")(function* (options: Container
   const install = Effect.fn("WorkspaceContainers.install")(function* (id: string, packages: ReadonlyArray<string>) {
     yield* execute(id, ["--privileged", "--user=0:0"], [...AS_ROOT, "install", ...packages], { timeout: "30 minutes" });
     // Not by whoever asked, because they can be gone by now.
-    yield* exec(id, ["flock", "/tmp/packages.lock", "sh", "-c", REMEMBER, "sh", ...packages]);
+    yield* execute(id, [], ["flock", "/tmp/packages.lock", "sh", "-c", REMEMBER, "sh", ...packages], { timeout: "30 minutes" });
   });
   const execute = Effect.fn("WorkspaceContainers.exec")(
     function* (
@@ -577,7 +580,8 @@ const make = Effect.fn("WorkspaceContainers.make")(function* (options: Container
         ...(stdin === undefined ? {} : { stdin }),
       } as const;
       // The engine refuses while a save freezes the workspace, and the command never ran.
-      for (let attempt = 0; attempt < 120; attempt += 1) {
+      const most = timeout === "30 minutes" ? 3600 : 120;
+      for (let attempt = 0; attempt < most; attempt += 1) {
         if ((yield* status(id)) === "paused") {
           yield* Effect.sleep("500 millis");
           continue;

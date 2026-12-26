@@ -12,21 +12,21 @@ case $1 in
   session)
     uid=$2 gid=$3
     [ ! -e "$own/ready" ] || exit 0
+    mkdir -p "$own"
     # Until now, the workspace's user could write these. An install script that trusts them could be led to a program of
-    # an agent. New files, because someone can still have the old ones open.
-    for file in passwd group; do
+    # an agent. New files, because someone can still have the old ones open. Only once, because packages add users.
+    [ -e "$own/packages" ] || for file in passwd group; do
       { sed "/^[^:]*:[^:]*:$([ $file = passwd ] && echo "$uid" || echo "$gid"):/d" "/usr/local/lib/roamspace/$file"
         [ $file = group ] || echo "t3:x:$uid:$gid:T3 Code:/state/home:/bin/bash"
         [ $file = passwd ] || echo "t3:x:$gid:"; } > "/etc/$file.new"
       mv -f "/etc/$file.new" "/etc/$file"
     done
-    mkdir -p "$own"
     touch "$own/packages"
     # A systemd of the user's own needs a part of the control groups for itself. Only the owner of a group may move
     # programs into it, and only a group without programs can be divided.
     groups=/sys/fs/cgroup
-    # Never those of the machine itself.
-    [ -e "$groups/cgroup.controllers" ] && [ "$(cat /proc/1/cgroup)" = 0::/ ] || { echo "The container has no control groups of its own." >&2; exit 3; }
+    # Never those of the machine itself. It is in `main` if this was interrupted.
+    [ -e "$groups/cgroup.controllers" ] && [[ $(cat /proc/1/cgroup) =~ ^0::/(main)?$ ]] || { echo "The container has no control groups of its own." >&2; exit 3; }
     mkdir -p "$groups/main" "$groups/session" 2> /dev/null || { echo "The container engine keeps control groups read-only." >&2; exit 3; }
     for _ in $(seq 20); do
       while read -r pid; do echo "$pid" > "$groups/main/cgroup.procs" || true; done < "$groups/cgroup.procs" 2> /dev/null
