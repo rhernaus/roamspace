@@ -9,7 +9,7 @@ set -euo pipefail
 export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin HOME=/root LC_ALL=C.UTF-8 DEBIAN_FRONTEND=noninteractive
 umask 022
 own=/run/roamspace own_programs=/usr/local/lib/roamspace
-changes=/state/system.tar packages=/state/packages
+changes=/state/system.tar packages=/state/packages whose=/state/system.owners
 # A half one is not in a save.
 new=/state/cache/roamspace
 
@@ -62,7 +62,8 @@ unkept() { [ ! -e "$own/kept" ] || [ /var/log/sudo.log -nt "$own/kept" ]; }
 install_again() {
   local names=() name options=(-q -y -o DPkg::Lock::Timeout=600 -o Dpkg::Options::=--force-confold)
   mapfile -t names < "$own/missing"
-  [ ${#names[@]} -gt 0 ] || return 0
+  # Without this link, the old archive would keep its place on the disk.
+  [ ${#names[@]} -gt 0 ] || { rm -f "$new/first.tar"; return 0; }
   # Until Ubuntu answers. Another source can be gone for good.
   for _ in $(seq 60); do
     ! apt-get -q -o APT::Update::Error-Mode=any update || break
@@ -74,10 +75,14 @@ install_again() {
   comm -13 <(installed) <(sort -u "$own/missing") > "$own/missing.next"
   mv "$own/missing.next" "$own/missing"
   [ ! -s "$own/missing" ] || echo "These packages could not be installed again: $(paste -sd' ' "$own/missing")"
-  # Now the users of these packages are there, who own some of the files.
-  [ ! -e "$new/first.tar" ] || "$own_programs/changes" owners "$new/first.tar" "$own/back" || true
-  # And the archive gets their names again.
-  rm -f "$new/first.tar" "$own/state.kept" "$own/kept"
+  (
+    flock 8 # not during a save
+    [ ! -e "$new/first.tar" ] || "$own_programs/changes" packaged "$new/first.tar" || true
+    # Now the users of these packages are there, who own some of the files.
+    [ ! -e "$whose" ] || "$own_programs/changes" owners "$whose" "$own/back" || true
+    # And the next archive has their names again.
+    rm -f "$new/first.tar" "$own/state.kept" "$own/kept"
+  ) 8> "$own/lock"
 }
 
 watch() {
@@ -119,13 +124,14 @@ case $1 in
     chmod 644 /etc/passwd /etc/group
     install -d -m 700 -o "$2" -g "$3" "/run/user/$2"
     touch "$own/began"
-    [ ! -e /state/clean-system ] || rm -f "$changes" "$packages" /state/clean-system
+    [ ! -e /state/clean-system ] || rm -f "$changes" "$packages" "$whose" /state/clean-system
     # It asks for a right that a container may not have, and then does not start at all. It can do without.
     /usr/bin/ping -V > /dev/null 2>&1 || setcap -r /usr/bin/ping || true
     [ ! -s "$changes" ] || "$own_programs/changes" restore "$changes" || { cp "$changes" /state/system-old.tar && give /state/system-old.tar; touch "$own/incomplete"; echo "All of it is still in /state/system-old.tar."; }
     touch "$own/back"
-    # A save before the packages are back writes numbers instead of the names of their users. This one has the names.
-    mkdir -p "$new" && rm -f "$new/first.tar" && { [ ! -s "$changes" ] || ln "$changes" "$new/first.tar" || cp "$changes" "$new/first.tar"; }
+    "$own_programs/changes" names "$changes" "$whose" || true
+    # Packages will write over their files that an agent changed. This one stays until then, also if there is a save.
+    mkdir -p "$new" && rm -f "$new/first.tar" && { [ ! -s "$changes" ] || ln "$changes" "$new/first.tar" || cp "$changes" "$new/first.tar"; } || rm -f "$new/first.tar"
     comm -13 <(installed) <(sort -u "$packages" 2> /dev/null) > "$own/missing"
     divide "$2" "$3" || echo "So there are no screens in this workspace."
     setsid "$0" watch > /var/log/roamspace.log 2>&1 < /dev/null &

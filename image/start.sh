@@ -10,6 +10,7 @@ done
 printf 't3:*:%s:%s:T3 Code:%s:/bin/bash\n' "$(id -u)" "$(id -g)" "$HOME" >> /tmp/passwd
 printf 't3:x:%s:\n' "$(id -g)" >> /tmp/group
 cat /tmp/passwd > /etc/passwd && cat /tmp/group > /etc/group
+mkdir -p "$XDG_CACHE_HOME/roamspace" # or root makes it
 # Brings back what was changed in the system before, and prepares the screens.
 sudo -n /usr/local/lib/roamspace/as-root start "$(id -u)" "$(id -g)" || echo "Agents cannot use sudo in this workspace." >&2
 [ ! -e /run/roamspace/divided ] || (setsid /usr/local/lib/roamspace/session > /dev/null 2>&1 < /dev/null &)

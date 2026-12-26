@@ -1,5 +1,6 @@
 /** image/changes.py, on a folder that stands in for the system. test/workspace.test.ts has it in a real workspace. */
 import { spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
@@ -86,6 +87,56 @@ it("puts all of it back in a new image, also a link in place of a folder", () =>
   assert.strictEqual(read("usr/local/bin/away"), "away 17");
   // Once more, over itself.
   assert.strictEqual(run("restore", at("a.tar")).status, 0);
+});
+
+it("keeps what an agent changed in a file of a package, and puts it back over the package", () => {
+  const theirs = "echo of the package\n";
+  const md5 = createHash("md5").update(theirs).digest("hex");
+  const install = () => {
+    for (const name of ["start", "other", "later"]) write(`opt/app/${name}`, theirs);
+    write("var/lib/dpkg/info/vendor.list", "/.\n/opt\n/opt/app\n/opt/app/start\n/opt/app/other\n/opt/app/later\n");
+    write("var/lib/dpkg/info/vendor.md5sums", `${md5}  opt/app/start\n${md5}  opt/app/other\n${md5}  opt/app/later\n`);
+  };
+  install();
+  assert.deepStrictEqual(list().names, []);
+  write("opt/app/start", "echo mine\n");
+  write("opt/app/later", "echo mine too\n");
+  assert.deepStrictEqual(list().names, ["opt/app/later", "opt/app/start"]);
+  pack(list().names);
+  // The package comes back, and someone is faster with one of them.
+  install();
+  write("opt/app/later", "echo newer\n");
+  run("packaged", at("a.tar"));
+  assert.deepStrictEqual(["start", "other", "later"].map((name) => read(`opt/app/${name}`)), ["echo mine\n", theirs, "echo newer\n"]);
+});
+
+it("remembers whose files they are until their package is back, also after an early save and a move", () => {
+  const me = os.userInfo().username;
+  const named = (user: string) => spawnSync("tar", ["cf", at("a.tar"), "-C", at("root"), `--owner=${user}:4711`, `--group=${user}:4711`, "etc/app.conf"]);
+  named("service-of-a-package");
+  run("names", at("a.tar"), at("owners"));
+  assert.deepStrictEqual(JSON.parse(fs.readFileSync(at("owners"), "utf8"))["etc/app.conf"].slice(0, 2), ["service-of-a-package", "service-of-a-package"]);
+  // Without the user, tar only writes a number.
+  spawnSync("tar", ["cf", at("a.tar"), "--numeric-owner", "-C", at("root"), "etc/app.conf"]);
+  run("names", at("a.tar"), at("owners"));
+  run("owners", at("owners"), at("began"));
+  assert.include(fs.readFileSync(at("owners"), "utf8"), "service-of-a-package");
+  // One that is there needs no reminder.
+  named(me);
+  run("names", at("a.tar"), at("owners"));
+  assert.isFalse(fs.existsSync(at("owners")));
+});
+
+it("keeps a folder in place of a file of the image", () => {
+  fs.rmSync(at("root/usr/local/bin/just"));
+  write("usr/local/bin/just/inside", "x");
+  const { names } = list();
+  assert.includeMembers(names, ["usr/local/bin/just", "usr/local/bin/just/inside"]);
+  pack(names);
+  fs.rmSync(at("root/usr/local/bin/just"), { recursive: true });
+  write("usr/local/bin/just", "just");
+  assert.deepStrictEqual(run("restore", at("a.tar")), { status: 0, out: "" });
+  assert.strictEqual(read("usr/local/bin/just/inside"), "x");
 });
 
 it("notices an archive with a damaged part, or without its end", () => {
