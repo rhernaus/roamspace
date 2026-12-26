@@ -24,7 +24,10 @@ export interface ProcessInput {
   /** Replaces the inherited environment when given. */
   readonly env?: Readonly<Record<string, string>>;
   readonly timeout?: Duration.Input;
-  readonly stdin?: string | { readonly file: string };
+  /** Errors that `show` leaves out. */
+  readonly hide?: RegExp;
+  /** `caller`: what this program itself gets as input. */
+  readonly stdin?: string | { readonly file: string } | { readonly caller: true };
 }
 
 export interface ProcessOutput {
@@ -37,8 +40,8 @@ export class ProcessRunner extends Context.Service<
   ProcessRunner,
   {
     readonly run: (input: ProcessInput) => Effect.Effect<ProcessOutput, ProcessError>;
-    /** Shows the command's output as it comes, and returns its exit code. */
-    readonly show: (input: ProcessInput) => Effect.Effect<number, ProcessError>;
+    /** Shows the command's output as it comes. The result has only what it wrote as errors. */
+    readonly show: (input: ProcessInput) => Effect.Effect<ProcessOutput, ProcessError>;
   }
 >()("roamspace/ProcessRunner") {}
 
@@ -48,7 +51,9 @@ const KILL_AFTER_MS = 5_000;
 const launch = (input: ProcessInput, output: "collect" | "show") =>
   Effect.callback<ProcessOutput, ProcessError>((resume) => {
     const shown = output === "show" ? "inherit" : "pipe";
-    const stdio: StdioOptions = [input.stdin === undefined ? "ignore" : "pipe", shown, shown];
+    const own = typeof input.stdin === "object" && "caller" in input.stdin;
+    const stdin = input.stdin === undefined ? "ignore" : own ? "inherit" : "pipe";
+    const stdio: StdioOptions = [stdin, shown, "pipe"];
     const child = spawn(input.command, [...input.args], {
       stdio,
       ...(input.cwd === undefined ? {} : { cwd: input.cwd }),
@@ -62,6 +67,10 @@ const launch = (input: ProcessInput, output: "collect" | "show") =>
       return () => text;
     };
     const [stdout, stderr] = [collect(child.stdout), collect(child.stderr)];
+    if (output === "show")
+      child.stderr?.on("data", (chunk: string) => {
+        if (input.hide?.test(chunk) !== true) process.stderr.write(chunk);
+      });
     const failed = (detail: string) =>
       resume(Effect.fail(new ProcessError({ command: input.command, detail })));
     child.on("error", (error) => failed(`did not start: ${error.message}`));
@@ -74,7 +83,7 @@ const launch = (input: ProcessInput, output: "collect" | "show") =>
       // A command that ends early closes its input. Its exit code tells.
       child.stdin.on("error", () => {});
       if (typeof input.stdin === "string") child.stdin.end(input.stdin);
-      else if (input.stdin !== undefined)
+      else if (input.stdin !== undefined && "file" in input.stdin)
         createReadStream(input.stdin.file)
           .on("error", (error) => {
             child.kill();
@@ -109,5 +118,5 @@ const launch = (input: ProcessInput, output: "collect" | "show") =>
 
 export const layer = Layer.succeed(ProcessRunner, {
   run: (input) => launch(input, "collect"),
-  show: (input) => Effect.map(launch(input, "show"), ({ code }) => code),
+  show: (input) => launch(input, "show"),
 });

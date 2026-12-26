@@ -154,6 +154,7 @@ const makeWorld = Effect.gen(function* () {
         erase: () => Effect.void,
         stop: (id) => engine(Effect.sync(() => void containers.delete(id))),
         exec: () => Effect.succeed(""),
+        enter: () => Effect.succeed(0),
         extract: () => Effect.void,
         lend: () => Effect.succeed({ port: 1, hostKey: "" }),
         lent: Effect.succeed([]),

@@ -1,4 +1,5 @@
 import * as Context from "effect/Context";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -85,6 +86,12 @@ export class WorkspaceContainers extends Context.Service<
       args: ReadonlyArray<string>,
       options?: { readonly stdin?: string; readonly show?: boolean },
     ) => Effect.Effect<string, ContainerError>;
+    /** Runs a command with this program's own input and output, however long it takes. Gives its exit code. */
+    readonly enter: (
+      id: string,
+      args: ReadonlyArray<string>,
+      options: { readonly terminal: boolean },
+    ) => Effect.Effect<number, ContainerError>;
     /**
      * Starts an empty container that only the owner of `publicKey` can enter, over SSH. It gets
      * nothing of this machine. Gives its port on `address`, and the key of its SSH server.
@@ -511,45 +518,65 @@ const make = Effect.fn("WorkspaceContainers.make")(function* (options: Container
     yield* mapUsers(tag);
   });
 
-  const exec: WorkspaceContainers["Service"]["exec"] = Effect.fn("WorkspaceContainers.exec")(
-    function* (id, args, { stdin, show = false } = {}) {
-      const operation = "run a command in the workspace";
-      const input = {
-        command: command!,
-        args: [
-          ...prefix,
-          "exec",
-          ...(stdin === undefined ? [] : ["-i"]),
-          containerName(id),
-          ...args,
-        ],
-        timeout: "10 minutes",
-        ...(stdin === undefined ? {} : { stdin }),
-      } as const;
-      // The engine refuses while a save freezes the workspace, and the command never ran.
-      for (let attempt = 0; attempt < 120; attempt += 1) {
-        if ((yield* status(id)) === "paused") {
-          yield* Effect.sleep("500 millis");
-          continue;
-        }
-        const result = yield* (show
-          ? Effect.map(runner.show(input), (code) => ({ code, stdout: "", stderr: "" }))
-          : runner.run(input)
-        ).pipe(
+  /** The engine refuses while a save freezes the workspace. Then this waits, and the command starts once. */
+  const inside = Effect.fn("WorkspaceContainers.inside")(function* (
+    id: string,
+    flags: ReadonlyArray<string>,
+    args: ReadonlyArray<string>,
+    how: Pick<ProcessRunner.ProcessInput, "stdin" | "timeout"> & { readonly show: boolean },
+  ) {
+    const operation = "run a command in the workspace";
+    const name = containerName(id);
+    const { show, ...input } = how;
+    // Only what the engine itself says, before the command starts and when it is about to. A command that ran must
+    // not run again.
+    const refusal = podman
+      ? /^Error: can only (?:create exec sessions on running containers|start exec sessions when their container is running)/mu
+      : new RegExp(`^(?:Error response from daemon: Container ${name} is paused|unable to upgrade to tcp, received 409)`, "mu");
+    for (let attempt = 0; attempt < 120; attempt += 1) {
+      const now = yield* status(id);
+      if (now === "absent" || now === "stopped")
+        return yield* new ContainerError({ operation, detail: "it does not run here" });
+      if (now === "running") {
+        const result = yield* runner[show ? "show" : "run"]({
+          command: command!,
+          args: [...prefix, "exec", ...flags, name, ...args],
+          ...input,
+          hide: refusal,
+        }).pipe(
           Effect.mapError(
             (cause) => new ContainerError({ operation, detail: "it did not finish", cause }),
           ),
         );
-        if (result.code === 0) return result.stdout.trim();
-        if (!/is paused|exec sessions on running containers/u.test(result.stderr))
-          return yield* new ContainerError({
-            operation,
-            detail: show ? "see above" : result.stderr.trim().slice(-400),
-          });
+        if (result.code === 0 || !refusal.test(result.stderr)) return result;
       }
-      return yield* new ContainerError({ operation, detail: "it stayed frozen for a save" });
+      yield* Effect.sleep("500 millis");
+    }
+    return yield* new ContainerError({ operation, detail: "it stayed frozen for a save" });
+  });
+  const exec: WorkspaceContainers["Service"]["exec"] = Effect.fn("WorkspaceContainers.exec")(
+    function* (id, args, { stdin, show = false } = {}) {
+      const result = yield* inside(id, stdin === undefined ? [] : ["-i"], args, {
+        timeout: "10 minutes",
+        show,
+        ...(stdin === undefined ? {} : { stdin }),
+      });
+      if (result.code === 0) return result.stdout.trim();
+      return yield* new ContainerError({
+        operation: "run a command in the workspace",
+        detail: show ? "see above" : result.stderr.trim().slice(-400),
+      });
     },
   );
+  const enter: WorkspaceContainers["Service"]["enter"] = (id, args, { terminal }) =>
+    Effect.map(
+      inside(id, [terminal ? "-it" : "-i"], args, {
+        timeout: Duration.infinity,
+        show: true,
+        stdin: { caller: true },
+      }),
+      ({ code }) => code,
+    );
 
   const lent = Effect.gen(function* () {
     const args = ["ps", "-a", "--filter", "label=roamspace-lent", "--format", "{{.Names}}\t{{.State}}"];
@@ -672,6 +699,7 @@ const make = Effect.fn("WorkspaceContainers.make")(function* (options: Container
     unpause,
     stop,
     exec,
+    enter,
     lend,
     lent,
     endLent,

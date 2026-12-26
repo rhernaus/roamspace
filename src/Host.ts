@@ -186,6 +186,12 @@ export class WorkspaceHost extends Context.Service<
       args: ReadonlyArray<string>,
       options?: { readonly stdin?: string; readonly show?: boolean },
     ) => Effect.Effect<string, WorkspaceHostError>;
+    /** Runs a command with this program's own input and output. Gives its exit code. */
+    readonly enter: (
+      name: string,
+      args: ReadonlyArray<string>,
+      options: { readonly terminal: boolean },
+    ) => Effect.Effect<number, WorkspaceHostError>;
     /** Workspaces with anything on this machine. */
     readonly local: Effect.Effect<ReadonlyArray<string>>;
     /** Those, and all others in the bucket. `missing` says why the others are not there. */
@@ -903,6 +909,12 @@ const make = Effect.fn("WorkspaceHost.make")(function* (options: {
     return yield* containers.exec((yield* requireLocal(name)).id, args, options);
   });
 
+  const enter: WorkspaceHost["Service"]["enter"] = Effect.fn("WorkspaceHost.enter")(
+    function* (name, args, options) {
+      return yield* containers.enter((yield* requireLocal(name)).id, args, options);
+    },
+  );
+
   const status = Effect.fn("WorkspaceHost.status")(function* (name: string) {
     const found = yield* readLease(name);
     const answer = yield* Effect.result(records.read(name));
@@ -962,6 +974,7 @@ const make = Effect.fn("WorkspaceHost.make")(function* (options: {
     chat,
     status,
     exec,
+    enter,
     local: localNames,
     all,
   });

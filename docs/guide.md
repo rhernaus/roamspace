@@ -99,6 +99,14 @@ The code and the recent conversation go along. Files that Git ignores and runnin
 
 This also works from a Mac. roamspace itself runs on Linux, so your laptop is then only the screen.
 
+**A command from outside:** on the machine that runs the workspace, `roamspace exec demo -- <command>` runs it inside,
+with your input and output. A save can hold the workspace still for a moment, and then `docker exec` and `podman exec`
+fail. This waits instead. Over SSH, name the program in full, because `~/.local/bin` is often not in the `PATH` there:
+
+```bash
+tar -c notes | ssh my-server '~/.local/bin/roamspace exec demo -- tar -x -C /state/workspaces'
+```
+
 ## Saves
 
 ![roamspace saves a workspace when its agents are done, and about every five minutes. When machine A breaks, you continue from the last save on machine B. Work after that save stays on machine A.](images/saves.svg)
