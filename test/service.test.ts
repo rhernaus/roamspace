@@ -32,6 +32,7 @@ it.effect(
       write("storage.json", { endpoint: "https://s3.example.com", bucket: "b", prefix: "p", region: "auto", accessKeyId: "id", secretAccessKey: "secret" });
       write("save.key", "key");
       write("restic", "");
+      NodeFS.mkdirSync(NodePath.join(home, "asks/demo/out"), { recursive: true });
       const bucket = new Map<string, { text: string; etag: number }>();
       const put = (key: string, value: unknown) =>
         bucket.set(key, { text: typeof value === "string" ? value : JSON.stringify(value), etag: (bucket.get(key)?.etag ?? 0) + 1 });
@@ -107,9 +108,13 @@ it.effect(
         assert.deepStrictEqual(old(), [2, 2]);
         yield* pass(2);
         assert.include(yield* machine.problem("demo"), "Deleting old saves did not finish");
+        // The workspace itself hears it too, for `workspace-doctor`.
+        const heard = () => NodeFS.readFileSync(NodePath.join(home, "asks/demo/out/save"), "utf8");
+        assert.match(heard(), /^\d{10}\nDeleting old saves did not finish.*\n$/u);
         isLocked = false;
         yield* pass(75);
         assert.isUndefined(yield* machine.problem("demo"));
+        assert.match(heard(), /^\d{10}\n\n$/u);
         const count = made;
         yield* pass(15);
         assert.isAbove(made, count, "and it is still saved after that");

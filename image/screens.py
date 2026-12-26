@@ -39,8 +39,9 @@ from xml.sax.saxutils import quoteattr
 
 DIR = os.environ.get("SCREENS_DIR", "/tmp/roamspace-screens")
 SOCK = f"{DIR}/service.sock"
-# Of the browser. It can get large, so it is not in memory, and not in a save.
+# Copies of the browser's profile, for who comes second. See browser.sh, also for the lock.
 PROFILES = "/state/cache/screens"
+BROWSER_LOCK = "/state/cache/roamspace/browser"
 # A file for each agent session, with its display. bash-env.sh reads it for the agent's own shell.
 SESSIONS = f"{DIR}/by-session"
 # The page to watch a screen on, and noVNC, which it uses.
@@ -219,6 +220,14 @@ class Screens:
         """Programs from an agent's own shell are not in the slice. They lose their screen, and end by that."""
         self.passwords.pop(n, None)
         self.used.pop(n, None)
+        # The browser writes down new sign-ins when it ends, and cannot do that anymore without its screen.
+        holder = ""
+        with contextlib.suppress(OSError), open(BROWSER_LOCK) as file:
+            holder = file.read().strip()
+        # Not while this has the file open itself.
+        if holder == display(n):
+            subprocess.run(["fuser", "-k", "-TERM", BROWSER_LOCK], capture_output=True)
+            subprocess.run(["flock", "-w", "5", BROWSER_LOCK, "true"], capture_output=True)
         subprocess.run(["systemctl", "--user", "stop", f"screen-{n}.slice"], capture_output=True)
         for file in glob.glob(f"{SESSIONS}/*"):
             with contextlib.suppress(OSError), open(file) as named:
@@ -657,13 +666,16 @@ def windows() -> str:
 
 @tool
 def open_url(url: str) -> str:
-    """Open a web page in the browser on your screen. Its sign-ins are gone when your session ends."""
+    """Open a web page in the browser on your screen. It keeps its sign-ins, also for other agents and later sessions."""
     if not re.match(r"(https?|file|about|data):", url):
         raise RuntimeError("Give the whole address, such as https://example.com.")
     with lock:
         n = screen()["n"]
-    spawn("chromium", "--ozone-platform=x11", "--password-store=basic", "--no-first-run",
-          "--no-default-browser-check", "--start-maximized", f"--user-data-dir={PROFILES}/{n}", url)
+    spawn("google-chrome", "--ozone-platform=x11", url)
+    time.sleep(1)
+    if os.path.isdir(f"{PROFILES}/{n}"):
+        return ("It is opening. Another agent uses the browser that keeps sign-ins, so you have a copy of it. What someone signs in "
+                "to here is gone when your session ends.")
     return "It is opening. Take a screenshot in a moment."
 
 

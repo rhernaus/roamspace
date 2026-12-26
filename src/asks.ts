@@ -203,12 +203,12 @@ export const makeAsks = (root: string) => {
           return [];
         }
       }).pipe(Effect.flatMap((old) => Effect.forEach(old, erase, { discard: true }))),
-    /** Which roamspace runs this workspace, for `image/news.sh`. */
-    tell: (name: string, version: string) =>
+    /** Which roamspace runs this workspace, for `image/news.sh`, and how its last save went, for `image/doctor.sh`. */
+    tell: (name: string, what: "version" | "save", text: string) =>
       Effect.sync(() => {
-        const file = NodePath.join(at(name, "out"), "version");
+        const file = NodePath.join(at(name, "out"), what);
         if (!NodeFS.existsSync(at(name, "out"))) return;
-        NodeFS.writeFileSync(`${file}.new`, `${version}\n`);
+        NodeFS.writeFileSync(`${file}.new`, `${text}\n`);
         NodeFS.renameSync(`${file}.new`, file);
       }),
     /** New questions, once. Null for one that makes no sense. */

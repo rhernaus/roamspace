@@ -1380,13 +1380,19 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
       return null;
     });
 
-    /** Workspaces that know which version runs them. */
-    const told = new Set<string>();
+    /** What each workspace knows of this service. */
+    const told = new Map<string, string>();
+    const tell = Effect.fnUntraced(function* (name: string, what: "version" | "save", text: string) {
+      if (told.get(`${name} ${what}`) === text) return;
+      yield* Effect.ignore(asks.tell(name, what, text));
+      told.set(`${name} ${what}`, text);
+    });
     const step = Effect.fn("WorkspaceMachine.step")(function* (name: string, state: Progress) {
       const now = yield* Clock.currentTimeMillis;
       const supervised = yield* workspaces.supervise(name);
-      if (!told.has(name)) yield* asks.tell(name, packageJson.version).pipe(Effect.ignore);
-      told.add(name);
+      yield* tell(name, "version", packageJson.version);
+      // The time in seconds, and what is wrong.
+      if (state.savedAt > 0 || state.reported) yield* tell(name, "save", `${Math.floor(state.savedAt / 1000)}\n${state.reported ?? ""}`);
       const cannot = (detail: string) =>
         Effect.andThen(cannotSave(name, state, detail), report(name, state, detail));
       if (supervised === "offline")

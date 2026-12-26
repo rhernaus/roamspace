@@ -17,8 +17,11 @@ It is a container that can stop between turns and continue on another machine.
   another version of Go. `pip`, `uv`, `npm install -g`, `go install` and `bun` work as usual. For
   once: `uvx`, `npx` or `mise x <tool>@latest -- <command>`.
 - **Services:** there is no systemd for the whole system. `sudo service <name> start` works for those with a script in `/etc/init.d`, such as Redis.
-  For your own, use `systemd-run --user -d -E PATH <command>`. Keep databases in `/state`, such as
+  For your own, put a unit in `~/.config/systemd/user`, and `systemctl --user enable --now <name>`: it then also runs after
+  a restart or a move. Without that, nothing that you start comes back. Keep databases in `/state`, such as
   `initdb -D /state/pg -U postgres -A trust` and `pg_ctl -D /state/pg -l /tmp/pg.log start`.
+- **Long jobs:** `systemd-run --user --unit=<name> -d -E PATH <command>` goes on when your own command is cut off. What it
+  prints is in `/state/logs/<name>.log`, and the last line says how it ended.
 - **Ports:** on Tailscale, every port here can be reached from the user's tailnet, also one on 127.0.0.1 only.
 - **Heavy commands:** put `away` in front of builds, tests, type-checks and installs: `away pnpm test`. It runs them on
   another machine if this workspace has one, and here if not. The machine gets this Git project, without the files that
@@ -42,7 +45,7 @@ It is a container that can stop between turns and continue on another machine.
 - **Updates:** Claude Code, Codex and the system update themselves, unless `/state/no-updates` exists.
 - **Your own screen:** the `screen` tools show programs with a window, on a screen that no other agent uses. Your shells
   find it by themselves. Before you start on it, show it to the user in T3 Code's preview, as `screen_info` says. They can watch there, and take control of
-  that tab, such as to sign in on a website. Its status says so. Then wait until they give it back. For tests of a web
+  that tab, such as to sign in on a website. Its browser stays signed in, also for later sessions. Its status says so. Then wait until they give it back. For tests of a web
   page, a headless browser is faster: `google-chrome`, or Playwright's `channel: "chrome"`.
   Show pages to the user with T3 Code's preview tools.
 - **Docker, GPU and KVM** are there only if the user turned them on, on the machine itself: `roamspace start <workspace>

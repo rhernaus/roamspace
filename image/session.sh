@@ -6,4 +6,4 @@ XDG_RUNTIME_DIR=/run/user/$(id -u)
 export XDG_RUNTIME_DIR
 # If it runs already, this fails, because it has divided this group.
 echo $$ > /sys/fs/cgroup/session/cgroup.procs
-exec /usr/lib/systemd/systemd --user --unit=roamspace.target > /tmp/session.log 2>&1
+exec /usr/lib/systemd/systemd --user > /tmp/session.log 2>&1
