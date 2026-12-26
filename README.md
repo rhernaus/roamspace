@@ -41,7 +41,7 @@ machine](docs/guide.md#what-goes-along)
 ![An agent in the workspace demo asks roamspace for a machine. If it fits in the budget that you gave the agents, such as $5 per month, roamspace rents one from a cloud provider, by the hour. The agent runs a build there, and the machine ends by itself.](docs/images/feature-rent.svg)
 
 This works in the same way. Agents can rent only after you give them a budget, and the provider sees the projects that
-go there. Agents can rent from [Boat](https://boat.dev) and Google Cloud. You can also rent from AWS, Hetzner and
+go there. Agents can rent from [Boat](https://boat.dev), AWS and Google Cloud. You can also rent from Hetzner and
 DigitalOcean yourself.
 
 ```sh
