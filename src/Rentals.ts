@@ -332,7 +332,10 @@ export const end = Effect.fn("Rentals.end")(function* (ports: RentalPorts, renta
   if (rental.bill !== undefined) return yield* finish(rental.bill);
   // Trouble with files here must not keep a machine that costs money.
   yield* Effect.ignore(door.clear(rental));
-  const found = yield* cloud.find(rental.machine);
+  // With its ID it can be deleted, also while the provider cannot say what there is.
+  const found = yield* rental.id === null
+    ? cloud.find(rental.machine)
+    : Effect.orElseSucceed(cloud.find(rental.machine), () => undefined);
   const id = rental.id ?? found;
   if (id !== undefined) yield* cloud.remove(id);
   else if ((yield* Clock.currentTimeMillis) < rental.startBy)

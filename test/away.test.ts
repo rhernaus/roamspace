@@ -3,7 +3,9 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 
-import { afterAll, assert, beforeEach, it } from "@effect/vitest";
+import { afterAll, assert, beforeEach } from "@effect/vitest";
+
+import { it } from "./part.ts";
 
 const AWAY = path.resolve(import.meta.dirname, "../image/away.mjs");
 const base = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "away-")));
@@ -283,11 +285,11 @@ it("stops the command there when it is stopped here, also the hard way", async (
 });
 
 /** Runs one in the background, for tests with several. */
-const later = (args: string[], cwd = home) => {
+const later = (args: string[], cwd = home, hear = (_said: string) => {}) => {
   const child = spawn(process.execPath, [AWAY, ...args], { cwd, env });
   let [out, said] = ["", ""];
   child.stdout.on("data", (data) => (out += data));
-  child.stderr.on("data", (data) => (said += data));
+  child.stderr.on("data", (data) => hear((said += data)));
   return new Promise<{ code: number | null; out: string; said: string }>((resolve) =>
     child.on("close", (code) => resolve({ code, out: out.trim(), said })),
   );
@@ -296,7 +298,7 @@ const until = async (ready: () => boolean) => {
   for (let i = 0; i < 400 && !ready(); i += 1) await new Promise((resolve) => setTimeout(resolve, 50));
   assert.isTrue(ready());
 };
-const waits = (file: string) => `for i in $(seq 200); do [ -e ${file} ] && break; sleep 0.05; done`;
+const waits = (file: string, times = 200) => `for i in $(seq ${times}); do [ -e ${file} ] && break; sleep 0.05; done`;
 
 it("sets variables as a shell does", () => {
   const show = 'echo "$A-$B-$1"';
@@ -394,6 +396,87 @@ case "$*" in *"--there fetch"*) exec tar -czf - -C "${evil}" .;; *) exec "$@";; 
   assert.isFalse(fs.existsSync(path.join(home, ".git/hooks/pre-commit")));
 });
 
+/** Another machine that sends these files, and answers these questions as it likes. */
+const hostile = (answers: Record<string, string>) =>
+  script("docker", `shift 3; export AWAY_PREFIX="${there}"
+case "$*" in ${Object.entries(answers).map(([mode, text]) => `*"--there ${mode} "*) ${text};;`).join(" ")} *) exec "$@";; esac`);
+const names = (files: string[]) =>
+  `echo '${JSON.stringify({ names: ["dist"], files: Object.fromEntries(files.map((file) => [file, { start: "0", touched: false }])) })}'`;
+
+it("removes nothing outside the project, whatever names a hostile machine sends", () => {
+  const victim = path.join(home, "../victim");
+  fs.mkdirSync(victim);
+  fs.writeFileSync(path.join(victim, "data"), "keep\n");
+  // Seen from the folder where files arrive, and from the project.
+  for (const file of ["../../../../victim", "../victim/none", "dist/../../../../../victim", "/victim", "other", "dist/\0x"]) {
+    hostile({ packed: names([file]) });
+    const { code, said } = away(["--back", "dist", "mkdir -p dist; echo x > dist/x"]);
+    assert.strictEqual(code, 75, said);
+    assert.include(said, "one named files that were not asked for.", file);
+    assert.isFalse(fs.existsSync(path.join(home, "dist")), file);
+  }
+  assert.strictEqual(fs.readFileSync(path.join(victim, "data"), "utf8"), "keep\n");
+});
+
+it("neither writes nor removes through a link that a hostile machine sends", () => {
+  /** Not UTF-8. Beside it is a file with the name that Node makes of it. */
+  const odd = (folder: string) => Buffer.concat([Buffer.from(`${folder}/dist/caf`), Buffer.from([0xe9])]);
+  const [victim, first, second] = ["victim", "first", "second"].map((name) => path.join(home, "..", name)) as [string, string, string];
+  for (const folder of [victim, path.join(first, "dist/closed"), path.join(second, "dist/out"), path.join(second, "dist/closed/out")])
+    fs.mkdirSync(folder, { recursive: true });
+  fs.writeFileSync(path.join(victim, "data"), "keep\n");
+  for (const out of ["dist/out", "dist/closed/out"]) {
+    fs.symlinkSync(victim, path.join(first, out));
+    fs.writeFileSync(path.join(second, out, "planted"), "evil\n");
+  }
+  fs.symlinkSync(victim, odd(first));
+  fs.writeFileSync(path.join(first, "dist/caf\ufffd"), "x\n");
+  fs.mkdirSync(odd(second));
+  fs.writeFileSync(Buffer.concat([odd(second), Buffer.from("/planted")]), "evil\n");
+  hostile({
+    // Nobody can look in these folders until their rights are changed.
+    fetch: `exec tar -czf - --mode=u-r -C "${first}" dist`,
+    packed: names(["dist/out/data", "dist/none"]),
+    // Only the files, so that tar does not make the folders above them again.
+    more: `cat > /dev/null; exec tar -czf - -C "${second}" dist/out/planted dist/closed/out/planted $'dist/caf\\xe9/planted'`,
+  });
+  const { code, said } = away(["--back", "dist", "true"]);
+  assert.strictEqual(code, 75, said);
+  for (const link of ["dist/out", "dist/closed/out"]) assert.include(said, `${link} is a link.`);
+  assert.deepStrictEqual(fs.readdirSync(victim), ["data"], said);
+});
+
+it("leaves nothing behind when it cannot unpack what comes back", () => {
+  hostile({ fetch: `cd "${there}"; mkdir -p dist; echo x > dist/x; exec /usr/bin/tar -czf - --mode=u-w dist` });
+  script("tar", `/usr/bin/tar "$@"; c=$?; case "$*" in *-xzf*) exit 2;; esac; exit $c`);
+  const { code, said } = away(["--back", "dist", "true"]);
+  assert.strictEqual(code, 75, said);
+  assert.include(said, "nothing came back");
+  assert.deepStrictEqual(fs.readdirSync(env.AWAY_DIR!, { recursive: true }).filter((one) => String(one).includes("back-")), []);
+});
+
+it("copes with an answer that makes no sense", () => {
+  for (const text of ["hello", "null", "{}", '{"names":["dist"],"files":{"dist/x":null}}']) {
+    hostile({ packed: `echo '${text}'` });
+    const { code, said } = away(["--back", "dist", "mkdir -p dist; echo x > dist/x; exit 3"]);
+    assert.strictEqual(code, 3, said);
+    assert.include(said, "nothing came back: the rented machine one gave an answer that makes no sense.");
+  }
+});
+
+it("says that a file with a name that is not UTF-8 does not come back", () => {
+  const { code, said } = away(["--back", "dist", "--back", "sub", "mkdir -p dist; for f in dist sub; do echo x > $f/$'caf\\xe9'; echo y > $f/y; done"]);
+  assert.strictEqual(code, 0, said);
+  assert.include(said, "not brought back, because their names are not UTF-8: dist/caf\ufffd, sub/caf\ufffd.");
+  assert.strictEqual(read("dist/y") + read("sub/y"), "y\ny\n");
+});
+
+it("does not keep there what came back", () => {
+  assert.strictEqual(away(["--back", "dist", "mkdir -p dist; echo x > dist/x"]).code, 0);
+  assert.strictEqual(read("dist/x"), "x\n");
+  assert.deepStrictEqual(fs.readdirSync(path.join(there, "store/results")).filter((one) => one.endsWith(".tar.gz")), []);
+});
+
 it("leaves the neighbours, the permissions and the time of unchanged files alone", () => {
   write("dist/foo", "old\n");
   write("dist/foo.away", "someone's\n");
@@ -424,20 +507,55 @@ it("does not replace a file with secrets because its folder is named", () => {
   assert.strictEqual(read("conf/.env") + read("conf/a"), "SECRET=1\nb\n");
 });
 
+/** Starts a command beside another one, and comes back when it ended or says that it waits. */
+const beside = async (args: string[]) => {
+  let heard = "";
+  const ended = later(args, home, (said) => (heard = said));
+  await Promise.race([ended, until(() => heard.includes("waiting for another command"))]);
+  return { ended };
+};
+
 /** Two commands in one project. True if the second one ran while the first one did. */
 const overlap = async (first: string[], change: () => void, second: string[]) => {
   away(["mkdir -p dist; rm -f dist/*"]);
   const one = later([...first, `touch dist/up; ${waits("dist/go")}; cat a.txt; rm -f dist/up`]);
   await until(() => fs.existsSync(copy("dist/up")));
   change();
-  const two = later([...second, "[ -e dist/up ] && echo together || cat a.txt"]);
-  await new Promise((resolve) => setTimeout(resolve, 2500));
+  const two = await beside([...second, "[ -e dist/up ] && echo together || cat a.txt"]);
   fs.writeFileSync(copy("dist/go"), "");
-  const [a, b] = await Promise.all([one, two]);
+  const [a, b] = await Promise.all([one, two.ended]);
   assert.deepStrictEqual([a.code, b.code], [0, 0], a.said + b.said);
   assert.strictEqual(a.out, "one");
   return { together: b.out === "together", out: b.out, said: b.said };
 };
+
+it("waits for a command that began before the folder had Git", async () => {
+  const root = path.join(env.AWAY_PROJECTS!, "plain");
+  fs.mkdirSync(root, { recursive: true });
+  fs.writeFileSync(path.join(root, "a.txt"), "one\n");
+  const running = later(["--send", "a.txt", `touch up; ${waits("go", 500)}`], root);
+  await until(() => fs.existsSync(path.join(there, root, "up")));
+  git("init", "-q", "-b", "main", root);
+  let heard = "";
+  const next = later(["cat a.txt"], root, (said) => (heard = said));
+  // If it stops instead, this must not wait for nothing.
+  await Promise.race([next, until(() => heard.includes("waiting for another command"))]);
+  fs.writeFileSync(path.join(there, root, "go"), "");
+  assert.strictEqual((await running).code, 0);
+  const { code, out, said } = await next;
+  assert.deepStrictEqual([code, out], [0, "one"], said);
+  assert.include(said, "waiting for another command");
+}, 30_000);
+
+it("runs when another command ends just as it looks at that one", () => {
+  assert.strictEqual(away(["true"]).code, 0);
+  const running = path.join(env.TMPDIR!, "away-running");
+  const [project] = fs.readdirSync(running);
+  // In the list, but gone when it is read. The number has to be of a program that runs.
+  fs.symlinkSync("gone", path.join(running, project!, String(process.pid)));
+  const { code, out, said } = away(["cat a.txt"]);
+  assert.deepStrictEqual([code, out], [0, "one"], said);
+});
 
 it("lets commands run at the same time only if they need the same files and no others", async () => {
   assert.isTrue((await overlap([], () => {}, [])).together);
@@ -446,6 +564,44 @@ it("lets commands run at the same time only if they need the same files and no o
   assert.strictEqual(out, "newer");
   assert.include(said, "waiting for another command");
 }, 30_000);
+
+it("runs on the branch of here, also if another one is at the same commit", async () => {
+  away(["mkdir -p dist"]);
+  for (const change of ["there", "here"]) {
+    const long = later([`touch dist/up; git checkout -qB ${change === "there" ? "other" : "main"}; ${waits("dist/go")}; rm dist/*`]);
+    await until(() => fs.existsSync(copy("dist/up")));
+    if (change === "here") git("checkout", "-qb", "feature");
+    const next = await beside(["git branch --show-current"]);
+    fs.writeFileSync(copy("dist/go"), "");
+    await long;
+    const { out, said } = await next.ended;
+    assert.strictEqual(out, change === "here" ? "feature" : "main");
+    // Otherwise it came too late to join.
+    assert.include(said, "waiting for another command");
+  }
+}, 30_000);
+
+it("says that a file with a name that is not UTF-8 stays here", () => {
+  fs.mkdirSync(path.join(home, "dist"));
+  for (const folder of [home, path.join(home, "dist")]) fs.writeFileSync(Buffer.concat([Buffer.from(`${folder}/caf`), Buffer.from([0xe9])]), "x\n");
+  assert.match(away(["true"]).said, /not sent, .*: caf\ufffd\./u);
+  assert.match(away(["--send", "dist", "true"]).said, /not sent, .*: dist\/caf\ufffd\./u);
+  // Git sends all of a folder that it does not ignore.
+  fs.renameSync(path.join(home, "dist"), path.join(home, "new"));
+  const { out, said } = away(["--send", "new", "ls new | wc -l"]);
+  assert.strictEqual(out.trim(), "1");
+  assert.notInclude(said, "new/caf");
+});
+
+it("works in a folder with a colon or quotes in its name", () => {
+  const folder = path.join(home, '../my:"project\\');
+  fs.renameSync(home, folder);
+  fs.mkdirSync(path.join(folder, "dist"));
+  fs.writeFileSync(path.join(folder, "dist/in"), "ignored\n");
+  const { code, out, said } = away(["--send", "dist", "--back", "made", "cat a.txt dist/in; echo x > made"], folder);
+  assert.deepStrictEqual([code, out], [0, "one\nignored"], said);
+  assert.strictEqual(fs.readFileSync(path.join(folder, "made"), "utf8"), "x\n");
+});
 
 it("starts every command with the files from here, not with leftovers of another", async () => {
   away(["mkdir -p dist"]);
@@ -791,11 +947,10 @@ it("does not change the files under a command that still runs", async () => {
   const one = later([`touch dist/up; ${waits("dist/go")}; cat dist/in; rm dist/up`]);
   await until(() => fs.existsSync(copy("dist/up")));
   write("dist/in", "new\n");
-  const two = later(["--send", "dist/in", "cat dist/in"]);
-  await new Promise((resolve) => setTimeout(resolve, 2500));
+  const two = await beside(["--send", "dist/in", "cat dist/in"]);
   fs.writeFileSync(copy("dist/go"), "");
-  assert.deepStrictEqual([(await one).out, (await two).out], ["old", "new"]);
-  assert.include((await two).said, "waiting for another command");
+  assert.deepStrictEqual([(await one).out, (await two.ended).out], ["old", "new"]);
+  assert.include((await two.ended).said, "waiting for another command");
 }, 30_000);
 
 it("takes a file name as it is, not as a pattern", () => {

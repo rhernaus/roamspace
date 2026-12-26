@@ -3,10 +3,17 @@ import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 
-// Coarse boot time: a lease from an earlier boot is dead even when its PID is live again.
-const bootEpochSeconds = () => Math.round(Date.now() / 1000 - NodeOS.uptime());
+/** Which start of this machine it is, or "unknown". The clock cannot tell: it can be set. */
+const bootOf = () => {
+  try {
+    return NodeFS.readFileSync("/proc/sys/kernel/random/boot_id", "utf8").replace(/[^0-9a-f]/gu, "");
+  } catch {
+    return "unknown";
+  }
+};
+const BOOT = /^[0-9a-f]{32}$/u;
 
-/** One holder across processes. Copied from T3 Code's service selection lock. */
+/** One holder across processes. Made from T3 Code's service selection lock. */
 export async function acquireLock(
   selectionPath: string,
   options?: { readonly waitForRetry?: () => Promise<void> },
@@ -16,9 +23,10 @@ export async function acquireLock(
   const directory = NodePath.dirname(selectionPath);
   NodeFS.mkdirSync(directory, { recursive: true, mode: 0o700 });
   const lock = selectionPath + ".lock";
-  const owner = `${process.pid}.${bootEpochSeconds()}.${NodeCrypto.randomUUID()}`;
+  const boot = bootOf();
+  const owner = `${process.pid}.${boot}.${NodeCrypto.randomUUID()}`;
   const candidate = `${lock}.${owner}`;
-  const deadline = Date.now() + 30_000;
+  const deadline = performance.now() + 30_000;
   const windows = NodeOS.platform() === "win32";
   const removeEmptyLock = () => {
     try {
@@ -65,10 +73,8 @@ export async function acquireLock(
         const pid = Number(pidText);
         if (!Number.isSafeInteger(pid) || pid <= 0)
           throw new Error(`Invalid lock owner at ${lock}.`);
-        const ownerBoot = Number(bootText);
-        const fromEarlierBoot =
-          Number.isSafeInteger(ownerBoot) && Math.abs(ownerBoot - bootEpochSeconds()) > 60;
-        let dead = fromEarlierBoot;
+        // A lock from an earlier start is dead, even when its PID is live again. Versions until 0.12.2 wrote a time.
+        let dead = BOOT.test(boot) && BOOT.test(bootText ?? "") && bootText !== boot;
         if (!dead) {
           try {
             process.kill(pid, 0);
@@ -88,7 +94,7 @@ export async function acquireLock(
         }
       }
       removeEmptyLock();
-      if (Date.now() >= deadline)
+      if (performance.now() >= deadline)
         throw new Error(
           `Another roamspace command is still working on this workspace (${lock}). Try again when it is done.`,
         );

@@ -58,8 +58,15 @@ export interface Said {
   readonly from: "user" | "agent";
   readonly text: string;
 }
+/** A view or a virtual table with this name could be one that never ends. An agent can put anything in this file. */
+function mustBeTable(db: DatabaseSync, name: string): void {
+  if (db.prepare("SELECT type FROM pragma_table_list WHERE schema = 'main' AND name = ?").get(name)?.type !== "table")
+    throw new Error(`there is no table ${name}`);
+}
+
 /** The last messages of a thread, the oldest first. Nothing that the user did not type counts as theirs. */
 export function readChat(db: DatabaseSync, thread: string, most: number): ReadonlyArray<Said> {
+  mustBeTable(db, "orchestration_v2_projection_messages");
   return db
     .prepare(
       `SELECT role, created_at AS at, payload_json AS payload FROM orchestration_v2_projection_messages
@@ -78,6 +85,7 @@ const BUSY = ["preparing", "queued", "starting", "running", "waiting"];
 
 /** Runs that a stop would cut short, and all runs. */
 export function countRuns(db: DatabaseSync): { readonly busy: number; readonly total: number } {
+  mustBeTable(db, "orchestration_v2_projection_runs");
   const rows = db
     .prepare("SELECT status, count(*) AS n FROM orchestration_v2_projection_runs GROUP BY status")
     .all();

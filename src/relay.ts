@@ -84,6 +84,8 @@ const Session = Schema.Struct({
   until: Schema.Int,
   /** The last command of this workspace in an earlier session. An agent can still wait for it. */
   before: Schema.optionalKey(Schema.Struct({ command: Schema.String, ...Decided.fields })),
+  /** What `refusedIn` gave for the earlier sessions of this workspace. */
+  refused: Schema.optionalKey(Schema.Array(Schema.String)),
 });
 /** Until the owner typed the code: what opens the first messages, and the private half of the key for all others. */
 const Pairing = Schema.Struct({ secret: Schema.String, key: Schema.String, until: Schema.Int });
@@ -108,6 +110,15 @@ interface Target {
 
 /** `RelayPorts.workspace` without which start it is. */
 const idOf = (workspace: string) => workspace.split(" ")[0];
+
+/** More than anyone refuses. */
+const MOST_REFUSED = 200;
+/** What the owner refused, or may have: they can do that when nobody here can read it anymore. */
+const refusedIn = ({ refused = [], before, steps }: Known) => {
+  const asked: ReadonlyArray<Pick<Step, "command" | "decision">> = before === undefined ? steps : [before, ...steps];
+  const own = asked.filter(({ decision = "unknown" }) => decision === "refused" || decision === "unknown");
+  return [...new Set([...refused, ...own.map(({ command }) => command.trim())])].slice(-MOST_REFUSED);
+};
 
 /** What the other side shows as it is, so nothing in it can hide or move something on that screen. */
 const plain = (text: string, longest = LONGEST) => {
@@ -257,6 +268,7 @@ const decodeVerdict = Schema.decodeUnknownEffect(
   ),
 );
 const FIRST = "The last command has no answer yet, so this one was not sent. Use `away --relay --wait`.";
+const REPLACED = "The user started another session. Nobody here knows whether your command ran. Ask them.";
 const AWAY = "The bucket cannot be reached now, so this was not sent. Try again later.";
 const NOTES = { yes: "", no: "This is not what you asked for. ", unsure: "It is not clear that you asked for this. " };
 
@@ -529,19 +541,20 @@ export const makeRelay = ({ root, machine, objects, workspace, check, review, ch
         const isWhole = oldFolder !== undefined && loadIfWhole(oldFolder) !== undefined;
         if (isWhole) yield* close(oldFolder);
         const session = isWhole ? loadFrom(oldFolder) : undefined;
-        const last = session?.steps.at(-1) ?? session?.before;
-        const { command, decision = "unknown" as const, code, output } = last ?? {};
         // A deleted workspace can have had the same name.
+        const mine = session !== undefined && idOf(session.workspace) === idOf(owner) ? session : undefined;
+        const { command, decision = "unknown" as const, code, output } = mine?.steps.at(-1) ?? mine?.before ?? {};
+        const refused = mine === undefined ? [] : refusedIn(mine);
         const before =
-          command === undefined || idOf(session!.workspace) !== idOf(owner)
+          command === undefined
             ? undefined
             : { command, decision, ...(code === undefined ? {} : { code }), ...(output === undefined ? {} : { output }) };
         const folder = NodePath.join(place(name), id);
         NodeFS.mkdirSync(folder, { recursive: true, mode: 0o700 });
-        writeOnce(NodePath.join(folder, "session.json"), { id, workspace: owner, goal, until, ...(before && { before }) });
+        writeOnce(NodePath.join(folder, "session.json"), { id, workspace: owner, goal, until, ...(before && { before }), ...(refused.length > 0 && { refused }) });
         const key = privateKey.export({ format: "pem", type: "pkcs8" });
         writeOnce(NodePath.join(folder, "pairing.json"), { secret, key, until: joinUntil });
-        NodeFS.writeFileSync(`${current(name)}.next`, id);
+        NodeFS.writeFileSync(`${current(name)}.next`, id, { flush: true });
         NodeFS.renameSync(`${current(name)}.next`, current(name));
         return before;
       }),
@@ -613,7 +626,7 @@ export const makeRelay = ({ root, machine, objects, workspace, check, review, ch
     // They can have changed their mind there, also just now. So nothing runs by itself if the reviewer did not see their
     // last words, or if they refused the same before.
     const isHeard = heard.some(({ from }) => from === "user") && lastTyped(yield* listen) === lastTyped(said);
-    const isRefused = session.steps.some((step) => step.decision === "refused" && step.command.trim() === command.trim());
+    const isRefused = refusedIn(session).includes(command.trim());
     const fits = judged.fits === "yes" && (!isHeard || isRefused) ? "unsure" : judged.fits;
     return {
       risk: fits === "no" ? ("high" as const) : fits === "unsure" && risk === "low" ? ("medium" as const) : risk,
@@ -659,8 +672,8 @@ export const makeRelay = ({ root, machine, objects, workspace, check, review, ch
     if (isWaiting(session)) return yield* fail(FIRST);
     if (isAway) return yield* fail(AWAY);
     const { id, folder } = session;
-    yield* alone(name, ready(name, id));
-    const { risk, fits, reason } = yield* judge(name, session, wanted);
+    const { open: known } = yield* alone(name, ready(name, id));
+    const { risk, fits, reason } = yield* judge(name, known, wanted);
     const { why, command } = wanted;
     // That took a while, so everything can be different.
     if ((yield* find(name)).isAway) return yield* fail(AWAY);
@@ -668,6 +681,9 @@ export const makeRelay = ({ root, machine, objects, workspace, check, review, ch
       name,
       Effect.gen(function* () {
         const { open, n } = yield* ready(name, id);
+        // The reviewer did not hear of that one, nor what the owner decided about it.
+        if (n !== known.steps.length + 1)
+          return yield* fail("Another command was asked while this one was being checked, so this was not sent. Look at what came of that one first.");
         const at = Math.floor((yield* Clock.currentTimeMillis) / 1000);
         const message = seal(open, n, ["command", at, risk, fits, reason, why, command, ""].join("\n"));
         // First here. `wait` sends it.
@@ -747,7 +763,7 @@ export const makeRelay = ({ root, machine, objects, workspace, check, review, ch
     while (true) {
       const step = loadFrom(folder)?.steps[n - 1];
       if (step === undefined)
-        return yield* fail("The user started another session. Nobody here knows whether your command ran. Ask them.");
+        return yield* fail(REPLACED);
       // What is written down counts, whoever got it.
       if (step.decision !== undefined) return yield* outcomeOf(step, aboutThe(step));
       const now = yield* Clock.currentTimeMillis;
@@ -771,11 +787,15 @@ export const makeRelay = ({ root, machine, objects, workspace, check, review, ch
     }
   });
 
-  /** The command that someone waits for, if it is of this session. Otherwise it is about the last one. */
+  /** The command that someone waits for, also if the owner started another session since. */
   const targetOf = Effect.fn("relay.targetOf")(function* (name: string, step: string) {
     const { session } = yield* find(name, true);
-    const [id, n] = step.split("/");
-    return id === session.id && session.steps[Number(n) - 1] !== undefined ? { folder: session.folder, n: Number(n) } : undefined;
+    const [id, n] = step.split("/") as [string, string];
+    const folder = NodePath.join(place(name), id);
+    const asked = loadIfWhole(folder);
+    // A deleted workspace can have had the same name.
+    if (asked === undefined || idOf(asked.workspace) !== idOf(session.workspace)) return yield* fail(REPLACED);
+    return { folder, n: Number(n) };
   });
   const whereOf = (folder: string) => {
     const there = read(NodePath.join(folder, "there.json"), There);

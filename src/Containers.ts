@@ -6,6 +6,7 @@ import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 
 import { ASKS, type Asks } from "./asks.ts";
+import { staysInside } from "./Contents.ts";
 import { HELPER_IMAGE, HELPER_RECIPE, localImage, RECIPE } from "./image.ts";
 import * as ProcessRunner from "./ProcessRunner.ts";
 import * as T3 from "./t3.ts";
@@ -317,7 +318,7 @@ const make = Effect.fn("WorkspaceContainers.make")(function* (options: Container
     if (helper === "running") return;
     yield* removeOne(spec.id, "helper");
     const socket = path.join(spec.directory, ...DOCKER_SOCKET);
-    yield* Effect.ignore(fs.remove(socket, { force: true }));
+    if (staysInside(spec.directory, socket)) yield* Effect.ignore(fs.remove(socket, { force: true }));
     const name = helperName(spec.id);
     const flags = yield* helperFlags;
     // Not in the workspace's folder: it holds files of other users, which no save could read.
@@ -372,6 +373,11 @@ const make = Effect.fn("WorkspaceContainers.make")(function* (options: Container
     yield* stop(spec.id);
     // Written again once this start is ready. A crash or a restore leaves an older one.
     const runtime = path.join(spec.directory, ...T3.RUNTIME);
+    if (!staysInside(spec.directory, runtime))
+      return yield* new ContainerError({
+        operation: "start the workspace",
+        detail: `a link in ${spec.directory} leads out of the workspace, where T3 Code keeps its data`,
+      });
     yield* fs
       .remove(runtime, { force: true })
       .pipe(
