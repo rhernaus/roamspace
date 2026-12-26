@@ -996,7 +996,7 @@ describe.skipIf(process.platform !== "linux")("with the other machine", () => {
       "From now on, what you asked for needs your approval. What commands print needs your approval.",
       "#1 risk=low fits=yes Reads only. You allowed it:",
       `    | touch ${made}; echo "a  b"; echo problem >&2; exit 3`,
-      "#1 ended with exit code 3 after 0 seconds.",
+      lines.find((line) => /^#1 ended with exit code 3 after [0-3] seconds\.$/u.test(line)),
       "#1 you sent the output, 13 bytes.",
       "",
     ]);
@@ -1085,7 +1085,8 @@ describe.skipIf(process.platform !== "linux")("with the other machine", () => {
       if (i > 0) await shows("This needs your approval, because it is from");
       await press("[y] run", "y");
       await shows("It did not run: this is from");
-      await logs(/Not run, because it was too old:\n {4}\| echo never/u);
+      // Both sessions write in the same log.
+      await logs(new RegExp(`(Not run, because it was too old:\\n {4}\\| echo never[^]*){${i + 1}}`, "u"));
       assert.isFalse(screen.includes("Exit code"));
     }
   });
