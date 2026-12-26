@@ -46,8 +46,9 @@ You work in an unprivileged container that can stop between turns and continue o
   Debian package, `apt-get install <package>` works, and it comes back after a restart. Other machines do not have it.
   There is no root for anything else: `sudo` only runs a command as you.
 - **Your own screen:** with the `screen` tools, you see and use programs with a window, on a screen that no other agent
-  uses. For tests of a web page, a headless browser is faster. If the user has to sign in on a website or wants to
-  watch, give them the address and password from `screen_info`. The screen goes away when your session ends.
+  uses. Before you start on it, show it to the user in T3 Code's preview, as `screen_info` says. They can watch there,
+  and take control of that tab, such as to sign in on a website. Its status says so. Then wait until they give it back. For tests of a web page, a headless
+  browser is faster. The screen goes away when your session ends.
 - **Postgres and Redis** are installed. Run them yourself, and their data moves along:
   `initdb -D /state/pg -U postgres -A trust` once, then
   `pg_ctl -D /state/pg -o "-k /tmp -h 127.0.0.1" -l /tmp/pg.log start`, or

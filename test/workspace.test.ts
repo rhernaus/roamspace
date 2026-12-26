@@ -233,6 +233,42 @@ describe.skipIf(IMAGE === undefined)("a workspace", () => {
     assert.strictEqual(inside("python3", "-c", vnc).out, "[1, 2]");
     assert.strictEqual(sh("ss -Hltn 'sport >= 5900 and sport < 5960' | awk '{print $4}' | grep -vE '^(127.0.0.1|\\[::1\\]):'"), "");
 
+    // The page to watch it on, for T3 Code's preview and for a browser on the tailnet.
+    const [, password] = /with the path \/1#(\w{8}) /u.exec((await one.use("screen_info")).text)!;
+    const get = (file: string) => sh(`curl -s --path-as-is -o /tmp/got -w '%{http_code}' http://127.0.0.1:5910${file}; head -c 9 /tmp/got`);
+    assert.strictEqual(get("/1"), "200<!doctype");
+    assert.match(get("/novnc/core/rfb.js"), /^200/u);
+    assert.match(get("/novnc/../roamspace/screen.html.js"), /^404/u);
+    assert.match(get("/novnc/../../../../etc/passwd"), /^404/u);
+    // What the page does: its connection leads to the VNC server, and says when someone uses the screen.
+    const watch = (says: string) => {
+      const script = `const s = new WebSocket("ws://127.0.0.1:5910/1"); s.binaryType = "arraybuffer";
+        s.onmessage = ({ data }) => { console.log(Buffer.from(data).toString()); s.send(process.argv[1]); s.send("nothing"); setTimeout(() => console.log("said"), 500); };`;
+      const child = spawn(engine, [...prefix, "exec", "-i", NAME, "timeout", "60", "node", "-e", script, says], { stdio: ["ignore", "pipe", "inherit"] });
+      const lines: string[] = [];
+      readline.createInterface(child.stdout).on("line", (line) => lines.push(line));
+      return { lines, said: () => until(20, () => lines.includes("said")) };
+    };
+    const click = () => one.ask("tools/call", { name: "click", arguments: { x: 720, y: 450 } });
+    const stranger = watch("control wrong-one");
+    assert.isTrue(await stranger.said());
+    assert.strictEqual(stranger.lines[0], "RFB 003.008");
+    assert.isUndefined((await click()).isError);
+    const owner = watch(`control ${password}`);
+    assert.isTrue(await owner.said());
+    const stopped = await click();
+    assert.isTrue(stopped.isError);
+    assert.include(stopped.content[0].text, "The user is using your screen now.");
+    assert.isTrue((await one.ask("tools/call", { name: "launch", arguments: { command: "xterm -T late" } })).isError);
+    assert.include((await one.use("wait", { seconds: 0 })).text, "The user is using your screen");
+    // It can still look, and the other agent notices nothing.
+    assert.strictEqual((await one.use("screenshot")).type, "image");
+    await two.use("click", { x: 720, y: 450 });
+    // Closing the page ends that.
+    sh("pkill -f 'new WebSocket'");
+    assert.strictEqual((await one.use("wait", { seconds: 1 })).text, "ok");
+    await one.use("click", { x: 720, y: 450 });
+
     // A program that uses too much memory ends alone.
     const cap = "cat /sys/fs/cgroup/session/screen.slice/screen-1.slice/memory.max";
     assert.strictEqual(sh(cap), String(6 * 1024 ** 3));

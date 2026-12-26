@@ -169,6 +169,10 @@ one [short script](../image/as-root.sh) from the image:
   that all of it can be stopped at once, and that a program that uses too much memory ends alone.
 - **T3 Code does not know about that `systemd`**, so it manages its agents as before.
 - **A screen** is an X server with a password of its own, which is new for each screen.
+- **The page to watch it** has [noVNC](https://novnc.com), and comes from the same service, on port 5910. It passes
+  everything on to the X server, which checks the password. While you click or type there, and for 10 seconds after, the
+  agent's tools refuse to do so. For longer pauses, agents are told to look at who has control in T3 Code. This is not a
+  lock: an agent can still start programs from its shell.
 - **An agent's session holds a connection** to the service that made its screen. When that closes, the screen goes.
 
 ## Limits

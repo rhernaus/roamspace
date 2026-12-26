@@ -101,10 +101,10 @@ roamspace connect work --for you@example.com   # or --tailscale
 
 ### Give each agent its own screen
 
-![Two agents in the workspace demo each use a screen of their own, with a mouse, a keyboard and a browser. You watch the second screen from your laptop, and can take over.](docs/images/feature-screens.svg)
+![Two agents in the workspace demo each use a screen of their own, with a mouse, a keyboard and a browser. You watch the second screen in T3 Code, and can take control.](docs/images/feature-screens.svg)
 
 Agents can test desktop apps and use websites without getting in each other's way. Claude Code and Codex have the tools
-for it. Ask an agent for the address of its screen, to watch it or to sign in somewhere yourself.
+for it. You watch in T3 Code, beside the chat, and take control when you want, such as to sign in somewhere.
 
 [Watch a screen, and what agents can do there](docs/guide.md#screens-for-agents)
 

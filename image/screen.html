@@ -1,0 +1,85 @@
+<!doctype html>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width">
+<title>Agent's screen</title>
+<!-- An agent's screen, live. screens.py serves it as /<number>#<password>. A browser never sends what is after the #. -->
+<style>
+  body { margin: 0; height: 100dvh; background: #18181b; color: #fff; font: 14px system-ui, sans-serif }
+  #screen { height: 100%; position: relative }
+  #status { position: fixed; bottom: 12px; left: 50%; transform: translateX(-50%); max-width: 80%; padding: 6px 14px; border-radius: 16px; background: #2563eb; pointer-events: none }
+  #status:empty { display: none }
+  /* It always has the focus. A paste, and the keyboard of a phone, need a field. */
+  #keys { position: absolute; left: 0; bottom: 0; width: 1px; height: 1px; padding: 0; border: 0; opacity: 0; resize: none }
+</style>
+<div id="screen"><textarea id="keys" aria-label="Keys for the screen" autocapitalize="off" autocomplete="off" spellcheck="false" autofocus></textarea></div>
+<div id="status" role="status">Connecting…</div>
+<script type="module">
+  import RFB from "/novnc/core/rfb.js";
+
+  const [status, keys, view] = ["status", "keys", "screen"].map((id) => document.getElementById(id));
+  const password = location.hash.slice(1);
+  const socket = new WebSocket(`${location.protocol === "https:" ? "wss" : "ws"}://${location.host}${location.pathname}`);
+  const rfb = new RFB(view, socket, { credentials: { password } });
+  rfb.scaleViewport = true;
+  rfb.focusOnClick = false;
+
+  // T3 Code has a button above its preview, and says who has control. It does not tell this page, so nothing here shows
+  // it: the two would contradict each other. While someone clicks or types here, and for a moment after, the service
+  // holds back the agent's own clicks and keys.
+  const PAUSE = 10_000;
+  let timer;
+  const control = (mine) => {
+    if (socket.readyState !== WebSocket.OPEN) return;
+    socket.send(mine ? `control ${password}` : "release");
+    rfb.viewOnly = !mine;
+  };
+  const active = () => {
+    if (rfb.viewOnly) control(true);
+    clearTimeout(timer);
+    timer = setTimeout(() => control(false), PAUSE);
+  };
+  rfb.viewOnly = true;
+  // Before noVNC gets them, so that the first click counts too.
+  for (const name of ["pointerdown", "mousedown", "touchstart", "wheel"]) view.addEventListener(name, active, { capture: true, passive: true });
+  view.addEventListener("pointermove", () => { if (!rfb.viewOnly) active(); }, { capture: true, passive: true });
+
+  let refused = false;
+  rfb.addEventListener("connect", () => { status.textContent = ""; });
+  rfb.addEventListener("securityfailure", () => { refused = true; });
+  rfb.addEventListener("disconnect", () => {
+    clearTimeout(timer);
+    status.textContent = refused
+      ? "This address is not right anymore. Ask the agent for the new one."
+      : "The connection ended. Reload the page. If that does not help, the agent's session is over, and its screen is gone.";
+  });
+
+  const type = (text) => {
+    for (const one of text.replace(/\r\n?/g, "\n")) {
+      const code = one.codePointAt(0);
+      rfb.sendKey(one === "\n" ? 0xff0d : one === "\t" ? 0xff09 : code < 0x100 ? code : 0x01000000 + code);
+    }
+  };
+  // noVNC listens on its canvas. What it does not take as a key arrives as text.
+  for (const name of ["keydown", "keyup"]) {
+    keys.addEventListener(name, (event) => {
+      if (name === "keydown") active();
+      if (event.isComposing || event.key === "Unidentified" || event.key === "Process") return;
+      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "v") {
+        // The text of a paste comes as keys, and would be shortcuts with Control, Alt or Command still down.
+        for (const held of ["Control", "Meta", "Alt", "Shift"].flatMap((one) => [`${one}Left`, `${one}Right`])) {
+          view.querySelector("canvas").dispatchEvent(new KeyboardEvent("keyup", { code: held }));
+        }
+        return;
+      }
+      if (!view.querySelector("canvas").dispatchEvent(new KeyboardEvent(name, event))) event.preventDefault();
+    });
+  }
+  keys.addEventListener("input", (event) => {
+    if (event.isComposing) return;
+    active();
+    type(keys.value);
+    keys.value = "";
+  });
+  keys.addEventListener("compositionend", () => { type(keys.value); keys.value = ""; });
+  view.addEventListener("pointerup", () => keys.focus());
+</script>
