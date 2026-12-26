@@ -370,7 +370,11 @@ const make = Effect.fn("WorkspaceHost.make")(function* (options: {
     if (lease.current === null) return false;
     const home = homeDir(name, lease.current);
     if (!(yield* local(fs.exists(home)))) return false;
-    if (lease.current.disk === true && !(yield* local(fs.exists(path.join(stateDir(name, lease.current.state), "system"))))) return false;
+    if (lease.current.disk === true) {
+      const system = yield* Effect.option(fs.stat(path.join(stateDir(name, lease.current.state), "system")));
+      // By its size, because an agent can have closed `/` to this machine's user. An empty folder has none on btrfs.
+      if (system._tag === "None" || Number(system.value.size) === 0) return false;
+    }
     // Only a new workspace has nothing yet.
     return stored?.record.snapshot === null || (yield* local(fs.readDirectory(home))).length > 0;
   });

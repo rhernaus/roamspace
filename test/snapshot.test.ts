@@ -110,6 +110,16 @@ onDisk("notices a subvolume inside, which a snapshot leaves out", (contents, sta
   }),
 );
 
+onDisk("does not pass a snapshot where it may not look", (contents, state, stage) =>
+  Effect.gen(function* () {
+    NodeFS.mkdirSync(`${state}/closed`);
+    yield* contents.snapshot(state, stage);
+    NodeFS.chmodSync(`${stage}/closed`, 0);
+    assert.include((yield* Effect.flip(contents.mustBeWhole(stage))).message, "Could not read all of the workspace");
+    assert.isTrue(yield* contents.drop(stage));
+  }),
+);
+
 onDisk("can be used if snapshots work, and a snapshot fails loudly if not", (contents, state, stage) =>
   Effect.gen(function* () {
     const parent = NodeFS.mkdtempSync(`${disk}/test-`);

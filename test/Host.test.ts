@@ -801,11 +801,18 @@ it.effect("a workspace whose /state is gone, with its system still there, never 
     yield* a.write("one");
     yield* a.save;
     const [container] = yield* a.running;
-    const state = `${container!.directory}/state`;
+    const refuses = Effect.gen(function* () {
+      for (const attempt of [Effect.asVoid(a.save), Effect.asVoid(a.release)])
+        assert.include((yield* Effect.flip(attempt)).message, "--continue-from-last-save");
+    });
+    const [state, system] = [`${container!.directory}/state`, `${container!.directory}/system`];
+    yield* fs.rename(`${system}/etc`, `${container!.directory}/etc`);
+    // Not every disk that can run this test says that an empty folder has no size, as btrfs does.
+    if (Number((yield* fs.stat(system)).size) === 0) yield* refuses;
+    yield* fs.rename(`${container!.directory}/etc`, `${system}/etc`);
     yield* fs.remove(state, { recursive: true });
     yield* fs.makeDirectory(state);
-    for (const attempt of [Effect.asVoid(a.save), Effect.asVoid(a.release)])
-      assert.include((yield* Effect.flip(attempt)).message, "--continue-from-last-save");
+    yield* refuses;
     world.containers.clear();
     for (const attempt of [Effect.asVoid(a.supervise), Effect.asVoid(a.start())])
       assert.include((yield* Effect.flip(attempt)).message, "--continue-from-last-save");

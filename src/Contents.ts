@@ -234,12 +234,13 @@ const make = Effect.gen(function* () {
   const mustBeWhole = Effect.fn("WorkspaceContents.mustBeWhole")(function* (directory: string) {
     // btrfs gives such a folder this number.
     const args = [directory, "-path", `${directory}/cache`, "-prune", "-o", "-type", "d", "-inum", "2", "-print", "-quit"];
-    // Its exit code also says that it may not look into a folder.
-    const { stdout } = yield* runner
+    const { code, stdout, stderr } = yield* runner
       .run({ command: "find", args, timeout: "5 minutes" })
       .pipe(Effect.mapError(failed("Could not read the workspace.")));
     if (stdout !== "")
       return yield* new WorkspaceContentsError({ detail: `A save would miss the btrfs subvolume ${path.relative(directory, stdout.trim())}.` });
+    // Where it may not look, there can be one too.
+    if (code !== 0) return yield* new WorkspaceContentsError({ detail: `Could not read all of the workspace. ${stderr.trim().slice(-300)}` });
   });
   const sync = (directory: string) =>
     Effect.asVoid(run("Could not write the workspace to disk.", "sync", ["-f", directory]));
