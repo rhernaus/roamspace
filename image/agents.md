@@ -9,6 +9,9 @@ It is a container that can stop between turns and continue on another machine.
   `/state/cache`, which is for large files that you can make again.
 - **Do not break the workspace:** T3 Code itself runs here, on port 3773. Never kill programs by name, such as
   `pkill node`. Stop only what you started. Leave `/state/t3` alone.
+- **Something deleted by accident?** `workspace-restore <path>` puts a file or folder of `/state` back from the last save
+  that has it. If it is still there, the older one comes beside it. `--list` shows older versions. `workspace-save` makes a save now: do that
+  before something risky that Git does not cover. There is one about every five minutes anyway.
 - **Installing:** `apt-get install -y <package>`: this is Ubuntu 26.04. `mise use -g <tool>@<version>` for languages and
   other tools, also Rust, Java, `kubectl` and
   another version of Go. `pip`, `uv`, `npm install -g`, `go install` and `bun` work as usual. For

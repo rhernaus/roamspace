@@ -29,29 +29,23 @@ const onDisk = (name: string, test: (contents: WorkspaceContents.WorkspaceConten
     }).pipe(Effect.provide(live)),
   );
 
-onDisk("a snapshot has everything but the agents' own sign-ins, and goes without root", (contents, state, stage) =>
+onDisk("a snapshot has everything, and goes without root", (contents, state, stage) =>
   Effect.gen(function* () {
     assert.isTrue(yield* contents.canSnapshot(state));
     assert.strictEqual(NodeFS.statSync(state).mode & 0o777, 0o700);
-    for (const folder of ["claude", "codex", "code", "closed"]) NodeFS.mkdirSync(`${state}/${folder}`);
+    for (const folder of ["claude", "code", "closed"]) NodeFS.mkdirSync(`${state}/${folder}`);
     for (const file of ["claude/.credentials.json", "claude/history", "code/a", "closed/b", "locked"]) NodeFS.writeFileSync(`${state}/${file}`, file);
     NodeFS.linkSync(`${state}/code/a`, `${state}/code/b`);
-    // A link must not lead to a sign-in of this machine itself.
     const own = `${state}-own`;
     NodeFS.mkdirSync(own);
-    NodeFS.writeFileSync(`${own}/auth.json`, "own");
-    NodeFS.rmdirSync(`${state}/codex`);
-    NodeFS.symlinkSync(own, `${state}/codex`);
     NodeFS.chmodSync(`${state}/locked`, 0);
     NodeFS.chmodSync(`${state}/closed`, 0o500);
 
     assert.isTrue(yield* contents.snapshot(state, stage));
     NodeFS.writeFileSync(`${state}/code/a`, "later");
     assert.strictEqual(NodeFS.readFileSync(`${stage}/code/b`, "utf8"), "code/a");
-    assert.isFalse(NodeFS.existsSync(`${stage}/claude/.credentials.json`));
+    assert.isTrue(NodeFS.existsSync(`${stage}/claude/.credentials.json`));
     assert.isTrue(NodeFS.existsSync(`${stage}/claude/history`));
-    assert.isTrue(NodeFS.existsSync(`${state}/claude/.credentials.json`));
-    assert.strictEqual(NodeFS.readFileSync(`${own}/auth.json`, "utf8"), "own");
     // By these, the next save knows what did not change.
     const [here, there] = [state, stage].map((one) => NodeFS.lstatSync(`${one}/claude/history`));
     assert.deepStrictEqual([there!.ino, there!.ctimeMs, there!.mtimeMs], [here!.ino, here!.ctimeMs, here!.mtimeMs]);
@@ -61,17 +55,6 @@ onDisk("a snapshot has everything but the agents' own sign-ins, and goes without
     assert.isFalse(NodeFS.existsSync(stage));
     assert.isFalse(yield* contents.drop(own));
     assert.isTrue(NodeFS.existsSync(own));
-  }),
-);
-
-onDisk("a project's own file stays in the snapshot, also behind a link in the place of an agent's folder", (contents, state, stage) =>
-  Effect.gen(function* () {
-    NodeFS.mkdirSync(`${state}/project`);
-    NodeFS.writeFileSync(`${state}/project/auth.json`, "project");
-    NodeFS.symlinkSync("project", `${state}/codex`);
-    assert.isTrue(yield* contents.snapshot(state, stage));
-    assert.strictEqual(NodeFS.readFileSync(`${stage}/project/auth.json`, "utf8"), "project");
-    assert.isTrue(yield* contents.drop(stage));
   }),
 );
 

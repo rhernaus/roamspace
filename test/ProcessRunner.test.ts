@@ -47,3 +47,15 @@ it.live("a command that hangs takes along what it started, if it has a group of 
     assert.deepInclude(yield* run("echo one | cat; exit 2", { group: true }), { code: 2, stdout: "one\n" });
   }),
 );
+
+it.live("of a command that says a lot, only the lines that count stay", () =>
+  Effect.gen(function* () {
+    // More than fits in memory for the output, and a last line without an end.
+    const script = "echo first; yes 'nothing here' | head -c 20000000; echo; printf 'last é'";
+    const { stdout } = yield* run(script, { lines: (line) => !line.startsWith("nothing") && line !== "" });
+    assert.strictEqual(stdout, "first\nlast é");
+    assert.strictEqual((yield* run("printf 12345", { most: 3 })).stdout, "345");
+    // As much as the list of saves of some months.
+    assert.lengthOf((yield* run("yes | head -c 20000000", { most: 400_000_000 })).stdout, 20_000_000);
+  }),
+);

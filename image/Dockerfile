@@ -135,6 +135,7 @@ COPY --chmod=755 start.sh /usr/local/bin/start-workspace
 COPY --chmod=755 lent.sh /usr/local/bin/start-lent
 COPY --chmod=755 tailscale.sh /usr/local/bin/tailscale
 COPY --chmod=755 away.mjs /usr/local/bin/away
+COPY --chmod=755 saves.mjs /usr/local/bin/workspace-save
 COPY --chmod=755 screens.py /usr/local/bin/screens
 COPY screen.html /usr/local/share/roamspace/screen.html
 COPY --chmod=755 apt.sh /usr/local/bin/apt-get
@@ -151,7 +152,7 @@ COPY --chmod=755 as-root.sh /usr/local/lib/roamspace/as-root
 COPY --chmod=755 changes.py /usr/local/lib/roamspace/changes
 COPY --chmod=755 session.sh /usr/local/lib/roamspace/session
 # The last two are what as-root.sh compares with: what is not in them, an agent added or changed.
-RUN cd /usr/local/bin && ln -s apt-get apt && ln -s apt-get apt-cache \
+RUN cd /usr/local/bin && ln -s workspace-save workspace-restore && ln -s apt-get apt && ln -s apt-get apt-cache \
     && ln -s systemctl service && ln -s systemctl systemd-run && ln -s systemctl journalctl \
     && echo '. /usr/local/lib/roamspace/bash-env' >> /etc/bash.bashrc \
     && sed -i '1i [ -n "${CLAUDE_CONFIG_DIR:-}" ] || . /etc/profile.d/roamspace.sh # a command over SSH' /etc/bash.bashrc && visudo -cq \

@@ -56,6 +56,10 @@ const makeWorld = Effect.gen(function* () {
   let busy = 0;
   let asking = 0;
   const entered: string[] = [];
+  /** What happens just before old saves are looked for. */
+  let meanwhile = () => {};
+  /** In how many saves each search looked. */
+  const searched: number[] = [];
   let copyTakes = 0;
   const missingImages = new Set<string>();
   const offline = new Set<string>();
@@ -216,6 +220,45 @@ const makeWorld = Effect.gen(function* () {
               ),
             ),
           ),
+        all: (workspace) =>
+          external(
+            Effect.sync(() =>
+              [...snapshots].flatMap(([id, save]) => (save.workspace === workspace ? [{ id, at: Number(id) }] : [])),
+            ),
+          ),
+        // A file is there if the work has its name on a line of its own. Its version is how much work there is.
+        find: (_workspace, ids, wanted) =>
+          external(
+            Effect.sync(() => {
+              searched.push(ids.length);
+              return new Map(
+                ids.flatMap((id) => {
+                  const { work } = snapshots.get(id)!;
+                  const has = work.split("\n").includes(wanted.slice(1));
+                  return has ? [[id, { kind: "file" as const, size: work.length, changed: "" }] as const] : [];
+                }),
+              );
+            }),
+          ),
+        weigh: () => Effect.sync(() => size),
+        bring: (_workspace, snapshot, _file, target) =>
+          external(Effect.orDie(fs.writeFileString(path.join(target, "brought"), snapshots.get(snapshot)!.work))),
+        // The most that a setting could ever delete.
+        surplus: (workspace, _keep, always) =>
+          external(
+            Effect.sync(() => meanwhile()).pipe(Effect.map(() =>
+              [...snapshots].flatMap(([id, save]) =>
+                save.workspace === workspace && !always.includes(id) ? [id] : [],
+              ),
+            )),
+          ),
+        free: () => external(Effect.void),
+        thin: (_workspace, ids) =>
+          external(
+            Effect.sync(() => {
+              for (const id of ids) snapshots.delete(id);
+            }),
+          ),
         remove: (workspace) =>
           external(
             Effect.sync(() => {
@@ -321,6 +364,11 @@ const makeWorld = Effect.gen(function* () {
         use((host) => host.start({ name: NAME, ...input })),
       release: use((host) => host.release(NAME)),
       save: use((host) => host.save(NAME)),
+      history: (wanted?: string) => use((host) => host.history(NAME, wanted)),
+      bring: (wanted: string, to: string, save?: string) =>
+        use((host) => host.bring({ name: NAME, file: wanted, save, directory: to, copies: 2 })),
+      weighKeep: use((host) => host.weighKeep(NAME, KEEP)),
+      thin: use((host) => host.thin(NAME, KEEP)),
       enter: use((host) => host.enter(NAME, ["true"], false)),
       plan: (force = false) => use((host) => host.planRemoval({ name: NAME, force })),
       remove: (force = false) =>
@@ -357,6 +405,10 @@ const makeWorld = Effect.gen(function* () {
     snapshots,
     containers,
     entered,
+    searched,
+    onSurplus: (what: () => void) => {
+      meanwhile = what;
+    },
     docker,
     kept,
     volumes,
@@ -401,6 +453,7 @@ const makeWorld = Effect.gen(function* () {
   };
 });
 
+const KEEP = { days: 1, daily: 0, monthly: 0 };
 const provide = Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer));
 
 /** Repeats a scenario in a fresh world, crashing it at each external step in turn. */
@@ -1504,4 +1557,138 @@ it.effect("a workspace that comes straight back uses the files that stayed", () 
     assert.strictEqual(running!.directory, left);
     assert.lengthOf((yield* a.status).kept, 0);
   }).pipe(Effect.scoped, provide),
+);
+
+it.effect("deleting old saves never takes what a start needs, also after a crash at any step", () =>
+  atEveryStep((at, when) =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const world = yield* makeWorld;
+        const [a, b] = [world.machine("a"), world.machine("b")];
+        yield* a.start({ create: { image } });
+        for (const line of ["one", "two", "three"]) {
+          yield* a.write(line);
+          yield* a.save;
+        }
+        const more = yield* world.crashing(
+          at,
+          when,
+          Effect.gen(function* () {
+            yield* a.thin;
+            yield* a.write("four");
+            yield* a.save;
+            yield* a.thin;
+          }),
+        );
+        // Whatever happened, the last save that the record names is there, and has all work of before.
+        const { record } = [...world.objects.values()][0]!;
+        assert.isTrue(world.snapshots.has(record.snapshot!));
+        assert.include(world.snapshots.get(record.snapshot!)!.work, "three");
+        // The machine still knows that the workspace is its own.
+        yield* a.supervise;
+        assert.include(yield* a.work, "three");
+        yield* a.thin;
+        yield* a.release;
+        yield* b.start();
+        assert.include(yield* b.work, "three");
+        yield* b.write("five");
+        yield* b.save;
+        assert.isNumber(yield* b.thin);
+        assert.isTrue(world.snapshots.has([...world.objects.values()][0]!.record.snapshot!));
+        return more;
+      }),
+    ),
+  ).pipe(provide),
+);
+
+it.effect("only the machine that had a workspace last deletes its old saves, also when it rests", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const world = yield* makeWorld;
+      const [a, b] = [world.machine("a"), world.machine("b")];
+      yield* a.start({ create: { image } });
+      yield* a.save;
+      yield* a.write("one");
+      yield* a.save;
+      assert.deepStrictEqual(yield* b.weighKeep, { saves: 2, surplus: 1 });
+      assert.isNull(yield* b.thin);
+      assert.strictEqual(yield* a.thin, 1);
+      // Right after a release, another machine reads the saves.
+      yield* a.write("two");
+      yield* a.release;
+      assert.isNull(yield* a.thin);
+      yield* TestClock.adjust("25 hours");
+      assert.isNull(yield* b.thin);
+      assert.strictEqual(yield* a.thin, 1);
+      yield* b.start();
+      assert.include(yield* b.work, "two");
+      yield* b.save;
+      assert.isNull(yield* a.thin);
+      assert.strictEqual(yield* b.thin, 1);
+    }),
+  ).pipe(provide),
+);
+
+it.effect("a save that came while old ones were looked for stays, also with a clock that is behind", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const world = yield* makeWorld;
+      const a = world.machine("a");
+      yield* a.start({ create: { image } });
+      yield* a.save;
+      const [stored] = [...world.objects.values()];
+      const late = "f".repeat(64);
+      const publish = (change: object) => () => {
+        world.snapshots.set(late, { workspace: stored!.record.workspace, work: "late" });
+        const record = { ...[...world.objects.values()][0]!.record, snapshot: late, ...change };
+        world.objects.set(NAME, { record, etag: JSON.stringify(record) });
+      };
+      // Another machine took over.
+      world.onSurplus(publish({ claim: "other", machine: "b" }));
+      assert.isNull(yield* a.thin);
+      assert.strictEqual(world.snapshots.size, 2);
+      // This machine itself made one.
+      world.objects.set(NAME, stored!);
+      const own = yield* a.save.pipe(Effect.map(({ snapshot }) => snapshot));
+      world.onSurplus(() => {});
+      assert.isNumber(yield* a.thin);
+      assert.deepStrictEqual([...world.snapshots.keys()], [own]);
+    }),
+  ).pipe(provide),
+);
+
+it.effect("a file comes back from the newest save that has it, on any machine", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const world = yield* makeWorld;
+      const fs = yield* FileSystem.FileSystem;
+      const [a, b] = [world.machine("a"), world.machine("b")];
+      yield* a.start({ create: { image } });
+      const [container] = yield* a.running;
+      const work = (text: string) =>
+        Effect.andThen(fs.writeFileString(`${container!.directory}/work.txt`, text), a.save);
+      for (const text of ["x", "notes\n", "notes\n", "notes\nmore", "x", "x", "x", "x", "x", "x", "x"]) yield* work(text);
+
+      const { saves, newest, versions } = yield* b.history("/notes");
+      assert.lengthOf(saves, 11);
+      assert.strictEqual(newest?.at, 4);
+      // Each version once, with the first save that has it.
+      assert.deepStrictEqual(versions.map(({ at }) => at), [4, 2]);
+      // First in the last one, then in the four before it, and then in the rest.
+      assert.deepStrictEqual(world.searched.slice(0, 3), [1, 4, 6]);
+
+      const to = yield* fs.makeTempDirectoryScoped();
+      assert.strictEqual((yield* b.bring("/notes", to)).at, 4);
+      assert.strictEqual(yield* fs.readFileString(`${to}/brought`), "notes\nmore");
+      assert.strictEqual((yield* b.bring("/notes", to, saves[1]!.id)).at, 2);
+      const refusal = (effect: Effect.Effect<unknown, { readonly message: string }>) =>
+        Effect.map(Effect.flip(effect), ({ message }) => message);
+      assert.include(yield* refusal(b.bring("/other", to)), "None of the last 11 saves");
+      assert.include(yield* refusal(b.bring("/notes", to, saves[0]!.id)), "does not have /state/notes");
+      assert.include(yield* refusal(b.bring("/notes", to, "f".repeat(64))), "has no save");
+      world.grow(2 ** 60);
+      assert.include(yield* refusal(b.bring("/notes", to)), "no room");
+      assert.strictEqual((yield* b.history("/other")).newest, undefined);
+    }),
+  ).pipe(provide),
 );

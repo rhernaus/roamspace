@@ -16,6 +16,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 
 import { makeAsks } from "../src/asks.ts";
+import { answerSaved } from "../src/saved.ts";
 import * as WorkspaceContainers from "../src/Containers.ts";
 import * as ProcessRunner from "../src/ProcessRunner.ts";
 
@@ -149,6 +150,38 @@ describe.skipIf(IMAGE === undefined)("a workspace", () => {
     assert.include(known.errors, "mise use -g kubectl@latest");
     // Many scripts only look what is there.
     assert.strictEqual(sh("echo 'restic version 2> /dev/null; echo $?' > /tmp/look.sh; bash /tmp/look.sh; ls /state/mise/shims | grep -c restic"), "127\n0");
+  });
+
+  it("lets an agent save, and get back what it deleted", { timeout: 60_000 }, async () => {
+    const save = { id: "ab".repeat(32), at: Date.now(), kind: "folder", size: 0, changed: "" } as const;
+    const ports: Parameters<typeof answerSaved>[0] = {
+      workspaces: {
+        status: () => Effect.succeed({ owned: true, record: { state: "active" } } as never),
+        history: () => Effect.die("not asked for"),
+        bring: ({ file, directory }) =>
+          Effect.sync(() => {
+            fs.mkdirSync(path.join(directory, path.basename(file)));
+            fs.writeFileSync(path.join(directory, path.basename(file), "a"), "back", { mode: 0o600 });
+            return save;
+          }),
+      },
+      save: () => Effect.succeed({ until: Date.now(), problem: null, without: null, save: save.id }),
+      out: (name) => asks.folders(name).out,
+    };
+    const script = "mkdir -p /state/workspaces/saved && cd /state/workspaces/saved && workspace-save && workspace-restore gone && cat gone/a && sudo $(command -v workspace-restore) by-root && stat -c %U by-root/a";
+    const child = spawn(engine, [...prefix, "exec", NAME, "bash", "-c", script], { stdio: ["ignore", "pipe", "inherit"] });
+    let out = "";
+    child.stdout.on("data", (chunk) => (out += chunk));
+    let code: number | null | undefined;
+    child.on("close", (ended) => (code = ended));
+    while (code === undefined) {
+      for (const { id, ask } of Effect.runSync(asks.take("demo", Date.now())))
+        await Effect.runPromise(answerSaved(ports, "demo", id, ask!, (answer) => asks.answer("demo", id, answer)));
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    }
+    assert.strictEqual(code, 0, out);
+    assert.match(out, /^Saved, with .* save abababab\.\nRestored gone from .*\nbackRestored by-root from .*\nt3\n$/u);
+    assert.deepStrictEqual(fs.readdirSync(path.join(asks.folders("demo").out, "restored")), []);
   });
 
   it("gives an agent that is root nothing of the machine", () => {

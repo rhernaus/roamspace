@@ -29,6 +29,10 @@ export interface ProcessInput {
   readonly group?: boolean;
   /** `caller`: what this program itself gets as input. */
   readonly stdin?: string | { readonly file: string } | { readonly caller: true };
+  /** Only these lines of the output, for a command that says far more than anyone needs. */
+  readonly lines?: (line: string) => boolean;
+  /** How many characters of the output stay, from its end. */
+  readonly most?: number;
 }
 
 export interface ProcessOutput {
@@ -69,14 +73,21 @@ const launch = (input: ProcessInput, output: "collect" | "show") =>
       } catch {} // Nothing is left.
       return true;
     };
-    const collect = (stream: NodeJS.ReadableStream | null) => {
+    const collect = (stream: NodeJS.ReadableStream | null, wanted?: (line: string) => boolean) => {
       let text = "";
+      let rest = "";
       stream?.setEncoding("utf8");
       // The end says how it went.
-      stream?.on("data", (chunk: string) => (text = (text + chunk).slice(-MAX_OUTPUT)));
-      return () => text;
+      const add = (more: string) => (text = (text + more).slice(-(input.most ?? MAX_OUTPUT)));
+      stream?.on("data", (chunk: string) => {
+        if (wanted === undefined) return add(chunk);
+        const lines = (rest + chunk).split("\n");
+        rest = lines.pop()!;
+        add(lines.filter(wanted).map((line) => `${line}\n`).join(""));
+      });
+      return () => (rest !== "" && wanted?.(rest) === true ? text + rest : text);
     };
-    const [stdout, stderr] = [collect(child.stdout), collect(child.stderr)];
+    const [stdout, stderr] = [collect(child.stdout, input.lines), collect(child.stderr)];
     const failed = (detail: string) =>
       resume(Effect.fail(new ProcessError({ command: input.command, detail })));
     child.on("error", (error) => failed(`did not start: ${error.message}`));

@@ -2,7 +2,8 @@
 
 This is what happens inside. To use roamspace, you only need the [guide](guide.md).
 
-[Parts](#the-parts) · [Ownership](#one-owner-at-a-time) · [Moving](#moving) · [Extra machines](#extra-machines) ·
+[Parts](#the-parts) · [Ownership](#one-owner-at-a-time) · [Old saves](#restoring-and-deleting-old-saves) ·
+[Moving](#moving) · [Extra machines](#extra-machines) ·
 [Relay](#commands-where-only-you-can-log-in) · [Root and screens](#root-and-screens) · [Limits](#limits) · [Security](#security)
 
 ## The parts
@@ -11,7 +12,7 @@ A workspace is an ordinary T3 Code server in a container. Everything that it mus
 decides which machine runs that folder, and copies it to your storage, which is always an S3 bucket: by default one that
 roamspace itself runs [on your first machine](guide.md#your-own-storage), or one of a provider.
 
-![A workspace is a container on one of your machines, with an unmodified T3 Code server and one folder that is saved and moves as a whole: threads, code, agent memory, identity and tools. The normal sign-in of Claude Code and Codex, and caches, stay on the machine. Beside it run an optional Docker helper and the roamspace service, which works with your storage. Heavy commands can go to extra machines.](images/parts.svg)
+![A workspace is a container on one of your machines, with an unmodified T3 Code server and one folder that is saved and moves as a whole: threads, code, agent memory, identity and tools. Caches stay on the machine. Beside it run an optional Docker helper and the roamspace service, which works with your storage. Heavy commands can go to extra machines.](images/parts.svg)
 
 | In the bucket | Encrypted |
 | --- | --- |
@@ -20,6 +21,7 @@ roamspace itself runs [on your first machine](guide.md#your-own-storage), or one
 | **The last command and answer** of a `roamspace relay` session | Yes, with a secret of that session |
 | **Who runs which workspace** | No |
 | **Budgets**, and what agents rented | No |
+| **Which old saves to keep** | No |
 | **Machines that lend**, how busy they are and who uses them | No |
 
 ## One owner at a time
@@ -43,6 +45,21 @@ After [a lost machine](guide.md#when-a-machine-is-lost), two more rules hold for
 - **It numbers its events anew.** Devices remember a position in T3 Code's event log, and cannot tell that it came from
   another copy ([pingdotgg/t3code#63536](https://github.com/pingdotgg/t3code/issues/63536)). With numbers that no other
   copy used, they load the full, correct list.
+
+## Restoring and deleting old saves
+
+- **An agent never reads the storage.** `workspace-restore` asks the service with a small file, as `away` does. The
+  service puts the file or folder where the workspace can only read, and the command copies it from there. So nothing in
+  a workspace decides where the service writes. The service deletes its copy after that, or after an hour.
+- **It needs room twice** for a moment, and refuses if the disk does not have that.
+- **A search looks at the last 1,000 saves.**
+- **Your choice is one object in the storage.** Each machine looks at it every five minutes. If it cannot be read, nothing
+  is deleted.
+- **Only the machine that has a workspace, or had it last, deletes its old saves.** It never deletes the one that the ownership record
+  names, because the next start needs it.
+- **Each day, it packs at most 500 MB again.** So with many saves, it can take some days until all room is free.
+- **Was a machine lost while it did this?** The next one can start the workspace at once, but its first new save can take
+  half an hour. Until then, restic respects the lock of the lost machine.
 
 ## Moving
 
@@ -198,7 +215,7 @@ Agents are root in the container, and nothing on your machine:
 | Who | Can | Cannot |
 | --- | --- | --- |
 | **A machine that you add** | Read, change and delete every workspace: it has the bucket's keys and the save key | Nothing is out of its reach |
-| **An agent in a workspace** | Use its agent sign-in, the network, and machines that lend. Send any project of the workspace to a provider, if you rented a machine or gave it a budget | Get the bucket's keys, the save key or the provider's key |
+| **An agent in a workspace** | Use its agent sign-in, the network, and machines that lend. Get files of its own workspace back from saves. Send any project of the workspace to a provider, if you rented a machine or gave it a budget | Get the bucket's keys, the save key or the provider's key |
 | **A container on a machine that lends** | Run any command, and use that machine's network | See that machine's own files, or reach other containers directly |
 | **A rented machine and its provider** | See the projects sent there, with their Git history, and what commands print | Open your saves, or get your sign-ins |
 | **An agent, with `roamspace relay`** | Ask for commands on the machine where you started it. They have all the rights of your account there. [What you asked for can run by itself](#commands-where-only-you-can-log-in), if you chose that | Run anything else without your approval, or see output that you keep |
@@ -215,9 +232,9 @@ Agents are root in the container, and nothing on your machine:
 - **Only files named with `--back` are written at home.** Files that can start programs or hold secrets, such as
   `.husky` or `.env`, must be named themselves. Git's own files never come back, and nothing does from a command that
   was cut off.
-- **Saves contain sign-ins:** the T3 home's own keys and sessions, the workspace's Tailscale key, `gh`'s, and [those of
-  other agents or a second account](guide.md#other-agents-and-accounts). The normal one of Claude Code and Codex is left
-  out.
+- **Saves contain sign-ins and secrets:** everything in `/state` except the cache. That includes the sign-ins of agents and
+  `gh`, T3 Code's keys, the workspace's Tailscale key, and what you typed on a card for a secret. They stay in old saves
+  until [those are deleted](guide.md#delete-old-saves).
 - **Each container on a machine that lends opens one SSH port**, by default on the Tailscale address, for one key.
   Docker opens that port past `ufw`, so be careful with `--address` on a machine that is reachable from the internet.
 - **Agents are root in their container**, and can ask almost anything of the kernel. A bug in the kernel is easier to reach from

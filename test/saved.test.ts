@@ -1,0 +1,242 @@
+/** The commands of image/saves.mjs, with what the service answers. */
+import { execFileSync, spawn } from "node:child_process";
+import * as fs from "node:fs";
+import * as os from "node:os";
+import * as path from "node:path";
+
+import { afterAll, assert, beforeEach, it } from "@effect/vitest";
+import * as Effect from "effect/Effect";
+
+import { makeAsks } from "../src/asks.ts";
+import { answerSaved, placeOf, type SavedPorts, someOf } from "../src/saved.ts";
+import { surplusOf } from "../src/Saves.ts";
+import { WorkspaceRefusedError } from "../src/Host.ts";
+
+const base = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "saved-")));
+afterAll(() => fs.rmSync(base, { recursive: true, force: true }));
+const bin = path.join(base, "bin");
+fs.mkdirSync(bin);
+for (const name of ["workspace-save", "workspace-restore"]) {
+  fs.writeFileSync(path.join(bin, `${name}.mjs`), fs.readFileSync("image/saves.mjs"));
+}
+
+const SAVE = "ab".repeat(32);
+const AT = Date.parse("2026-12-26T12:00:00Z");
+let count = 0;
+let root: string;
+let state: string;
+/** What the save has. */
+let saved: string;
+let asks: ReturnType<typeof makeAsks>;
+let ports: SavedPorts;
+let brought: Array<{ file: string; save: string | undefined }>;
+const put = (folder: string, file: string, text: string) => {
+  fs.mkdirSync(path.dirname(path.join(folder, file)), { recursive: true });
+  fs.writeFileSync(path.join(folder, file), text);
+  fs.utimesSync(path.join(folder, file), 1000, 1000);
+};
+const read = (file: string) => fs.readFileSync(path.join(state, file), "utf8");
+const refuse = (detail: string) => new WorkspaceRefusedError({ reason: "missing", detail });
+
+beforeEach(async () => {
+  root = path.join(base, String((count += 1)));
+  [state, saved] = [path.join(root, "state"), path.join(root, "saved")];
+  for (const one of [state, saved]) fs.mkdirSync(one, { recursive: true });
+  asks = makeAsks(path.join(root, "asks"));
+  await Effect.runPromise(asks.prepare("demo"));
+  brought = [];
+  const found = (file: string) => {
+    const stat = fs.lstatSync(path.join(saved, file), { throwIfNoEntry: false });
+    return stat && { id: SAVE, at: AT, kind: stat.isDirectory() ? ("folder" as const) : ("file" as const), size: stat.size, changed: "" };
+  };
+  ports = {
+    workspaces: {
+      status: () => Effect.succeed({ owned: true, record: { state: "active" } } as never),
+      history: (_name, file) => {
+        const newest = found(file!);
+        return Effect.succeed({
+          saves: [{ id: "cd".repeat(32), at: AT - 1000 }, { id: SAVE, at: AT }],
+          newest,
+          versions: newest?.kind === "file" ? [newest] : [],
+          hasOlder: false,
+        });
+      },
+      bring: ({ file, save, directory }) =>
+        Effect.suspend(() => {
+          brought.push({ file, save });
+          const one = found(file);
+          if (one === undefined) return Effect.fail(refuse(`No save has /state${file}.`));
+          execFileSync("cp", ["-a", path.join(saved, file), directory]);
+          return Effect.succeed(one);
+        }),
+    },
+    save: () => Effect.succeed({ until: AT, problem: null, without: null, save: SAVE }),
+    out: (name) => asks.folders(name).out,
+  };
+});
+
+const run = async (command: "workspace-save" | "workspace-restore", args: string[], { cwd = state, serves = true, first = "" } = {}) => {
+  const child = spawn(process.execPath, [path.join(bin, `${command}.mjs`), ...args], {
+    cwd,
+    env: { ...process.env, PATH: `${first}:${process.env.PATH}`, TZ: "UTC", AWAY_ASKS: path.join(root, "asks/demo"), SAVES_STATE: state, SAVES_SILENT_MS: "1500" },
+  });
+  let [out, errors] = ["", ""];
+  child.stdout.on("data", (chunk) => (out += chunk));
+  child.stderr.on("data", (chunk) => (errors += chunk));
+  let isOver = false;
+  const over = new Promise<number | null>((resolve) => child.on("close", (code) => resolve(((isOver = true), code))));
+  while (!isOver && serves) {
+    for (const { id, ask } of Effect.runSync(asks.take("demo", Date.now())))
+      await Effect.runPromise(answerSaved(ports, "demo", id, ask!, (answer) => asks.answer("demo", id, answer)));
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  }
+  return { code: await over, out, errors };
+};
+const leftovers = () => fs.readdirSync(path.join(root, "asks/demo/out/restored"));
+
+it("a deleted folder comes back, also by a path from inside the project or through a link", async () => {
+  put(saved, "workspaces/site/docs/a.md", "a");
+  put(saved, "workspaces/site/docs/deep/b.md", "b");
+  // As Go does it.
+  fs.chmodSync(path.join(saved, "workspaces/site/docs/deep"), 0o555);
+  fs.mkdirSync(path.join(state, "workspaces/site"), { recursive: true });
+  fs.symlinkSync("workspaces/site", path.join(state, "link"));
+  const { code, out } = await run("workspace-restore", ["docs"], { cwd: path.join(state, "workspaces/site") });
+  assert.deepStrictEqual([code, out], [0, "Restored docs from the save of 2026-12-26 12:00:00 (abababab).\n"]);
+  assert.deepStrictEqual([read("workspaces/site/docs/a.md"), read("workspaces/site/docs/deep/b.md")], ["a", "b"]);
+  // The project folder is gone too.
+  fs.chmodSync(path.join(state, "workspaces/site/docs/deep"), 0o755);
+  fs.rmSync(path.join(state, "workspaces/site/docs"), { recursive: true });
+  assert.strictEqual((await run("workspace-restore", [path.join(state, "link/docs/deep/b.md")])).code, 0);
+  assert.strictEqual(read("workspaces/site/docs/deep/b.md"), "b");
+  assert.deepStrictEqual(brought.map(({ file }) => file), ["/workspaces/site/docs", "/workspaces/site/docs/deep/b.md"]);
+  // The copy that the service made is gone.
+  assert.deepStrictEqual(leftovers(), []);
+  fs.chmodSync(path.join(saved, "workspaces/site/docs/deep"), 0o755);
+});
+
+it("nothing that is there is ever replaced: the older one comes beside it", async () => {
+  put(saved, "site/a", "old");
+  put(state, "site/a", "new work");
+  for (const [args, file] of [[["site/a"], "site/a.from-abababab"], [["--save=abababab", "site"], "site.from-abababab/a"]] as const) {
+    const { code, out } = await run("workspace-restore", [...args]);
+    assert.strictEqual(code, 0);
+    assert.include(out, "is still there, so the one from the save of 2026-12-26 12:00:00 (abababab) is in ");
+    assert.deepStrictEqual([read(file), read("site/a")], ["old", "new work"]);
+  }
+  assert.deepStrictEqual(brought, [{ file: "/site/a", save: undefined }, { file: "/site", save: "abababab" }]);
+  const again = await run("workspace-restore", ["site"]);
+  assert.strictEqual(again.code, 75);
+  assert.include(again.errors, "site.from-abababab is there already");
+  // A link that leads nowhere is there too, and comes back like all else.
+  fs.symlinkSync("nowhere", path.join(saved, "link"));
+  assert.deepInclude(await run("workspace-restore", ["link"]), { code: 0, errors: "" });
+  assert.include((await run("workspace-restore", ["link"])).out, "is still there");
+  // A file where the folder was.
+  put(saved, "was/a", "a");
+  put(state, "was", "a file now");
+  const { code, errors } = await run("workspace-restore", ["was/a"]);
+  assert.deepStrictEqual([code, errors.split("\n").length, read("was")], [75, 2, "a file now"]);
+  assert.deepStrictEqual(leftovers(), []);
+});
+
+it("does not replace what another program makes meanwhile, and leaves nothing half done", async () => {
+  put(saved, "site/file", "old");
+  put(saved, "site/folder/a", "old");
+  // A `cp` that is slow, so that something else is faster.
+  const slow = path.join(root, "slow");
+  fs.mkdirSync(slow);
+  for (const [one, make] of [["site/file", "echo new > "], ["site/folder", "mkdir "]] as const) {
+    const target = path.join(state, one);
+    fs.writeFileSync(path.join(slow, "cp"), `#!/bin/sh\nPATH=/usr/bin:/bin\ncp "$@" && ${make}'${target}'\n`, { mode: 0o755 });
+    const { code } = await run("workspace-restore", [one], { first: slow });
+    assert.strictEqual(code, 75, one);
+  }
+  assert.strictEqual(read("site/file"), "new\n");
+  assert.deepStrictEqual(fs.readdirSync(path.join(state, "site/folder")), []);
+  assert.deepStrictEqual(fs.readdirSync(path.join(state, "site")).sort(), ["file", "folder"]);
+});
+
+it("lists the versions of a file and the saves of a folder", async () => {
+  put(saved, "site/a", "old");
+  assert.include((await run("workspace-restore", ["--list", "site/a"])).out, "  abababab  saved 2026-12-26 12:00:00  3 bytes\n");
+  const { out } = await run("workspace-restore", ["--list", "site"]);
+  assert.include(out, "  abababab  saved 2026-12-26 12:00:00\n  cdcdcdcd  saved 2026-12-26 11:59:59\n");
+});
+
+it("refuses what no save has", async () => {
+  for (const [file, why] of [
+    ["cache/x", "is in no save"],
+    ["/etc/nothing", "only have what is in /state"],
+    [".", "Name a file or folder"],
+    ["nothing", "No save has /state/nothing"],
+  ] as const)
+    for (const args of [[file], ["--list", file]]) {
+      const { code, errors } = await run("workspace-restore", args);
+      assert.strictEqual(code, 75, args.join(" "));
+      assert.include(errors, why, args.join(" "));
+    }
+  assert.deepStrictEqual(leftovers(), []);
+}, 60_000);
+
+it("saves at once, and says what went wrong", async () => {
+  const { code, out } = await run("workspace-save", []);
+  assert.deepStrictEqual([code, out], [0, "Saved, with all work until 2026-12-26 12:00:00. This is save abababab.\n"]);
+  ports = { ...ports, save: () => Effect.succeed({ until: 0, problem: "The bucket cannot be reached.", without: null }) };
+  assert.deepInclude(await run("workspace-save", []), { code: 75, errors: "Not saved. The bucket cannot be reached.\n" });
+  ports = { ...ports, workspaces: { ...ports.workspaces, status: () => Effect.die("a mistake") } };
+  assert.include((await run("workspace-save", [])).errors, "The owner's log says why");
+  const silent = await run("workspace-save", [], { serves: false });
+  assert.strictEqual(silent.code, 75);
+  assert.include(silent.errors, "does not answer. Nothing happened.");
+  fs.rmSync(path.join(root, "asks/demo"), { recursive: true });
+  assert.include((await run("workspace-save", [], { serves: false })).errors, "restart it once");
+  for (const args of [["demo"], ["--now"]]) assert.strictEqual((await run("workspace-save", args)).code, 64);
+  for (const args of [[], ["a", "b"], ["--save"], ["--to", "b", "a"]]) assert.strictEqual((await run("workspace-restore", args)).code, 64);
+});
+
+it("files that nobody fetched do not stay", async () => {
+  const folder = path.join(root, "asks/demo/out/restored");
+  for (const one of ["one/deep", "two.part"]) fs.mkdirSync(path.join(folder, one), { recursive: true });
+  fs.chmodSync(path.join(folder, "one"), 0o500);
+  const after = async (hours: number) => (await Effect.runPromise(asks.tidy("demo", Date.now() + hours * 3_600_000)), fs.readdirSync(folder));
+  assert.deepStrictEqual([await after(0.9), await after(1.1), await after(12.1)], [["one", "two.part"], ["two.part"], []]);
+  fs.mkdirSync(path.join(folder, "three"));
+  await Effect.runPromise(asks.prepare("demo"));
+  assert.isFalse(fs.existsSync(folder));
+});
+
+it("a path is always inside /state, and in one line", () => {
+  assert.deepStrictEqual(placeOf("workspaces/../t3/x"), { file: "/t3/x" });
+  assert.deepStrictEqual(placeOf("/state/caches"), { file: "/caches" });
+  for (const text of ["", "/", "/stately", "../etc", "/state/../etc", "a\nb", "/state/cache", "\ufffd"]) assert.property(placeOf(text), "problem", text);
+});
+
+it("keeps every save of the last days, then the last of each day, then of each month", () => {
+  const hour = 3_600_000;
+  const newest = Date.parse("2026-12-26T18:00:00Z");
+  // Every six hours, for more than a year.
+  const saves = Array.from({ length: 1700 }, (_, i) => ({ id: String(i), at: newest - (1699 - i) * 6 * hour }));
+  const left = (keep: Parameters<typeof surplusOf>[1], from = saves, now = newest) => {
+    const gone = new Set(surplusOf(from, keep, now));
+    return from.filter((one) => !gone.has(one));
+  };
+  const kept = left({ days: 2, daily: 30, monthly: 12 }).map(({ at }) => new Date(at).toISOString().slice(0, 13));
+  assert.lengthOf(kept.filter((at) => at >= "2026-12-24T18"), 9);
+  assert.deepStrictEqual(kept.filter((at) => at < "2026-12-24T18" && at >= "2026-12-22"), ["2026-12-22T18", "2026-12-23T18"]);
+  assert.deepStrictEqual(kept.slice(0, 3), ["2025-12-31T18", "2026-01-31T18", "2026-02-28T18"]);
+  assert.strictEqual(left({ days: 1, daily: 0, monthly: 0 }).at(-1)!.at, newest);
+  // One with a date in the future does not make the others old, and after a long rest the newest one stays.
+  assert.strictEqual(left({ days: 2, daily: 30, monthly: 12 }, [...saves, { id: "later", at: newest + 40 * 24 * hour }]).length, kept.length + 1);
+  assert.deepStrictEqual(left({ days: 1, daily: 0, monthly: 0 }, saves, newest + 9000 * hour).map(({ id }) => id), ["1699"]);
+  // Doing it every day leaves the same as doing it once.
+  let daily = saves.slice(0, 1000);
+  for (let i = 1000; i <= saves.length; i += 4) daily = left({ days: 2, daily: 30, monthly: 12 }, [...daily, ...saves.slice(i, i + 4)], saves[Math.min(i + 3, saves.length - 1)]!.at);
+  assert.deepStrictEqual(daily.map(({ id }) => id), left({ days: 2, daily: 30, monthly: 12 }).map(({ id }) => id));
+  assert.deepStrictEqual(surplusOf([], { days: 1, daily: 0, monthly: 0 }, newest), []);
+
+  const some = someOf(saves);
+  assert.lengthOf(some, 20);
+  assert.deepStrictEqual(some.slice(0, 8), saves.toReversed().slice(0, 8));
+  assert.isAbove(newest - some.at(-1)!.at, 100 * 24 * hour);
+});
