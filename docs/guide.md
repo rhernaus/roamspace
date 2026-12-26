@@ -372,6 +372,17 @@ Push it to a registry that all your machines can reach, and use it:
 roamspace start demo --image registry.example.com/my-workspace:1
 ```
 
+## Tests in a browser
+
+The image has the system libraries for Chromium, but not Chromium itself, which is about 700 MB. For a project's own
+tests, run this in the workspace, and again after a move:
+
+```bash
+npx playwright install chromium
+```
+
+The browser of T3 Code's preview is another one. T3 Code gets it by itself.
+
 ## Delete
 
 ```sh
