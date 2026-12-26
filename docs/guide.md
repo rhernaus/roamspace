@@ -205,12 +205,23 @@ small reads and 45,000 small writes in the bucket each month.
 
 ### Rent a machine
 
-This needs a key of a cloud provider. For now that is [Boat](https://boat.dev), where the key preset `ci` is enough. The
-key stays on this machine, so run this on each one that may rent:
+This needs a key of a cloud provider. The key stays on this machine, so run this on each one that may rent:
 
 ```sh
 roamspace cloud add boat --key boat.key
+roamspace cloud add aws --key aws.key --region eu-central-1   # or another one
 ```
+
+| Provider | What is in the key file | `--region` | Who can rent |
+| --- | --- | --- | --- |
+| [Boat](https://boat.dev): `boat` | A key with the preset `ci` | None | You and agents |
+| AWS: `aws` | [An access key](#a-key-for-aws) | Such as `eu-central-1` | You and agents |
+| Google Cloud: `google` | [The JSON key of a service account](#a-key-for-google-cloud) | A zone, such as `europe-west4-a` | You and agents |
+| Hetzner: `hetzner` | An API token of a project, with **Read & Write** | Such as `fsn1` | Only you |
+| DigitalOcean: `digitalocean` | A token with the scopes `droplet:create` and `droplet:delete`, and what DigitalOcean adds to those | Such as `fra1` | Only you |
+
+**Why only you?** Hetzner and DigitalOcean do not end a machine by themselves: your machine at home deletes it. If that
+one is off, the rented one costs money until it is back. An agent's budget would then be no limit.
 
 **You can rent one for a workspace:**
 
@@ -243,9 +254,55 @@ size gives the same machine, unless they add `--another`. [How that works](how-i
 - **The provider sees the projects that go there**, with their Git history. Agents with a budget send them without
   asking you. So keep a project that must stay on your machines in a workspace for which nobody rents.
 - **The budget is no limit on your bill.** It counts the price per hour of what agents rent, not taxes, the plan, or
-  your own `burst`. Check the provider's dashboard now and then. Agents only rent at Boat while it cannot charge for
-  extra starts. Boat's own tool turns that off: `boat billing extra-starts fail`.
-- **If the machine at home is off,** the provider still ends a rented one when its hours are over.
+  your own `burst`. At AWS and Google, it also does not count data that leaves the machine. Check the provider's dashboard
+  now and then. Agents only rent at Boat while it cannot charge for extra starts. Boat's own tool turns that off:
+  `boat billing extra-starts fail`.
+- **If the machine at home is off,** a rented one still ends when its hours are over, except at Hetzner and DigitalOcean.
+  Boat and Google delete it. At AWS, it shuts itself down, and AWS then deletes it.
+- **Did you add more providers?** Then name one: `roamspace burst demo --cloud aws --size c7i.xlarge`.
+- **A workspace has one provider for its agents.** To change it, first use `--off` for the old one.
+- **To use another key or region,** run `roamspace cloud add` again. While something is rented there, the new key has to
+  be of the same project or account, or nothing would end that machine.
+
+#### A key for AWS
+
+Make a user under **IAM** with this policy, and an access key for it:
+
+```json
+{
+  "Version": "2012-10-17",
+  "Statement": [{
+    "Effect": "Allow",
+    "Action": [
+      "ec2:RunInstances", "ec2:CreateTags", "ec2:DescribeInstances", "ec2:TerminateInstances",
+      "ec2:DescribeSecurityGroups", "ec2:CreateSecurityGroup", "ec2:AuthorizeSecurityGroupIngress",
+      "ssm:GetParameters", "pricing:GetProducts"
+    ],
+    "Resource": "*"
+  }]
+}
+```
+
+The key file has two lines:
+
+```ini
+aws_access_key_id = AKIA...
+aws_secret_access_key = ...
+```
+
+The region needs its default VPC. The first rental makes a security group `roamspace` there, which lets in SSH from
+everywhere. If you make it stricter, it stays like that. Your machine at home still has to get in. A new account may need a higher limit for **Running On-Demand
+Standard instances** under **Service Quotas**.
+
+#### A key for Google Cloud
+
+1. Make a project only for this, because machines in one project can reach each other. Link a billing account, and turn on the **Compute Engine API** and the **Cloud Billing API** in the project. It needs its `default` network.
+2. Make a service account with the roles **Compute Instance Admin (v1)** and **Compute Security Admin**.
+3. Make a JSON key for it. That file is the key file. Some organizations do not allow such keys. Then an administrator
+   has to allow them for this project.
+
+The first rental makes a firewall rule `roamspace-ssh`, which lets in SSH from everywhere, but only to rented machines.
+If you make it stricter, it stays like that. Google's own rule `default-allow-ssh` may then still let everyone in.
 
 ## Run commands where only you can log in
 
