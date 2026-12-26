@@ -72,9 +72,10 @@ it("keeps the old one if the new one does not arrive, does not start, or has no 
   fs.chmodSync(`${modules()}.old/stuck`, 0o700);
 
   // The copy of its command stops halfway, such as with a full disk. That must not be where the old one is.
-  script(at("bin/cp"), 'rm -f "${@: -1}"; exit 1');
+  script(at("bin/cp"), 'rm -f "${@: -1}"; echo half > "${@: -1}"; exit 1');
   assert.strictEqual(update(), "failed");
   assert.strictEqual(version(), "1.0.0");
+  assert.deepStrictEqual(fs.readdirSync(at(".local/bin")), ["codex"]);
   fs.rmSync(at("bin/cp"));
   // Its command cannot be replaced.
   fs.chmodSync(at(".local/bin"), 0o500);

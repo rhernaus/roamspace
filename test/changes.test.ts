@@ -124,6 +124,21 @@ it("leaves the file of a package alone if the archive has only half of the chang
   assert.deepStrictEqual(fs.readdirSync(at("root/opt/app")), ["start"]);
 });
 
+it("says that a change is still to do if there is no room for it", () => {
+  const theirs = "of the package\n";
+  write("var/lib/dpkg/info/vendor.list", "/opt/app/start\n");
+  write("var/lib/dpkg/info/vendor.md5sums", `${createHash("md5").update(theirs).digest("hex")}  opt/app/start\n`);
+  write("opt/app/start", "mine\n");
+  pack(["opt/app/start"]);
+  write("opt/app/start", theirs);
+  fs.chmodSync(at("root/opt/app"), 0o500);
+  assert.strictEqual(run("packaged", at("a.tar")).status, 1);
+  assert.strictEqual(read("opt/app/start"), theirs);
+  fs.chmodSync(at("root/opt/app"), 0o700);
+  assert.strictEqual(run("packaged", at("a.tar")).status, 0);
+  assert.strictEqual(read("opt/app/start"), "mine\n");
+});
+
 it("remembers whose files they are until their package is back, also after an early save and a move", () => {
   const me = os.userInfo().username;
   const named = (user: string) => spawnSync("tar", ["cf", at("a.tar"), "-C", at("root"), `--owner=${user}:4711`, `--group=${user}:4711`, "etc/app.conf"]);

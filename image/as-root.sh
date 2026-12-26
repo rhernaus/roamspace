@@ -99,11 +99,14 @@ install_again() {
     flock 8 # not during a save
     # The newest first, because this leaves alone what is not as the package made it.
     local one
-    while read -r one; do "$own_programs/changes" packaged "$one" || true; done < <(find "$pending" -name '*.tar' 2> /dev/null | sort -r)
+    local left=''
+    while read -r one; do "$own_programs/changes" packaged "$one" || left=1; done < <(find "$pending" -name '*.tar' 2> /dev/null | sort -r)
     # Now the users of these packages are there, who own some of the files.
     [ ! -e "$whose" ] || "$own_programs/changes" owners "$whose" "$own/back" || true
     # And the next archive has their names again.
-    rm -rf "$pending" "$own/state.kept" "$own/kept"
+    rm -f "$own/state.kept" "$own/kept"
+    # What did not fit gets another chance at the next start.
+    [ -n "$left" ] || rm -rf "$pending"
   ) 8> "$own/lock"
 }
 
