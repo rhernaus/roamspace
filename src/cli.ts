@@ -593,6 +593,31 @@ const connectCommand = Command.make("connect", {
   ),
 );
 
+const execCommand = Command.make("exec", {
+  ...homeFlag,
+  name: nameArgument,
+  command: Argument.String("command").pipe(
+    Argument.withDescription("The command and its arguments, after `--`."),
+    Argument.atLeast(1),
+  ),
+}).pipe(
+  Command.withDescription(
+    "Run a command in a workspace on this machine, such as `roamspace exec demo -- bash`. It gets your input, and waits while a save holds the workspace still.",
+  ),
+  Command.withHandler((flags) =>
+    withMachine(
+      flags,
+      Effect.fnUntraced(function* (machine) {
+        yield* checkName(flags.name);
+        const terminal = process.stdin.isTTY === true && process.stdout.isTTY === true;
+        const code = yield* (yield* machine.host).enter(flags.name, flags.command, terminal);
+        // The command said what was wrong itself.
+        process.exitCode = code;
+      }),
+    ),
+  ),
+);
+
 /** For a provider without a time limit of its own. */
 const staysOn = (cloud: string) =>
   `${cloud} does not end a machine by itself: this machine deletes it. If this one is off then, the rented one costs money until it is back.`;
@@ -1122,6 +1147,7 @@ export const command = Command.make("roamspace").pipe(
     setupCommand,
     createCommand,
     connectCommand,
+    execCommand,
     listCommand,
     moveCommand,
     burstCommand,

@@ -1,5 +1,6 @@
 import { spawn, type StdioOptions } from "node:child_process";
 import { createReadStream } from "node:fs";
+import { constants } from "node:os";
 
 import * as Context from "effect/Context";
 import * as Duration from "effect/Duration";
@@ -26,7 +27,8 @@ export interface ProcessInput {
   readonly timeout?: Duration.Input;
   /** Also stops what the command started. It then has no terminal, so not for one that can ask something. */
   readonly group?: boolean;
-  readonly stdin?: string | { readonly file: string };
+  /** `caller`: what this program itself gets as input. */
+  readonly stdin?: string | { readonly file: string } | { readonly caller: true };
 }
 
 export interface ProcessOutput {
@@ -50,18 +52,22 @@ const KILL_AFTER_MS = 5_000;
 const launch = (input: ProcessInput, output: "collect" | "show") =>
   Effect.callback<ProcessOutput, ProcessError>((resume) => {
     const shown = output === "show" ? "inherit" : "pipe";
-    const stdio: StdioOptions = [input.stdin === undefined ? "ignore" : "pipe", shown, shown];
+    const own = typeof input.stdin === "object" && "caller" in input.stdin;
+    const stdin = input.stdin === undefined ? "ignore" : own ? "inherit" : "pipe";
+    const stdio: StdioOptions = [stdin, shown, shown];
     const child = spawn(input.command, [...input.args], {
       stdio,
       ...(input.cwd === undefined ? {} : { cwd: input.cwd }),
       ...(input.env === undefined ? {} : { env: { ...input.env } }),
       ...(input.group === true ? { detached: true } : {}),
     });
-    const stop = (signal: "SIGTERM" | "SIGKILL") => {
-      if (input.group !== true) return void child.kill(signal);
+    /** False if it cannot be stopped. */
+    const stop = (signal: "SIGTERM" | "SIGKILL"): boolean => {
+      if (input.group !== true) return child.kill(signal);
       try {
         process.kill(-child.pid!, signal);
       } catch {} // Nothing is left.
+      return true;
     };
     const collect = (stream: NodeJS.ReadableStream | null) => {
       let text = "";
@@ -75,15 +81,22 @@ const launch = (input: ProcessInput, output: "collect" | "show") =>
       resume(Effect.fail(new ProcessError({ command: input.command, detail })));
     child.on("error", (error) => failed(`did not start: ${error.message}`));
     child.on("close", (code, signal) =>
-      code === null
+      code === null && output === "collect"
         ? failed(`was stopped by ${signal}`)
-        : resume(Effect.succeed({ code, stdout: stdout(), stderr: stderr() })),
+        : resume(
+            Effect.succeed({
+              // As a shell tells it, such as after `| head`.
+              code: code ?? 128 + constants.signals[signal!],
+              stdout: stdout(),
+              stderr: stderr(),
+            }),
+          ),
     );
     if (child.stdin !== null) {
       // A command that ends early closes its input. Its exit code tells.
       child.stdin.on("error", () => {});
       if (typeof input.stdin === "string") child.stdin.end(input.stdin);
-      else if (input.stdin !== undefined)
+      else if (input.stdin !== undefined && "file" in input.stdin)
         createReadStream(input.stdin.file)
           .on("error", (error) => {
             stop("SIGTERM");
@@ -105,7 +118,11 @@ const launch = (input: ProcessInput, output: "collect" | "show") =>
             if (input.group === true) stop("SIGKILL");
             resolve();
           });
-          stop("SIGTERM");
+          // Nobody can stop what runs as another user, such as with sudo. Then this does not wait for it.
+          if (!stop("SIGTERM")) {
+            clearTimeout(force);
+            resolve();
+          }
         }),
     );
   }).pipe(

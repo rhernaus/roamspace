@@ -1,4 +1,5 @@
 import * as Context from "effect/Context";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -87,6 +88,12 @@ export class WorkspaceContainers extends Context.Service<
       args: ReadonlyArray<string>,
       options?: { readonly stdin?: string; readonly show?: boolean },
     ) => Effect.Effect<string, ContainerError>;
+    /** Runs a command with this program's own input and output, however long it takes. Gives its exit code. */
+    readonly enter: (
+      id: string,
+      args: ReadonlyArray<string>,
+      terminal: boolean,
+    ) => Effect.Effect<number, ContainerError>;
     /**
      * Starts an empty container that only the owner of `publicKey` can enter, over SSH. It gets
      * nothing of this machine. Gives its port on `address`, and the key of its SSH server.
@@ -559,6 +566,25 @@ const make = Effect.fn("WorkspaceContainers.make")(function* (options: Container
     },
   );
 
+  const enter: WorkspaceContainers["Service"]["enter"] = (id, args, terminal) =>
+    runner
+      .show({
+        command: command!,
+        args: [...prefix, "exec", terminal ? "-it" : "-i", containerName(id), ...args],
+        timeout: Duration.infinity,
+        stdin: { caller: true },
+      })
+      .pipe(
+        Effect.mapError(
+          (cause) =>
+            new ContainerError({
+              operation: "run a command in the workspace",
+              detail: "it did not finish",
+              cause,
+            }),
+        ),
+      );
+
   const lent = Effect.gen(function* () {
     const args = ["ps", "-a", "--filter", "label=roamspace-lent", "--format", "{{.Names}}\t{{.State}}"];
     return (yield* call("list containers", args)).split("\n").flatMap((line) => {
@@ -680,6 +706,7 @@ const make = Effect.fn("WorkspaceContainers.make")(function* (options: Container
     unpause,
     stop,
     exec,
+    enter,
     lend,
     lent,
     endLent,
