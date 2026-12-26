@@ -131,32 +131,49 @@ is done.
 ### Shorter saves with btrfs
 
 If `~/.roamspace/workspaces` is on btrfs, a save stops the workspace for a moment only, however many files it has.
-roamspace takes a snapshot, and uploads that while work goes on. You only have to set up the disk. This needs the package
-`btrfs-progs`.
+roamspace takes a snapshot, and uploads that while work goes on. You set this up once per machine, with `sudo` and the
+package `btrfs-progs`. An extra disk is not needed: btrfs can be in a file on the disk that you have.
 
-**Use a disk or partition of its own.** btrfs in a file on another file system also works, but makes databases that
-often write to disk several times slower.
-
-1. **Release** each workspace of this machine: `roamspace release demo`. That saves it.
-2. **Set up the disk.** This erases everything on it, so check its name with `lsblk` first. Here it is `/dev/sdb`:
+1. **Release** each workspace of this machine: `roamspace release demo`. That saves it. Go on when `roamspace list` shows
+   no problem.
+2. **Set it up.** Choose a size that fits all workspaces with their caches, here 100 GB. It is taken from your disk at
+   once.
 
    ```bash
-   systemctl --user stop roamspace
-   cd ~/.roamspace && mv workspaces workspaces.old
-   sudo mkdir workspaces   # Of root, so nothing is written here while the disk is missing.
-   sudo mkfs.btrfs -L roamspace /dev/sdb
-   echo "LABEL=roamspace $PWD/workspaces btrfs noatime,nofail,user_subvol_rm_allowed 0 0" | sudo tee -a /etc/fstab
-   sudo systemctl daemon-reload && sudo mount "$PWD/workspaces"
-   sudo chown "$(id -u):$(id -g)" workspaces && chmod 700 workspaces
-   systemctl --user start roamspace
+   (
+     set -e # Stops at the first error.
+     cd ~/.roamspace
+     fallocate -l 100G workspaces.btrfs
+     mkfs.btrfs workspaces.btrfs
+     systemctl --user stop roamspace
+     mv workspaces workspaces.old
+     sudo mkdir workspaces # Of root, so nothing gets in here while btrfs is not mounted.
+     echo "$PWD/workspaces.btrfs $PWD/workspaces btrfs loop,noatime,nofail,user_subvol_rm_allowed 0 0" | sudo tee -a /etc/fstab
+     sudo systemctl daemon-reload
+     sudo mount "$PWD/workspaces"
+     sudo chown "$(id -u):$(id -g)" workspaces
+     chmod 700 workspaces
+     for lease in workspaces.old/*/lease.json; do
+       name=$(basename "$(dirname "$lease")")
+       mkdir -m 700 "workspaces/$name"
+       cp "$lease" "workspaces/$name/"
+     done
+     systemctl --user start roamspace
+   )
    ```
 
-3. **Start** each workspace again: `roamspace start demo`. It comes back from its last save, as after a move. So sign in
+3. **Start** each workspace again: `roamspace start demo`. It comes back from its last save, as after a move, so sign in
    to Claude Code and Codex again. The first save checks every file once.
-4. **Delete** `workspaces.old` when all works. It still has what no save holds, such as `/state/cache`.
+4. **Delete** `workspaces.old` when all works. It still has what no save holds, such as `/state/cache`, files that you
+   cannot read, and old copies that `roamspace list` showed.
 
-Is your home folder on btrfs already? Then new workspaces do this by themselves. For an existing one, do the same without
-the disk: release it, rename the folder, and start it.
+**What gets slower:** programs that wait for the disk at each change, such as Postgres. In a test, that took 12 to 14 ms
+instead of 2. T3 Code itself was as fast as before. With a disk or partition of its own, btrfs should lose less. Then leave
+out `fallocate`, give `mkfs.btrfs` and `/etc/fstab` that disk instead of the file, and leave out `loop,`.
+
+**Is your home folder on btrfs already?** Then add the mount option `user_subvol_rm_allowed` to it, so that roamspace can
+delete its snapshots. New workspaces then do this by themselves. For an existing one, release it, rename its folder in
+`~/.roamspace/workspaces`, and start it.
 
 ## When a machine is lost
 
@@ -542,6 +559,9 @@ or Tailscale stays, and so do old files on other machines that ran it: run the s
 
 **This also deletes the workspaces on this machine and its copy of the save key.** So first copy that key, end what you
 rented, and run `roamspace release` for each workspace here. That saves it, and `roamspace list` shows any problem.
+
+Are [your workspaces on btrfs](#shorter-saves-with-btrfs)? Then first run `chmod u+w ~/.roamspace/workspaces/*/states`. If
+you made a file or disk for them, also unmount it, and take its line out of `/etc/fstab`.
 
 ```sh
 systemctl --user disable --now roamspace

@@ -9,7 +9,8 @@
 - `image/as-root.sh` is all that runs as root in a workspace, and agents can ask for it. A change there needs a check in
   `test/workspace.test.ts`, which `test/compat.sh` runs too.
 - Snapshots on btrfs (`src/Contents.ts`) have their tests in `test/snapshot.test.ts`. `test/snapshot.sh` runs them on a
-  real disk, which needs root. GitHub does that for each pull request.
+  real disk, which needs root. GitHub does that for each pull request. `protect` keeps workspaces from deleting each
+  other's files there.
 - Run `pnpm check`, `pnpm test`, and `test/compat.sh <T3 Code version>` (needs Docker).
 - `test/relay.test.ts` and `test/away.test.ts` run in parts at the same time (`test/part.ts`). So a test there uses
   nothing outside its own folder, or it is `alone`. Only relay has a run for that, in `vitest.config.ts`.

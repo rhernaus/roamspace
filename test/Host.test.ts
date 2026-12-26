@@ -38,6 +38,11 @@ const makeWorld = Effect.gen(function* () {
   let disk: "plain" | "snapshots" | "gaps" | "full" = "plain";
   /** Each upload, and whether the workspace went on meanwhile. */
   const uploads: Array<{ directory: string; frozen: boolean; without: ReadonlyArray<string> }> = [];
+  const isFrozen = () => [...containers.values()].some((one) => one.status === "paused");
+  /** For each copy that a save made, whether the workspace stood still. */
+  const copies: Array<boolean> = [];
+  const open = new Set<string>();
+  let isSnapshot = false;
   const docker = new Set<string>();
   const equipped = new Set<string>();
   const installed: string[] = [];
@@ -138,7 +143,10 @@ const makeWorld = Effect.gen(function* () {
           ),
         launch: (spec) =>
           engine(
-            Effect.sync(() => {
+            Effect.gen(function* () {
+              assert.strictEqual(open.size, 0, "a program in another workspace cannot delete its files");
+              // Docker makes a folder that is missing, and T3 Code puts its files there.
+              yield* Effect.orDie(fs.makeDirectory(path.join(spec.directory, "t3"), { recursive: true }));
               containers.set(spec.id, { directory: spec.directory, status: "running", timeZone: spec.timeZone });
               if (spec.docker) volumes.add(spec.id);
             }),
@@ -194,7 +202,7 @@ const makeWorld = Effect.gen(function* () {
               backups += 1;
               uploads.push({
                 directory: input.directory,
-                frozen: [...containers.values()].some((one) => one.status === "paused"),
+                frozen: isFrozen(),
                 without: input.without ?? [],
               });
               const id = String(backups).padStart(64, "0");
@@ -242,19 +250,30 @@ const makeWorld = Effect.gen(function* () {
         copy: (source, target) =>
           external(
             Effect.andThen(
-              copyTakes === 0 ? Effect.void : Effect.sleep(copyTakes),
+              Effect.suspend(() => {
+                copies.push(isFrozen());
+                isSnapshot = false;
+                return copyTakes === 0 ? Effect.void : Effect.sleep(copyTakes);
+              }),
               Effect.orDie(fs.copy(source, target, { overwrite: true })),
             ),
           ),
-        create: (state) => Effect.orDie(fs.makeDirectory(state, { mode: 0o700 })),
+        protect: (parent, how) => Effect.sync(() => void (how === "open" ? open.add(parent) : open.delete(parent))),
+        create: (state) =>
+          Effect.suspend(() => {
+            assert.isTrue(open.has(path.dirname(state)));
+            return Effect.orDie(fs.makeDirectory(state, { mode: 0o700 }));
+          }),
         canSnapshot: () => Effect.sync(() => disk !== "plain"),
         snapshot: (source, target) =>
           external(
-            Effect.suspend(() =>
-              disk === "full" ? Effect.succeed(false) : Effect.as(Effect.orDie(fs.copy(source, target)), true),
-            ),
+            Effect.suspend(() => {
+              copies.push(isFrozen());
+              isSnapshot = true;
+              return disk === "full" ? Effect.succeed(false) : Effect.as(Effect.orDie(fs.copy(source, target)), true);
+            }),
           ),
-        hasGaps: () => Effect.sync(() => disk === "gaps"),
+        hasGaps: () => Effect.sync(() => isSnapshot && disk === "gaps"),
         drop: (directory) =>
           Effect.suspend(() =>
             disk === "plain"
@@ -346,6 +365,7 @@ const makeWorld = Effect.gen(function* () {
       copyTakes = ms;
     },
     uploads,
+    copies,
     useDisk: (kind: typeof disk) => {
       disk = kind;
     },
@@ -496,22 +516,33 @@ it.effect("a snapshot is uploaded while the workspace goes on, and tells what no
     const { without } = yield* a.save;
     const [container] = yield* a.running;
     assert.deepStrictEqual(without, [`${container!.directory}/secret`]);
+    assert.deepStrictEqual(world.copies, [true]);
     assert.deepStrictEqual(world.uploads, [{ directory: stageOf(a), frozen: false, without: [`${stageOf(a)}/secret`] }]);
     assert.isFalse(yield* fs.exists(stageOf(a)));
   }).pipe(Effect.scoped, provide),
 );
 
-it.effect.each(["gaps", "full"] as const)("a snapshot that is no complete copy (%s) is not used, and the save still happens", (disk) =>
+it.effect.each([
+  ["gaps", "small"],
+  ["gaps", "large"],
+  ["full", "small"],
+  ["full", "large"],
+] as const)("a snapshot that is no complete copy (%s) is not used, and a %s workspace is saved as on any other disk", ([disk, size]) =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
     const world = yield* makeWorld;
     world.useDisk(disk);
+    if (size === "large") world.grow(5 * 1024 ** 3);
     const a = world.machine("a");
     yield* a.start({ create: { image } });
     yield* a.write("one");
     yield* a.save;
     const [container] = yield* a.running;
-    assert.deepStrictEqual(world.uploads.map(({ directory, frozen }) => [directory, frozen]), [[container!.directory, false], [container!.directory, true]]);
+    assert.deepStrictEqual(world.copies, size === "large" ? [true] : [true, true]);
+    assert.deepStrictEqual(
+      world.uploads.map(({ directory, frozen }) => [directory, frozen]),
+      size === "large" ? [[container!.directory, false], [container!.directory, true]] : [[stageOf(a), false]],
+    );
     assert.strictEqual([...world.snapshots.values()].at(-1)?.work, "one\n");
     assert.isFalse(yield* fs.exists(stageOf(a)));
   }).pipe(Effect.scoped, provide),
@@ -549,12 +580,15 @@ it.effect("a workspace whose files are gone does not start empty, and can contin
     // As after a restart of the machine, without the disk that has them.
     world.containers.clear();
     yield* fs.rename(container!.directory, `${a.disk}/elsewhere`);
-    for (const attempt of [Effect.asVoid(a.supervise), Effect.asVoid(a.start())]) {
-      const refused = yield* Effect.flip(attempt);
-      assert.include(refused.message, "--continue-from-last-save");
-      assert.lengthOf(yield* a.running, 0);
+    for (const left of ["nothing", "an empty folder"]) {
+      if (left === "an empty folder") yield* fs.makeDirectory(container!.directory);
+      for (const attempt of [Effect.asVoid(a.supervise), Effect.asVoid(a.start())]) {
+        const refused = yield* Effect.flip(attempt);
+        assert.include(refused.message, "--continue-from-last-save", left);
+        assert.lengthOf(yield* a.running, 0, left);
+      }
     }
-    assert.isFalse(yield* fs.exists(container!.directory));
+    yield* fs.remove(container!.directory, { recursive: true });
     // The disk is back.
     yield* fs.rename(`${a.disk}/elsewhere`, container!.directory);
     assert.strictEqual(yield* a.supervise, "started");
@@ -563,6 +597,26 @@ it.effect("a workspace whose files are gone does not start empty, and can contin
     yield* fs.remove(container!.directory, { recursive: true });
     yield* a.start({ continueFromLastSave: true });
     assert.strictEqual(yield* a.work, "one\n");
+  }).pipe(Effect.scoped, provide),
+);
+
+it.effect("a new disk with only the lease gets the last save, and the workspace finds its Docker files", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const world = yield* makeWorld;
+    const a = world.machine("a");
+    yield* a.start({ create: { image, docker: true } });
+    yield* a.write("one");
+    const [volume] = world.volumes;
+    yield* a.release;
+    // As in the guide.
+    yield* fs.rename(a.disk, `${a.disk}.old`);
+    yield* fs.makeDirectory(`${a.disk}/${NAME}`, { recursive: true });
+    yield* fs.copyFile(`${a.disk}.old/${NAME}/lease.json`, `${a.disk}/${NAME}/lease.json`);
+    assert.strictEqual(yield* a.supervise, "not-here");
+    yield* a.start();
+    assert.strictEqual(yield* a.work, "one\n");
+    assert.deepStrictEqual([...world.volumes], [volume]);
   }).pipe(Effect.scoped, provide),
 );
 

@@ -227,6 +227,7 @@ const make = Effect.fn("WorkspaceHost.make")(function* (options: {
 
   const root = (name: string) => path.join(options.directory, name);
   const stateDir = (name: string, state: string) => path.join(root(name), "states", state);
+  const statesDir = (name: string) => path.join(root(name), "states");
   /** What a save uploads while the workspace goes on. */
   const stageDir = (name: string) => path.join(root(name), "stage");
   const uuid = Effect.orDie(random.uuidV4());
@@ -236,6 +237,13 @@ const make = Effect.fn("WorkspaceHost.make")(function* (options: {
     refuse("local-state", `Could not use this machine's workspace files. ${cause.message}`);
   const local = <A, E extends { readonly message: string }, R>(effect: Effect.Effect<A, E, R>) =>
     Effect.mapError(effect, localFailure);
+
+  const changeStates = <A, E, R>(name: string, effect: Effect.Effect<A, E, R>) =>
+    Effect.acquireUseRelease(
+      contents.protect(statesDir(name), "open"),
+      () => effect,
+      () => Effect.ignore(contents.protect(statesDir(name))),
+    );
 
   const readLease = Effect.fn("WorkspaceHost.readLease")(function* (name: string) {
     const file = path.join(root(name), "lease.json");
@@ -264,14 +272,15 @@ const make = Effect.fn("WorkspaceHost.make")(function* (options: {
     Effect.acquireUseRelease(
       local(
         Effect.andThen(
-          fs.makeDirectory(path.join(root(name), "states"), { recursive: true, mode: 0o700 }),
+          fs.makeDirectory(statesDir(name), { recursive: true, mode: 0o700 }),
           Effect.tryPromise({
             try: () => acquireLock(path.join(root(name), "workspace")),
             catch: (cause) => localFailure(cause instanceof Error ? cause : { message: "" }),
           }),
         ),
       ),
-      () => effect,
+      // Also after a crash that left it open.
+      () => Effect.andThen(contents.protect(statesDir(name)), effect),
       // A lock file that cannot be removed names this process, so it dies with it.
       (release) =>
         Effect.sync(() => {
@@ -289,8 +298,18 @@ const make = Effect.fn("WorkspaceHost.make")(function* (options: {
     lease?.current?.claim === stored.record.claim &&
     [lease.current.from, ...lease.saved].includes(stored.record.snapshot);
 
-  const hasFiles = (name: string, lease: Lease) =>
-    lease.current === null ? Effect.succeed(false) : local(fs.exists(stateDir(name, lease.current.state)));
+  /** False if they are gone, such as with a disk that is not mounted or a backup that left them out. */
+  const hasFiles = Effect.fn("WorkspaceHost.hasFiles")(function* (
+    name: string,
+    lease: Lease,
+    stored: WorkspaceRecords.StoredRecord | undefined,
+  ) {
+    if (lease.current === null) return false;
+    const directory = stateDir(name, lease.current.state);
+    if (!(yield* local(fs.exists(directory)))) return false;
+    // Only a new workspace has nothing yet.
+    return stored?.record.snapshot === null || (yield* local(fs.readDirectory(directory))).length > 0;
+  });
 
   /** Adopts a claim that won although its reply never arrived. */
   const settled = (lease: Lease, stored: WorkspaceRecords.StoredRecord | undefined): Lease => {
@@ -412,7 +431,7 @@ const make = Effect.fn("WorkspaceHost.make")(function* (options: {
       ...(lease.current === null ? [] : [lease.current.state]),
       ...lease.pending.map(({ state }) => state),
     ]);
-    const states = path.join(root(name), "states");
+    const states = statesDir(name);
     for (const entry of yield* fs.readDirectory(states))
       if (!used.has(entry)) {
         yield* discard(path.join(states, entry));
@@ -468,7 +487,7 @@ const make = Effect.fn("WorkspaceHost.make")(function* (options: {
           let lease = (yield* readLease(name)) ?? (yield* freshLease);
           lease = yield* settle(name, lease, stored);
           // Without its files, only its last save is left.
-          const owned = owns(stored, lease) && (yield* hasFiles(name, lease));
+          const owned = owns(stored, lease) && (yield* hasFiles(name, lease, stored));
           if (stored?.record.state === "deleting")
             return yield* refuse(
               "missing",
@@ -485,7 +504,7 @@ const make = Effect.fn("WorkspaceHost.make")(function* (options: {
             // The deleted workspace may still run here. Its container must not pass for the new one.
             yield* containers.stop(lease.id);
             const state = yield* uuid;
-            yield* contents.create(stateDir(name, state));
+            yield* changeStates(name, contents.create(stateDir(name, state)));
             yield* claim(name, lease, state, stored, {
               workspace: yield* uuid,
               image: input.create.image,
@@ -550,10 +569,10 @@ const make = Effect.fn("WorkspaceHost.make")(function* (options: {
           const reusable = owned && lease.phase === "released";
           let state = lease.current?.state ?? "";
           if (!reusable) {
-            yield* local(removeUnused(name, lease));
+            yield* local(changeStates(name, removeUnused(name, lease)));
             state = yield* uuid;
             const target = stateDir(name, state);
-            yield* contents.create(target);
+            yield* changeStates(name, contents.create(target));
             yield* saves.restore(record.workspace, record.snapshot, target);
             yield* contents.check(target);
             if (record.state === "active") {
@@ -623,7 +642,7 @@ const make = Effect.fn("WorkspaceHost.make")(function* (options: {
             return attached._tag === "Success" ? ("running" as const) : ("no-docker" as const);
           }
           // Docker would make an empty folder in its place, and the next save would replace the last good one.
-          if (!(yield* hasFiles(name, lease)))
+          if (!(yield* hasFiles(name, lease, stored)))
             return yield* refuse(
               "local-state",
               `The files of ${name} are gone from this machine: ${stateDir(name, lease.current!.state)}. Are they on a disk that is not mounted? If they are lost, continue from the last save with \`roamspace start ${name} --continue-from-last-save\`.`,
@@ -780,7 +799,7 @@ const make = Effect.fn("WorkspaceHost.make")(function* (options: {
       if (saved !== undefined) return saved;
     }
     // A copy cannot leave out what it cannot read.
-    else if (
+    if (
       (yield* contents.unreadable(directory)).length === 0 &&
       (yield* contents.bytes(directory)) <= MAX_COPIED_BYTES
     ) {

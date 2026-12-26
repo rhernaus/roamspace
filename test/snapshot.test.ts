@@ -1,5 +1,5 @@
-/** With a real btrfs disk. Without the one that `test/snapshot.sh` makes, this does nothing. */
-import { execFileSync, spawn } from "node:child_process";
+/** With real btrfs disks. Without the ones that `test/snapshot.sh` makes, this does nothing. */
+import { execFileSync, spawn, spawnSync } from "node:child_process";
 import * as NodeFS from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 
@@ -13,6 +13,10 @@ import * as ProcessRunner from "../src/ProcessRunner.ts";
 import * as T3 from "../src/t3.ts";
 
 const disk = process.env.SNAPSHOT_DISK;
+/** Where only root may delete subvolumes, as usual. */
+const strict = process.env.SNAPSHOT_DISK_STRICT;
+
+const live = WorkspaceContents.layer.pipe(Layer.provide(Layer.mergeAll(NodeServices.layer, ProcessRunner.layer)));
 
 const onDisk = (name: string, test: (contents: WorkspaceContents.WorkspaceContents["Service"], state: string, stage: string) => Effect.Effect<void, unknown>) =>
   it.live.skipIf(disk === undefined)(name, () =>
@@ -22,7 +26,7 @@ const onDisk = (name: string, test: (contents: WorkspaceContents.WorkspaceConten
       const [state, stage] = [`${root}/state`, `${root}/stage`];
       yield* contents.create(state);
       yield* test(contents, state, stage);
-    }).pipe(Effect.provide(WorkspaceContents.layer.pipe(Layer.provide(Layer.mergeAll(NodeServices.layer, ProcessRunner.layer))))),
+    }).pipe(Effect.provide(live)),
   );
 
 onDisk("a snapshot has everything but the agents' own sign-ins, and goes without root", (contents, state, stage) =>
@@ -58,6 +62,60 @@ onDisk("a snapshot has everything but the agents' own sign-ins, and goes without
     assert.isFalse(yield* contents.drop(own));
     assert.isTrue(NodeFS.existsSync(own));
   }),
+);
+
+onDisk("a project's own file stays in the snapshot, also behind a link in the place of an agent's folder", (contents, state, stage) =>
+  Effect.gen(function* () {
+    NodeFS.mkdirSync(`${state}/project`);
+    NodeFS.writeFileSync(`${state}/project/auth.json`, "project");
+    NodeFS.symlinkSync("project", `${state}/codex`);
+    assert.isTrue(yield* contents.snapshot(state, stage));
+    assert.strictEqual(NodeFS.readFileSync(`${stage}/project/auth.json`, "utf8"), "project");
+    assert.isTrue(yield* contents.drop(stage));
+  }),
+);
+
+/**
+ * What a program in another workspace can do: it only needs any folder on this disk, and guesses the number. The kernel
+ * allows it, but the command `btrfs` first looks up something that only root may see.
+ */
+const DELETE_BY_NUMBER = `
+import fcntl, os, struct, sys
+ask = bytearray(4096)
+struct.pack_into("=qQQ", ask, 0, 0, 0, 16)
+struct.pack_into("=Q", ask, 56, int(sys.argv[2]))
+try: fcntl.ioctl(os.open(sys.argv[1], os.O_RDONLY), 0x5000943F, ask, True)
+except PermissionError: sys.exit(3)
+`;
+const deleteByNumber = (from: string, number: string) => spawnSync("python3", ["-c", DELETE_BY_NUMBER, from, number]).status;
+
+onDisk("a program in one workspace cannot delete the files of another", (contents, state) =>
+  Effect.gen(function* () {
+    const states = `${state}-others`;
+    NodeFS.mkdirSync(states);
+    const victim = `${states}/one`;
+    for (const isProtected of [false, true]) {
+      yield* contents.protect(states, "open");
+      yield* contents.create(victim);
+      NodeFS.writeFileSync(`${victim}/work`, "work");
+      if (isProtected) yield* contents.protect(states);
+      const number = execFileSync("btrfs", ["inspect-internal", "rootid", victim], { encoding: "utf8" }).trim();
+      // The first time shows that this is a real attack.
+      assert.strictEqual(deleteByNumber(state, number), isProtected ? 3 : 0);
+      assert.strictEqual(NodeFS.existsSync(`${victim}/work`), isProtected);
+    }
+  }),
+);
+
+it.live.skipIf(strict === undefined)("where this user cannot delete a snapshot, a workspace gets a plain folder", () =>
+  Effect.gen(function* () {
+    const contents = yield* WorkspaceContents.WorkspaceContents;
+    const state = `${NodeFS.mkdtempSync(`${strict}/test-`)}/state`;
+    yield* contents.create(state);
+    assert.isFalse(yield* contents.canSnapshot(state));
+    assert.deepStrictEqual(NodeFS.readdirSync(state), []);
+    assert.strictEqual(NodeFS.statSync(state).mode & 0o777, 0o700);
+  }).pipe(Effect.provide(live)),
 );
 
 onDisk("notices a subvolume inside, which a snapshot leaves out", (contents, state, stage) =>

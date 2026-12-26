@@ -56,8 +56,16 @@ export class WorkspaceContents extends Context.Service<
       directory: string,
       target: string,
     ) => Effect.Effect<void, WorkspaceContentsError>;
-    /** Makes an empty folder for a workspace's files. On btrfs, that is a subvolume, for `snapshot`. */
+    /**
+     * Makes an empty folder for a workspace's files. That is a subvolume, for `snapshot`, if this user can make and
+     * delete those here.
+     */
     readonly create: (directory: string) => Effect.Effect<void, WorkspaceContentsError>;
+    /**
+     * Where this user may delete subvolumes, a program in one workspace can delete those of others by their number,
+     * without seeing them. Not if the folder that they are in cannot be written to.
+     */
+    readonly protect: (parent: string, open?: "open") => Effect.Effect<void, WorkspaceContentsError>;
     readonly canSnapshot: (directory: string) => Effect.Effect<boolean>;
     /**
      * Copies everything at once, however much it is, without the sign-ins that no save holds. False if that did not
@@ -270,13 +278,27 @@ const make = Effect.gen(function* () {
       Effect.map(({ code, stderr }) => (code === 0 ? null : stderr.trim().slice(-300))),
       Effect.catch(({ message }) => Effect.succeed(message)),
     );
+  const drop = (directory: string) =>
+    Effect.suspend(() =>
+      isSubvolume(directory)
+        ? Effect.map(btrfs("delete", directory), (problem) => problem === null)
+        : Effect.succeed(false),
+    );
   const create = Effect.fn("WorkspaceContents.create")(function* (directory: string) {
     const failed = (cause: { readonly message: string }) =>
       new WorkspaceContentsError({ detail: `Could not make a folder for the workspace. ${cause.message}`, cause });
-    if (isOnBtrfs(path.dirname(directory)) && (yield* btrfs("create", directory)) === null)
-      return yield* Effect.mapError(fs.chmod(directory, 0o700), failed);
+    if (isOnBtrfs(path.dirname(directory)) && (yield* btrfs("create", directory)) === null) {
+      // Deleting a snapshot file by file, after every save, is too much work for the disk.
+      if ((yield* drop(directory)) && (yield* btrfs("create", directory)) === null)
+        return yield* Effect.mapError(fs.chmod(directory, 0o700), failed);
+      yield* Effect.mapError(fs.remove(directory, { recursive: true, force: true }), failed);
+    }
     yield* Effect.mapError(fs.makeDirectory(directory, { mode: 0o700 }), failed);
   });
+  const protect = (parent: string, open?: "open") =>
+    Effect.suspend(() => (isOnBtrfs(parent) ? fs.chmod(parent, open === undefined ? 0o500 : 0o700) : Effect.void)).pipe(
+      Effect.mapError((cause) => new WorkspaceContentsError({ detail: `Could not protect ${parent}. ${cause.message}`, cause })),
+    );
   const canSnapshot = (directory: string) => Effect.sync(() => isSubvolume(directory));
   const snapshot = Effect.fn("WorkspaceContents.snapshot")(function* (directory: string, target: string) {
     // Not a read-only one: only root could delete that.
@@ -289,7 +311,9 @@ const make = Effect.gen(function* () {
       for (const one of T3.NOT_SAVED) {
         const file = path.join(target, one);
         try {
-          if (staysInside(target, file) && NodeFS.lstatSync(file).isFile()) NodeFS.unlinkSync(file);
+          // Behind a link, it is something else, such as a file of a project.
+          const isThere = NodeFS.realpathSync(path.dirname(file)) === path.join(NodeFS.realpathSync(target), path.dirname(one));
+          if (isThere && NodeFS.lstatSync(file).isFile()) NodeFS.unlinkSync(file);
         } catch {
           // Not there, or in a folder that nobody may change. The upload leaves it out too.
         }
@@ -310,12 +334,6 @@ const make = Effect.gen(function* () {
       );
     return stdout !== "";
   });
-  const drop = (directory: string) =>
-    Effect.suspend(() =>
-      isSubvolume(directory)
-        ? Effect.map(btrfs("delete", directory), (problem) => problem === null)
-        : Effect.succeed(false),
-    );
   const sync = (directory: string) =>
     Effect.asVoid(run("Could not write the workspace to disk.", "sync", ["-f", directory]));
 
@@ -367,6 +385,7 @@ const make = Effect.gen(function* () {
     bytes,
     copy,
     create,
+    protect,
     canSnapshot,
     snapshot,
     hasGaps,
