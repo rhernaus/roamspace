@@ -826,9 +826,15 @@ const make = Effect.fn("WorkspaceHost.make")(function* (options: {
     const snapshot = yield* saves
       .backup({ name, workspace: record.workspace, directory: stage, parents: [record.snapshot], whole })
       .pipe(Effect.ensuring(Effect.ignore(discard(stage))));
-    const lease = yield* exclusively(name, publish(name, "active", snapshot, record.claim));
-    // Now a save has the new disk, so what it was made from can go.
-    yield* Effect.ignore(exclusively(name, removeUnused(name, lease)));
+    yield* exclusively(
+      name,
+      Effect.gen(function* () {
+        const lease = yield* publish(name, "active", snapshot, record.claim);
+        // Now a save has the new disk, so what it was made from can go. Not later: a restart could have made another one then,
+        // which this lease does not know.
+        yield* Effect.ignore(removeUnused(name, lease));
+      }),
+    );
     return snapshot;
   });
 

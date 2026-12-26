@@ -51,6 +51,8 @@ const makeWorld = Effect.gen(function* () {
   const entered: string[] = [];
   /** What happens just before old saves are looked for. */
   let meanwhile = () => {};
+  /** What gets in just before something here takes the lock of the workspace. */
+  let beforeLock: Effect.Effect<void> = Effect.void;
   /** In how many saves each search looked. */
   const searched: number[] = [];
   const missingImages = new Set<string>();
@@ -338,6 +340,8 @@ const makeWorld = Effect.gen(function* () {
               Layer.succeed(FileSystem.FileSystem, {
                 ...fs,
                 remove: (target, options) => external(fs.remove(target, options)),
+                makeDirectory: (target, options) =>
+                  Effect.andThen(Effect.suspend(() => (target.endsWith(`${NAME}/states`) ? beforeLock : Effect.void)), fs.makeDirectory(target, options)),
               }),
             ),
           ),
@@ -414,6 +418,9 @@ const makeWorld = Effect.gen(function* () {
     containers,
     entered,
     searched,
+    onLock: (what: Effect.Effect<void>) => {
+      beforeLock = what;
+    },
     onSurplus: (what: () => void) => {
       meanwhile = what;
     },
@@ -600,6 +607,37 @@ it.effect.each(Object.keys(JUMPS) as Array<keyof typeof JUMPS>)("an old workspac
       }),
     ),
   ).pipe(provide),
+);
+
+it.effect("a restart that gets in at any moment of a save keeps its new disk", () =>
+  Effect.gen(function* () {
+    for (const kind of ["old", "new"])
+      for (const turn of [1, 2, 3])
+        yield* Effect.gen(function* () {
+          const world = yield* makeWorld;
+          const a = world.machine("a");
+          const label = `${kind}, before lock ${turn}`;
+          yield* a.start({ create: { image } });
+          yield* a.write("one");
+          if (kind === "old") yield* a.age;
+          let count = 0;
+          world.onLock(
+            Effect.suspend(() => {
+              count += 1;
+              if (count !== turn) return Effect.void;
+              world.onLock(Effect.void);
+              return Effect.orDie(Effect.asVoid(a.start({ restart: true })));
+            }),
+          );
+          // It can fail, because the workspace has another claim now. The next one then has all work.
+          yield* Effect.exit(a.save);
+          world.onLock(Effect.void);
+          assert.strictEqual(yield* a.supervise, "running", label);
+          assert.strictEqual(yield* a.work, "one\n", label);
+          yield* a.save;
+          assert.strictEqual([...world.snapshots.values()].at(-1)!.work, "one\n", label);
+        }).pipe(Effect.scoped);
+  }).pipe(provide),
 );
 
 it.effect("an old save gets a disk of its own on the next machine, also after a crash at any step", () =>
