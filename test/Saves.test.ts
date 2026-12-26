@@ -18,14 +18,14 @@ const makeSaves = (repositories: Map<string, Set<string>>, rented = false) =>
     const directory = yield* fs.makeTempDirectoryScoped();
     yield* fs.writeFileString(`${directory}/key`, "owner\n");
     yield* fs.writeFileString(`${directory}/restic`, "");
-    const calls: Array<{ repository: string; password: string; args: ReadonlyArray<string>; asRoot: boolean }> = [];
+    const calls: Array<{ repository: string; password: string; args: ReadonlyArray<string>; asRoot: boolean; env: Readonly<Record<string, string>> }> = [];
     const tags = new Map<string, string[]>();
     const run: ProcessRunner.ProcessRunner["Service"]["run"] = ({ command, args: given, env }) =>
       Effect.sync(() => {
         const args = command === "podman" ? given.slice(2) : given;
         const repository = env!.RESTIC_REPOSITORY!.split("/home/")[1]!;
         const plain = args[0] === "--retry-lock" ? args.slice(2) : args;
-        calls.push({ repository, password: env!.RESTIC_PASSWORD!, args: plain, asRoot: command === "podman" });
+        calls.push({ repository, password: env!.RESTIC_PASSWORD!, args: plain, asRoot: command === "podman", env: env! });
         const answer = (stdout: string, code = 0) => ({ code, stdout, stderr: "" });
         if (plain[0] === "init") repositories.set(repository, new Set());
         const saves = repositories.get(repository);
@@ -76,13 +76,13 @@ it.effect("a workspace of an older version is read from the shared place and sav
       assert.deepInclude(calls.at(-1), { repository: "saves", password: "owner", asRoot: false });
 
       // Restic fails on an earlier save that is in another repository.
-      assert.strictEqual(yield* saves.backup({ ...input, parents: [OLD] }), NEW);
+      assert.strictEqual(yield* saves.backup({ ...input, parent: OLD }), NEW);
       const first = calls.at(-1)!;
       assert.strictEqual(first.repository, "saves-w1");
       assert.strictEqual(first.password, WorkspaceSaves.workspaceKey("owner", "w1"));
       assert.notInclude(first.args, "--parent");
 
-      yield* saves.backup({ ...input, parents: [OLD, NEW] });
+      yield* saves.backup({ ...input, parent: NEW });
       assert.strictEqual(calls.at(-1)!.args[calls.at(-1)!.args.indexOf("--parent") + 1], NEW);
       assert.isTrue(yield* saves.restore("w1", NEW, "/target"));
       assert.deepInclude(calls.at(-1), { repository: "saves-w1", asRoot: true });
@@ -97,14 +97,28 @@ it.effect("a workspace of an older version is read from the shared place and sav
   ).pipe(Effect.provide(NodeServices.layer)),
 );
 
+it.effect("the settings that someone has for saves of their own do not get in the way", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const own = { RESTIC_PASSWORD_FILE: "/mine", RESTIC_REPOSITORY_FILE: "/mine", AWS_SESSION_TOKEN: "mine", OF_THE_ENGINE: "yes" };
+      Object.assign(process.env, own);
+      yield* Effect.addFinalizer(() => Effect.sync(() => { for (const name of Object.keys(own)) delete process.env[name]; }));
+      const { saves, calls } = yield* makeSaves(new Map([["saves-w1", new Set()]]));
+      yield* saves.backup({ ...input, parent: null });
+      const { env, asRoot } = calls.at(-1)!;
+      assert.deepStrictEqual([asRoot, ...Object.keys(own).map((name) => env[name])], [true, undefined, undefined, undefined, "yes"]);
+    }),
+  ).pipe(Effect.provide(NodeServices.layer)),
+);
+
 it.effect("a save leaves nothing out, but for the cache of a workspace that still runs as before 0.18.0", () =>
   Effect.scoped(
     Effect.gen(function* () {
       const { saves, calls } = yield* makeSaves(new Map([["saves-w1", new Set()]]));
       const excluded = () => calls.at(-1)!.args.filter((one) => one.startsWith("--exclude"));
-      yield* saves.backup({ ...input, directory: "/w", parents: [] });
+      yield* saves.backup({ ...input, directory: "/w", parent: null });
       assert.deepStrictEqual([excluded(), calls.at(-1)!.asRoot], [[], true]);
-      yield* saves.backup({ ...input, directory: "/w", parents: [], whole: false });
+      yield* saves.backup({ ...input, directory: "/w", parent: null, whole: false });
       assert.deepStrictEqual(excluded(), ["--exclude=/w/cache"]);
       assert.isFalse(yield* saves.restore("w1", NEW, "/target"));
     }),

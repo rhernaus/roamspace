@@ -33,7 +33,7 @@ describe.skipIf(RESTIC === undefined)("restic", () => {
   /** The time that the next saves get. */
   let time: string | undefined;
   let saves: WorkspaceSaves.WorkspaceSaves["Service"];
-  const input = { name: "demo", workspace: "w1", directory: state, parents: [], whole: false } as const;
+  const input = { name: "demo", workspace: "w1", directory: state, parent: null, whole: false } as const;
   const save = async (whole = false): Promise<WorkspaceSaves.Save> => ({ id: await Effect.runPromise(saves.backup({ ...input, whole })), at: 0, whole });
   const ids = async () => (await Effect.runPromise(saves.all("w1"))).map(({ id }) => id);
 
@@ -138,7 +138,7 @@ describe.skipIf(RESTIC === undefined)("restic", () => {
   it("a save without changes is no new save", async () => {
     const one = { ...input, workspace: "w2" };
     const first = await Effect.runPromise(saves.backup(one));
-    assert.strictEqual(await Effect.runPromise(saves.backup({ ...one, parents: [first] })), first);
+    assert.strictEqual(await Effect.runPromise(saves.backup({ ...one, parent: first })), first);
     assert.deepStrictEqual((await Effect.runPromise(saves.all("w2"))).map(({ id }) => id), [first]);
   });
 

@@ -44,7 +44,8 @@ Each one is a btrfs subvolume of your user, with two folders:
   and has no rights on your machine.
 - **A workspace from before 0.18.0** gets such a disk at its first start. roamspace makes it beside the old files, and deletes those
   only when a save has the new disk. So a stop at any moment loses nothing. Restored old saves take the same way.
-- **An older roamspace refuses such a workspace,** because it cannot read its record. It never starts it empty.
+- **An older roamspace refuses such a workspace,** because it cannot read its record. It never starts it empty. But if you continue
+  elsewhere from the last save, a machine with an older version does not notice that, and its copy goes on. So first update or stop it.
 
 ## One owner at a time
 

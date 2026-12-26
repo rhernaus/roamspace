@@ -824,7 +824,7 @@ const make = Effect.fn("WorkspaceHost.make")(function* (options: {
     );
     // Not under the lock: a slow upload must not delay the ownership check.
     const snapshot = yield* saves
-      .backup({ name, workspace: record.workspace, directory: stage, parents: [record.snapshot], whole })
+      .backup({ name, workspace: record.workspace, directory: stage, parent: record.snapshot, whole })
       .pipe(Effect.ensuring(Effect.ignore(discard(stage))));
     yield* exclusively(
       name,
@@ -979,7 +979,7 @@ const make = Effect.fn("WorkspaceHost.make")(function* (options: {
         name,
         workspace: stored.record.workspace,
         directory: stateDir(name, lease.current!.state),
-        parents: [stored.record.snapshot],
+        parent: stored.record.snapshot,
         whole: lease.current!.disk === true,
       });
       const noted = yield* publish(name, "saved", snapshot, stored.record.claim);

@@ -839,10 +839,11 @@ const make = Effect.fn("WorkspaceContainers.make")(function* (options: Container
         "--label",
         "roamspace-lent=yes",
         "--restart=no",
-        ...(podman ? ["--userns=keep-id"] : []),
+        // As a workspace, so that Podman makes only one copy of the image for its users.
+        ...(podman ? [AS_INSIDE] : []),
         ...options.dns.map((server) => `--dns=${server}`),
         "--user",
-        options.user,
+        podman ? INSIDE : options.user,
         ...allowed,
         ...(podman ? [] : [`--network=${LENT_NETWORK}`]),
         // The owner's own work goes first, also when memory runs out.

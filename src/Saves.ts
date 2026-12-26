@@ -51,8 +51,8 @@ export class WorkspaceSaves extends Context.Service<
       readonly name: string;
       readonly workspace: string;
       readonly directory: string;
-      /** Earlier saves to compare with. The first one in the workspace's own repository counts. */
-      readonly parents: ReadonlyArray<string | null>;
+      /** The save before it, to compare with. */
+      readonly parent: string | null;
       /** See `Save`. */
       readonly whole: boolean;
     }) => Effect.Effect<string, SaveError>;
@@ -291,11 +291,14 @@ const make = Effect.fn("WorkspaceSaves.make")(function* (options: {
       (cause) => new SaveError({ operation: "open the saves of", detail: cause.message, cause }),
     ),
   );
-  /** For commands that also start the container engine, which needs this user's own settings. */
+  /**
+   * For commands that also start the container engine, which needs this user's own settings. But not those for restic: this
+   * user can have saves of their own, and some of those settings win over ours.
+   */
   const withOwn = (settings: Readonly<Record<string, string>>) => ({
     ...Object.fromEntries(
       Object.entries(process.env).flatMap(([name, value]) =>
-        value === undefined ? [] : [[name, value]],
+        value === undefined || /^(?:RESTIC|AWS)_/u.test(name) ? [] : [[name, value]],
       ),
     ),
     ...settings,
@@ -391,14 +394,13 @@ const make = Effect.fn("WorkspaceSaves.make")(function* (options: {
     return known.get(snapshot);
   });
   const backup: WorkspaceSaves["Service"]["backup"] = Effect.fn("WorkspaceSaves.backup")(
-    function* ({ name, workspace, directory, parents, whole }) {
+    function* ({ name, workspace, directory, parent: before, whole }) {
       if (!opened.has(workspace)) {
         yield* open({ workspace });
         opened.add(workspace);
       }
-      let parent: string | null = null;
-      for (const earlier of parents)
-        if (parent === null && earlier !== null && (yield* isWhole(workspace, earlier)) !== undefined) parent = earlier;
+      // One that is in the repository of before counts for nothing.
+      const parent = before !== null && (yield* isWhole(workspace, before)) !== undefined ? before : null;
       const output = yield* restic(
         "save",
         { workspace },
