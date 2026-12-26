@@ -35,6 +35,7 @@ export interface ContainerSpec {
   /** Mounted at /state. */
   readonly directory: string;
   readonly docker: boolean;
+  readonly timeZone?: string | undefined;
 }
 
 /** Relative to the workspace's state directory. The image's DOCKER_HOST names it too. */
@@ -413,6 +414,7 @@ const make = Effect.fn("WorkspaceContainers.make")(function* (options: Container
         "/tmp:rw,exec,mode=1777",
         "--env-file",
         options.loginFile,
+        ...(spec.timeZone === undefined ? [] : ["-e", `TZ=${spec.timeZone}`]),
         // It sees that it runs in a container, and would look for its own at another address.
         ...(spec.docker ? ["-e", "TESTCONTAINERS_HOST_OVERRIDE=localhost"] : []),
         "-v",

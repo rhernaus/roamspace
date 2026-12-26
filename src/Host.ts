@@ -83,11 +83,15 @@ export type WorkspaceHostError =
 export interface StartInput {
   readonly name: string;
   /** Only `create` may write a workspace's first record. */
-  readonly create?: { readonly image: string; readonly docker?: boolean } | undefined;
+  readonly create?:
+    | { readonly image: string; readonly docker?: boolean; readonly timeZone?: string }
+    | undefined;
   /** Switches to this image, which is how T3 Code inside is updated. */
   readonly image?: string | undefined;
   /** Switches Docker inside it on or off. */
   readonly docker?: boolean | undefined;
+  /** Switches to this time zone. */
+  readonly timeZone?: string | undefined;
   /** Also if it runs here already, with nothing to change. */
   readonly restart?: boolean | undefined;
   /** The owner's explicit decision after losing the machine that has it. */
@@ -313,6 +317,7 @@ const make = Effect.fn("WorkspaceHost.make")(function* (options: {
     image: record.image,
     directory: stateDir(name, lease.current!.state),
     docker: record.docker === true,
+    timeZone: record.timeZone,
   });
 
   const prepare = Effect.fn("WorkspaceHost.prepare")(function* (image: string, docker: boolean) {
@@ -349,7 +354,7 @@ const make = Effect.fn("WorkspaceHost.make")(function* (options: {
     stored: WorkspaceRecords.StoredRecord | undefined,
     base: Pick<
       WorkspaceRecords.WorkspaceRecord,
-      "workspace" | "image" | "docker" | "snapshot" | "savedAt"
+      "workspace" | "image" | "docker" | "timeZone" | "snapshot" | "savedAt"
     >,
   ) {
     // A claim on an image that cannot run would take the workspace from a machine that can.
@@ -370,6 +375,7 @@ const make = Effect.fn("WorkspaceHost.make")(function* (options: {
       state: "active",
       image: base.image,
       ...(base.docker === true ? { docker: true } : {}),
+      ...(base.timeZone === undefined ? {} : { timeZone: base.timeZone }),
       snapshot: base.snapshot,
       savedAt: base.savedAt,
     };
@@ -465,6 +471,7 @@ const make = Effect.fn("WorkspaceHost.make")(function* (options: {
               workspace: yield* uuid,
               image: input.create.image,
               docker: input.create.docker === true,
+              ...(input.create.timeZone === undefined ? {} : { timeZone: input.create.timeZone }),
               snapshot: null,
               savedAt: null,
             });
@@ -476,7 +483,8 @@ const make = Effect.fn("WorkspaceHost.make")(function* (options: {
             stored.record.state === "active" &&
             stored.record.epoch === 1 &&
             input.create?.image === stored.record.image &&
-            (input.create.docker === true) === (stored.record.docker === true);
+            (input.create.docker === true) === (stored.record.docker === true) &&
+            input.create.timeZone === stored.record.timeZone;
           if (input.create !== undefined && !isRepeated)
             return yield* refuse("exists", `A workspace named ${name} already exists.`);
 
@@ -484,6 +492,7 @@ const make = Effect.fn("WorkspaceHost.make")(function* (options: {
             ...stored.record,
             image: input.image ?? stored.record.image,
             docker: input.docker ?? stored.record.docker === true,
+            ...(input.timeZone === undefined ? {} : { timeZone: input.timeZone }),
           };
           // Repeating a takeover that worked must not roll back the work since.
           if (record.state === "active" && owned) {
@@ -493,7 +502,8 @@ const make = Effect.fn("WorkspaceHost.make")(function* (options: {
               if (
                 input.restart !== true &&
                 record.image === stored.record.image &&
-                record.docker === (stored.record.docker === true)
+                record.docker === (stored.record.docker === true) &&
+                record.timeZone === stored.record.timeZone
               )
                 return { continuedFrom: null };
               yield* prepare(record.image, record.docker);
