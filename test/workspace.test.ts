@@ -257,11 +257,6 @@ describe.skipIf(IMAGE === undefined)("a workspace", () => {
     assert.match(main, /^Screen 2, \S*: http:\/\/localhost:5910\/2#[a-z2-9]{8}$/mu);
     assert.include(sh("DISPLAY=:141 screens menu"), 'command>screens view 2<');
     assert.notInclude(sh("DISPLAY=:101 screens menu"), "screens view");
-    // Each has a browser of its own, also from a shell.
-    sh(`for d in ${screens.join(" ")}; do DISPLAY=$d setsid google-chrome 'data:text/html,<title>Page'$d'</title>' > /dev/null 2>&1 & done`);
-    await shows(one, `Page${screens[0]}`);
-    await shows(two, `Page${screens[1]}`);
-    assert.notInclude((await one.use("windows")).text, `Page${screens[1]}`);
     // One who takes over finds a window back after minimizing it, and cannot scroll to an empty desktop.
     const see = (what: string) => sh(`DISPLAY=${screens[0]} ${what}`);
     assert.include(see("xprop -root _NET_NUMBER_OF_DESKTOPS"), "= 1");
@@ -271,6 +266,11 @@ describe.skipIf(IMAGE === undefined)("a workspace", () => {
     assert.isTrue(await until(5, () => state() === "1"), "the bar minimizes it");
     await one.use("click", { x: 100, y: 886 });
     assert.isTrue(await until(5, () => state() === "0"), "the bar brings it back");
+    // Each has a browser of its own, also from a shell.
+    sh(`for d in ${screens.join(" ")}; do DISPLAY=$d setsid google-chrome 'data:text/html,<title>Page'$d'</title>' > /dev/null 2>&1 & done`);
+    await shows(one, `Page${screens[0]}`);
+    await shows(two, `Page${screens[1]}`);
+    assert.notInclude((await one.use("windows")).text, `Page${screens[1]}`);
     // Neither sees the other's.
     assert.notInclude((await one.use("windows")).text, "mine1");
     // A save freezes the workspace for a moment.

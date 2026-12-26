@@ -4,8 +4,7 @@ FROM docker.io/library/ubuntu:26.04@sha256:a8417def3fc37c2d8cf513fe69ef871d415a4
 # What agents often need. They add the rest with sudo, apt-get, mise, uv and npm. The last lines are what browsers and the
 # screens of agents need.
 ENV DEBIAN_FRONTEND=noninteractive
-RUN apt-get update && apt-get install -y --allow-remove-essential coreutils-from-gnu coreutils-from-uutils- \
-    && apt-get install -y --no-install-recommends postgresql-common \
+RUN apt-get update && apt-get install -y --no-install-recommends postgresql-common \
     && sed -i 's/^#\?create_main_cluster.*/create_main_cluster = false/' /etc/postgresql-common/createcluster.conf \
     && apt-get install -y --no-install-recommends \
     ca-certificates curl git git-lfs gnupg jq openssh-client openssh-server procps psmisc python3 ripgrep tini \
@@ -27,7 +26,10 @@ RUN apt-get update && apt-get install -y --allow-remove-essential coreutils-from
     libgl1-mesa-dri libvulkan1 mesa-utils mesa-vulkan-drivers vulkan-tools \
     dbus-user-session feh openbox tigervnc-standalone-server tigervnc-tools tigervnc-viewer tint2 x11-utils xdotool xterm \
     && ln -s /usr/bin/fdfind /usr/local/bin/fd && ln -s /usr/lib/postgresql/*/bin/* /usr/local/bin/ 2> /dev/null; \
-    rm -rf /var/lib/apt/lists/* /etc/ssh/ssh_host_* && initdb --version
+    rm -rf /etc/ssh/ssh_host_* && initdb --version
+# Ubuntu's own core commands are new ones in Rust. Scripts expect GNU's. After all others, which would undo it.
+RUN apt-get install -y --allow-remove-essential coreutils-from-gnu coreutils-from-uutils- \
+    && stat --version | grep GNU && rm -rf /var/lib/apt/lists/*
 RUN get() { curl -fsSLo /tmp/dl "$1" && echo "$2  /tmp/dl" | sha256sum -c -; } \
     && get https://github.com/cli/cli/releases/download/v2.108.0/gh_2.108.0_linux_amd64.tar.gz \
        09e70fd99387e52be0194131aafbac111d3404970ccc0a936f77654bba5f691e \
