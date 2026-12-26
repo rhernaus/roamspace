@@ -83,7 +83,12 @@ install_again() {
   local names=() name options=(-q -y -o DPkg::Lock::Timeout=600 -o Dpkg::Options::=--force-confold)
   mapfile -t names < "$own/missing"
   # Without these, the old archives would keep their place on the disk.
-  [ ${#names[@]} -gt 0 ] || { rm -rf "$pending"; return 0; }
+  if [ ${#names[@]} = 0 ]; then
+    rm -rf "$pending"
+    # Their users can be in a newer image already.
+    [ ! -e "$whose" ] || (flock 8; "$own_programs/changes" owners "$whose" "$own/back"; rm -f "$own/state.kept" "$own/kept") 8> "$own/lock" || true
+    return 0
+  fi
   # Until Ubuntu answers. Another source can be gone for good.
   for _ in $(seq 60); do
     ! apt-get -q -o APT::Update::Error-Mode=any update || break
@@ -166,7 +171,7 @@ case $1 in
     echo "$system" > /etc/roamspace-system
     [ -z "$(ls /usr/local/share/ca-certificates 2> /dev/null)" ] || update-ca-certificates > /dev/null || true
     touch "$own/back"
-    "$own_programs/changes" names "$changes" "$whose" || true
+    if [ "$system" = "$before" ]; then "$own_programs/changes" names "$changes" "$whose"; else "$own_programs/changes" names "$changes" "$whose" other; fi || true
     [ "$system" = "$before" ] || rm -rf "$pending"
     if [ -s "$changes" ] && [ "$system" = "$before" ]; then
       last=$(ls "$pending" 2> /dev/null | tail -n 1)

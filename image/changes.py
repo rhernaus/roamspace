@@ -7,7 +7,7 @@
   changes restore <archive> [other]     puts all of it back that it can, and says what it cannot. Then the exit code is 1.
                                         With `other`, the archive is of another system than this one, such as Debian. Its
                                         settings and sources of packages do not fit here
-  changes names <archive> <file>        remembers in <file> which files are of users that are not there yet
+  changes names <archive> <file> [other] remembers in <file> which files are of users that are not there yet
   changes packaged <archive>            once the packages are there: puts back what an agent changed in their files
   changes owners <file> <since>         and gives the files of <file> to the users of the packages
 """
@@ -27,6 +27,8 @@ import tarfile
 ROOT = os.environ.get("CHANGES_ROOT", "/")
 # Where packages put programs below /etc. Someone can turn one off by taking away that right.
 SCRIPTS = re.compile(r"etc/(cron\.(hourly|daily|weekly|monthly)|init\.d|network/if-[a-z-]+\.d|kernel/[a-z]+\.d)/")
+# What belongs to one system, and does not fit in another.
+SETTINGS = re.compile(r"(etc|usr/share/keyrings|var/lib/dpkg)(/|$)")
 OWNER = int(os.environ.get("CHANGES_OWNER", "0"))
 IMAGE = os.environ.get("CHANGES_IMAGE", "/usr/local/lib/roamspace/image.json")
 PLACES = ["etc", "opt", "root", "srv", "usr/local", "usr/share/keyrings", "var/lib/dpkg/arch"]
@@ -165,7 +167,7 @@ def restore(archive: str, system: str = "") -> int:
             for one in tar:
                 if NEVER.fullmatch(one.name) or OURS.fullmatch(one.name):
                     continue
-                if system == "other" and re.match(r"(etc|usr/share/keyrings|var/lib/dpkg)(/|$)", one.name):
+                if system == "other" and SETTINGS.match(one.name):
                     continue
                 path = os.path.join(ROOT, one.name)
                 try:
@@ -196,13 +198,15 @@ def restore(archive: str, system: str = "") -> int:
     return 1 if failed else 0
 
 
-def names(archive: str, file: str) -> None:
+def names(archive: str, file: str, system: str = "") -> None:
     """A save before the packages are back writes numbers in the archive. This has the names until then, also after a move."""
     waiting = {}
     with contextlib.suppress(OSError, ValueError), open(file) as old:
         waiting = json.load(old)
     with contextlib.suppress(OSError, EOFError, tarfile.TarError), tarfile.open(archive) as tar:
         for one in tar:
+            if system == "other" and SETTINGS.match(one.name):
+                continue  # they are not put back either
             if one.uname and one.gname and not NEVER.fullmatch(one.name) and not OURS.fullmatch(one.name):
                 try:
                     pwd.getpwnam(one.uname), grp.getgrnam(one.gname)
@@ -263,8 +267,9 @@ def owners(file: str, since: str) -> None:
                     os.chmod(path, mode)  # chown takes some away
         del waiting[name]
     if waiting:
-        with open(file, "w") as opened:
+        with open(f"{file}.next", "w") as opened:
             json.dump(waiting, opened)
+        os.replace(f"{file}.next", file)
     else:
         os.remove(file)
 

@@ -150,6 +150,10 @@ it("remembers whose files they are until their package is back, also after an ea
   run("names", at("a.tar"), at("owners"));
   run("owners", at("owners"), at("began"));
   assert.include(fs.readFileSync(at("owners"), "utf8"), "service-of-a-package");
+  // In another system, its settings are not put back, so nobody has to own them.
+  named("service-of-a-package");
+  run("names", at("a.tar"), at("others"), "other");
+  assert.isFalse(fs.existsSync(at("others")));
   // One that is there needs no reminder.
   named(me);
   run("names", at("a.tar"), at("owners"));
