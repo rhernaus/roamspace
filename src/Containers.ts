@@ -95,6 +95,16 @@ export class WorkspaceContainers extends Context.Service<
       terminal: boolean,
     ) => Effect.Effect<number, ContainerError>;
     /**
+     * Prepares a running workspace for `install` and for the screens of agents. Does nothing the next time for the same
+     * claim, and can be repeated after an interruption.
+     */
+    readonly equip: (id: string, claim: string) => Effect.Effect<void, ContainerError>;
+    /**
+     * Installs Debian packages in a running workspace, and writes them down in it for its next start. The only thing
+     * that agents get done as root.
+     */
+    readonly install: (id: string, packages: ReadonlyArray<string>) => Effect.Effect<void, ContainerError>;
+    /**
      * Starts an empty container that only the owner of `publicKey` can enter, over SSH. It gets
      * nothing of this machine. Gives its port on `address`, and the key of its SSH server.
      */
@@ -138,6 +148,12 @@ export interface ContainerOptions {
 
 const containerName = (id: string) => `roamspace-${id}`;
 const helperName = (id: string) => `${containerName(id)}-docker`;
+/** In the image. See `image/as-root.sh` and `image/session.sh`. */
+const AS_ROOT = ["/usr/bin/env", "-i", "/usr/local/lib/roamspace/as-root"];
+const SESSION = "/usr/local/lib/roamspace/session";
+/** `image/away.mjs` reads it after a start. */
+const REMEMBER = `cd /state && touch packages && printf '%s\\n' "$@" | sort -u - packages > packages.next && mv packages.next packages`;
+const EQUIP_TRIES = 3;
 const LENT = "-lent";
 const LENT_NETWORK = "roamspace-lent-apart";
 
@@ -376,8 +392,28 @@ const make = Effect.fn("WorkspaceContainers.make")(function* (options: Container
       ),
     );
 
+  /** Lets the workspace divide its own control group, for `equip`. Docker can do that since version 28. */
+  const ownGroups = podman
+    ? Effect.succeed(["--cgroupns=private", "--security-opt=unmask=/sys/fs/cgroup"])
+    : Effect.map(call("tell its version", ["version", "-f", "{{.Server.Version}}"]), (version) =>
+        Number.parseInt(version, 10) >= 28 ? ["--cgroupns=private", "--security-opt=writable-cgroups=true"] : [],
+      );
+  /** How often this was tried for each claim. Another process can start a workspace again, and that is a new claim. */
+  const tries = new Map<string, number>();
+  const equip = Effect.fn("WorkspaceContainers.equip")(function* (id: string, claim: string) {
+    const tried = tries.get(claim) ?? 0;
+    // This machine or an own image may not have what it takes.
+    if (tried >= EQUIP_TRIES) return;
+    tries.set(claim, tried + 1);
+    yield* execute(id, ["--privileged", "--user=0:0"], [...AS_ROOT, "session", ...options.user.split(":")]);
+    // Not from the step before: what root starts from outside has no system call filter.
+    yield* execute(id, ["-d"], [SESSION]);
+    tries.set(claim, EQUIP_TRIES);
+  });
+
   const launch = Effect.fn("WorkspaceContainers.launch")(function* (spec: ContainerSpec) {
     yield* stop(spec.id);
+    const groups = yield* ownGroups;
     // Written again once this start is ready. A crash or a restore leaves an older one.
     const runtime = path.join(spec.directory, ...T3.RUNTIME);
     if (!staysInside(spec.directory, runtime))
@@ -415,6 +451,7 @@ const make = Effect.fn("WorkspaceContainers.make")(function* (options: Container
         options.user,
         "--cap-drop=ALL",
         "--security-opt=no-new-privileges",
+        ...groups,
         // Browsers and databases need more than the usual 64 MB.
         "--shm-size=1g",
         "--tmpfs",
@@ -526,8 +563,23 @@ const make = Effect.fn("WorkspaceContainers.make")(function* (options: Container
     yield* mapUsers(tag);
   });
 
-  const exec: WorkspaceContainers["Service"]["exec"] = Effect.fn("WorkspaceContainers.exec")(
-    function* (id, args, { stdin, show = false } = {}) {
+  const exec: WorkspaceContainers["Service"]["exec"] = (id, args, options) => execute(id, [], args, options);
+  const install = Effect.fn("WorkspaceContainers.install")(function* (id: string, packages: ReadonlyArray<string>) {
+    yield* execute(id, ["--privileged", "--user=0:0"], [...AS_ROOT, "install", ...packages], { timeout: "30 minutes" });
+    // Not by whoever asked, because they can be gone by now.
+    yield* execute(id, [], ["flock", "/tmp/packages.lock", "sh", "-c", REMEMBER, "sh", ...packages], { timeout: "30 minutes" });
+  });
+  const execute = Effect.fn("WorkspaceContainers.exec")(
+    function* (
+      id: string,
+      flags: ReadonlyArray<string>,
+      args: ReadonlyArray<string>,
+      { stdin, show = false, timeout = "10 minutes" }: {
+        readonly stdin?: string;
+        readonly show?: boolean;
+        readonly timeout?: "10 minutes" | "30 minutes";
+      } = {},
+    ) {
       const operation = "run a command in the workspace";
       const input = {
         command: command!,
@@ -535,14 +587,16 @@ const make = Effect.fn("WorkspaceContainers.make")(function* (options: Container
           ...prefix,
           "exec",
           ...(stdin === undefined ? [] : ["-i"]),
+          ...flags,
           containerName(id),
           ...args,
         ],
-        timeout: "10 minutes",
+        timeout,
         ...(stdin === undefined ? {} : { stdin }),
       } as const;
       // The engine refuses while a save freezes the workspace, and the command never ran.
-      for (let attempt = 0; attempt < 120; attempt += 1) {
+      const most = timeout === "30 minutes" ? 3600 : 120;
+      for (let attempt = 0; attempt < most; attempt += 1) {
         if ((yield* status(id)) === "paused") {
           yield* Effect.sleep("500 millis");
           continue;
@@ -706,6 +760,8 @@ const make = Effect.fn("WorkspaceContainers.make")(function* (options: Container
     unpause,
     stop,
     exec,
+    equip,
+    install,
     enter,
     lend,
     lent,

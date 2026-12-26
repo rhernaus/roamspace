@@ -19,10 +19,13 @@ export const USED = "used";
 /** The owner has to see exactly what it is, so nothing in it can hide or move something on a screen. */
 const Command = Schema.String.check(Schema.isPattern(/^(?=\s*\S)[\n\x20-\x7e]{1,16000}$/u));
 
+/** With a - at the end, apt would remove it. */
+export const PACKAGE = /^[a-z0-9][a-z0-9+.-]{0,98}[a-z0-9+]$/u;
+
 const Ask = Schema.Struct({
   at: Schema.Finite,
   /** `borrow` is for a free machine of the owner. It never rents. */
-  ask: Schema.Literals(["status", "rent", "borrow", "stop", "relay"]),
+  ask: Schema.Literals(["status", "rent", "borrow", "stop", "relay", "install"]),
   /** A size of a provider, or the name of a machine. */
   size: Schema.optionalKey(Schema.String.check(Schema.isPattern(/^[\w.-]{1,40}$/u))),
   /** Also if this workspace has one of that size already. */
@@ -32,6 +35,10 @@ const Ask = Schema.Struct({
   ),
   /** Only one that has more CPUs left than this. */
   above: Schema.optionalKey(Schema.Int),
+  /** For `install`: Debian packages. `image/as-root.sh` checks the names again. */
+  packages: Schema.optionalKey(
+    Schema.Array(Schema.String.check(Schema.isPattern(PACKAGE))).check(Schema.isMinLength(1), Schema.isMaxLength(200)),
+  ),
   /** For `relay`. Without `command`, it waits on for the answer to the last one. */
   why: Schema.optionalKey(Schema.String.check(Schema.isPattern(/^(?=.*\S).{1,500}$/su))),
   command: Schema.optionalKey(Command),

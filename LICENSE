@@ -1,7 +1,8 @@
 MIT License
 
 Copyright (c) 2026 Ron Hernaus
-Copyright (c) 2026 T3 Tools Inc. (src/lock.ts, and parts of the workspace code derived from T3 Code)
+Copyright (c) 2026 T3 Tools Inc. (src/lock.ts, parts of the workspace code derived from T3 Code, and
+image/screens.py, derived from t3os)
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
 of this software and associated documentation files (the "Software"), to deal

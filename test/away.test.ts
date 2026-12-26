@@ -1626,3 +1626,60 @@ it("says that this machine is overloaded, but not every time", () => {
   fs.writeFileSync(env.AWAY_PRESSURE!, "some avg10=0 avg60=3.00 avg300=0 total=0\n");
   assert.notInclude(away(["true"]).said, "overloaded");
 });
+
+it("asks for Debian packages, and remembers them for the next start", async () => {
+  env.AWAY_PACKAGES = path.join(env.HOME!, "packages");
+  env.AWAY_AGAIN_MS = "7000";
+  // What agents type, with what comes before and after it.
+  for (const name of ["apt", "apt-get", "sudo"]) fs.copyFileSync(path.resolve(import.meta.dirname, "../image/apt.sh"), path.join(bin, name));
+  const type = (line: string) =>
+    new Promise<{ code: number | null; said: string }>((resolve) => {
+      const child = spawn("bash", ["-c", line], { cwd: home, env });
+      let said = "";
+      for (const from of [child.stdout, child.stderr]) from.on("data", (data) => (said += data));
+      child.on("close", (code) => resolve({ code, said }));
+    });
+  const service = serve([
+    [{ state: "working" }, { state: "done" }],
+    { state: "done" },
+    { state: "failed", text: "Debian has no package nope." },
+  ]);
+  assert.strictEqual((await type("sudo apt-get update && sudo -E DEBIAN_FRONTEND=noninteractive apt-get -o A=b install -yqq --fix-missing --no-install-recommends xxd g++")).code, 0);
+  assert.strictEqual((await type("apt install graphviz xxd")).code, 0);
+  assert.include((await type("sudo -n true")).said, "there is no root");
+  const nope = await type("apt-get install nope");
+  assert.include(nope.said, "Debian has no package nope.");
+  assert.notStrictEqual(nope.code, 0);
+  assert.deepStrictEqual(service.asked.map(({ ask, packages }) => [ask, packages]), [["install", ["xxd", "g++"]], ["install", ["graphviz", "xxd"]], ["install", ["nope"]]]);
+  // These would do something else than install.
+  for (const name of ["xxd-", "xxd=1", "./a.deb", "'a b'"]) assert.include((await type(`apt-get install ${name}`)).said, "is no name of a Debian package");
+  assert.strictEqual(service.asked.length, 3);
+  service.stop();
+
+  // One that takes long goes on without whoever asked.
+  const slow = serve([{ state: "working" }]);
+  assert.include((await type("apt-get install slow")).said, "Run the same command again");
+  slow.stop();
+
+  // On a machine that lends, there is no service.
+  const asks = env.AWAY_ASKS!;
+  env.AWAY_ASKS = path.join(env.HOME!, "none");
+  assert.include((await type("apt-get install xxd")).said, "only be installed in the workspace itself");
+  env.AWAY_ASKS = asks;
+
+  // After a start: all of them, and then each alone. The service that said `working` is gone, so it is asked again.
+  fs.writeFileSync(env.AWAY_PACKAGES!, "g++\ngraphviz\nxxd\n$(id)\n");
+  const all = ["g++", "graphviz", "xxd"];
+  const starting = serve([{ state: "failed" }, { state: "working" }, { state: "done" }, { state: "done" }, { state: "failed", text: "It is gone." }]);
+  const again = await later(["--install", "--again"]);
+  starting.stop();
+  assert.strictEqual(again.code, 1);
+  assert.include(again.said, "xxd: nothing is installed. It is gone.");
+  assert.deepStrictEqual(starting.asked.slice(0, 5).map(({ packages }) => packages), [all, ["g++"], ["g++"], ["graphviz"], ["xxd"]]);
+  // It goes on with what did not work yet, such as while Debian does not answer.
+  env.AWAY_AGAIN_MS = "20000";
+  const waiting = serve([{ state: "failed" }, { state: "failed" }, { state: "done" }, { state: "done" }, { state: "done" }]);
+  assert.strictEqual((await later(["--install", "--again"])).code, 0);
+  waiting.stop();
+  assert.deepStrictEqual(waiting.asked.map(({ packages }) => packages), [all, ["g++"], ["graphviz"], ["xxd"], ["g++"]]);
+});

@@ -192,6 +192,11 @@ export class WorkspaceHost extends Context.Service<
       args: ReadonlyArray<string>,
       options?: { readonly stdin?: string; readonly show?: boolean },
     ) => Effect.Effect<string, WorkspaceHostError>;
+    /** Debian packages, for an agent. */
+    readonly install: (
+      name: string,
+      packages: ReadonlyArray<string>,
+    ) => Effect.Effect<void, WorkspaceHostError>;
     /** Runs a command with this program's own input and output. Gives its exit code. */
     readonly enter: (
       name: string,
@@ -600,6 +605,10 @@ const make = Effect.fn("WorkspaceHost.make")(function* (options: {
             return "released" as const;
           }
           if ((yield* containers.status(lease.id)) === "running") {
+            // Work goes on without screens and packages.
+            yield* Effect.catch(containers.equip(lease.id, stored.record.claim), (error) =>
+              Effect.logWarning(`Agents have no screens in it. ${error.message}`, { name }),
+            );
             if (stored.record.docker !== true) return "running" as const;
             const attached = yield* Effect.result(
               containers.attachDocker(specOf(name, lease, stored.record)),
@@ -936,6 +945,9 @@ const make = Effect.fn("WorkspaceHost.make")(function* (options: {
   ) {
     return yield* containers.exec((yield* requireLocal(name)).id, args, options);
   });
+  const install = Effect.fn("WorkspaceHost.install")(function* (name: string, packages: ReadonlyArray<string>) {
+    yield* containers.install((yield* requireLocal(name)).id, packages);
+  });
 
   const enter: WorkspaceHost["Service"]["enter"] = Effect.fn("WorkspaceHost.enter")(
     function* (name, args, terminal) {
@@ -1029,6 +1041,7 @@ const make = Effect.fn("WorkspaceHost.make")(function* (options: {
     chat,
     status,
     exec,
+    install,
     enter,
     local: localNames,
     all,

@@ -39,6 +39,13 @@ own_agent() {
 }
 own_agent claude @anthropic-ai/claude-code || echo "This workspace has no own copy of Claude Code." >&2
 own_agent codex @openai/codex || echo "This workspace has no own copy of Codex." >&2
+# Codex has them from /etc/codex. Only once, so that the user can remove them.
+screens=$CLAUDE_CONFIG_DIR/.roamspace-screens
+if [ ! -e "$screens" ]; then
+  { claude mcp add --scope user screen -- /usr/local/bin/screens tools > /dev/null && touch "$screens"; } || echo "Claude Code did not get the tools for screens." >&2
+fi
+# Debian packages are not in /state, so they are installed again. Nobody waits for that.
+[ ! -s /state/packages ] || (setsid away --install --again > /tmp/packages.log 2>&1 < /dev/null &)
 # Left by the last run. The helper makes it again.
 rm -f "$XDG_CACHE_HOME/docker.sock"
 # Its device identity and what it serves are in /state, so the address moves along.

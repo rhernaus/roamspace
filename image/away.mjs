@@ -17,6 +17,7 @@ const THREAD = process.env.T3CODE_THREAD_ID;
 const USAGE = `Usage: away [--on <machine>] [--send <path>]... [--back <path>]... <command>
        away --status | --stop [<machine>] | --rent <size> [--hours <n>] [--another]
        away --relay [--minutes <n>] --why <reason> <command> | --relay [--minutes <n>] --wait
+       away --install <Debian package>...
 
 Runs a command on an extra machine of this workspace, or here if there is none. It gets a copy of this Git project.
 Without --on, a project stays on the machine that it used last, because what commands installed or made is there.
@@ -55,7 +56,10 @@ If there is none, or packages change, install them there with: away <install com
   --minutes <n>  wait so long for the answer, from 1 to 60, if your own tool lets a command run that long. Without it,
                  this waits for a minute and a half
   --wait         wait on for the answer to the last one, or see it again. The exit code is that of the command, or
-                 75 if there is no answer`;
+                 75 if there is no answer
+
+  --install      install Debian packages in this workspace. \`apt-get install\` does the same. They come back after a
+                 restart or a move, but other machines do not have them`;
 
 /** Where the service on the owner's machine answers questions. */
 const ASKS = process.env.AWAY_ASKS ?? "/run/away";
@@ -179,6 +183,64 @@ const parseRelay = ([flag, ...rest]) => {
   if (!/^(?=\s*\S)[\n\x20-\x7e]+$/u.test(command) || command.length > LONGEST)
     throw new Failure(`use at most ${LONGEST} plain characters: no tabs, accents or other signs, because the user has to see exactly what runs.`);
   return { patience, question: { why: why.slice(0, 500), command, ...(/^[\w:.-]{1,200}$/u.test(THREAD ?? "") && { thread: THREAD }) } };
+};
+
+/** Debian packages. With a - at the end, apt would remove one. */
+const PACKAGE = /^[a-z0-9][a-z0-9+.-]{0,98}[a-z0-9+]$/u;
+class Slow extends Failure {}
+/** How long to keep trying after a start. */
+const AGAIN_MS = Number(process.env.AWAY_AGAIN_MS ?? 10 * 60_000);
+/** One name per line, written by the service. start.sh asks for them again after each start, because only what is in /state stays. */
+const PACKAGES = process.env.AWAY_PACKAGES ?? "/state/packages";
+const packagesHere = () => {
+  try {
+    return fs.readFileSync(PACKAGES, "utf8").split("\n").filter((name) => PACKAGE.test(name));
+  } catch {
+    return [];
+  }
+};
+const install = async (names, patience = READY_MS) => {
+  if (names.length === 0) throw new Failure(USAGE);
+  const wrong = names.find((name) => !PACKAGE.test(name));
+  if (wrong !== undefined) throw new Failure(`${wrong} is no name of a Debian package. Only names work here, without a version or a file.`);
+  if (!fs.existsSync(ASKS)) throw new Failure("Debian packages can only be installed in the workspace itself, and not on another machine.");
+  const end = Date.now() + patience;
+  const read = await ask({ ask: "install", packages: names });
+  while (read()?.state === "working") {
+    if (Date.now() > end) throw new Slow("this takes long, and goes on. Run the same command again to wait for it.");
+    await sleep(200);
+  }
+  const { state, text } = read() ?? {};
+  if (state !== "done") throw new Failure(`nothing is installed. ${text ?? "The service could not answer."}`);
+};
+/** After a start. The service may not be ready for it yet, or Debian not answer. One package can also be gone there. */
+const installAgain = async () => {
+  const end = Date.now() + AGAIN_MS;
+  /** Those that did not work yet. */
+  const attempt = async (names) => {
+    // The service can restart meanwhile. Asking again is safe, because each waits for the one before. But not often,
+    // because it answers only so many questions at once.
+    while (Date.now() < end) {
+      try {
+        await install(names, AGAIN_MS / 2);
+        return [];
+      } catch (error) {
+        if (!(error instanceof Failure)) throw error;
+        say(`${names.join(" ")}: ${error.message}`);
+        if (!(error instanceof Slow)) break;
+      }
+    }
+    return names;
+  };
+  let left = packagesHere();
+  while (left.length > 0 && Date.now() < end) {
+    // The service takes no more at once.
+    const failed = [...(await attempt(left.slice(0, 200))), ...(left.length > 200 ? await attempt(left.slice(200)) : [])];
+    left = failed.length > 1 ? [] : failed;
+    if (failed.length > 1) for (const name of failed) left.push(...(await attempt([name])));
+    if (left.length > 0) await sleep(AGAIN_MS / 40);
+  }
+  return left.length === 0 ? 0 : 1;
 };
 
 /** The options that run no command. */
@@ -1057,6 +1119,12 @@ const bringBack = async (project, snapshot, wanted, extra, states, id) => {
 const main = async (args) => {
   if (["--help", "-h", "help"].includes(args[0])) {
     console.log(USAGE);
+    return 0;
+  }
+  if (args[0] === "--install") {
+    if (args.length === 2 && args[1] === "--again") return installAgain();
+    await install(args.slice(1));
+    say(`installed ${args.slice(1).join(" ")}. Commands on other machines do not have ${args.length > 2 ? "them" : "it"}.`);
     return 0;
   }
   const relayed = parseRelay(args);
