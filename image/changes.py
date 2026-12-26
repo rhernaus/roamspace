@@ -231,8 +231,8 @@ def packaged(archive: str) -> int:
         for one in tar:
             if one.isfile() and not one.name.startswith("etc/") and one.name in theirs and not OURS.fullmatch(one.name):
                 path = os.path.join(ROOT, one.name)
-                # Not if someone changed it since the package came back.
-                with contextlib.suppress(FileNotFoundError):
+                # Not if someone changed it since the package came back, or if it has no place anymore.
+                with contextlib.suppress(OSError):
                     if one.name not in original or not is_as_packaged(path, original[one.name]):
                         continue
                     # Beside it first, because the archive can be damaged, or the disk full.

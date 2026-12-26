@@ -124,6 +124,20 @@ it("leaves the file of a package alone if the archive has only half of the chang
   assert.deepStrictEqual(fs.readdirSync(at("root/opt/app")), ["start"]);
 });
 
+it("goes on with the others if one of them has no place anymore", () => {
+  const theirs = "of the package\n";
+  const names = ["opt/app/gone/start", "opt/app/later"];
+  for (const name of names) write(name, "mine\n");
+  write("var/lib/dpkg/info/vendor.list", names.map((name) => `/${name}\n`).join(""));
+  write("var/lib/dpkg/info/vendor.md5sums", names.map((name) => `${createHash("md5").update(theirs).digest("hex")}  ${name}\n`).join(""));
+  pack(names);
+  fs.rmSync(at("root/opt/app/gone"), { recursive: true });
+  write("opt/app/gone", "a file now");
+  write("opt/app/later", theirs);
+  assert.strictEqual(run("packaged", at("a.tar")).status, 0);
+  assert.strictEqual(read("opt/app/later"), "mine\n");
+});
+
 it("says that a change is still to do if there is no room for it", () => {
   const theirs = "of the package\n";
   write("var/lib/dpkg/info/vendor.list", "/opt/app/start\n");
