@@ -345,7 +345,7 @@ export const answerAsk = Effect.fn("agents.answerAsk")(function* (
   if (isThere && !another) return yield* share(size, isIt, isComing);
   if (isOwn && same.length > 0)
     return yield* refuse(`${size} is deleted when its last commands are done. Try again later.`);
-  const hours = question.hours ?? (mine === undefined ? HOURS : OWN_HOURS);
+  const hours = mine === undefined ? (question.hours ?? HOURS) : Math.min(question.hours ?? OWN_HOURS, OWN_HOURS);
   let price = 0;
   let most = "It is a machine of the owner, so it is free.";
   if (mine !== undefined) {

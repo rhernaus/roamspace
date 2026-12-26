@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
@@ -19,6 +21,8 @@ const makeSaves = (repositories: Map<string, Set<string>>, rented = false) =>
     yield* fs.writeFileString(`${directory}/key`, "owner\n");
     yield* fs.writeFileString(`${directory}/restic`, "");
     const calls: Array<{ repository: string; password: string; args: ReadonlyArray<string> }> = [];
+    /** What each save left out. */
+    const excluded: string[] = [];
     const run: ProcessRunner.ProcessRunner["Service"]["run"] = ({ args, env }) =>
       Effect.sync(() => {
         const repository = env!.RESTIC_REPOSITORY!.split("/home/")[1]!;
@@ -32,6 +36,7 @@ const makeSaves = (repositories: Map<string, Set<string>>, rented = false) =>
           return answer(JSON.stringify([...saves].filter((id) => id === plain.at(-1)).map((id) => ({ id }))));
         if (plain[0] !== "backup") return answer("");
         saves.add(NEW);
+        excluded.push(readFileSync(plain.find((arg) => arg.startsWith("--exclude-file="))!.split("=")[1]!, "utf8"));
         return answer(JSON.stringify({ message_type: "summary", snapshot_id: NEW }));
       });
     const layer = WorkspaceSaves.layer({
@@ -58,7 +63,7 @@ const makeSaves = (repositories: Map<string, Set<string>>, rented = false) =>
       ),
     );
     const saves = yield* Effect.provide(WorkspaceSaves.WorkspaceSaves, layer);
-    return { saves, calls, directory };
+    return { saves, calls, directory, excluded };
   });
 
 const input = { name: "demo", workspace: "w1", directory: "/", source: "still" } as const;
@@ -90,6 +95,23 @@ it.effect("a workspace of an older version is read from the shared place and sav
         "saves-w1",
         "saves",
       ]);
+    }),
+  ).pipe(Effect.provide(NodeServices.layer)),
+);
+
+it.effect("a save leaves out exactly the files that it was told to, also with another one at the same time", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const { saves, calls, directory, excluded } = yield* makeSaves(new Map([["saves-w1", new Set()]]));
+      const fs = yield* FileSystem.FileSystem;
+      // Restic 0.18.1 was seen to skip these, and none that a wildcard would match too. Only for a name that is not
+      // UTF-8, it can be more.
+      const files = ["/a$1", "/b*c", "/d?e", "/f[g]h", "/i\\j", "/k ", "/${HOME}", "/n\u0085", "/caf\ufffd", "/l\n$m"];
+      yield* Effect.all([saves.backup({ ...input, parents: [], without: files }), saves.backup({ ...input, parents: [] })], { concurrency: 2 });
+      assert.deepStrictEqual(excluded.sort(), ["", ["/a$$1", "/b\\*c", "/d\\?e", "/f\\[g]h", "/i\\\\j", "/k[ ]", "/$${HOME}", "/n[\u0085]", "/caf*"].join("\n")]);
+      // A line break cannot be in that file.
+      assert.lengthOf(calls.filter(({ args }) => args.includes("--exclude=/l\n$m")), 1);
+      assert.deepStrictEqual((yield* fs.readDirectory(`${directory}/cache`)).filter((name) => name.startsWith("without-")), []);
     }),
   ).pipe(Effect.provide(NodeServices.layer)),
 );
@@ -130,14 +152,4 @@ it("an error names the file and the reason, also with a very long path", () => {
   assert.isTrue(described.startsWith("/state/folder/"));
   assert.include(described, "template.yaml: permission denied\nWarning: at least one source file");
   assert.strictEqual(WorkspaceSaves.describeErrors("Fatal: no\n"), "Fatal: no");
-});
-
-it("leaves out exactly the files that it was given", () => {
-  for (const [file, line] of [
-    ["/s/fin$1", "/s/fin$$1"],
-    ["/s/a*b?c[1]", "/s/a\\*b\\?c\\[1]"],
-    ["/s/back\\s", "/s/back\\\\s"],
-    ["/s/end ", "/s/end[ ]"],
-  ] as const)
-    assert.strictEqual(WorkspaceSaves.exactly(file), line);
 });
