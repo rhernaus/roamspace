@@ -166,6 +166,17 @@ it("keeps a folder in place of a file of the image", () => {
   assert.strictEqual(read("usr/local/bin/just/inside"), "x");
 });
 
+it("says first which system it is of, so that an archive that is cut off still tells", () => {
+  for (const name of ["etc/a.conf", "etc/roamspace-system", "opt/large"]) write(name, name === "opt/large" ? "x".repeat(50_000) : "ubuntu-26.04");
+  const { names } = list();
+  assert.strictEqual(names[0], "etc/roamspace-system");
+  assert.includeMembers(names, ["etc/a.conf", "opt/large"]);
+  pack(names);
+  fs.truncateSync(at("a.tar"), 3000);
+  const { stdout } = spawnSync("tar", ["--occurrence=1", "-xOf", at("a.tar"), "etc/roamspace-system"], { encoding: "utf8" });
+  assert.strictEqual(stdout, "ubuntu-26.04");
+});
+
 it("leaves the settings of another system alone, and puts back the rest", () => {
   for (const name of ["etc/apt/sources.list.d/theirs.list", "etc/app.conf", "opt/mine", "root/notes"]) write(name, "from Debian");
   pack(list().names);

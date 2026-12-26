@@ -48,6 +48,8 @@ keep() {
   give "$new/packages"
   mv "$new/packages" "$packages"
 
+  # Someone made room by removing it, so there is nothing left to protect.
+  [ -e "$changes" ] || rm -f "$own/untouchable"
   # There was no second name for it yet, such as with a full disk. Without that, it stays as it is.
   [ ! -e "$own/untouchable" ] || set_aside "$(cat "$own/untouchable")" || { echo "$changes has what could not be put back, and there is no room for a second name." >&2; return 1; }
   local code
@@ -145,7 +147,7 @@ case $1 in
     # What an agent changed in /etc of Debian does not fit in Ubuntu, and a source of its packages would stop all updates.
     # The archive itself says which system it is of, so that the two cannot differ. Before 0.17.0 it was always Debian 12.
     system=$(. /etc/os-release && echo "$ID-$VERSION_ID")
-    before=$(tar xOf "$changes" etc/roamspace-system 2> /dev/null || true) # it also fails if a later part is damaged
+    before=$(tar --occurrence=1 -xOf "$changes" etc/roamspace-system 2> /dev/null || true) # it is the first one, so that damage further on does not matter
     before=${before:-debian-12}
     if [ -s "$changes" ] && [ "$system" != "$before" ]; then
       set_aside "The system was $before and is $system now. So your changes in /etc and the sources of packages are not put back." || true

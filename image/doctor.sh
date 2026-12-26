@@ -17,7 +17,7 @@ elif [ -s /run/roamspace/missing ]; then bad WARN "packages" "Not installed agai
 if [ ! -e /run/roamspace/incomplete ]; then ok "changes to the system"; else bad WARN "changes to the system" "$(cat /run/roamspace/incomplete)"; fi
 looked=/state/cache/roamspace/looked
 if [ -e /state/no-updates ]; then echo "-     Automatic updates are off, because of /state/no-updates"
-elif long=$(find /state/cache/roamspace -name "failed-*" -mmin +1440 -exec cat {} + 2> /dev/null) && [ -n "$long" ]; then bad WARN "automatic updates" "For more than a day, they fail for: $(paste -sd, <<< "$long"). See /state/cache/roamspace/upkeep.log."
+elif long=$(find /state/cache/roamspace -maxdepth 1 -name "failed-*" -mmin +1440 -exec cat {} + 2> /dev/null) && [ -n "$long" ]; then bad WARN "automatic updates" "For more than a day, they fail for: $(paste -sd, <<< "$long"). See /state/cache/roamspace/upkeep.log."
 elif [ -n "$(find /proc/1 -maxdepth 0 -mmin -90)" ] || [ -n "$(find $looked -mmin -180 2> /dev/null)" ]; then ok "automatic updates"
 else bad WARN "automatic updates" "They did not finish in the last three hours. See /state/cache/roamspace/upkeep.log."; fi
 for at in /state /tmp; do

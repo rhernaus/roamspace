@@ -132,7 +132,8 @@ def changed(since: str, state: str, last: str) -> int:
     with open(IMAGE) as file:
         known = json.load(file)
     original = sums()
-    for name, about in found:
+    # First the one that says which system this is, for an archive that is cut off.
+    for name, about in sorted(found, key=lambda one: one[0] != "etc/roamspace-system"):
         path = os.path.join(ROOT, name)
         try:
             if stat.S_ISREG(about.st_mode) or stat.S_ISLNK(about.st_mode):

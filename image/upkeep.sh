@@ -41,7 +41,7 @@ agent() {
   if mv "$next/lib/node_modules/$package" "$at" && cp -P "$next/bin/$name" "$HOME/.local/bin/.$name.next" && mv -fT "$HOME/.local/bin/.$name.next" "$HOME/.local/bin/$name"; then
     rm -rf "$at.old" "$next"
   else
-    rm -rf "$at" "$next"
+    rm -rf "$at" "$next" "$HOME/.local/bin/.$name.next"
     mv "$at.old" "$at"
     return 1
   fi
