@@ -150,7 +150,7 @@ const setupCommand = Command.make("setup", {
         yield* Console.log(`✓ ${name} is ready for workspaces.`);
         if (keeps !== null)
           yield* Console.log(
-            `\nIt keeps the saves of all your workspaces, in ${keeps}. So leave this machine on, and copy that folder to another one now and then.`,
+            `\nIt keeps the saves of all your workspaces, in ${keeps}. So leave this machine on, and keep a second copy. This says how:\n  https://github.com/rhernaus/roamspace/blob/main/docs/guide.md#a-second-copy`,
           );
         if (first && Option.isNone(flags.saveKey)) {
           const warning = "Without it nobody can open your saves, and it cannot be recovered";
@@ -304,7 +304,7 @@ const startCommand = Command.make("start", {
         yield* tellRunning(host, flags.name);
         if (started.continuedFrom !== null)
           yield* Console.log(
-            `\nIt continues from the last save. If ${started.continuedFrom} comes back, it stops its copy and keeps that copy's files.\n\nThis copy has no address yet, because the old one may still answer there. To give it one:\n  1. Remove ${flags.name} from T3 Connect in the app, or from your Tailscale machines. Skipping this leaves both copies reachable.\n  2. Run \`roamspace connect ${flags.name}\` again with --for or --tailscale.\n  3. If a device still shows it as offline, press Reconnect.`,
+            `\nIt continues from the last save. If ${started.continuedFrom} comes back, it stops its copy and keeps that copy's files. Only if it also had the storage of all, first do what the guide says under Another machine for the storage.\n\nThis copy has no address yet, because the old one may still answer there. To give it one:\n  1. Remove ${flags.name} from T3 Connect in the app, or from your Tailscale machines. Skipping this leaves both copies reachable.\n  2. Run \`roamspace connect ${flags.name}\` again with --for or --tailscale.\n  3. If a device still shows it as offline, press Reconnect.`,
           );
       }),
     ),
@@ -555,7 +555,7 @@ const saveCommand = Command.make("save", {
         yield* checkName(name);
         const status = yield* (yield* machine.host).status(name);
         const { record, owned } = status;
-        if (record === undefined) return yield* usage("The bucket does not answer, so the last save is unknown.");
+        if (record === undefined) return yield* usage("The storage does not answer, so the last save is unknown.");
         if (isGone(record))
           return yield* usage(`There is no workspace named ${name}.`);
         if (flags.now && record.state !== "saved") {
@@ -606,9 +606,9 @@ const listCommand = Command.make("list", {
           const problem = yield* problemOf(machine, workspace);
           const where =
             record === undefined
-              ? `the bucket does not answer. Here: ${container}`
+              ? `the storage does not answer. Here: ${container}`
               : record === null
-                ? "its record is missing from the bucket"
+                ? "its record is missing from the storage"
                 : record.state === "deleting"
                   ? `its deletion was interrupted. Finish it with \`roamspace delete ${name}\``
                   : record.state === "deleted"
@@ -635,7 +635,7 @@ const listCommand = Command.make("list", {
         if (lending !== undefined) {
           const loans = lending === "unknown" ? [] : lending.loans;
           yield* Console.log(
-            `This machine lends${lending === "unknown" ? ". The bucket does not say to whom yet." : loans.length === 0 ? ", and nobody uses it." : " to:"}`,
+            `This machine lends${lending === "unknown" ? ". The storage does not say to whom yet." : loans.length === 0 ? ", and nobody uses it." : " to:"}`,
           );
           for (const { name, from, until, problem } of loans)
             yield* Console.log(
@@ -1197,7 +1197,7 @@ const relayCommand = Command.make("relay", {
           for (const { command, risk, reason, decision, code, isAuto } of session.steps)
             yield* Console.log(
               // The mark shows that a line is from the command.
-              `\n${command.replace(/^/gmu, "| ")}\n  Risk: ${risk}. ${reason}\n  ${isAuto ? "By itself, because you asked for it. " : ""}${decision === undefined ? `No answer yet${session.isAway ? ", as far as this machine knows. The bucket cannot be reached now" : ""}` : DECISIONS[decision]}${code === undefined ? "" : `, exit code ${code}`}`,
+              `\n${command.replace(/^/gmu, "| ")}\n  Risk: ${risk}. ${reason}\n  ${isAuto ? "By itself, because you asked for it. " : ""}${decision === undefined ? `No answer yet${session.isAway ? ", as far as this machine knows. The storage cannot be reached now" : ""}` : DECISIONS[decision]}${code === undefined ? "" : `, exit code ${code}`}`,
             );
           return;
         }

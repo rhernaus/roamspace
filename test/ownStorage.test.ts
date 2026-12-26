@@ -144,7 +144,8 @@ const world = () => {
 
 it.live("without a bucket, the first machine keeps the storage itself, and only it can reach that", () =>
   Effect.gen(function* () {
-    const one = world().machine("one");
+    const { machine } = world();
+    const one = machine("one");
     const first = yield* one.setup(null);
     assert.strictEqual(first.keeps, path.join(one.home, "storage"));
     const [storage, keys] = [one.read("storage.json"), one.read("storage/keys.json")];
@@ -157,6 +158,10 @@ it.live("without a bucket, the first machine keeps the storage itself, and only 
     for (const file of ["storage/keys.json", "storage/server.env"])
       assert.strictEqual(fs.statSync(path.join(one.home, file)).mode & 0o077, 0, file);
 
+    // A key for saves that are elsewhere.
+    const lost = machine("lost");
+    assert.include((yield* Effect.flip(lost.setup(null, "k"))).message, "add --storage");
+    assert.deepStrictEqual(fs.readdirSync(path.dirname(lost.home)), []);
     // Again, such as for other API keys: nothing changes.
     const again = yield* one.setup(null);
     assert.deepStrictEqual([again.first, again.saveKey], [false, first.saveKey]);
@@ -182,10 +187,20 @@ it.live("without a bucket, the first machine keeps the storage itself, and only 
       assert.strictEqual(yield* race((yield* records.readShared(`race-${round}`))!.etag), 1);
     }
 
+    // After a theft, the server has to take the new key.
+    const secretAccessKey = "ab".repeat(32);
+    fs.writeFileSync(path.join(one.home, "storage/keys.json"), JSON.stringify({ ...keys, secretAccessKey }));
+    if (REAL === undefined) {
+      one.ran.length = 0;
+      yield* one.setup(null);
+      assert.include(one.ran, "systemctl --user restart roamspace-storage.service");
+      assert.strictEqual(one.read("storage.json").secretAccessKey, secretAccessKey);
+    }
+
     // It does not change to a bucket, where the ownership records are not.
     const bucket = { ...storage, endpoint: "https://s3.example.com", bucket: "b" };
     delete bucket.own;
-    assert.include((yield* Effect.flip(one.setup(bucket))).message, "Changing the bucket is not supported");
+    assert.include((yield* Effect.flip(one.setup(bucket))).message, "Changing the storage is not supported");
   }),
 );
 

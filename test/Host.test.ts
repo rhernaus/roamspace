@@ -9,6 +9,7 @@ import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
+import * as TestClock from "effect/testing/TestClock";
 
 import * as ProcessRunner from "../src/ProcessRunner.ts";
 import * as WorkspaceContainers from "../src/Containers.ts";
@@ -1249,6 +1250,43 @@ it.effect("files older than the latest save never replace it, even with a matchi
     yield* a.start({ continueFromLastSave: true });
     assert.strictEqual(yield* a.work, "one\ntwo\n");
   }).pipe(Effect.scoped, provide),
+);
+
+it.effect("storage that went back to an older copy keeps the newest work running, and learns it with the next save", () =>
+  atEveryStep((at, when) =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const world = yield* makeWorld;
+        const [a, b] = [world.machine("a"), world.machine("b")];
+        const label = `step ${at} ${when}`;
+        yield* a.start({ create: { image } });
+        yield* a.write("one");
+        yield* a.save;
+        const copy = world.objects.get(NAME)!;
+        yield* TestClock.adjust("1 hour");
+        yield* a.write("two");
+        yield* a.save;
+        world.objects.set(NAME, copy);
+
+        assert.strictEqual(yield* a.supervise, "running", label);
+        yield* TestClock.adjust("1 minute");
+        const crashed = yield* world.crashing(at, when, a.save);
+        yield* a.supervise;
+        yield* a.save;
+        assert.strictEqual(yield* a.work, "one\ntwo\n", label);
+        yield* a.release;
+        yield* b.start();
+        assert.strictEqual(yield* b.work, "one\ntwo\n", label);
+
+        // Once more, now that the newest work is elsewhere: this machine must not start its own.
+        world.objects.set(NAME, copy);
+        assert.strictEqual(yield* a.supervise, "not-here", label);
+        assert.isTrue(Exit.isFailure(yield* Effect.exit(a.start())), label);
+        assert.lengthOf(yield* a.running, 0, label);
+        return crashed;
+      }),
+    ),
+  ).pipe(provide),
 );
 
 it.effect("an image that cannot be fetched changes nothing, here or on the next machine", () =>

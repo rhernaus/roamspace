@@ -171,7 +171,7 @@ const unseal = (
   const [mac, body] = [lines[at]!.slice(`${n} `.length), lines[at + 1] ?? ""];
   const [right, given] = [macOf(keys, "out", n, body), mac].map((one) => Buffer.from(one)) as [Buffer, Buffer];
   if (given.length !== right.length || !NodeCrypto.timingSafeEqual(given, right))
-    return fail("Someone changed the answer in the bucket. Do not go on, and tell the user.");
+    return fail("Someone changed the answer in the storage. Do not go on, and tell the user.");
   const data = Buffer.from(body, "base64");
   return Effect.try({
     try: () => {
@@ -269,7 +269,7 @@ const decodeVerdict = Schema.decodeUnknownEffect(
 );
 const FIRST = "The last command has no answer yet, so this one was not sent. Use `away --relay --wait`.";
 const REPLACED = "The user started another session. Nobody here knows whether your command ran. Ask them.";
-const AWAY = "The bucket cannot be reached now, so this was not sent. Try again later.";
+const AWAY = "The storage cannot be reached now, so this was not sent. Try again later.";
 const NOTES = { yes: "", no: "This is not what you asked for. ", unsure: "It is not clear that you asked for this. " };
 
 /** Enough for what they talk about now. The reviewer reads all of it each time. */
@@ -300,7 +300,7 @@ export const startOf = ({
   owned,
 }: Pick<WorkspaceStatus, "record" | "owned">): Effect.Effect<string | undefined, RelayError> =>
   record === undefined
-    ? fail("The bucket does not answer now. Try again later.")
+    ? fail("The storage does not answer now. Try again later.")
     : Effect.succeed(owned && record?.state === "active" ? `${record.workspace} ${record.epoch}` : undefined);
 
 export interface RelayPorts {
@@ -780,7 +780,7 @@ export const makeRelay = ({ root, machine, objects, workspace, check, review, ch
         });
       if (now > end)
         return yield* new RelayError({
-          detail: `${aboutThe(step)}No answer yet. ${sentAt !== undefined ? "The user may still have to decide, or the command runs" : "The bucket cannot be reached now, so nobody here knows whether the user saw it or ran it"}.${needsApproval ? ` It needs their approval${whereOf(folder)}. Tell them, if you did not yet.` : ""} Go on with \`away --relay --wait\`.`,
+          detail: `${aboutThe(step)}No answer yet. ${sentAt !== undefined ? "The user may still have to decide, or the command runs" : "The storage cannot be reached now, so nobody here knows whether the user saw it or ran it"}.${needsApproval ? ` It needs their approval${whereOf(folder)}. Tell them, if you did not yet.` : ""} Go on with \`away --relay --wait\`.`,
           waits,
         });
       yield* Effect.sleep(LOOK_EVERY);

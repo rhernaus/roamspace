@@ -512,7 +512,7 @@ it("what the user did not ask for is told at once, and what they did ask for is 
   greet();
   breaks = true;
   const { text, waits } = await answer({ command: "id", why: "x" });
-  assert.match(text!, /The bucket cannot be reached now, .* It needs their approval on box01/u);
+  assert.match(text!, /The storage cannot be reached now, .* It needs their approval on box01/u);
   assert.isTrue(waits!.tellUser);
 });
 
@@ -1498,8 +1498,8 @@ describe.skipIf(process.platform !== "linux")("with the other machine", () => {
     breaks = true;
     const lost = await away("--why", "x", "echo second");
     assert.strictEqual(lost.code, 75);
-    assert.match(lost.said, /The bucket cannot be reached now/u);
-    await shows("The bucket does not answer (503)");
+    assert.match(lost.said, /The storage cannot be reached now/u);
+    await shows("The storage does not answer (503)");
     assert.match((await away("--why", "x", "echo third")).said, /no answer yet/u);
     relay = makeService();
     const from = screen.length;
@@ -1508,7 +1508,7 @@ describe.skipIf(process.platform !== "linux")("with the other machine", () => {
     await sleep(500);
     cut = true;
     down = false;
-    await shows("The bucket does not answer (000)", from);
+    await shows("The storage does not answer (000)", from);
     cut = false;
     await shows("echo second", from);
     await sleep(300);

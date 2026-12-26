@@ -1223,7 +1223,7 @@ it("shows how busy this machine is, and what can be rented", async () => {
   quiet.stop();
   assert.notInclude(none.out, "faster");
   assert.notInclude(none.out, "away --rent");
-  const again = serve([{ state: "done", status: { ...MAY, closed: "Not allowed." } }, { state: "done", status: { ...MAY, used: [{ label: "one", isOwn: false, text: "is getting ready." }] } }, { state: "refused", text: "The owner's bucket does not answer now." }, { state: "done", status: MAY }]);
+  const again = serve([{ state: "done", status: { ...MAY, closed: "Not allowed." } }, { state: "done", status: { ...MAY, used: [{ label: "one", isOwn: false, text: "is getting ready." }] } }, { state: "refused", text: "The owner's storage does not answer now." }, { state: "done", status: MAY }]);
   overload();
   const busy = await later(["--status"]);
   // A rented one says itself how busy it is, if it can.
@@ -1244,7 +1244,7 @@ it("shows how busy this machine is, and what can be rented", async () => {
   const cpus = os.cpus().length;
   assert.match(rented.out, new RegExp(`^one +CPU ${cpus} of ${cpus} busy {2}load ${cpus * 3}\\.0 .* in use by this workspace. It is getting ready.$`, "mu"));
   assert.match(silent.out, new RegExp(`^one +CPU ${cpus} of ${cpus} busy .* in use by this workspace.$`, "mu"));
-  assert.include(silent.out, "Other machines: The owner's bucket does not answer now.");
+  assert.include(silent.out, "Other machines: The owner's storage does not answer now.");
   assert.match(odd.out, /^one +CPU unknown +load unknown +memory unknown +in use by this workspace\.$/mu);
   assert.include(odd.out, "$4.928 of $5.00 is left");
   for (const one of [closed, wrong]) {

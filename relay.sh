@@ -124,7 +124,7 @@ unpack() { # unpack <direction> <number>: puts the lines of $dir/message in $ask
 receive() { # receive <number>. Fails if that message is not there yet
   web "$in_link" -o "$dir/message"
   [ "$status" = 404 ] && stop "The session was ended at home." 0
-  [ "$status" = 200 ] || { echo "The bucket does not answer ($status). Trying again."; sleep 5; return 1; }
+  [ "$status" = 200 ] || { echo "The storage does not answer ($status). Trying again."; sleep 5; return 1; }
   unpack in "$1"
   case $? in 1) return 1 ;; 2) stop "This message is not from your workspace, or someone changed it. Stopped." ;; esac
 }
@@ -186,7 +186,7 @@ web "$link" -o "$dir/message"
 case $status in
   200) ;;
   403 | 404) stop "This line was used before, or it is too old. For a new one, run \`roamspace relay\` again." ;;
-  *) stop "The bucket cannot be reached ($status)." ;;
+  *) stop "The storage cannot be reached ($status)." ;;
 esac
 while :; do
   read -rp "Code: " typed || stop "The terminal is gone."
@@ -207,7 +207,7 @@ until=${ask[1]:-} join_until=${ask[2]:-} in_link=${ask[3]:-} out_link=${ask[4]:-
 [ "$(date +%s)" -lt "$join_until" ] || stop "This code is too old, or the clock here ($(date '+%F %T')) is wrong."
 web "$in_link" -o "$dir/message"
 [ "$status" = 200 ] && [ "$(head -c 1 "$dir/message")" = 0 ] ||
-  stop "The bucket cannot be reached ($status), or this code was used before. For a new one, run \`roamspace relay\` again."
+  stop "The storage cannot be reached ($status), or this code was used before. For a new one, run \`roamspace relay\` again."
 { openssl genpkey -algorithm EC -pkeyopt ec_paramgen_curve:P-256 -out "$dir/key" 2> /dev/null &&
   mine=$(openssl pkey -in "$dir/key" -pubout -outform DER | base64 -w 0) &&
   { echo "-----BEGIN PUBLIC KEY-----"; printf '%s\n' "$theirs" | fold -w 64; echo "-----END PUBLIC KEY-----"; } > "$dir/peer" &&

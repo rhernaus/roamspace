@@ -31,7 +31,7 @@ roamspace create demo
   `--dns 100.100.100.100 --dns 1.1.1.1` to `setup`.
 
 **Keep the save key that setup shows.** Nobody can recover it. If you ever lose every machine, set up a new one with
-`--save-key <file>`. You can delete `agents.env` afterwards: roamspace has its own copy in `~/.roamspace`.
+`--save-key <file>`, and `--storage` or [your copy of the storage](#another-machine-for-the-storage). You can delete `agents.env` afterwards: roamspace has its own copy in `~/.roamspace`.
 
 **3. [Reach your workspace](#reach-a-workspace).** With a subscription, then sign in there, under **Settings →
 Providers**, and again after each move. roamspace does not copy or save that sign-in of Claude Code and Codex. This is
@@ -50,6 +50,8 @@ everything in `~/.roamspace/storage`. The saves in it are encrypted.
 | **If that machine breaks** | You need [a second copy](#a-second-copy), or all saves are gone | The saves are safe |
 | **Rented machines and `relay.sh`** | Only [with an address on the internet](#an-address-on-the-internet), or on your tailnet | They work |
 
+Old saves stay until you delete the workspace, so the folder grows: look with `du -sh ~/.roamspace/storage`.
+
 The first `roamspace machine add` gives the storage an address on your tailnet, with `tailscale serve`. If Tailscale does
 not allow that, roamspace shows the command to run.
 
@@ -63,7 +65,8 @@ systemctl --user stop roamspace-storage &&
 systemctl --user start roamspace-storage
 ```
 
-Stopping it makes the copy whole. Work goes on meanwhile, and saves wait. `-X` is needed: it copies the details that the
+Stopping it makes the copy whole. Work goes on meanwhile, and saves wait. Run no other `roamspace` commands until it is
+done, because they can start the storage again. `-X` is needed: it copies the details that the
 server keeps with each file. Keep [the save key](#set-up-the-first-machine) somewhere else too.
 
 ### Another machine for the storage
@@ -84,6 +87,10 @@ mkdir -p -m 700 ~/.roamspace && mv ~/roamspace-storage-copy ~/.roamspace/storage
   roamspace setup                   # a new machine also needs --save-key <file>
 roamspace machine add <machine>     # for each of your others
 ```
+
+**After a breakdown, the copy is older than your work.** A workspace on another machine goes on and saves again. One that
+you created, moved or restarted after the copy cannot: it stops, or says that its record is gone. Its files stay on its
+machine, and `roamspace list` there shows where.
 
 If the old one broke, now [continue its workspaces](#when-a-machine-is-lost). **Does it come back later?** It then starts
 its old copies of them, with its old storage. So first run `systemctl --user disable --now roamspace roamspace-storage`
@@ -273,8 +280,16 @@ Nothing takes over by itself, because a silent machine may still be working. If 
 
 If the lost machine returns, it stops its copy and keeps the files. `roamspace list` there shows where. If it also had the
 storage, it [needs your help for that](#another-machine-for-the-storage). **Was it
-stolen?** Then also replace the bucket's keys, the key of your cloud provider and your agents' sign-in, and revoke its
+stolen?** Then also replace the storage's keys, the key of your cloud provider and your agents' sign-in, and revoke its
 devices under **Settings → Sharing & access**.
+
+**New keys for [your own storage](#your-own-storage):** first remove the stolen machine from your tailnet. Then, on the
+machine with the storage, run this, and `roamspace machine add` for each of your others:
+
+```sh
+sed -i -E "s/(\"secretAccessKey\":\")[0-9a-f]+/\\1$(openssl rand -hex 32)/" ~/.roamspace/storage/keys.json
+roamspace setup
+```
 
 ## Run commands on other machines
 
