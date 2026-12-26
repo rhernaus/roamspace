@@ -60,6 +60,8 @@ sudo sshd -T | grep -qx 'permitrootlogin no'
 sudo passwd -S root | grep -q '^root L'
 check "nobody can sign in with a password"
 sudo iptables -C DOCKER-USER -d 169.254.169.254 -p tcp --dport 80 -j REJECT
+code=0; there docker exec -i away curl -sS -m 5 http://169.254.169.254/ || code=$?
+test "$code" = 7 # Refused at once, and not only slow.
 check "the container cannot read the start script from the provider"
 systemctl is-active roamspace-end
 systemctl is-enabled roamspace-end

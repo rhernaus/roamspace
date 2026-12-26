@@ -199,7 +199,11 @@ for _ in 1 2 3 4 5; do
 done
 usermod -aG docker ${USER}
 # The provider shows this script there, to anyone on the machine. Port 53 has to stay open for Google's DNS.
-iptables -I DOCKER-USER -d 169.254.169.254 -p tcp --dport 80 -j REJECT
+for _ in $(seq 60); do
+  # Docker makes this list when it starts.
+  iptables -I DOCKER-USER -d 169.254.169.254 -p tcp --dport 80 -j REJECT && break
+  sleep 1
+done
 base64 -d > /home/${USER}/boot <<< ${Buffer.from(boot).toString("base64")}
 chown ${USER}: /home/${USER}/boot
 chmod 600 /home/${USER}/boot
