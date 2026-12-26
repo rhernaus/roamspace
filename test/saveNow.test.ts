@@ -8,7 +8,7 @@ import * as Effect from "effect/Effect";
 import { makeSaveNow } from "../src/saveNow.ts";
 
 const NAME = "demo";
-const DONE = { until: 1, problem: null, without: null };
+const DONE = { until: 1, problem: null };
 const inFolder = <A>(use: (saves: ReturnType<typeof makeSaveNow>, folder: string) => Effect.Effect<A, Error>) =>
   Effect.gen(function* () {
     const root = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "roamspace-"));

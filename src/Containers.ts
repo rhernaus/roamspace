@@ -866,7 +866,7 @@ const make = Effect.fn("WorkspaceContainers.make")(function* (options: Container
         "/usr/bin/tini",
         localImage(image).tag,
         "--",
-        "/usr/local/bin/start-lent",
+        `${PROGRAMS}/bin/start-lent`,
       ]);
       for (let attempt = 0; attempt < 40; attempt += 1) {
         const script = ": < /dev/tcp/127.0.0.1/2222 && cut -d' ' -f1,2 /state/ssh/host.pub";

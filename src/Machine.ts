@@ -452,7 +452,10 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
   const host = Effect.map(built, Context.get(WorkspaceHost.WorkspaceHost));
 
   const prepareImage = (image: string, docker: boolean) =>
-    Effect.flatMap(host, (workspaces) => workspaces.prepare(image, docker));
+    Effect.flatMap(Effect.all([host, configured]), ([workspaces, { machine }]) =>
+      // A rented one only runs commands.
+      machine.rented === true ? workspaces.fetch(image) : workspaces.prepare(image, docker),
+    );
 
   /** Anthropic does not allow others to pass on the sign-in of a Claude subscription. One in a workspace stays in that. */
   const refuseSubscription = (login: string) =>

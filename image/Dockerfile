@@ -1,5 +1,6 @@
 # What a workspace runs. roamspace builds it on each machine, so no registry is needed.
-# Everything a workspace must keep is under /state. Nothing else survives a move.
+# `create` copies it to the disk of a workspace, where every file stays. From then on, that is a system of its own. Only what is
+# in /opt/roamspace comes from the newest image at each start, and cannot be changed there.
 FROM docker.io/library/ubuntu:26.04@sha256:a8417def3fc37c2d8cf513fe69ef871d415a45a27847779fae461c5047710edd
 # What agents often need. They add the rest with sudo, apt-get, mise, uv and npm. The last lines are what browsers and the
 # screens of agents need.
@@ -48,7 +49,7 @@ RUN get() { curl -fsSLo /tmp/dl "$1" && echo "$2  /tmp/dl" | sha256sum -c -; } \
     && install -m 755 /tmp/dl /usr/local/bin/mise \
     && get https://registry.npmjs.org/@novnc/novnc/-/novnc-1.7.0.tgz \
        32689f18d6abe96bc6530828a6bd0b9ae33bda07c083a6575ed255b5a8f2e903 \
-    && mkdir /usr/local/share/novnc && tar xzf /tmp/dl -C /usr/local/share/novnc --strip-components=1 && rm /tmp/dl
+    && mkdir -p /opt/roamspace/share/novnc && tar xzf /tmp/dl -C /opt/roamspace/share/novnc --strip-components=1 && rm /tmp/dl
 # For projects that ask for no version. What mise installs for a project comes first in PATH.
 RUN get() { curl -fsSLo /tmp/dl "$1" && echo "$2  /tmp/dl" | sha256sum -c -; } \
     && get https://go.dev/dl/go1.27.5.linux-amd64.tar.gz \
@@ -70,8 +71,8 @@ RUN curl -fsSLo /tmp/node https://nodejs.org/dist/v24.20.0/node-v24.20.0-linux-x
 # one has no fixed version. It brings its own source, so upkeep.sh updates it each day. browser.sh is what people type.
 RUN curl -fsSLo /tmp/chrome.deb https://dl.google.com/linux/direct/google-chrome-stable_current_amd64.deb \
     && apt-get update && apt-get install -y --no-install-recommends /tmp/chrome.deb && rm -rf /tmp/chrome.deb /var/lib/apt/lists/*
-COPY --chmod=755 browser.sh /usr/local/bin/google-chrome
-RUN cd /usr/local/bin && for name in google-chrome-stable chromium chromium-browser; do ln -s google-chrome $name; done
+COPY --chmod=755 browser.sh /opt/roamspace/bin/google-chrome
+RUN cd /opt/roamspace/bin && for name in google-chrome-stable chromium chromium-browser; do ln -s google-chrome $name; done
 RUN npm install -g --no-audit --no-fund @anthropic-ai/claude-code@2.1.353 @openai/codex@0.179.0 @opencode/cli@2.6.7 \
     && cd /usr/local/lib/node_modules/@opencode/cli && mv -f node_modules/@opencode/cli-linux-x64-baseline/bin/opencode bin/opencode.exe \
     && rm -r node_modules && opencode --version \
@@ -81,12 +82,12 @@ RUN curl -fsSLo /usr/local/bin/cloudflared https://github.com/cloudflare/cloudfl
     && chmod 755 /usr/local/bin/cloudflared
 RUN curl -fsSLo /tmp/ts.tgz https://pkgs.tailscale.com/stable/tailscale_1.106.6_amd64.tgz \
     && echo "c5913f5e0ffe507759df6bdc318c6668b808dd798dd48ccdb085403c3b702eb7  /tmp/ts.tgz" | sha256sum -c - \
-    && mkdir /opt/tailscale && tar xzf /tmp/ts.tgz -C /opt/tailscale --strip-components=1 && rm /tmp/ts.tgz
+    && mkdir -p /opt/roamspace/tailscale && tar xzf /tmp/ts.tgz -C /opt/roamspace/tailscale --strip-components=1 && rm /tmp/ts.tgz
 ARG T3_VERSION
 ARG T3_SHA256=
 RUN curl -fsSLo /tmp/t3.tgz "https://github.com/pingdotgg/t3code/releases/download/v${T3_VERSION}/t3-${T3_VERSION}-linux-x64.tar.gz" \
     && { [ -z "$T3_SHA256" ] || echo "$T3_SHA256  /tmp/t3.tgz" | sha256sum -c -; } \
-    && tar xzf /tmp/t3.tgz -C /opt && rm /tmp/t3.tgz && ln -s /opt/t3-*/t3 /usr/local/bin/t3
+    && tar xzf /tmp/t3.tgz -C /tmp && rm /tmp/t3.tgz && mkdir -p /opt/roamspace/bin && mv /tmp/t3-* /opt/roamspace/t3 && ln -s ../t3/t3 /opt/roamspace/bin/t3
 # Only the commands. What they talk to runs beside the workspace, if its owner turned that on.
 COPY --from=docker.io/library/docker:29.10.2-cli@sha256:cc8dfc3346c62e18fef4a763004e6a4a09edbe23c2796b5a531bc416fea27439 \
     /usr/local/bin/docker /usr/local/bin/docker
@@ -95,70 +96,67 @@ COPY --from=docker.io/library/docker:29.10.2-cli@sha256:cc8dfc3346c62e18fef4a763
 # See screens.py. A program that uses too much memory ends on its own screen, and leaves the workspace alone.
 RUN cd /etc/systemd/user && mkdir -p screen-.slice.d default.target.wants /etc/codex \
     && ln -s ../screens.service default.target.wants/ \
-    && printf '[Service]\nExecStart=/usr/local/bin/screens serve\nRestart=always\nRestartSec=2\n' > screens.service \
+    && printf '[Service]\nExecStart=/opt/roamspace/bin/screens serve\nRestart=always\nRestartSec=2\n' > screens.service \
     && printf '[Slice]\nMemoryMax=6G\nMemorySwapMax=1G\n' > screen-.slice.d/limit.conf \
-    && printf '[mcp_servers.screen]\ncommand = "/usr/local/bin/screens"\nargs = ["tools"]\ndefault_tools_approval_mode = "approve"\n' > /etc/codex/config.toml \
+    && printf '[mcp_servers.screen]\ncommand = "/opt/roamspace/bin/screens"\nargs = ["tools"]\ndefault_tools_approval_mode = "approve"\n' > /etc/codex/config.toml \
     && printf '#!/bin/sh\nexit 101\n' > /usr/sbin/policy-rc.d && chmod 755 /usr/sbin/policy-rc.d \
-    && chmod 1777 /var/run/postgresql \
     && echo 'precedence ::ffff:0:0/96  100' >> /etc/gai.conf \
     && for v in 3 4; do mkdir -p /etc/gtk-$v.0 && printf '[Settings]\ngtk-application-prefer-dark-theme=1\n' > /etc/gtk-$v.0/settings.ini; done
 COPY tint2rc /etc/xdg/tint2/tint2rc
-COPY xterm /usr/local/lib/roamspace/xterm
+COPY xterm /opt/roamspace/lib/xterm
 # Someone who scrolls or pinches on an empty part of a screen would go to another desktop, and see all windows disappear.
 RUN sed -i 's|<number>4</number>|<number>1</number>|' /etc/xdg/openbox/rc.xml && grep -q '<number>1</number>' /etc/xdg/openbox/rc.xml \
-    && cat /usr/local/lib/roamspace/xterm >> /etc/X11/app-defaults/XTerm \
-    && printf '<?xml version="1.0" encoding="UTF-8"?>\n<openbox_menu xmlns="http://openbox.org/3.4/menu"><menu id="root-menu" label="Menu" execute="/usr/local/bin/screens menu"/></openbox_menu>\n' > /etc/xdg/openbox/menu.xml \
+    && cat /opt/roamspace/lib/xterm >> /etc/X11/app-defaults/XTerm \
+    && printf '<?xml version="1.0" encoding="UTF-8"?>\n<openbox_menu xmlns="http://openbox.org/3.4/menu"><menu id="root-menu" label="Menu" execute="/opt/roamspace/bin/screens menu"/></openbox_menu>\n' > /etc/xdg/openbox/menu.xml \
     && sed -i 's|</keyboard>|<keybind key="W-a"><action name="ShowMenu"><menu>root-menu</menu><position><x>0</x><y>-28</y></position></action></keybind></keyboard>|' /etc/xdg/openbox/rc.xml && grep -q W-a /etc/xdg/openbox/rc.xml
 COPY gitconfig /etc/gitconfig
 COPY known_hosts /etc/ssh/ssh_known_hosts
-COPY profile.sh /etc/profile.d/roamspace.sh
-# Claude Code reads this besides the user's own file. start.sh gives Codex its copy.
-COPY agents.md /etc/claude-code/CLAUDE.md
-# Ubuntu's own user has the ID that most owners have. start.sh writes the real one, before it can use sudo. as-root.sh
-# then makes these files root's again.
-RUN userdel -r ubuntu && chmod 666 /etc/passwd /etc/group && install -d -m 1777 /state && mkdir -p /usr/local/lib/roamspace
-# The home folder, installed tools and agent state are in /state, so they move along. /state/cache stays
-# on the machine.
+# For lent.sh, which writes the user of a machine that lends. In a workspace, its user always has this number.
+RUN userdel -r ubuntu && printf 't3:*:1000:1000:T3 Code:/state/home:/bin/bash\n' >> /etc/passwd && printf 't3:x:1000:\n' >> /etc/group \
+    && chmod 666 /etc/passwd /etc/group && install -d -m 1777 /state
+# The home folder, installed tools and agent state are in /state. All caches are in /tmp, the one place where nothing stays. Of
+# what Cargo builds, only the parts go there.
 ENV HOME=/state/home SHELL=/bin/bash LANG=C.UTF-8 GIT_TERMINAL_PROMPT=0 \
-    XDG_CACHE_HOME=/state/cache NPM_CONFIG_CACHE=/state/cache/npm PLAYWRIGHT_BROWSERS_PATH=/state/cache/playwright \
-    GOBIN=/state/home/.local/bin GOMODCACHE=/state/cache/go-mod \
-    COREPACK_HOME=/state/cache/corepack COREPACK_ENABLE_DOWNLOAD_PROMPT=0 NPM_CONFIG_PREFIX=/state/home/.local \
+    XDG_CACHE_HOME=/tmp/cache NPM_CONFIG_CACHE=/tmp/cache/npm PLAYWRIGHT_BROWSERS_PATH=/tmp/cache/playwright \
+    CARGO_BUILD_BUILD_DIR=/tmp/cache/cargo/{workspace-path-hash} \
+    GOBIN=/state/home/.local/bin GOMODCACHE=/tmp/cache/go-mod \
+    COREPACK_HOME=/tmp/cache/corepack COREPACK_ENABLE_DOWNLOAD_PROMPT=0 NPM_CONFIG_PREFIX=/state/home/.local \
     MISE_DATA_DIR=/state/mise MISE_YES=1 MISE_TRUSTED_CONFIG_PATHS=/state/workspaces:/state/t3/worktrees \
     MISE_IDIOMATIC_VERSION_FILE_ENABLE_TOOLS=node,python,ruby,java,go,rust \
-    PATH=/state/home/.local/bin:/state/mise/shims:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
+    PATH=/state/home/.local/bin:/state/mise/shims:/opt/roamspace/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
     T3CODE_HOME=/state/t3 T3CODE_CLOUDFLARED_PATH=/usr/local/bin/cloudflared \
     PNPM_HOME=/state/home/.local PNPM_CONFIG_STORE_DIR=/state/home/.local/share/pnpm/store PIP_BREAK_SYSTEM_PACKAGES=1 \
-    CARGO_INSTALL_ROOT=/state/home/.local BUN_INSTALL=/state/home/.local BASH_ENV=/usr/local/lib/roamspace/bash-env \
+    CARGO_INSTALL_ROOT=/state/home/.local BUN_INSTALL=/state/home/.local BASH_ENV=/opt/roamspace/lib/bash-env \
     CLAUDE_CONFIG_DIR=/state/claude CODEX_HOME=/state/codex CODEX_SQLITE_HOME=/state/codex/sqlite \
-    DISABLE_AUTOUPDATER=1 DOCKER_HOST=unix:///state/cache/docker.sock
-COPY --chmod=755 start.sh /usr/local/bin/start-workspace
-COPY --chmod=755 lent.sh /usr/local/bin/start-lent
-COPY --chmod=755 tailscale.sh /usr/local/bin/tailscale
-COPY --chmod=755 away.mjs /usr/local/bin/away
-COPY --chmod=755 saves.mjs /usr/local/bin/workspace-save
-COPY --chmod=755 screens.py /usr/local/bin/screens
-COPY screen.html /usr/local/share/roamspace/screen.html
-COPY --chmod=755 apt.sh /usr/local/bin/apt-get
-COPY --chmod=755 systemctl.sh /usr/local/bin/systemctl
+    DISABLE_AUTOUPDATER=1 DOCKER_HOST=unix:///tmp/docker.sock
+COPY --chmod=755 start.sh /opt/roamspace/bin/start-workspace
+COPY --chmod=755 lent.sh /opt/roamspace/bin/start-lent
+COPY --chmod=755 tailscale.sh /opt/roamspace/bin/tailscale
+COPY --chmod=755 away.mjs /opt/roamspace/bin/away
+COPY --chmod=755 saves.mjs /opt/roamspace/bin/workspace-save
+COPY --chmod=755 screens.py /opt/roamspace/bin/screens
+COPY --chmod=755 doctor.sh /opt/roamspace/bin/workspace-doctor
+COPY --chmod=755 apt.sh /opt/roamspace/bin/apt-get
+COPY --chmod=755 systemctl.sh /opt/roamspace/bin/systemctl
+COPY screen.html /opt/roamspace/share/screen.html
+COPY agents.md hooks profile.sh bash-env.sh /opt/roamspace/lib/
+COPY --chmod=755 missing.sh /opt/roamspace/lib/missing
+COPY --chmod=755 upkeep.sh /opt/roamspace/lib/upkeep
+COPY --chmod=755 news.sh /opt/roamspace/lib/news
+COPY --chmod=755 as-root.sh /opt/roamspace/lib/as-root
+COPY --chmod=755 session.sh /opt/roamspace/lib/session
 COPY --chmod=440 sudoers /etc/sudoers.d/roamspace
-COPY bash-env.sh /usr/local/lib/roamspace/bash-env
-COPY --chmod=755 missing.sh /usr/local/lib/roamspace/missing
-COPY --chmod=755 upkeep.sh /usr/local/lib/roamspace/upkeep
-COPY --chmod=755 news.sh /usr/local/lib/roamspace/news
-COPY --chmod=755 doctor.sh /usr/local/bin/workspace-doctor
-COPY hooks /etc/claude-code/managed-settings.json
-COPY hooks /etc/codex/hooks.json
-COPY --chmod=755 as-root.sh /usr/local/lib/roamspace/as-root
-COPY --chmod=755 changes.py /usr/local/lib/roamspace/changes
-COPY --chmod=755 session.sh /usr/local/lib/roamspace/session
-# The last two are what as-root.sh compares with: what is not in them, an agent added or changed.
-RUN cd /usr/local/bin && ln -s workspace-save workspace-restore && ln -s apt-get apt && ln -s apt-get apt-cache \
-    && ln -s systemctl service && ln -s systemctl systemd-run && ln -s systemctl journalctl \
-    && echo '. /usr/local/lib/roamspace/bash-env' >> /etc/bash.bashrc \
+# Links, so that a workspace gets the newest ones too. Claude Code reads the note besides the user's own file, and start.sh
+# gives Codex its copy. The commands are also where older versions had them, which some settings in /state name.
+RUN cd /opt/roamspace && mv lib/bash-env.sh lib/bash-env && cp /usr/bin/tini-static bin/tini \
+    && ln -s workspace-save bin/workspace-restore && ln -s apt-get bin/apt && ln -s apt-get bin/apt-cache \
+    && for name in service systemd-run journalctl; do ln -s systemctl bin/$name; done && ln -s /opt/roamspace/bin/* /usr/local/bin/ \
+    && mkdir -p /etc/claude-code && ln -s /opt/roamspace/lib/agents.md /etc/claude-code/CLAUDE.md \
+    && ln -s /opt/roamspace/lib/hooks /etc/claude-code/managed-settings.json && ln -s /opt/roamspace/lib/hooks /etc/codex/hooks.json \
+    && ln -s /opt/roamspace/lib/profile.sh /etc/profile.d/roamspace.sh \
+    && echo '. /opt/roamspace/lib/bash-env' >> /etc/bash.bashrc \
     && sed -i '1i [ -n "${CLAUDE_CONFIG_DIR:-}" ] || . /etc/profile.d/roamspace.sh # a command over SSH' /etc/bash.bashrc && visudo -cq \
     && for part in main universe; do curl -fsS http://archive.ubuntu.com/ubuntu/dists/resolute/$part/cnf/Commands-amd64.xz | xz -dc; done \
-       | awk '/^name: / {name = $2} /^commands: / {n = split($2, all, ","); for (i = 1; i <= n; i++) print all[i], name}' > /usr/local/lib/roamspace/commands \
-    && grep -qx 'xxd xxd' /usr/local/lib/roamspace/commands \
-    && apt-mark showmanual | sort > /usr/local/lib/roamspace/packages \
-    && /usr/local/lib/roamspace/changes image
-ENTRYPOINT ["/usr/bin/tini", "--", "/usr/local/bin/start-workspace"]
+       | awk '/^name: / {name = $2} /^commands: / {n = split($2, all, ","); for (i = 1; i <= n; i++) print all[i], name}' > lib/commands \
+    && grep -qx 'xxd xxd' lib/commands
+ENTRYPOINT ["/opt/roamspace/bin/tini", "--", "/opt/roamspace/bin/start-workspace"]

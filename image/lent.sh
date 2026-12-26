@@ -4,9 +4,10 @@
 set -euo pipefail
 free_mb() { df --output=avail -BM / | tail -1 | tr -dc 0-9; }
 [ "$(free_mb)" -ge 20480 ] || { echo "Its disk is almost full." >&2; exit 1; }
-printf 't3:*:%s:%s::%s:/bin/bash\n' "$(id -u)" "$(id -g)" "$HOME" >> /etc/passwd
+# This runs as whichever user owns the machine. sudo and SSH need their name.
+users=$(grep -v '^t3:' /etc/passwd) && printf '%s\nt3:*:%s:%s::%s:/bin/bash\n' "$users" "$(id -u)" "$(id -g)" "$HOME" > /etc/passwd
 ulimit -n "$(ulimit -Hn)" || true
-# As in as-root.sh.
+# It asks for a right that this container does not have with Docker, and then does not start at all. It can do without.
 ping -V > /dev/null 2>&1 || sudo -n setcap -r /usr/bin/ping || true
 mkdir -p "$HOME/.local/bin" "$XDG_CACHE_HOME" /state/ssh
 cd /state/ssh

@@ -66,7 +66,7 @@ const DOORS = process.env.AWAY_DOORS ?? path.join(ASKS, "out/doors");
 /** When commands last ran on each. The service ends what nobody uses. */
 const USED = path.join(ASKS, "in/used");
 /** What this program keeps, in a folder for each machine. */
-const WORK = process.env.AWAY_DIR ?? "/state/cache/away";
+const WORK = process.env.AWAY_DIR ?? "/tmp/cache/away";
 /** When agents last heard that this machine is overloaded. */
 const HINTED = path.join(path.dirname(WORK), "away-hint");
 /** The next three are about the machine that this command goes to. */
@@ -79,7 +79,7 @@ let place;
 /** What gets a command into the container there. On a machine of the owner, SSH ends in it. */
 let enter = "docker exec -i away ";
 /** On the other machine. */
-const STORE = process.env.AWAY_STORE ?? "/state/cache/away-there";
+const STORE = process.env.AWAY_STORE ?? "/tmp/cache/away-there";
 /** Only the tests put the copies elsewhere: there, both ends share one disk. */
 const placed = (root) => path.join(process.env.AWAY_PREFIX ?? "/", root);
 

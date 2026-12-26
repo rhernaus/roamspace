@@ -5,9 +5,9 @@ set -euo pipefail
 umask 077
 socket=/tmp/tailscaled.sock
 daemon() {
-  if [ -S "$socket" ] && /opt/tailscale/tailscale --socket="$socket" status --json > /dev/null 2>&1; then return; fi
+  if [ -S "$socket" ] && /opt/roamspace/tailscale/tailscale --socket="$socket" status --json > /dev/null 2>&1; then return; fi
   mkdir -p /state/tailscale
-  setsid /opt/tailscale/tailscaled --tun=userspace-networking --statedir=/state/tailscale \
+  setsid /opt/roamspace/tailscale/tailscaled --tun=userspace-networking --statedir=/state/tailscale \
     --socket="$socket" --port=0 > /tmp/tailscaled.log 2>&1 < /dev/null &
   for _ in $(seq 100); do
     [ -S "$socket" ] && return
@@ -23,14 +23,14 @@ case "${1:-}" in
     daemon
     key=$(cat)
     # `up` refuses if it does not hear about what is not the default.
-    ssh=$(/opt/tailscale/tailscale --socket="$socket" debug prefs 2> /dev/null | jq -r '.RunSSH // false' || echo false)
+    ssh=$(/opt/roamspace/tailscale/tailscale --socket="$socket" debug prefs 2> /dev/null | jq -r '.RunSSH // false' || echo false)
     if [ -n "$key" ]; then
       printf %s "$key" > /dev/shm/tailscale-key
       trap 'rm -f /dev/shm/tailscale-key' EXIT
-      /opt/tailscale/tailscale --socket="$socket" up --ssh="$ssh" --hostname="$2" --auth-key=file:/dev/shm/tailscale-key --timeout=60s
+      /opt/roamspace/tailscale/tailscale --socket="$socket" up --ssh="$ssh" --hostname="$2" --auth-key=file:/dev/shm/tailscale-key --timeout=60s
     else
-      /opt/tailscale/tailscale --socket="$socket" up --ssh="$ssh" --hostname="$2"
+      /opt/roamspace/tailscale/tailscale --socket="$socket" up --ssh="$ssh" --hostname="$2"
     fi
     ;;
-  *) exec /opt/tailscale/tailscale --socket="$socket" "$@" ;;
+  *) exec /opt/roamspace/tailscale/tailscale --socket="$socket" "$@" ;;
 esac

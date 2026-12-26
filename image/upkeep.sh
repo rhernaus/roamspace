@@ -2,20 +2,20 @@
 # While the workspace runs: security updates, and the newest Claude Code, Codex and OpenCode. /state/no-updates turns it
 # off. start.sh starts it, and not the systemd that runs the screens, because not every machine has that.
 set -uo pipefail
-here=/state/cache/roamspace
+here=$HOME/.local/state/roamspace
 
 # Whether a program from below this folder runs, however it was started.
 runs() { local exe; for exe in /proc/[0-9]*/exe; do [[ $(readlink "$exe" 2> /dev/null) != "$1"/* ]] || return 0; done; return 1; }
 
 system() {
-  [ -z "$(find "$here/updated" -newer /proc/1 -mmin -1200 2> /dev/null)" ] || return 0
+  [ -z "$(find "$here/updated" -mmin -1200 2> /dev/null)" ] || return 0
   local fresh=1
   sudo -n apt-get -q -o APT::Update::Error-Mode=any update || fresh=''
   # Another source can be gone for good. That must not stop Ubuntu's.
   compgen -G '/var/lib/apt/lists/*ubuntu.com*Packages*' > /dev/null || return 1
   # Chrome loads parts of itself later, which must be of the same version.
   if runs /opt/google/chrome; then sudo -n apt-mark -q hold google-chrome-stable; else sudo -n apt-mark -q unhold google-chrome-stable; fi
-  # Gone at the next start, so again then. Other running programs keep their version.
+  # Running programs keep their version.
   sudo -n apt-get -q -y -o DPkg::Lock::Timeout=600 -o Dpkg::Options::=--force-confold upgrade --with-new-pkgs || return 1
   # Offline, the lists are old ones. Then it tries again in an hour.
   [ -n "$fresh" ] || curl -fsSI -m 20 -o /dev/null http://archive.ubuntu.com/ubuntu/dists/resolute/InRelease || return 1
@@ -55,7 +55,7 @@ try() {
 
 once() {
   [ ! -e /state/no-updates ] || return 0
-  # Playwright's own browser, which many projects ask for. Not in a save, so again after a move.
+  # Playwright's own browser, which many projects ask for. It is in the cache, so again after each start.
   compgen -G "$PLAYWRIGHT_BROWSERS_PATH/chromium*/INSTALLATION_COMPLETE" > /dev/null || timeout 20m npx -y playwright@latest install chromium || true
   # For news.sh.
   local newest

@@ -34,6 +34,7 @@ const devicesOf = (engine: "docker" | "podman", files: Readonly<Record<string, n
         asks: makeAsks(path.join(root, "asks")),
         buildDir: root,
         helperDir: root,
+        programsDir: root,
         user: "1000:1000",
         root,
       }),

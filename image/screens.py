@@ -41,13 +41,13 @@ from xml.sax.saxutils import quoteattr
 DIR = os.environ.get("SCREENS_DIR", "/tmp/roamspace-screens")
 SOCK = f"{DIR}/service.sock"
 # Copies of the browser's profile, for who comes second. See browser.sh, also for the lock.
-PROFILES = "/state/cache/screens"
-BROWSER_LOCK = "/state/cache/roamspace/browser"
+PROFILES = "/tmp/cache/screens"
+BROWSER_LOCK = "/tmp/cache/roamspace/browser"
 # A file for each agent session, with its display. bash-env.sh reads it for the agent's own shell.
 SESSIONS = f"{DIR}/by-session"
 # The page to watch a screen on, and noVNC, which it uses.
-PAGE = os.environ.get("SCREENS_PAGE", "/usr/local/share/roamspace/screen.html")
-NOVNC = os.environ.get("SCREENS_NOVNC", "/usr/local/share/novnc")
+PAGE = os.environ.get("SCREENS_PAGE", "/opt/roamspace/share/screen.html")
+NOVNC = os.environ.get("SCREENS_NOVNC", "/opt/roamspace/share/novnc")
 MOST = 40
 MAIN = MOST + 1  # for a person, who sees the others from there
 WALLPAPER = os.path.expanduser("~/.config/roamspace/wallpaper.png")
