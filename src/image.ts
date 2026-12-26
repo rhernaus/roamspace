@@ -23,7 +23,7 @@ export const RECIPE: Readonly<Record<string, string>> = {
   "tailscale.sh": tailscale,
 };
 
-const TESTED_T3_SHA256 = "bf4f5fb427ccc44d980f67884252febc8f34f5902ac07734c1cac2b2b33f332e";
+const TESTED_T3_SHA256 = "f0e117ca1fd9319a6161db432f99db7f51ef26d59e1efdb5dd3001eab97f75b2";
 const PREFIX = "t3code:";
 const hash = (recipe: Readonly<Record<string, string>>) =>
   NodeCrypto.createHash("sha256").update(JSON.stringify(recipe)).digest("hex");

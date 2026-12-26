@@ -5,7 +5,7 @@
 import type { DatabaseSync } from "node:sqlite";
 
 /** The release `create` uses unless told otherwise. */
-export const TESTED_T3 = "0.1.17";
+export const TESTED_T3 = "0.1.18";
 
 /** Relative to the workspace's state directory. */
 export const HOME = "t3";

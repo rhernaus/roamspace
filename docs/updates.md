@@ -26,13 +26,17 @@ Each roamspace version starts new workspaces with the T3 Code release that it wa
 to update an existing workspace:
 
 ```sh
-roamspace start demo --t3 0.1.17
+roamspace start demo --t3 0.1.18
 ```
+
+This restarts the workspace. T3 Code's own **Update** skips workspaces, and says "needs a manual update". This command is
+that update.
 
 ## Notes for each version
 
 | From | What changes |
 | --- | --- |
+| **0.12.1** | New workspaces start with T3 Code 0.1.18. An existing one keeps its release until you [update it](#t3-code-in-a-workspace) |
 | **0.12.0** | `roamspace relay` shows one line to paste, and a short code to type. On the other machine, you choose what needs your approval: every command, or only what you [did not ask for in the chat](guide.md#run-commands-where-only-you-can-log-in). Commands can be longer than one line. Restart each workspace once, and start open sessions again. An older `relay.sh` does not work with this version |
 | **0.11.0** | `roamspace burst demo` shows the extra machines of the workspace, and which ones it can get, with prices. Before, it rented one. That now needs `--size`. New: `roamspace restart demo`, and `roamspace save demo`, which shows the last save. `roamspace list` shows the workspaces of all your machines. In a workspace, `away --stop` is the new name of `away --stop-renting`, after a restart |
 | **0.10.0** | A copy on another machine gets the tools that you installed in the workspace with `mise use -g`. For that, first end what is in use on other machines, and restart the workspace |
