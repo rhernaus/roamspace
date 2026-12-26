@@ -227,6 +227,9 @@ const make = Effect.fn("WorkspaceHost.make")(function* (options: {
 
   const root = (name: string) => path.join(options.directory, name);
   const stateDir = (name: string, state: string) => path.join(root(name), "states", state);
+  const statesDir = (name: string) => path.join(root(name), "states");
+  /** What a save uploads while the workspace goes on. */
+  const stageDir = (name: string) => path.join(root(name), "stage");
   const uuid = Effect.orDie(random.uuidV4());
   const refuse = (reason: WorkspaceRefusedError["reason"], detail: string) =>
     new WorkspaceRefusedError({ reason, detail });
@@ -234,6 +237,13 @@ const make = Effect.fn("WorkspaceHost.make")(function* (options: {
     refuse("local-state", `Could not use this machine's workspace files. ${cause.message}`);
   const local = <A, E extends { readonly message: string }, R>(effect: Effect.Effect<A, E, R>) =>
     Effect.mapError(effect, localFailure);
+
+  const changeStates = <A, E, R>(name: string, effect: Effect.Effect<A, E, R>) =>
+    Effect.acquireUseRelease(
+      contents.protect(statesDir(name), "open"),
+      () => effect,
+      () => Effect.ignore(contents.protect(statesDir(name))),
+    );
 
   const readLease = Effect.fn("WorkspaceHost.readLease")(function* (name: string) {
     const file = path.join(root(name), "lease.json");
@@ -262,14 +272,15 @@ const make = Effect.fn("WorkspaceHost.make")(function* (options: {
     Effect.acquireUseRelease(
       local(
         Effect.andThen(
-          fs.makeDirectory(path.join(root(name), "states"), { recursive: true, mode: 0o700 }),
+          fs.makeDirectory(statesDir(name), { recursive: true, mode: 0o700 }),
           Effect.tryPromise({
             try: () => acquireLock(path.join(root(name), "workspace")),
             catch: (cause) => localFailure(cause instanceof Error ? cause : { message: "" }),
           }),
         ),
       ),
-      () => effect,
+      // Also after a crash that left it open.
+      () => Effect.andThen(contents.protect(statesDir(name)), effect),
       // A lock file that cannot be removed names this process, so it dies with it.
       (release) =>
         Effect.sync(() => {
@@ -286,6 +297,19 @@ const make = Effect.fn("WorkspaceHost.make")(function* (options: {
     stored !== undefined &&
     lease?.current?.claim === stored.record.claim &&
     [lease.current.from, ...lease.saved].includes(stored.record.snapshot);
+
+  /** False if they are gone, such as with a disk that is not mounted or a backup that left them out. */
+  const hasFiles = Effect.fn("WorkspaceHost.hasFiles")(function* (
+    name: string,
+    lease: Lease,
+    stored: WorkspaceRecords.StoredRecord | undefined,
+  ) {
+    if (lease.current === null) return false;
+    const directory = stateDir(name, lease.current.state);
+    if (!(yield* local(fs.exists(directory)))) return false;
+    // Only a new workspace has nothing yet.
+    return stored?.record.snapshot === null || (yield* local(fs.readDirectory(directory))).length > 0;
+  });
 
   /** Adopts a claim that won although its reply never arrived. */
   const settled = (lease: Lease, stored: WorkspaceRecords.StoredRecord | undefined): Lease => {
@@ -407,13 +431,14 @@ const make = Effect.fn("WorkspaceHost.make")(function* (options: {
       ...(lease.current === null ? [] : [lease.current.state]),
       ...lease.pending.map(({ state }) => state),
     ]);
-    const states = path.join(root(name), "states");
+    const states = statesDir(name);
     for (const entry of yield* fs.readDirectory(states))
       if (!used.has(entry)) {
         yield* discard(path.join(states, entry));
       }
   });
   const discard = Effect.fn("WorkspaceHost.discard")(function* (directory: string) {
+    if (yield* contents.drop(directory)) return;
     // Tools such as Go leave read-only directories that cannot be removed as they are.
     yield* Effect.ignore(makeWritable(directory));
     yield* fs.remove(directory, { recursive: true, force: true }).pipe(
@@ -461,7 +486,8 @@ const make = Effect.fn("WorkspaceHost.make")(function* (options: {
           const stored = yield* records.read(name);
           let lease = (yield* readLease(name)) ?? (yield* freshLease);
           lease = yield* settle(name, lease, stored);
-          const owned = owns(stored, lease);
+          // Without its files, only its last save is left.
+          const owned = owns(stored, lease) && (yield* hasFiles(name, lease, stored));
           if (stored?.record.state === "deleting")
             return yield* refuse(
               "missing",
@@ -478,7 +504,7 @@ const make = Effect.fn("WorkspaceHost.make")(function* (options: {
             // The deleted workspace may still run here. Its container must not pass for the new one.
             yield* containers.stop(lease.id);
             const state = yield* uuid;
-            yield* local(fs.makeDirectory(stateDir(name, state), { mode: 0o700 }));
+            yield* changeStates(name, contents.create(stateDir(name, state)));
             yield* claim(name, lease, state, stored, {
               workspace: yield* uuid,
               image: input.create.image,
@@ -540,15 +566,13 @@ const make = Effect.fn("WorkspaceHost.make")(function* (options: {
           yield* prepare(record.image, record.docker);
           // Something of ours may still run here after a takeover.
           yield* containers.stop(lease.id);
-          const reusable =
-            owned && lease.phase === "released" && lease.current !== null
-              ? yield* local(fs.exists(stateDir(name, lease.current.state)))
-              : false;
+          const reusable = owned && lease.phase === "released";
           let state = lease.current?.state ?? "";
           if (!reusable) {
-            yield* local(removeUnused(name, lease));
+            yield* local(changeStates(name, removeUnused(name, lease)));
             state = yield* uuid;
             const target = stateDir(name, state);
+            yield* changeStates(name, contents.create(target));
             yield* saves.restore(record.workspace, record.snapshot, target);
             yield* contents.check(target);
             if (record.state === "active") {
@@ -577,6 +601,8 @@ const make = Effect.fn("WorkspaceHost.make")(function* (options: {
           if (lease.phase !== "running" && lease.pending.length === 0) {
             // A start whose own process was killed can still finish later.
             yield* containers.stop(lease.id);
+            // What an interrupted save left.
+            if (yield* local(fs.exists(stageDir(name)))) yield* Effect.ignore(discard(stageDir(name)));
             return lease.phase === "fenced" ? ("fenced" as const) : ("not-here" as const);
           }
           // An interrupted save leaves it frozen. It is our own container, whoever owns the record.
@@ -615,6 +641,12 @@ const make = Effect.fn("WorkspaceHost.make")(function* (options: {
             );
             return attached._tag === "Success" ? ("running" as const) : ("no-docker" as const);
           }
+          // Docker would make an empty folder in its place, and the next save would replace the last good one.
+          if (!(yield* hasFiles(name, lease, stored)))
+            return yield* refuse(
+              "local-state",
+              `The files of ${name} are gone from this machine: ${stateDir(name, lease.current!.state)}. Are they on a disk that is not mounted? If they are lost, continue from the last save with \`roamspace start ${name} --continue-from-last-save\`.`,
+            );
           yield* claim(name, lease, lease.current!.state, stored, stored.record);
           return "started" as const;
         }),
@@ -679,29 +711,43 @@ const make = Effect.fn("WorkspaceHost.make")(function* (options: {
     return { record: stored.record, lease, directory: stateDir(name, lease.current!.state) };
   });
 
-  const saveCopy = Effect.fn("WorkspaceHost.saveCopy")(function* (name: string) {
-    const stage = path.join(root(name), "stage");
-    const record = yield* exclusively(
+  /** Uploads a copy, so the workspace only stands still while `take` makes that. Undefined if it could not. */
+  const saveCopy = Effect.fn("WorkspaceHost.saveCopy")(function* (
+    name: string,
+    take: (
+      directory: string,
+      stage: string,
+    ) => Effect.Effect<boolean, WorkspaceContents.WorkspaceContentsError>,
+  ) {
+    const stage = stageDir(name);
+    const { record, directory, taken } = yield* exclusively(
       name,
       Effect.gen(function* () {
         const { record, lease, directory } = yield* saveable(name);
         yield* local(discard(stage));
-        yield* frozen(lease, contents.copy(directory, stage)).pipe(
+        const taken = yield* frozen(lease, take(directory, stage)).pipe(
           Effect.onError(() => Effect.ignore(discard(stage))),
         );
-        return record;
+        return { record, directory, taken };
       }),
     );
     // Not under the lock: a slow upload must not delay the ownership check.
-    const snapshot = yield* saves.backup({
-      name,
-      workspace: record.workspace,
-      directory: stage,
-      parents: [record.snapshot],
-      source: "still",
+    const saved = yield* Effect.gen(function* () {
+      if (!taken || (yield* contents.hasGaps(stage))) return undefined;
+      const without = yield* contents.unreadable(stage);
+      const snapshot = yield* saves.backup({
+        name,
+        workspace: record.workspace,
+        directory: stage,
+        parents: [record.snapshot],
+        source: "still",
+        without,
+      });
+      return { snapshot, without: without.map((file) => path.join(directory, path.relative(stage, file))) };
     }).pipe(Effect.ensuring(Effect.ignore(discard(stage))));
-    yield* exclusively(name, publish(name, "active", snapshot, record.claim));
-    return { snapshot, without: [] };
+    if (saved !== undefined)
+      yield* exclusively(name, publish(name, "active", saved.snapshot, record.claim));
+    return saved;
   });
 
   /** Uploads twice: while work goes on, then what changed meanwhile with the workspace frozen. */
@@ -746,10 +792,21 @@ const make = Effect.fn("WorkspaceHost.make")(function* (options: {
 
   const save = Effect.fn("WorkspaceHost.save")(function* (name: string) {
     const { directory } = yield* saveable(name);
+    if (yield* contents.canSnapshot(directory)) {
+      // What is written now does not have to be written while the workspace stands still.
+      yield* Effect.ignore(contents.sync(directory));
+      const saved = yield* saveCopy(name, contents.snapshot);
+      if (saved !== undefined) return saved;
+    }
     // A copy cannot leave out what it cannot read.
-    if ((yield* contents.unreadable(directory)).length > 0) return yield* saveInPlace(name);
-    const bytes = yield* contents.bytes(directory);
-    return yield* bytes > MAX_COPIED_BYTES ? saveInPlace(name) : saveCopy(name);
+    if (
+      (yield* contents.unreadable(directory)).length === 0 &&
+      (yield* contents.bytes(directory)) <= MAX_COPIED_BYTES
+    ) {
+      const saved = yield* saveCopy(name, (from, to) => Effect.as(contents.copy(from, to), true));
+      if (saved !== undefined) return saved;
+    }
+    return yield* saveInPlace(name);
   });
 
   const release = Effect.fn("WorkspaceHost.release")(function* (name: string) {
@@ -859,6 +916,7 @@ const make = Effect.fn("WorkspaceHost.make")(function* (options: {
           // The name can be in use again here.
           const lease = yield* readLease(name);
           if (lease?.deleting !== workspace || lease.pending.length > 0) return;
+          yield* local(changeStates(name, removeUnused(name, lease)));
           for (const entry of ["states", "problem.json", "lease.json"])
             yield* local(discard(path.join(root(name), entry)));
         }),
@@ -912,7 +970,7 @@ const make = Effect.fn("WorkspaceHost.make")(function* (options: {
     }
     // Not earlier: no save has it, and until here the workspace can go on.
     yield* containers.forgetDocker(lease.id);
-    yield* keep(name, {
+    const nothing = yield* keep(name, {
       id: lease.id,
       phase: "released",
       current: null,
@@ -921,6 +979,8 @@ const make = Effect.fn("WorkspaceHost.make")(function* (options: {
       kept: [],
       deleting: plan.workspace,
     });
+    // One by one, because that is how subvolumes go at once.
+    yield* local(changeStates(name, removeUnused(name, nothing)));
     for (const entry of ["states", "stage"]) yield* local(discard(path.join(root(name), entry)));
     return plan;
   });

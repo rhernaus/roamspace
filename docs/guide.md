@@ -115,16 +115,68 @@ tar -c notes | ssh my-server '~/.local/bin/roamspace exec demo -- tar -x -C /sta
 ![roamspace saves a workspace when its agents are done, and about every five minutes. When machine A breaks, you continue from the last save on machine B. Work after that save stays on machine A.](images/saves.svg)
 
 A save usually stops the workspace for less than a second, or for a few seconds above 1 GB. With hundreds of thousands of
-files it can take 10 seconds or more, because each one is checked. After two minutes it
-gives up, and tries again later. `roamspace save demo` shows the last save and any
-problem. If the bucket cannot be reached, work goes on and saves resume later. Old saves stay in
-the bucket until you delete the workspace.
+files it can take 10 seconds or more, because each one is checked. T3 Code then says that the workspace **is
+reconnecting**, and goes on by itself. [A btrfs disk](#shorter-saves-with-btrfs) avoids that. After two minutes, a save
+gives up, and tries again later.
+
+`roamspace save demo` shows the last save and any problem. If the bucket cannot be reached, work goes on and saves resume
+later. Old saves stay in the bucket until you delete the workspace.
 
 **Not saved, and not moved:** what is in `/state/cache`, and Rust's `target` folders. Put other large build output in
 `/state/cache` too, because a save cannot finish while gigabytes keep changing.
 
 **After a large copy,** `roamspace save demo --now` saves the workspace at once, and waits until a save that has all of it
 is done.
+
+### Shorter saves with btrfs
+
+If `~/.roamspace/workspaces` is on btrfs, a save stops the workspace for a moment only, however many files it has.
+roamspace takes a snapshot, and uploads that while work goes on. You set this up once per machine, with `sudo` and the
+package `btrfs-progs`. An extra disk is not needed: btrfs can be in a file on the disk that you have.
+
+1. **Release** each workspace of this machine: `roamspace release demo`. That saves it. Go on when `roamspace list` shows
+   no problem.
+2. **Set it up.** Choose a size that fits all workspaces with their caches, here 100 GB. It is taken from your disk at
+   once.
+
+   ```bash
+   (
+     set -e # Stops at the first error.
+     cd ~/.roamspace
+     fallocate -l 100G workspaces.btrfs
+     mkfs.btrfs workspaces.btrfs
+     systemctl --user stop roamspace
+     mv workspaces workspaces.old
+     sudo mkdir workspaces # Of root, so nothing gets in here while btrfs is not mounted.
+     echo "$PWD/workspaces.btrfs $PWD/workspaces btrfs loop,noatime,nofail,user_subvol_rm_allowed 0 0" | sudo tee -a /etc/fstab
+     sudo systemctl daemon-reload
+     sudo mount "$PWD/workspaces"
+     sudo chown "$(id -u):$(id -g)" workspaces
+     chmod 700 workspaces
+     for lease in workspaces.old/*/lease.json; do
+       name=$(basename "$(dirname "$lease")")
+       mkdir -m 700 "workspaces/$name"
+       cp "$lease" "workspaces/$name/"
+     done
+     systemctl --user start roamspace
+   )
+   ```
+
+3. **Start** each workspace again: `roamspace start demo`. It comes back from its last save, as after a move, so sign in
+   to Claude Code and Codex again. The first save checks every file once.
+4. **Delete** `workspaces.old` when all works. It still has what no save holds, such as `/state/cache`, files that you
+   cannot read, and old copies that `roamspace list` showed.
+
+**What gets slower:** programs that wait for the disk at each change, such as Postgres. In a test, that took 12 to 14 ms
+instead of 2. T3 Code itself was as fast as before. With a disk or partition of its own, btrfs should lose less. Then leave
+out `fallocate`, give `mkfs.btrfs` and `/etc/fstab` that disk instead of the file, and leave out `loop,`.
+
+**After a restart of the machine,** `sudo mount ~/.roamspace/workspaces` helps if `roamspace start` says `permission
+denied`. Then btrfs was not mounted. Until it is, workspaces that belong here do not run.
+
+**Is your home folder on btrfs already?** Then add the mount option `user_subvol_rm_allowed` to it, so that roamspace can
+delete its snapshots. New workspaces then do this by themselves. For existing ones, follow the steps above, but leave out
+`fallocate`, `mkfs.btrfs` and everything with `sudo`, and make the new folder with `mkdir workspaces`.
 
 ## When a machine is lost
 
@@ -512,6 +564,9 @@ or Tailscale stays, and so do old files on other machines that ran it: run the s
 
 **This also deletes the workspaces on this machine and its copy of the save key.** So first copy that key, end what you
 rented, and run `roamspace release` for each workspace here. That saves it, and `roamspace list` shows any problem.
+
+Are [your workspaces on btrfs](#shorter-saves-with-btrfs)? Then first run `chmod u+w ~/.roamspace/workspaces/*/states`. If
+you made a file or disk for them, also unmount it, and take its line out of `/etc/fstab`.
 
 ```sh
 systemctl --user disable --now roamspace
