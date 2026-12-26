@@ -169,6 +169,7 @@ step in the guide](docs/guide.md#set-up-the-first-machine)
 - **[Guide](docs/guide.md):** how to do everything, step by step
 - **[How it works](docs/how-it-works.md):** what happens inside, the limits and security
 - **[Updating](docs/updates.md):** what to do for each version
+- **[Known problems](docs/known-problems.md):** what to do about them
 
 roamspace depends on a few details inside T3 Code, all in [`src/t3.ts`](src/t3.ts). [A daily
 check](.github/workflows/t3-nightly.yml) tests them against the newest T3 Code, and opens an issue when one changes.

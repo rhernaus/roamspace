@@ -4,6 +4,8 @@
 
 Do this on all machines at the same time. They all need the same version.
 
+From 0.16.0 on, `roamspace update --all` does step 3 on all of them, after you read the notes and did step 2.
+
 1. Read [the notes](#notes-for-each-version) between your version and the new one. Some need a step before the update.
 2. End what is in use on other machines: `roamspace burst demo --stop`. Wait until `roamspace list` shows none.
 3. Install the new version. Your workspaces keep running.
@@ -57,6 +59,7 @@ T3 Code then continues the turn by itself, and tells the agent that it was cut s
 
 | From | What changes |
 | --- | --- |
+| **0.16.0** | The image is Ubuntu 26.04 instead of Debian 12, with Google Chrome instead of Chromium. Three things need a step from you. **Postgres** is version 18: write out a database in `/state` with `pg_dumpall` before the restart, and read it into a new one after. **Python** is 3.14: make virtual environments again that were made with the system's Python, and install `pip` packages again. **Your own image** must be made again. New: a workspace [updates itself](guide.md#automatic-updates), `roamspace update`, `roamspace doctor`, `roamspace screens` with a main screen, and `roamspace connect --ssh`. The screens of agents have a bar with a menu. `/tmp` is on the disk instead of in memory |
 | **0.15.0** | [Agents are root in their workspace](guide.md#what-agents-can-change), with `sudo`, and what they change in the system stays. Before, they could only install Debian packages. Read [what that means for your machine](how-it-works.md#root-and-screens) first. New: `--devices` for [the GPU and KVM](guide.md#gpu-and-virtual-machines). A machine with an older version drops that setting. Go, Bun and OpenCode are in the image, and a missing command says how to get it. Browsers use their own sandbox. All of this works after a restart of the workspace. [Your own image](guide.md#your-own-image) must be made again from the new one. `away --install` is gone: use `apt-get install` |
 | **0.14.0** | Agents can have [a budget at each provider](guide.md#rent-a-machine), and `--total` sets a maximum for all of them together. They see all providers and sizes in `away --status`. If a rental goes over the budget, they ask you with a card in the chat. For that, restart each workspace once. A machine with an older version ignores the maximum, so first update them all. `roamspace relay` now also counts your answer on a question card, and no longer takes the question on it for your words |
 | **0.13.1** | [Agents can rent](guide.md#rent-a-machine) from AWS too, within a budget. The smallest size there is now `c7i-flex.large` instead of `c7i.large`. It costs less, and also works on AWS's free plan |

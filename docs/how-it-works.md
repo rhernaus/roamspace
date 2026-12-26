@@ -176,6 +176,8 @@ Agents are root in the container, and nothing on your machine:
   that all of it can be stopped at once, and that a program that uses too much memory ends alone.
 - **T3 Code does not know about that `systemd`**, so it manages its agents as before.
 - **A screen** is an X server with a password of its own, which is new for each screen.
+- **Each agent has a browser profile of its own**, and its shells find its screen by the name of its session.
+- **The main screen** has the passwords of all others, so its own password opens all of them.
 - **An agent's session holds a connection** to the service that made its screen. When that closes, the screen goes.
 
 ## Limits
