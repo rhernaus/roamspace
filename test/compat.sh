@@ -65,6 +65,9 @@ ok "T3 Code still marks what the user types"
 # The text of several answers has line breaks between them.
 answers() { inside sh -c "cat /opt/t3-*/t3 | tr '\n' ' ' | grep -qaE '$(probe answer)'"; }
 answers || fail "T3 Code still keeps the answer on a card as a message of whoever gave it"
+for part in questionAnswer user_input_request; do
+  inside sh -c "grep -qaF $part /opt/t3-*/t3" || fail "T3 Code still keeps what was chosen on a card: $part"
+done
 ok "T3 Code still keeps the answer on a card as a message of whoever gave it"
 
 token() { inside t3 auth session issue --token-only; }
