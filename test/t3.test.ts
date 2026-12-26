@@ -9,6 +9,7 @@ import * as T3 from "../src/t3.ts";
 it("only what the user typed counts as theirs", () => {
   const db = new DatabaseSync(":memory:");
   db.exec("CREATE TABLE orchestration_v2_projection_messages (message_id TEXT, thread_id TEXT, role TEXT, created_at TEXT, payload_json TEXT)");
+  db.exec("CREATE TABLE orchestration_v2_projection_runtime_requests (runtime_request_id TEXT, thread_id TEXT, payload_json TEXT)");
   const add = db.prepare("INSERT INTO orchestration_v2_projection_messages VALUES (?, ?, ?, ?, ?)");
   let count = 0;
   const say = (thread: string, role: string, createdBy: string | undefined, creationSource: string | undefined, text?: string) => {
@@ -37,6 +38,25 @@ it("only what the user typed counts as theirs", () => {
   assert.strictEqual(all[0]!.at, 1000);
   assert.deepStrictEqual(T3.readChat(db, "one", 2), all.slice(-2));
   assert.deepStrictEqual(T3.readChat(db, "none", 2), []);
+  assert.isTrue(all.every((one) => !("answers" in one)));
+
+  // On a card, the question is of an agent. If the answer is only a picture, the text is only the question.
+  const card = db.prepare("INSERT INTO orchestration_v2_projection_runtime_requests VALUES (?, ?, ?)");
+  const answer = (id: string, thread: string, answers: object | undefined, createdBy = "user") => {
+    card.run(id, thread, JSON.stringify({ answers }));
+    count += 1;
+    add.run(`async-answer:${id}`, "cards", "user", new Date(count * 1000).toISOString(), JSON.stringify({ createdBy, creationSource: "web", text: "Question" }));
+  };
+  answer("r1", "cards", { Which: "Blue", "How many": ["1", "2"] });
+  answer("r2", "cards", undefined);
+  answer("r3", "another", { Which: "Red" });
+  answer("r4", "cards", { Which: "Green" }, "agent");
+  assert.deepStrictEqual(T3.readChat(db, "cards", 10).map(({ from, answers }) => [from, answers]), [
+    ["user", ["Blue", "1", "2"]],
+    ["user", []],
+    ["user", []],
+    ["agent", ["Green"]],
+  ]);
 });
 
 it("away asks for the thread that T3 Code names", () => {

@@ -49,6 +49,12 @@ const Budget = Schema.Struct({
   rentals: Schema.Array(Entry),
 });
 export type Budget = typeof Budget.Type;
+/** The most that agents in a workspace may spend in a month at all providers together. */
+const Cap = Schema.Struct({ ...Whose.fields, month: Money });
+export type Cap = typeof Cap.Type;
+const Total = Schema.Struct({ caps: Schema.Array(Cap) });
+/** A cap adds up what providers cost, so it only works with those that have their prices in this. */
+export const CAP_CURRENCY = "$";
 /** Until 0.6.1, the workspaces shared one amount. */
 const Shared = Schema.Struct({
   policy: Schema.NullOr(Schema.Struct({ ...Limits.fields, for: Schema.Array(Whose) })),
@@ -71,6 +77,8 @@ const renewed = (stored: Budget | typeof Shared.Type): Budget => {
 /** What agents ask for. */
 export interface Wish extends Pick<Entry, "workspace" | "size" | "price" | "from"> {
   readonly hours: number;
+  /** The user agreed to this one, whatever is left. */
+  readonly approved?: boolean;
 }
 /** What is known when a machine is gone. `free` if it was never made. */
 export const Bill = Schema.Union([
@@ -113,10 +121,10 @@ export const spentIn = ({ rentals }: Pick<Budget, "rentals">, workspace: string,
     .filter(({ from, until }) => monthOf(from) <= monthOf(at) && monthOf(at) <= monthOf(until))
     .reduce((sum, { cost }) => sum + cost, 0);
 
-/** Why this may not be rented, or undefined. */
-export const whyNot = (
+/** What the owner did not allow, or undefined. The user cannot approve that in the chat. */
+export const whyNever = (
   { policies, rentals }: Budget,
-  { workspace, size, price, from, hours }: Wish,
+  { workspace, size, from, hours }: Omit<Wish, "price">,
 ): string | undefined => {
   const policy = policies.find((one) => one.workspace === workspace);
   if (policy === undefined) return "The owner has not set a budget for this workspace.";
@@ -127,14 +135,45 @@ export const whyNot = (
   const recent = rentals.filter((one) => one.workspace === workspace && one.from > from - DAY_MS);
   if (recent.length >= PER_DAY)
     return `Agents in this workspace rented ${PER_DAY} machines in the last 24 hours, and that is the limit.`;
+  return undefined;
+};
+/** Why this may not be rented without the user, or undefined. */
+export const whyNot = (budget: Budget, wish: Wish): string | undefined => {
+  const never = whyNever(budget, wish);
+  if (never !== undefined || wish.approved === true) return never;
+  const { workspace, price, from, hours } = wish;
+  const { month } = budget.policies.find((one) => one.workspace === workspace)!;
   const cost = costOf(price, hours * HOUR_MS);
   for (const at of [from, from + hours * HOUR_MS + LATE_MS])
-    if (spentIn({ rentals }, workspace, at) + cost > policy.month)
+    if (spentIn(budget, workspace, at) + cost > month)
       return `It could cost more than what is left of the budget for ${monthOf(at)}.`;
   return undefined;
 };
 
-export const makeBudgets = (records: SharedRecords) => {
+/** A cap, and what counts for it. */
+export interface Spent {
+  readonly month: number;
+  readonly at: (time: number) => number;
+}
+/** Why a rental does not fit in what all providers together may cost, or undefined. */
+export const whyNotTotal = (total: Spent | undefined, { price, from, hours }: Pick<Wish, "price" | "from" | "hours">) => {
+  const cost = costOf(price, hours * HOUR_MS);
+  for (const time of total === undefined ? [] : [from, from + hours * HOUR_MS + LATE_MS])
+    if (total!.at(time) + cost > total!.month)
+      return `It could cost more than what is left of the maximum of this workspace for ${monthOf(time)}, for all providers together.`;
+  return undefined;
+};
+
+/** `clouds` are all providers that can have a budget. */
+export const makeBudgets = (records: SharedRecords, clouds: ReadonlyArray<string>) => {
+  const caps = makeShared({
+    records,
+    key: "budgets/total",
+    what: "budget",
+    schema: Total,
+    empty: { caps: [] },
+    failed: (detail, refused, cause) => new BudgetError({ detail, refused, cause }),
+  });
   const budgetOf = (cloud: string) =>
     makeShared({
       records,
@@ -155,8 +194,33 @@ export const makeBudgets = (records: SharedRecords) => {
       return Effect.succeed({ ...changed, rentals });
     });
 
+  const read = (cloud: string) => Effect.map(budgetOf(cloud).read, renewed);
+  /** Undefined without a cap for this workspace. */
+  const total = Effect.fn("budget.total")(function* (workspace: string) {
+    const cap = (yield* caps.read).caps.find((one) => one.workspace === workspace);
+    if (cap === undefined) return undefined;
+    const all = yield* Effect.forEach(clouds, read, { concurrency: "unbounded" });
+    const rentals = all.flatMap((one) => one.rentals);
+    return { month: cap.month, at: (time: number) => spentIn({ rentals }, workspace, time) } satisfies Spent;
+  });
+
   return {
-    read: (cloud: string) => Effect.map(budgetOf(cloud).read, renewed),
+    read,
+    total,
+    caps: Effect.map(caps.read, (stored) => stored.caps),
+    /** Replaces what these workspaces had. */
+    cap: (wanted: ReadonlyArray<Cap>) =>
+      caps.change((stored) =>
+        Effect.succeed({
+          caps: [...stored.caps.filter(({ name }) => !wanted.some((one) => one.name === name)), ...wanted],
+        }),
+      ),
+    /** For the workspaces with these names, or for all. */
+    uncap: (names: ReadonlyArray<string> | null) =>
+      caps.change((stored) => {
+        const left = stored.caps.filter(({ name }) => names !== null && !names.includes(name));
+        return Effect.succeed(left.length === stored.caps.length ? stored : { caps: left });
+      }),
     /** Replaces what these workspaces had. */
     allow: (cloud: string, now: number, policies: ReadonlyArray<Policy>) =>
       change(cloud, now, (budget) => {
@@ -169,9 +233,12 @@ export const makeBudgets = (records: SharedRecords) => {
         const policies = budget.policies.filter(({ name }) => names !== null && !names.includes(name));
         return policies.length === budget.policies.length ? budget : { ...budget, policies };
       }),
-    /** Sets the full price aside. Only after this may the machine be made. */
+    /**
+     * Sets the full price aside. Only after this may the machine be made. If it fails, the price can be
+     * set aside already, so whoever asked has to settle it.
+     */
     reserve: (cloud: string, wish: Wish & Pick<Entry, "machine" | "name" | "host">) => {
-      const { hours, ...entry } = wish;
+      const { hours, approved, ...entry } = wish;
       const attempt = change(cloud, entry.from, (budget) => {
         // An earlier try did get through.
         if (budget.rentals.some(({ machine }) => machine === entry.machine)) return budget;
@@ -185,7 +252,16 @@ export const makeBudgets = (records: SharedRecords) => {
         };
         return { ...budget, rentals: [...budget.rentals, reserved] };
       });
-      return Effect.retry(attempt, { times: 2, while: (error) => !error.refused });
+      // Written down first and added up after that. So of two that rent from two providers at the same
+      // time, at least one sees both.
+      const fits = Effect.flatMap(total(wish.workspace), (known) =>
+        known !== undefined &&
+        approved !== true &&
+        [entry.from, entry.from + hours * HOUR_MS + LATE_MS].some((time) => known.at(time) > known.month)
+          ? Effect.fail(refuse(whyNotTotal({ ...known, month: 0 }, wish)!))
+          : Effect.void,
+      );
+      return Effect.retry(Effect.andThen(attempt, fits), { times: 2, while: (error) => !error.refused });
     },
     /** The provider made a machine that can cost more than what was set aside. */
     raise: (cloud: string, now: number, machine: string, most: Exclude<Bill, string>) =>

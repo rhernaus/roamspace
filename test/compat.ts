@@ -31,6 +31,10 @@ switch (check) {
   case "typed":
     console.log(T3.TYPED.map((source) => `["\`]${source}["\`]`).join(",[[:space:]]*"));
     break;
+  case "answer":
+    // How it makes the message for an answer on a card, with who gave it.
+    console.log(`["\`]${T3.ANSWER}.{1,40}requestId.{1,60}join.{1,20}createdBy:`);
+    break;
   case "secrets":
     console.log(T3.CONNECT_SECRETS.join("\n"));
     break;

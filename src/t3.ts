@@ -57,7 +57,11 @@ export interface Said {
   readonly at: number;
   readonly from: "user" | "agent";
   readonly text: string;
+  /** What they chose or typed on a question card. Then `text` also has the questions, which an agent wrote. */
+  readonly answers?: ReadonlyArray<string>;
 }
+/** An answer on a card is a message of whoever gave it, with this before the ID of the question. */
+export const ANSWER = "async-answer:";
 /** A view or a virtual table with this name could be one that never ends. An agent can put anything in this file. */
 function mustBeTable(db: DatabaseSync, name: string): void {
   if (db.prepare("SELECT type FROM pragma_table_list WHERE schema = 'main' AND name = ?").get(name)?.type !== "table")
@@ -67,17 +71,24 @@ function mustBeTable(db: DatabaseSync, name: string): void {
 /** The last messages of a thread, the oldest first. Nothing that the user did not type counts as theirs. */
 export function readChat(db: DatabaseSync, thread: string, most: number): ReadonlyArray<Said> {
   mustBeTable(db, "orchestration_v2_projection_messages");
+  mustBeTable(db, "orchestration_v2_projection_runtime_requests");
   return db
     .prepare(
-      `SELECT role, created_at AS at, payload_json AS payload FROM orchestration_v2_projection_messages
-       WHERE thread_id = ? ORDER BY created_at DESC, message_id DESC LIMIT ?`,
+      `SELECT said.message_id AS id, role, said.created_at AS at, said.payload_json AS payload, asked.payload_json AS request
+       FROM orchestration_v2_projection_messages AS said
+       LEFT JOIN orchestration_v2_projection_runtime_requests AS asked
+         ON said.message_id = ? || asked.runtime_request_id AND asked.thread_id = said.thread_id
+       WHERE said.thread_id = ? ORDER BY said.created_at DESC, said.message_id DESC LIMIT ?`,
     )
-    .all(thread, most)
+    .all(ANSWER, thread, most)
     .reverse()
-    .map(({ role, at, payload }) => {
+    .map(({ id, role, at, payload, request }) => {
       const { text, createdBy, creationSource } = JSON.parse(String(payload));
       const isTyped = role === "user" && createdBy === "user" && TYPED.includes(creationSource);
-      return { at: Date.parse(String(at)), from: isTyped ? "user" : "agent", text: String(text ?? "") };
+      const said = { at: Date.parse(String(at)), from: isTyped ? "user" : "agent", text: String(text ?? "") } as const;
+      if (!String(id).startsWith(ANSWER)) return said;
+      const { answers } = JSON.parse(String(request ?? "{}")) as { readonly answers?: object };
+      return { ...said, answers: Object.values(answers ?? {}).flat().filter((one) => typeof one === "string") };
     });
 }
 

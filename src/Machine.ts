@@ -28,8 +28,9 @@ import * as WorkspaceRecords from "./Records.ts";
 import * as Rentals from "./Rentals.ts";
 import { PREPARED_WITHIN_MS, type Rental } from "./Rentals.ts";
 import { type AgentPorts, answerAsk, endUnready, forbid, FREE, makeBudgetPort } from "./agents.ts";
+import { makeApprovals } from "./approvals.ts";
 import { type Answer, ASKS, makeAsks } from "./asks.ts";
-import { type Budget, type BudgetError, type Limits, makeBudgets, type Policy } from "./budget.ts";
+import { type Budget, type BudgetError, type Cap, type Limits, makeBudgets, type Policy } from "./budget.ts";
 import { localImage } from "./image.ts";
 import { type Lending, makeLender } from "./lending.ts";
 import { ASKED_WITHIN_MS, type Heard, type Lender, makeOwn, makePool, OWN } from "./pool.ts";
@@ -90,7 +91,7 @@ export interface BurstInput {
   readonly idleMinutes: number;
   readonly tell: (text: string) => Effect.Effect<void>;
   /** An agent asked for it. The size then has this price per hour. */
-  readonly agent?: { readonly size: string; readonly price: number };
+  readonly agent?: { readonly size: string; readonly price: number; readonly approved?: boolean };
   /** False if one of that size is enough, whoever rented it. */
   readonly another?: boolean;
   /** Called when it has a file. False if nobody wants it anymore. */
@@ -190,6 +191,17 @@ export class WorkspaceMachine extends Context.Service<
       | Rentals.RentalFileError
       | WorkspaceHost.WorkspaceHostError
     >;
+    /** The most, in millionths, that agents in these workspaces may spend per month at all providers together. Null ends that. */
+    readonly setTotal: (
+      names: ReadonlyArray<string> | null,
+      month: number | null,
+    ) => Effect.Effect<void, WorkspaceSetupError | BudgetError | WorkspaceHost.WorkspaceHostError>;
+    readonly totals: Effect.Effect<
+      ReadonlyArray<Cap & { readonly spent: number }>,
+      WorkspaceSetupError | BudgetError
+    >;
+    /** The providers that were added here. */
+    readonly clouds: Effect.Effect<ReadonlyArray<string>, WorkspaceSetupError>;
     /** What a workspace here can use: the owner's machines that lend, and what each provider rents out. */
     readonly offers: Effect.Effect<
       ReadonlyArray<Pick<Offers, "currency" | "offers"> & { readonly cloud: string; readonly problem: string | null }>,
@@ -651,7 +663,7 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
     });
   };
   const budgetsOf = (ports: Effect.Success<typeof built>) =>
-    makeBudgets(Context.get(ports, WorkspaceRecords.WorkspaceRecords));
+    makeBudgets(Context.get(ports, WorkspaceRecords.WorkspaceRecords), Object.keys(CLOUDS));
   const poolOf = (ports: Effect.Success<typeof built>) =>
     makePool(Context.get(ports, WorkspaceRecords.WorkspaceRecords));
   const heard: Heard = new Map();
@@ -709,6 +721,23 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
       { concurrency: "unbounded" },
     );
   });
+  /** The workspaces with these names, as a budget keeps them. */
+  const whoseAre = Effect.fn("WorkspaceMachine.whoseAre")(function* (
+    ports: Effect.Success<typeof built>,
+    names: ReadonlyArray<string>,
+  ) {
+    const workspaces = Context.get(ports, WorkspaceHost.WorkspaceHost);
+    const refuse = (detail: string) => new WorkspaceSetupError({ detail });
+    const found: Array<{ readonly name: string; readonly workspace: string }> = [];
+    for (const name of names) {
+      const { record } = yield* workspaces.status(name);
+      if (record === undefined) return yield* refuse("The bucket cannot be reached.");
+      if (record === null || record.state === "deleted" || record.state === "deleting")
+        return yield* refuse(`There is no workspace ${name}.`);
+      found.push({ name, workspace: record.workspace });
+    }
+    return found;
+  });
   const setBudget: WorkspaceMachine["Service"]["setBudget"] = Effect.fn(
     "WorkspaceMachine.setBudget",
   )(function* (name, names, limits) {
@@ -724,32 +753,30 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
       return yield* refuse(
         `Agents cannot rent from ${name}. ${CLOUDS[name]!.ownerOnly} You can rent there yourself, with \`roamspace burst\`.`,
       );
-    // `away` rents a size without naming the provider.
-    // Another machine can have a key for the other one.
-    for (const other of Object.keys(CLOUDS)) {
-      if (other === name) continue;
-      const both = (yield* budgets.read(other)).policies.find((one) => names?.includes(one.name));
-      if (both !== undefined)
-        return yield* refuse(
-          `Agents in ${both.name} may already rent from ${other}, and a workspace has one provider for that. End it first with \`roamspace cloud budget ${other} --off --for ${both.name}\`.`,
-        );
-    }
     const { offers } = yield* (yield* cloudOf(name)).offers;
     for (const size of limits.sizes)
       if (!offers.some((one) => one.size === size && one.price !== null))
         return yield* refuse(
           `${name} has no size ${size} with a known price. Choose from: ${offers.flatMap((one) => (one.price === null ? [] : [one.size])).join(", ")}.`,
         );
-    const workspaces = Context.get(ports, WorkspaceHost.WorkspaceHost);
-    const policies: Policy[] = [];
-    for (const one of names ?? []) {
-      const { record } = yield* workspaces.status(one);
-      if (record === undefined) return yield* refuse("The bucket cannot be reached.");
-      if (record === null || record.state === "deleted" || record.state === "deleting")
-        return yield* refuse(`There is no workspace ${one}.`);
-      policies.push({ name: one, workspace: record.workspace, ...limits });
-    }
-    yield* budgets.allow(name, now, policies);
+    const whose = yield* whoseAre(ports, names ?? []);
+    yield* budgets.allow(name, now, whose.map((one): Policy => ({ ...one, ...limits })));
+  });
+  const setTotal: WorkspaceMachine["Service"]["setTotal"] = Effect.fn("WorkspaceMachine.setTotal")(
+    function* (names, month) {
+      const ports = yield* built;
+      const budgets = budgetsOf(ports);
+      if (month === null) return yield* budgets.uncap(names);
+      const whose = yield* whoseAre(ports, names ?? []);
+      yield* budgets.cap(whose.map((one): Cap => ({ ...one, month })));
+    },
+  );
+  const totals = Effect.gen(function* () {
+    const budgets = budgetsOf(yield* built);
+    const now = yield* Clock.currentTimeMillis;
+    return yield* Effect.forEach(yield* budgets.caps, (cap) =>
+      Effect.map(budgets.total(cap.workspace), (known) => ({ ...cap, spent: known?.at(now) ?? 0 })),
+    );
   });
   const makeKey = Effect.gen(function* () {
     const folder = yield* fs.makeTempDirectoryScoped({ prefix: "roamspace-" });
@@ -1183,6 +1210,8 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
       getting: new Set(),
       stops: new Map(),
       budgets: budgetsOf(ports),
+      approvals: makeApprovals(),
+      chat: (name, thread) => workspaces.chat(name, thread, 50),
       burst,
       isOpen: Rentals.makeDoor(fs, asks.folders).isOpen,
       stop: (rental) =>
@@ -1295,6 +1324,9 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
     cloudNamed,
     budget,
     setBudget,
+    setTotal,
+    totals,
+    clouds: Effect.map(load(files.clouds, Clouds), (added) => Object.keys(added ?? {})),
     offers,
     burst,
     stopBurst: (rental) =>

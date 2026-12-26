@@ -62,6 +62,10 @@ knows || fail "an agent knows its thread"
 ok "an agent knows its thread"
 inside sh -c "grep -qaE '$(probe typed)' /opt/t3-*/t3 || grep -rqaE '$(probe typed)' /opt/t3-*" || fail "T3 Code still marks what the user types"
 ok "T3 Code still marks what the user types"
+# The text of several answers has line breaks between them.
+answers() { inside sh -c "cat /opt/t3-*/t3 | tr '\n' ' ' | grep -qaE '$(probe answer)'"; }
+answers || fail "T3 Code still keeps the answer on a card as a message of whoever gave it"
+ok "T3 Code still keeps the answer on a card as a message of whoever gave it"
 
 token() { inside t3 auth session issue --token-only; }
 server=http://127.0.0.1:3773

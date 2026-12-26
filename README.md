@@ -47,7 +47,7 @@ DigitalOcean yourself.
 ```sh
 roamspace cloud add boat --key boat.key   # once
 
-# Let agents in demo rent: at most $5 per calendar month, and two hours at a time
+# Let agents in demo rent: at most $5 per calendar month, and two hours at a time. For more, they ask you in the chat
 roamspace cloud budget boat --month 5 --sizes small,default --hours 2 --for demo
 
 # Or rent one for them yourself. This does not count for the budget

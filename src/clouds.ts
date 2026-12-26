@@ -31,6 +31,8 @@ export interface Offer {
   readonly price: number | null;
   /** Why the owner's account cannot rent it now. */
   readonly unavailable: string | null;
+  /** For agents: that is only because it goes over the budget, so the user can approve it. */
+  readonly asks?: boolean;
   /** For a machine that also does other things: how many of its CPUs have work now, and its memory. */
   readonly busy?: number;
   /** Its load over 1, 5 and 15 minutes. This also counts what waits for a CPU or a disk. */

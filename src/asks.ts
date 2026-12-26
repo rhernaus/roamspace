@@ -42,7 +42,7 @@ const Ask = Schema.Struct({
   /** For `relay`. Without `command`, it waits on for the answer to the last one. */
   why: Schema.optionalKey(Schema.String.check(Schema.isPattern(/^(?=.*\S).{1,500}$/su))),
   command: Schema.optionalKey(Command),
-  /** The thread of T3 Code that it is for. What the user wrote there says what they want. */
+  /** The thread of T3 Code that it is for. What the user wrote there says what they want, and what they approved. */
   thread: Schema.optionalKey(Schema.String.check(Schema.isPattern(/^[\w:.-]{1,200}$/u))),
   /** Waits on for this command, as an earlier answer named it. */
   step: Schema.optionalKey(Schema.String.check(Schema.isPattern(/^[0-9a-f]{16}\/[1-9]\d{0,5}$/u))),
@@ -76,6 +76,21 @@ export interface Answer {
     }>;
     /** Why agents may not rent, or null if they may. */
     readonly closed: string | null;
+    /** Those with a budget for this workspace, or else all where agents could rent. */
+    readonly providers?: ReadonlyArray<{
+      readonly cloud: string;
+      /** Without this, it does not answer now. */
+      readonly currency?: string;
+      /** In millionths of the currency. */
+      readonly left?: number;
+      readonly month?: number;
+      readonly hours?: number;
+      readonly offers: ReadonlyArray<Offer>;
+      readonly note?: string | null;
+    }>;
+    /** What all providers together may still cost. */
+    readonly total?: { readonly left: number; readonly month: number; readonly currency: string };
+    // The first provider, for the `away` of 0.13.
     readonly currency?: string;
     /** In millionths of the currency. */
     readonly left?: number;

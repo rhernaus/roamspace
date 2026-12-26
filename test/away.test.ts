@@ -1265,6 +1265,30 @@ it("shows how busy this machine is, and what can be rented", async () => {
   assert.include(alone.out, "restart it once");
 });
 
+it("shows each provider with its own budget and sizes, and what all may cost together", async () => {
+  const providers = [
+    { cloud: "boat", currency: "$", left: 4_928_000, month: 5_000_000, hours: 2, offers: [OFFERS[0]], note: "5 hours are left" },
+    { cloud: "aws", currency: "$", left: 0, month: 3_000_000, hours: 4, offers: [{ size: "c7i.xlarge", cpus: 4, memoryGb: 8, price: 203_565, unavailable: "over the budget, so the user has to approve it", asks: true }], note: null },
+    { cloud: "google", left: 1, month: 1, hours: 1, offers: [] },
+  ];
+  const total = { left: 1_500_000, month: 6_000_000, currency: "$" };
+  const service = serve([
+    { state: "done", status: { ...MAY, providers, total } },
+    { state: "done", status: { ...MAY, providers: providers.map(({ left, month, hours, ...one }) => one), closed: "Not allowed." } },
+  ]);
+  const { out } = await later(["--status"]);
+  const closed = await later(["--status"]);
+  service.stop();
+  assert.include(out, "You may rent for this workspace. For all providers together, $1.50 of $6.00 is left this month.");
+  assert.match(out, /^boat: \$4\.928 of \$5\.00 is left this month, 2 h at a time at most\.\n {2}small +2 CPUs .*\n {2}5 hours are left\.$/mu);
+  assert.match(out, /^aws: \$0\.00 of \$3\.00 is left this month, 4 h at a time at most\.\n {2}c7i\.xlarge +4 CPUs .*\(not now: over the budget, so the user has to approve it\)$/mu);
+  assert.include(out, "google: does not answer now.");
+  assert.include(out, "question card");
+  assert.include(closed.out, "`roamspace burst <workspace> --cloud <provider> --size <size>`:\nboat:\n  small");
+  assert.notInclude(closed.out, "google");
+  assert.notInclude(closed.out, "away --rent");
+});
+
 it("rents, and tells why not", async () => {
   const service = serve([
     [{ state: "working", text: "It costs $0.036 at most." }, { state: "ready", text: "small is ready. It costs $0.036 at most." }],
@@ -1283,6 +1307,7 @@ it("rents, and tells why not", async () => {
   assert.include(refused.said, "only these sizes");
   // The service knows what is usual.
   assert.notProperty(service.asked[1], "hours");
+  assert.notProperty(service.asked[1], "thread");
   assert.include((await later(["--rent", "small"])).said, "It did not get ready.");
   assert.include((await later(["--stop-renting"])).said, "It is over.");
   service.stop();
@@ -1301,9 +1326,16 @@ it("rents, and tells why not", async () => {
   const nowhere = away(["--rent", "small"], fs.realpathSync(path.join(home, "..")));
   assert.deepStrictEqual([nowhere.code, nowhere.said.includes("not a project")], [75, true]);
   assert.strictEqual(service.asked.length, 4);
-  const more = serve([{ state: "ready", text: "small-2 is ready." }, { state: "done", text: "It is over." }]);
+  const more = serve([{ state: "ready", text: "small-2 is ready." }, { state: "done", text: "It is over." }, { state: "refused", text: "Over the budget. Ask:\n\n  Approve $1 for small (K7QF)" }]);
   await later(["--rent", "small", "--another", "--hours", "1"]);
   await later(["--stop", "small-2"]);
+  // What the user approves is in the thread of the agent that asks.
+  env.T3CODE_THREAD_ID = "thread-1";
+  const over = await later(["--rent", "small"]);
+  delete env.T3CODE_THREAD_ID;
+  assert.strictEqual(over.code, 75);
+  assert.include(over.said, "\n  Approve $1 for small (K7QF)");
+  assert.deepInclude(more.asked[2], { ask: "rent", size: "small", thread: "thread-1" });
   more.stop();
   assert.deepInclude(more.asked[0], { ask: "rent", size: "small", another: true, hours: 1 });
   assert.deepInclude(more.asked[1], { ask: "stop", size: "small-2" });

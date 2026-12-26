@@ -4,12 +4,14 @@ import type * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as TestClock from "effect/testing/TestClock";
 
+import { makeApprovals } from "../src/approvals.ts";
 import { type AgentPorts, answerAsk, endUnready, forbid, FREE, makeBudgetPort, money } from "../src/agents.ts";
 import type { Answer, Ask } from "../src/asks.ts";
 import { type Budget, makeBudgets, spentIn, whyNot } from "../src/budget.ts";
 import { CloudError, type Offers } from "../src/clouds.ts";
 import type { WorkspaceStatus } from "../src/Host.ts";
 import { StorageUnavailableError } from "../src/Records.ts";
+import type { Said } from "../src/t3.ts";
 import { isSame, type Rental, type RentalPorts, rent, reported, stop, tend } from "../src/Rentals.ts";
 
 const MINUTE = 60_000;
@@ -42,6 +44,13 @@ const makeWorld = (crashAt = 0, after = false) => {
       policies: [{ name: "demo", workspace: "w1", month: 5_000_000, sizes: ["small", "default", "large", "odd"], hours: 2 }],
       rentals: [],
     } as Budget,
+    /** Of the provider "d", which is only there in some tests. */
+    second: { policies: [], rentals: [] } as Budget,
+    clouds: ["c"],
+    /** What each provider offers, if it is not `offers`. */
+    others: {} as Record<string, Offers | undefined>,
+    caps: [] as Array<{ name: string; workspace: string; month: number }>,
+    chat: [] as Said[],
     etag: 1,
     files: new Map<string, Rental>(),
     doors: new Map<string, { usedAt: number }>(),
@@ -83,6 +92,7 @@ const makeWorld = (crashAt = 0, after = false) => {
   };
   const start = () => {
     const service = { dead: false };
+    const approvals = makeApprovals();
     const call = <A, E>(effect: Effect.Effect<A, E>): Effect.Effect<A, E> =>
       Effect.suspend(() => {
         if (service.dead) return Effect.never;
@@ -96,26 +106,30 @@ const makeWorld = (crashAt = 0, after = false) => {
     const alive = (now: number) => world.machines.filter((one) => one.to === null && now < one.until);
     const mine = ({ machine }: Rental) => world.files.get(machine);
     const store = (rental: Rental) => (world.files.set(rental.machine, rental), rental);
-    const budgets = makeBudgets({
-      readShared: () =>
-        call(
-          Effect.suspend(() =>
-            world.bucketDown
-              ? Effect.fail(offline)
-              : Effect.succeed({ text: JSON.stringify(world.budget), etag: String(world.etag) }),
+    const budgets = makeBudgets(
+      {
+        readShared: (key) =>
+          call(
+            Effect.suspend(() => {
+              if (world.bucketDown) return Effect.fail(offline);
+              const stored = key === "budgets/c" ? world.budget : key === "budgets/d" ? world.second : { caps: world.caps };
+              return Effect.succeed({ text: JSON.stringify(stored), etag: String(world.etag) });
+            }),
           ),
-        ),
-      writeShared: (_cloud, text, etag) =>
-        call(
-          Effect.sync(() => {
-            if (etag !== String(world.etag)) return false;
-            world.budget = JSON.parse(text);
-            world.onBudget();
-            world.etag += 1;
-            return true;
-          }),
-        ),
-    });
+        writeShared: (key, text, etag) =>
+          call(
+            Effect.sync(() => {
+              if (etag !== String(world.etag)) return false;
+              if (key === "budgets/c") world.budget = JSON.parse(text);
+              else world.second = JSON.parse(text);
+              world.onBudget();
+              world.etag += 1;
+              return true;
+            }),
+          ),
+      },
+      ["c", "d"],
+    );
     const workspaces = {
       status: () =>
         call(
@@ -198,8 +212,10 @@ const makeWorld = (crashAt = 0, after = false) => {
       rentals: all,
       getting: new Set(),
       stops: new Map(),
-      clouds: Effect.succeed(["c"]),
-      offers: () => offers,
+      clouds: Effect.sync(() => world.clouds),
+      offers: (cloud) => (cloud === "c" ? offers : call(Effect.suspend(() => (world.others[cloud] ? Effect.succeed(world.others[cloud]) : Effect.fail(new CloudError({ detail: "down" })))))),
+      approvals,
+      chat: () => Effect.sync(() => world.chat),
       own: Effect.sync(() => world.own),
       budgets,
       stop: (rental) => stop(ports, rental),
@@ -324,6 +340,7 @@ it.effect("whenever the service crashes, no machine is left and none is forgotte
       for (let crashAt = 1; ; crashAt += 1) {
         const label = `${after ? "after" : "before"} call ${crashAt}`;
         const world = makeWorld(crashAt, after);
+        world.caps = [{ name: "demo", workspace: "w1", month: 5_000_000 }];
         const began = yield* Clock.currentTimeMillis;
         let service = world.start();
         yield* Effect.forkDetach(service.ask(RENT));
@@ -384,7 +401,7 @@ it.effect("nothing is rented without a budget, for another workspace or above th
     yield* refused({}, "bucket does not answer");
     world.record = { state: "active", workspace: "w1", machine: "home" };
     world.providerDown = true;
-    yield* refused({}, "provider does not answer");
+    yield* refused({}, "c does not answer");
     assert.deepStrictEqual([world.machines.length, world.budget.rentals.length, world.file], [0, 0, undefined]);
   }),
 );
@@ -650,8 +667,9 @@ it.effect("says when nothing fits in the budget anymore", () =>
     yield* world.start().ask({ at: 0, ask: "status" });
     const reasons = Object.fromEntries(last(world).status!.offers!.map((one) => [one.size, one.unavailable]));
     assert.isNull(reasons.small);
-    assert.include(reasons.default, "left of the budget");
-    assert.include(reasons.large, "left of the budget");
+    assert.include(reasons.default, "over the budget, so the user has to approve it");
+    // They cannot do anything about this one.
+    assert.include(reasons.large, "needs another plan");
     assert.include(reasons.odd, "nobody knows");
   }),
 );
@@ -1066,6 +1084,107 @@ it.effect("the owner's own machine is not for agents to end", () =>
     assert.include(last(world).text, "This workspace has rented-default already.");
     assert.include(last(world).text, "The owner got it.");
     assert.deepStrictEqual(world.wanted, []);
+  }),
+);
+
+/** A second provider, "d". */
+const SECOND: Offers = { currency: "$", left: null, offers: [{ size: "big", cpus: 16, memoryGb: 32, price: 10 * PRICE, unavailable: null }] };
+const addSecond = (world: World, month = 5_000_000) => {
+  world.clouds = ["c", "d"];
+  world.others = { d: SECOND };
+  world.second = { policies: [{ name: "demo", workspace: "w1", month, sizes: ["big"], hours: 2 }], rentals: [] };
+};
+const optionIn = (text: string | undefined) => /^ {2}(Approve .*)$/mu.exec(text ?? "")![1]!;
+
+it.effect("an agent rents from the provider that has the size, and sees all of them", () =>
+  Effect.gen(function* () {
+    yield* TestClock.setTime(START);
+    const world = makeWorld();
+    addSecond(world);
+    world.caps = [{ name: "demo", workspace: "w1", month: 1_000_000 }];
+    const service = world.start();
+    const status = Effect.map(service.ask({ at: 0, ask: "status" }), () => last(world).status!);
+    let known = yield* status;
+    assert.deepStrictEqual(
+      known.providers!.map(({ cloud, currency, left, offers }) => [cloud, currency, left, offers.map(({ size }) => size).join(" ")]),
+      [
+        ["c", "$", 5_000_000, "small default large odd"],
+        ["d", "$", 5_000_000, "big"],
+      ],
+    );
+    assert.deepStrictEqual(known.total, { left: 1_000_000, month: 1_000_000, currency: "$" });
+    // An older `away` still sees the first one.
+    assert.deepInclude(known, { closed: null, currency: "$", left: 5_000_000, hours: 2, provider: "5 hours are left" });
+
+    yield* Effect.forkDetach(service.ask({ ...RENT, size: "big" }));
+    yield* pass(world, service, MINUTE, true);
+    assert.deepStrictEqual(world.wanted, ["big from d"]);
+    assert.include(last(world).text, "It is from d, and costs $0.36 at most.");
+    assert.strictEqual(world.budget.rentals.length, 0);
+    assert.strictEqual(world.second.rentals.length, 1);
+    known = yield* status;
+    assert.strictEqual(known.total!.left, 1_000_000 - 10 * PRICE);
+    assert.deepStrictEqual(known.providers!.map(({ left }) => left), [5_000_000, 5_000_000 - 10 * PRICE]);
+
+    yield* service.ask({ ...RENT, size: "huge" });
+    assert.include(last(world).text, "only these sizes: small (c), default (c), large (c), odd (c), big (d).");
+    // One that does not answer does not hide the other one.
+    world.others = {};
+    known = yield* status;
+    assert.isNull(known.closed);
+    assert.deepStrictEqual(known.providers!.map(({ currency }) => currency), ["$", undefined]);
+    yield* service.ask({ ...RENT, size: "big", another: true });
+    assert.include(last(world).text, "d does not answer now.");
+  }),
+);
+
+it.effect("above a budget or the maximum, only the user can say yes, and once", () =>
+  Effect.gen(function* () {
+    for (const isTotal of [false, true]) {
+      yield* TestClock.setTime(START);
+      const world = makeWorld();
+      addSecond(world, isTotal ? undefined : PRICE);
+      if (isTotal) world.caps = [{ name: "demo", workspace: "w1", month: PRICE }];
+      const service = world.start();
+      const ask = { ...RENT, size: "big", thread: "t1" };
+      // Nobody could answer that.
+      yield* service.ask({ ...RENT, size: "big" });
+      assert.include(last(world).text, "only for an agent in a thread");
+      yield* service.ask(ask);
+      assert.strictEqual(last(world).state, "refused");
+      assert.include(last(world).text, isTotal ? "for all providers together" : "left of the budget");
+      const option = optionIn(last(world).text);
+      assert.match(option, /^Approve \$0\.36 for big at d, 1 h \([A-Z0-9]{4}\)$/u);
+      const at = START;
+      for (const said of [{ at, from: "agent", text: `Rent?\n${option}` }, { at, from: "user", text: `Shall I\n${option}`, answers: ["No"] }] as const) {
+        world.chat = [said];
+        yield* service.ask(ask);
+        assert.strictEqual(last(world).state, "refused");
+        // The same text, so that the card that the user has still counts.
+        assert.strictEqual(optionIn(last(world).text), option);
+      }
+      assert.deepStrictEqual(world.wanted, []);
+      world.chat = [{ at, from: "user", text: "Shall I rent one?", answers: [option] }];
+      // It is for one hour.
+      yield* service.ask({ ...ask, hours: 2 });
+      assert.strictEqual(last(world).state, "refused");
+      yield* Effect.forkDetach(service.ask(ask));
+      yield* pass(world, service, MINUTE, true);
+      assert.deepStrictEqual(world.wanted, ["big from d"]);
+      assert.include(last(world).text, "costs $0.36 at most. The user approved that.");
+      assert.strictEqual(world.machines.length, 1);
+      // Not for another one, and what the owner did not allow stays so.
+      yield* service.ask({ ...ask, another: true });
+      assert.strictEqual(last(world).state, "refused");
+      assert.notStrictEqual(optionIn(last(world).text), option);
+      yield* service.ask({ ...ask, another: true, hours: 3 });
+      assert.include(last(world).text, "1 to 2 whole hours");
+      assert.notInclude(last(world).text, "Approve");
+      // It ends as any other one.
+      yield* pass(world, service, HOUR + 20 * MINUTE);
+      assert.isTrue(world.machines.every(({ to }) => to !== null));
+      assert.isTrue(world.second.rentals.every(({ settled }) => settled));
+    }
   }),
 );
 

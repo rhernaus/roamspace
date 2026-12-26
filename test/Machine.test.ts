@@ -1,3 +1,4 @@
+import * as NodeCryptoCore from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
@@ -24,6 +25,8 @@ const withMachine = <A, E>(
     readonly keys: Set<string>;
     readonly servers: Map<string, ReadonlyArray<{ readonly id: number }>>;
     readonly budgets: Map<string, unknown>;
+    /** Makes a workspace with this name. */
+    readonly record: (name: string) => void;
     readonly added: () => unknown;
     readonly rents: (cloud: string) => void;
   }) => Effect.Effect<A, E>,
@@ -38,6 +41,7 @@ const withMachine = <A, E>(
   const keys = new Set(["one", "two"]);
   const servers = new Map<string, ReadonlyArray<{ readonly id: number }>>();
   const budgets = new Map<string, unknown>();
+  const records = new Map<string, unknown>();
   const http = HttpClient.make((asked) =>
     Effect.sync(() => {
       const reply = (status: number, body: unknown) =>
@@ -48,6 +52,8 @@ const withMachine = <A, E>(
         return reply(200, {});
       }
       if (budget !== undefined) return budgets.has(budget) ? reply(200, budgets.get(budget)) : reply(404, {});
+      const name = /\/(?:workspaces|records)\/([\w-]+)\.json/u.exec(asked.url)?.[1];
+      if (name !== undefined) return records.has(name) ? reply(200, records.get(name)) : reply(404, {});
       const key = asked.headers.authorization?.slice("Bearer ".length) ?? "";
       if (!keys.has(key)) return reply(401, { message: "No." });
       if (asked.url.includes("/servers")) return reply(200, { servers: servers.get(key) ?? [] });
@@ -77,6 +83,11 @@ const withMachine = <A, E>(
     return yield* use({
       machine,
       ...{ keys, servers, budgets },
+      record: (name) =>
+        records.set(name, {
+          ...{ version: 1, workspace: NodeCryptoCore.randomUUID(), epoch: 1, claim: "c", machine: "home", image: "i" },
+          ...{ state: "active", snapshot: null, savedAt: null },
+        }),
       added: () => {
         const file = NodePath.join(home, "clouds.json");
         return NodeFS.existsSync(file) ? JSON.parse(NodeFS.readFileSync(file, "utf8")) : {};
@@ -143,16 +154,21 @@ it.live("another key or region has to find what is rented, or nothing would end 
   ),
 );
 
-it.live("a workspace has one provider for its agents, also if this machine has no key for the other", () =>
-  withMachine(({ machine, budgets }) =>
+it.live("agents can get a budget at each provider, and a maximum for all together", () =>
+  withMachine(({ machine, budgets, record }) =>
     Effect.gen(function* () {
       const limits = { month: 5_000_000, sizes: ["small"], hours: 2 };
       budgets.set("boat", { policies: [{ name: "demo", workspace: "w", ...limits }], rentals: [] });
-      const no = yield* Effect.flip(machine.setBudget("google", ["site", "demo"], limits));
-      assert.include(no.message, "Agents in demo may already rent from boat");
-      // These get further.
+      // These get as far as the key, whatever there is at another provider.
       for (const cloud of ["google", "aws"])
-        assert.include((yield* Effect.flip(machine.setBudget(cloud, ["site"], limits))).message, `There is no key for ${cloud}`);
+        assert.include((yield* Effect.flip(machine.setBudget(cloud, ["demo"], limits))).message, `There is no key for ${cloud}`);
+      assert.include((yield* Effect.flip(machine.setTotal(["nobody"], 1_000_000))).message, "There is no workspace nobody");
+      record("demo");
+      yield* machine.setTotal(["demo"], 7_000_000);
+      const [total] = yield* machine.totals;
+      assert.deepInclude(total, { name: "demo", month: 7_000_000, spent: 0 });
+      yield* machine.setTotal(null, null);
+      assert.deepStrictEqual(yield* machine.totals, []);
     }),
   ),
 );

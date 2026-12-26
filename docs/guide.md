@@ -294,6 +294,8 @@ roamspace burst demo --stop                   # or --stop --on rented-large
 
 ```sh
 roamspace cloud budget boat --month 5 --sizes small,default --hours 2 --for demo
+roamspace cloud budget aws --month 5 --sizes c7i-flex.large,c7i.xlarge --for demo   # a second provider, if you want
+roamspace cloud budget --total 8 --for demo   # at most, for all providers together
 ```
 
 Agents rent with `away --rent default`, and use it with `away --on rented-default <command>`. Asking again for the same
@@ -304,12 +306,15 @@ size gives the same machine, unless they add `--another`. [How that works](how-i
 | Ends after this time without a command | 30 minutes, or `--idle` | 15 minutes |
 | Ends at the latest after | 4 hours, or `--hours` | 1 hour, or `--hours` within the budget |
 | Counts for the budget | No | Yes: the price of all hours is set aside first |
-| Spending limit | None | The budget per calendar month, and ten machines a day |
+| Spending limit | None | The budget per calendar month, and ten machines a day at each provider |
 
-- **`--for demo,site`** gives each workspace this budget for itself. Without options, `roamspace cloud budget boat`
-  shows what agents rented and what it cost.
-- **To stop it,** use `roamspace cloud budget boat --off`, or add `--for demo` for one workspace. What agents rented is
-  then deleted, also during a command.
+- **If it goes over the budget or the maximum,** the agent asks you with a card in the chat, such as **Approve $0.41 for
+  c7i.xlarge at aws, 2 h (K7QF)**. That is for this one machine. If you see no card, type `approve K7QF`. For a size or
+  number of hours that you did not allow, change the budget. [How that works](how-it-works.md#how-an-agent-gets-one)
+- **`--for demo,site`** gives each workspace this budget for itself. `roamspace cloud budget` shows all budgets, what
+  agents rented and what it cost.
+- **To stop it,** use `roamspace cloud budget --off`, or name a provider, or add `--for demo` for one workspace. What
+  agents rented is then deleted, also during a command. `--total none` only ends the maximum.
 - **The provider sees the projects that go there**, with their Git history. Agents with a budget send them without
   asking you. So keep a project that must stay on your machines in a workspace for which nobody rents.
 - **The budget is no limit on your bill.** It counts the price per hour of what agents rent, not taxes, the plan, or
@@ -319,8 +324,8 @@ size gives the same machine, unless they add `--another`. [How that works](how-i
 - **If the machine at home is off,** Boat and Google still delete a rented one when its hours are over. At AWS, it
   shuts itself down, and AWS then deletes it, unless it never got as far as setting its timer. At Hetzner and
   DigitalOcean, it stays until your machine is back.
-- **Did you add more providers?** Then name one: `roamspace burst demo --cloud hetzner --size cpx32`.
-- **A workspace has one provider for its agents.** To change it, first use `--off` for the old one.
+- **Did you add more providers?** Then name one for `burst`: `roamspace burst demo --cloud hetzner --size cpx32`. Agents only
+  name the size, because each provider has its own.
 - **To use another key or region,** run `roamspace cloud add` again. While something is rented there, the new key has to
   be of the same project or account, or nothing would end that machine.
 
