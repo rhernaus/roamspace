@@ -182,7 +182,7 @@ case $1 in
         last=$pending/$(date +%s%N).tar
         ln "$changes" "$last" || last=''
       fi
-      give "$pending"
+      give "$pending" || true
     fi
     echo "$last" > "$own/restored"
     comm -13 <(installed) <(sort -u "$packages" 2> /dev/null) > "$own/missing"
