@@ -90,8 +90,8 @@ is not possible, it depends on the provider what ends the machine when its hours
 Boat's machines have Docker already. The others start as plain Ubuntu 24.04, and install it first.
 
 **Another provider** needs only five functions, as [`src/clouds.ts`](../src/clouds.ts) describes: name its sizes and
-prices, create a machine that runs a script, tell its address, find one by name, and delete one. It also says whether a
-machine ends by itself. [`src/hetzner.ts`](../src/hetzner.ts) is a short example.
+prices, create a machine that runs a script, tell its address, find one by name, and delete one. If agents cannot rent
+there, it also says why. [`src/hetzner.ts`](../src/hetzner.ts) is a short example.
 
 ### How a command gets the project
 
