@@ -7,8 +7,9 @@
   changes restore <archive> [other]     puts all of it back that it can, and says what it cannot. Then the exit code is 1.
                                         With `other`, the archive is of another system than this one, such as Debian. Its
                                         settings and sources of packages do not fit here
-  changes names <archive> <file>        remembers in <file> which files are of users that are not there yet
-  changes packaged <archive>            once the packages are there: puts back what an agent changed in their files
+  changes names <archive> <file> [other] remembers in <file> which files are of users that are not there yet
+  changes packaged <archive> <missing>  once the packages are there: puts back what an agent changed in their files.
+                                        <missing> has the names of those that are not
   changes owners <file> <since>         and gives the files of <file> to the users of the packages
 """
 
@@ -27,6 +28,8 @@ import tarfile
 ROOT = os.environ.get("CHANGES_ROOT", "/")
 # Where packages put programs below /etc. Someone can turn one off by taking away that right.
 SCRIPTS = re.compile(r"etc/(cron\.(hourly|daily|weekly|monthly)|init\.d|network/if-[a-z-]+\.d|kernel/[a-z]+\.d)/")
+# What belongs to one system, and does not fit in another.
+SETTINGS = re.compile(r"(etc|usr/share/keyrings|var/lib/dpkg)(/|$)")
 OWNER = int(os.environ.get("CHANGES_OWNER", "0"))
 IMAGE = os.environ.get("CHANGES_IMAGE", "/usr/local/lib/roamspace/image.json")
 PLACES = ["etc", "opt", "root", "srv", "usr/local", "usr/share/keyrings", "var/lib/dpkg/arch"]
@@ -132,7 +135,8 @@ def changed(since: str, state: str, last: str) -> int:
     with open(IMAGE) as file:
         known = json.load(file)
     original = sums()
-    for name, about in found:
+    # First the one that says which system this is, for an archive that is cut off.
+    for name, about in sorted(found, key=lambda one: one[0] != "etc/roamspace-system"):
         path = os.path.join(ROOT, name)
         try:
             if stat.S_ISREG(about.st_mode) or stat.S_ISLNK(about.st_mode):
@@ -164,7 +168,7 @@ def restore(archive: str, system: str = "") -> int:
             for one in tar:
                 if NEVER.fullmatch(one.name) or OURS.fullmatch(one.name):
                     continue
-                if system == "other" and re.match(r"(etc|usr/share/keyrings|var/lib/dpkg)(/|$)", one.name):
+                if system == "other" and SETTINGS.match(one.name):
                     continue
                 path = os.path.join(ROOT, one.name)
                 try:
@@ -195,13 +199,15 @@ def restore(archive: str, system: str = "") -> int:
     return 1 if failed else 0
 
 
-def names(archive: str, file: str) -> None:
+def names(archive: str, file: str, system: str = "") -> None:
     """A save before the packages are back writes numbers in the archive. This has the names until then, also after a move."""
     waiting = {}
     with contextlib.suppress(OSError, ValueError), open(file) as old:
-        waiting = json.load(old)
+        waiting = {name: owner for name, owner in json.load(old).items() if system != "other" or not SETTINGS.match(name)}
     with contextlib.suppress(OSError, EOFError, tarfile.TarError), tarfile.open(archive) as tar:
         for one in tar:
+            if system == "other" and SETTINGS.match(one.name):
+                continue  # they are not put back either
             if one.uname and one.gname and not NEVER.fullmatch(one.name) and not OURS.fullmatch(one.name):
                 try:
                     pwd.getpwnam(one.uname), grp.getgrnam(one.gname)
@@ -216,18 +222,35 @@ def names(archive: str, file: str) -> None:
         os.remove(file)
 
 
-def packaged(archive: str) -> None:
+def packaged(archive: str, missing: str) -> int:
+    """1 if one of them is still to do: with a full disk, or if its package can be one that is not there yet."""
     theirs, original = packages(), sums()
-    with tarfile.open(archive) as tar:
+    left = 0
+    waits = os.path.getsize(missing) > 0
+    # What comes after a damaged part is not there.
+    with contextlib.suppress(OSError, EOFError, tarfile.TarError), tarfile.open(archive) as tar:
         tar.extraction_filter = getattr(tarfile, "fully_trusted_filter", None)
         for one in tar:
-            if one.isfile() and not one.name.startswith("etc/") and one.name in theirs and not OURS.fullmatch(one.name):
+            if one.isfile() and not one.name.startswith("etc/") and not OURS.fullmatch(one.name):
                 path = os.path.join(ROOT, one.name)
-                # Not if someone changed it since the package came back.
-                with contextlib.suppress(OSError, tarfile.TarError):
-                    if one.name in original and is_as_packaged(path, original[one.name]):
-                        os.remove(path)
+                if one.name not in theirs:
+                    left = left or int(waits and not os.path.lexists(path))
+                    continue
+                # Not if someone changed it since the package came back, or if it has no place anymore.
+                with contextlib.suppress(OSError):
+                    if one.name not in original or not is_as_packaged(path, original[one.name]):
+                        continue
+                    # Beside it first, because the archive can be damaged, or the disk full.
+                    one.name += ".roamspace-next"
+                    try:
                         tar.extract(one, ROOT)
+                        os.replace(f"{path}.roamspace-next", path)
+                    except OSError:
+                        left = 1
+                    finally:
+                        with contextlib.suppress(OSError):
+                            os.remove(f"{path}.roamspace-next")
+    return left
 
 
 def owners(file: str, since: str) -> None:
@@ -249,8 +272,9 @@ def owners(file: str, since: str) -> None:
                     os.chmod(path, mode)  # chown takes some away
         del waiting[name]
     if waiting:
-        with open(file, "w") as opened:
+        with open(f"{file}.next", "w") as opened:
             json.dump(waiting, opened)
+        os.replace(f"{file}.next", file)
     else:
         os.remove(file)
 

@@ -43,6 +43,7 @@ beforeEach(() => {
   write("var/lib/dpkg/info/app.list", "/etc/app.conf\n/usr/local/bin/packaged\n");
   run("image");
   spawnSync("sleep", ["0.02"]);
+  fs.writeFileSync(at("missing"), "");
   fs.writeFileSync(at("began"), "");
   spawnSync("sleep", ["0.02"]);
 });
@@ -106,8 +107,63 @@ it("keeps what an agent changed in a file of a package, and puts it back over th
   // The package comes back, and someone is faster with one of them.
   install();
   write("opt/app/later", "echo newer\n");
-  run("packaged", at("a.tar"));
+  run("packaged", at("a.tar"), at("missing"));
   assert.deepStrictEqual(["start", "other", "later"].map((name) => read(`opt/app/${name}`)), ["echo mine\n", theirs, "echo newer\n"]);
+});
+
+it("leaves the file of a package alone if the archive has only half of the change", () => {
+  const theirs = "of the package\n";
+  write("opt/app/start", theirs);
+  write("var/lib/dpkg/info/vendor.list", "/opt/app/start\n");
+  write("var/lib/dpkg/info/vendor.md5sums", `${createHash("md5").update(theirs).digest("hex")}  opt/app/start\n`);
+  write("opt/app/start", "mine\n".repeat(10_000));
+  pack(["opt/app/start"]);
+  write("opt/app/start", theirs);
+  fs.truncateSync(at("a.tar"), 17_000);
+  run("packaged", at("a.tar"), at("missing"));
+  assert.strictEqual(read("opt/app/start"), theirs);
+  assert.deepStrictEqual(fs.readdirSync(at("root/opt/app")), ["start"]);
+});
+
+it("waits for a package that is not there yet, and for no others", () => {
+  write("opt/app/start", "mine\n");
+  write("opt/own", "an agent's own");
+  pack(["opt/app/start", "opt/own"]);
+  assert.strictEqual(run("packaged", at("a.tar"), at("missing")).status, 0);
+  // Without a network: a save halfway did not have the file, so it is gone with its package.
+  fs.rmSync(at("root/opt/app"), { recursive: true });
+  fs.writeFileSync(at("missing"), "vendor\n");
+  assert.strictEqual(run("packaged", at("a.tar"), at("missing")).status, 1);
+  assert.isFalse(fs.existsSync(at("root/opt/app")));
+});
+
+it("goes on with the others if one of them has no place anymore", () => {
+  const theirs = "of the package\n";
+  const names = ["opt/app/gone/start", "opt/app/later"];
+  for (const name of names) write(name, "mine\n");
+  write("var/lib/dpkg/info/vendor.list", names.map((name) => `/${name}\n`).join(""));
+  write("var/lib/dpkg/info/vendor.md5sums", names.map((name) => `${createHash("md5").update(theirs).digest("hex")}  ${name}\n`).join(""));
+  pack(names);
+  fs.rmSync(at("root/opt/app/gone"), { recursive: true });
+  write("opt/app/gone", "a file now");
+  write("opt/app/later", theirs);
+  assert.strictEqual(run("packaged", at("a.tar"), at("missing")).status, 0);
+  assert.strictEqual(read("opt/app/later"), "mine\n");
+});
+
+it("says that a change is still to do if there is no room for it", () => {
+  const theirs = "of the package\n";
+  write("var/lib/dpkg/info/vendor.list", "/opt/app/start\n");
+  write("var/lib/dpkg/info/vendor.md5sums", `${createHash("md5").update(theirs).digest("hex")}  opt/app/start\n`);
+  write("opt/app/start", "mine\n");
+  pack(["opt/app/start"]);
+  write("opt/app/start", theirs);
+  fs.chmodSync(at("root/opt/app"), 0o500);
+  assert.strictEqual(run("packaged", at("a.tar"), at("missing")).status, 1);
+  assert.strictEqual(read("opt/app/start"), theirs);
+  fs.chmodSync(at("root/opt/app"), 0o700);
+  assert.strictEqual(run("packaged", at("a.tar"), at("missing")).status, 0);
+  assert.strictEqual(read("opt/app/start"), "mine\n");
 });
 
 it("remembers whose files they are until their package is back, also after an early save and a move", () => {
@@ -121,6 +177,15 @@ it("remembers whose files they are until their package is back, also after an ea
   run("names", at("a.tar"), at("owners"));
   run("owners", at("owners"), at("began"));
   assert.include(fs.readFileSync(at("owners"), "utf8"), "service-of-a-package");
+  // In another system, its settings are not put back, so nobody has to own them.
+  named("service-of-a-package");
+  run("names", at("a.tar"), at("others"), "other");
+  assert.isFalse(fs.existsSync(at("others")));
+  // Also what was waiting before.
+  run("names", at("a.tar"), at("others"));
+  assert.isTrue(fs.existsSync(at("others")));
+  run("names", at("a.tar"), at("others"), "other");
+  assert.isFalse(fs.existsSync(at("others")));
   // One that is there needs no reminder.
   named(me);
   run("names", at("a.tar"), at("owners"));
@@ -164,6 +229,17 @@ it("keeps a folder in place of a file of the image", () => {
   write("usr/local/bin/just", "just");
   assert.deepStrictEqual(run("restore", at("a.tar")), { status: 0, out: "" });
   assert.strictEqual(read("usr/local/bin/just/inside"), "x");
+});
+
+it("says first which system it is of, so that an archive that is cut off still tells", () => {
+  for (const name of ["etc/a.conf", "etc/roamspace-system", "opt/large"]) write(name, name === "opt/large" ? "x".repeat(50_000) : "ubuntu-26.04");
+  const { names } = list();
+  assert.strictEqual(names[0], "etc/roamspace-system");
+  assert.includeMembers(names, ["etc/a.conf", "opt/large"]);
+  pack(names);
+  fs.truncateSync(at("a.tar"), 3000);
+  const { stdout } = spawnSync("tar", ["--occurrence=1", "-xOf", at("a.tar"), "etc/roamspace-system"], { encoding: "utf8" });
+  assert.strictEqual(stdout, "ubuntu-26.04");
 });
 
 it("leaves the settings of another system alone, and puts back the rest", () => {

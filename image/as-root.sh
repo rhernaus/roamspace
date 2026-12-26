@@ -10,6 +10,9 @@ export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin HOME=/r
 umask 022
 own=/run/roamspace own_programs=/usr/local/lib/roamspace
 changes=/state/system.tar packages=/state/packages whose=/state/system.owners
+# Archives from before the packages came back, which write over what an agent changed in their files. They are other names
+# for the same files, and in a save, so that a stop or a move halfway loses nothing.
+pending=/state/system-pending
 # A half one is not in a save.
 new=/state/cache/roamspace
 
@@ -33,6 +36,20 @@ set_aside() {
   cp "$own/incomplete" /state/system-note && give /state/system-note || true # until news.sh has told it
   [ ! -e "$own/untouchable" ]
 }
+# The same for the archive that this start put back, until the packages are back and a save has all of it again.
+hold() {
+  local last
+  [ -e "$own/unheld" ] || return 0
+  mkdir -p "$pending" || return 1
+  last=$(find "$pending" -name '*.tar' | sort | tail -n 1)
+  if [ -z "$last" ] || [ ! "$last" -ef "$changes" ]; then
+    last=$pending/$(date +%s%N).tar
+    ln "$changes" "$last" || return 1
+  fi
+  give "$pending" || true
+  echo "$last" > "$own/restored"
+  rm -f "$own/unheld"
+}
 keep() {
   [ ! -e /state/clean-system ] || return 0
   exec 8> "$own/lock"
@@ -48,8 +65,11 @@ keep() {
   give "$new/packages"
   mv "$new/packages" "$packages"
 
+  # Someone made room by removing it. So there is nothing left to protect, and all of it has to be written again.
+  [ -e "$changes" ] || rm -f "$own/untouchable" "$own/state.kept" "$own/unheld"
   # There was no second name for it yet, such as with a full disk. Without that, it stays as it is.
   [ ! -e "$own/untouchable" ] || set_aside "$(cat "$own/untouchable")" || { echo "$changes has what could not be put back, and there is no room for a second name." >&2; return 1; }
+  hold || { echo "$changes has changes for packages that are not back yet, and there is no room for a second name." >&2; return 1; }
   local code
   for _ in 1 2 3; do
     code=0
@@ -75,29 +95,47 @@ unkept() { [ ! -e "$own/kept" ] || [ /var/log/sudo.log -nt "$own/kept" ]; }
 
 # Those that are not from Ubuntu also need their source, which is back already.
 install_again() {
-  local names=() name options=(-q -y -o DPkg::Lock::Timeout=600 -o Dpkg::Options::=--force-confold)
+  local names=() name one wait restored left='' options=(-q -y -o DPkg::Lock::Timeout=600 -o Dpkg::Options::=--force-confold)
   mapfile -t names < "$own/missing"
-  # Without this link, the old archive would keep its place on the disk.
-  [ ${#names[@]} -gt 0 ] || { rm -f "$new/first.tar"; return 0; }
-  # Until Ubuntu answers. Another source can be gone for good.
-  for _ in $(seq 60); do
-    ! apt-get -q -o APT::Update::Error-Mode=any update || break
-    ! compgen -G '/var/lib/apt/lists/*ubuntu.com*Packages*' > /dev/null || break
-    sleep 10
-  done
-  # One of them can be gone.
-  apt-get "${options[@]}" install -- "${names[@]}" || for name in "${names[@]}"; do apt-get "${options[@]}" install -- "$name" || true; done
-  comm -13 <(installed) <(sort -u "$own/missing") > "$own/missing.next"
-  mv "$own/missing.next" "$own/missing"
-  [ ! -s "$own/missing" ] || echo "These packages could not be installed again: $(paste -sd' ' "$own/missing")"
+  if [ ${#names[@]} -gt 0 ]; then
+    # Until Ubuntu answers. Another source can be gone for good.
+    for _ in $(seq 60); do
+      ! apt-get -q -o APT::Update::Error-Mode=any update || break
+      ! compgen -G '/var/lib/apt/lists/*ubuntu.com*Packages*' > /dev/null || break
+      sleep 10
+    done
+    # One of them can be gone.
+    apt-get "${options[@]}" install -- "${names[@]}" || for name in "${names[@]}"; do apt-get "${options[@]}" install -- "$name" || true; done
+    comm -13 <(installed) <(sort -u "$own/missing") > "$own/missing.next"
+    mv "$own/missing.next" "$own/missing"
+    [ ! -s "$own/missing" ] || echo "These packages could not be installed again: $(paste -sd' ' "$own/missing")"
+  fi
+  [ -e "$pending" ] || [ -e "$own/unheld" ] || [ -e "$whose" ] || return 0
+  rm -f "$own/replayed"
   (
     flock 8 # not during a save
-    [ ! -e "$new/first.tar" ] || "$own_programs/changes" packaged "$new/first.tar" || true
+    hold || true # without room, no save took its place either
+    restored=$(cat "$own/restored" 2> /dev/null || true)
+    # The newest first, because this leaves alone what is not as the package made it. If that one does not fit, an older
+    # one must not take its place.
+    while read -r one; do
+      wait=$own/missing
+      # All of this one was put back at this start. So what is gone now was removed since, and needs no package.
+      [ "$one" != "$changes" ] && [ "$one" != "$restored" ] || wait=/dev/null
+      "$own_programs/changes" packaged "$one" "$wait" || { left=1; break; }
+      # So only those of starts that were cut off can wait, and not one more for each start.
+      [ "$wait" != /dev/null ] || { echo "$restored" > "$own/replayed"; rm -f "$own/unheld"; }
+    done < <([ ! -e "$own/unheld" ] || echo "$changes"; find "$pending" -name '*.tar' 2> /dev/null | sort -r)
     # Now the users of these packages are there, who own some of the files.
     [ ! -e "$whose" ] || "$own_programs/changes" owners "$whose" "$own/back" || true
     # And the next archive has their names again.
-    rm -f "$new/first.tar" "$own/state.kept" "$own/kept"
+    rm -f "$own/state.kept" "$own/kept"
+    # What did not fit, or has no package yet, gets another chance at the next start.
+    [ -n "$left" ] || echo "$pending" > "$own/replayed"
   ) 8> "$own/lock"
+  # Not before a save has it all, because a stop can come at any moment.
+  "$0" keep || return 0
+  [ ! -e "$own/replayed" ] || rm -rf "$(cat "$own/replayed")" || true
 }
 
 watch() {
@@ -139,13 +177,13 @@ case $1 in
     chmod 644 /etc/passwd /etc/group
     install -d -m 700 -o "$2" -g "$3" "/run/user/$2"
     touch "$own/began"
-    [ ! -e /state/clean-system ] || rm -f "$changes" "$packages" "$whose" /state/clean-system
+    [ ! -e /state/clean-system ] || rm -rf "$changes" "$packages" "$whose" "$pending" /state/clean-system
     # It asks for a right that a container may not have, and then does not start at all. It can do without.
     /usr/bin/ping -V > /dev/null 2>&1 || setcap -r /usr/bin/ping || true
     # What an agent changed in /etc of Debian does not fit in Ubuntu, and a source of its packages would stop all updates.
     # The archive itself says which system it is of, so that the two cannot differ. Before 0.17.0 it was always Debian 12.
     system=$(. /etc/os-release && echo "$ID-$VERSION_ID")
-    before=$(tar xOf "$changes" etc/roamspace-system 2> /dev/null || true) # it also fails if a later part is damaged
+    before=$(tar --occurrence=1 -xOf "$changes" etc/roamspace-system 2> /dev/null || true) # it is the first one, so that damage further on does not matter
     before=${before:-debian-12}
     if [ -s "$changes" ] && [ "$system" != "$before" ]; then
       set_aside "The system was $before and is $system now. So your changes in /etc and the sources of packages are not put back." || true
@@ -156,9 +194,13 @@ case $1 in
     echo "$system" > /etc/roamspace-system
     [ -z "$(ls /usr/local/share/ca-certificates 2> /dev/null)" ] || update-ca-certificates > /dev/null || true
     touch "$own/back"
-    "$own_programs/changes" names "$changes" "$whose" || true
-    # Packages will write over their files that an agent changed. This one stays until then, also if there is a save.
-    mkdir -p "$new" && rm -f "$new/first.tar" && { [ ! -s "$changes" ] || [ "$system" != "$before" ] || ln "$changes" "$new/first.tar" || cp "$changes" "$new/first.tar"; } || rm -f "$new/first.tar"
+    if [ "$system" = "$before" ]; then "$own_programs/changes" names "$changes" "$whose"; else "$own_programs/changes" names "$changes" "$whose" other; fi || true
+    [ "$system" = "$before" ] || rm -rf "$pending"
+    rm -f "$own/restored" "$own/unheld"
+    if [ -s "$changes" ] && [ "$system" = "$before" ]; then
+      touch "$own/unheld"
+      hold || true # with a full disk, the next save does it
+    fi
     comm -13 <(installed) <(sort -u "$packages" 2> /dev/null) > "$own/missing"
     divide "$2" "$3" || echo "So there are no screens in this workspace."
     setsid "$0" watch > /var/log/roamspace.log 2>&1 < /dev/null &
