@@ -140,8 +140,15 @@ it("leaves out settings that are as their package made them", () => {
   assert.include(list().names, "etc/theirs.conf");
   fs.chmodSync(at("root/etc/theirs.conf"), 0o644);
   write("etc/theirs.conf", "mine\n");
-  write("etc/ssl/certs/my-server.pem", "nobody else has this one");
-  assert.includeMembers(list().names, ["etc/theirs.conf", "etc/ssl/certs/my-server.pem"]);
+  for (const name of ["my-server.pem", "123abcde.0"]) write(`etc/ssl/certs/${name}`, "nobody else has this one");
+  assert.includeMembers(list().names, ["etc/theirs.conf", "etc/ssl/certs/my-server.pem", "etc/ssl/certs/123abcde.0"]);
+  // A program that a package runs each day, and that someone turned off.
+  write("etc/cron.daily/theirs", theirs);
+  write("var/lib/dpkg/status", `Package: app\nConffiles:\n /etc/cron.daily/theirs ${createHash("md5").update(theirs).digest("hex")}\n`);
+  fs.chmodSync(at("root/etc/cron.daily/theirs"), 0o755);
+  assert.notInclude(list().names, "etc/cron.daily/theirs");
+  fs.chmodSync(at("root/etc/cron.daily/theirs"), 0o644);
+  assert.include(list().names, "etc/cron.daily/theirs");
 });
 
 it("keeps a folder in place of a file of the image", () => {

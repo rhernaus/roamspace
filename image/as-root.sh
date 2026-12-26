@@ -21,6 +21,16 @@ give() { chown "$(cat "$own/user")" "$@"; }
 others_use_sudo() { pgrep -ax sudo | grep -qv roamspace/as-root; }
 # The log has only the start of a command. So while one runs, it is not known whether this has all of it.
 finished() { others_use_sudo || mv "$own/keeping" "$own/kept"; }
+# Another name for the archive, before a new one takes its place. That is the same file, so it cannot end halfway.
+set_aside() {
+  local old=/state/system-old.tar
+  [ ! -e "$old" ] || old=/state/system-old-$(date +%Y%m%d-%H%M%S).tar
+  if ln "$changes" "$old"; then rm -f "$own/untouchable"; else echo "$1" > "$own/untouchable"; old=$changes; fi
+  echo "$1 All of it is in $old." > "$own/incomplete"
+  cat "$own/incomplete"
+  cp "$own/incomplete" /state/system-note && give /state/system-note || true # until news.sh has told it
+  [ ! -e "$own/untouchable" ]
+}
 keep() {
   [ ! -e /state/clean-system ] || return 0
   exec 8> "$own/lock"
@@ -36,7 +46,8 @@ keep() {
   give "$new/packages"
   mv "$new/packages" "$packages"
 
-  [ ! -e "$own/untouchable" ] || { echo "$changes has what could not be put back, so it stays as it is." >&2; return 1; }
+  # There was no second name for it yet, such as with a full disk. Without that, it stays as it is.
+  [ ! -e "$own/untouchable" ] || set_aside "$(cat "$own/untouchable")" || { echo "$changes has what could not be put back, and there is no room for a second name." >&2; return 1; }
   local code
   for _ in 1 2 3; do
     code=0
@@ -133,14 +144,6 @@ case $1 in
     # The archive itself says which system it is of, so that the two cannot differ. Before 0.17.0 it was always Debian 12.
     system=$(. /etc/os-release && echo "$ID-$VERSION_ID")
     before=$(tar xOf "$changes" etc/roamspace-system 2> /dev/null || echo debian-12)
-    # A second name for the same file, so this needs no room and cannot end halfway.
-    set_aside() {
-      local old=/state/system-old.tar
-      [ ! -e "$old" ] || old=/state/system-old-$(date +%Y%m%d-%H%M%S).tar
-      ln "$changes" "$old" || { touch "$own/untouchable"; old=$changes; }
-      echo "$1 All of it is in $old." | tee "$own/incomplete" /state/system-note # until news.sh has told it
-      give /state/system-note
-    }
     if [ -s "$changes" ] && [ "$system" != "$before" ]; then
       set_aside "The system was $before and is $system now. So your changes in /etc and the sources of packages are not put back." || true
       "$own_programs/changes" restore "$changes" other || true

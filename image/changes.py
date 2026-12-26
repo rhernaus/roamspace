@@ -25,13 +25,15 @@ import sys
 import tarfile
 
 ROOT = os.environ.get("CHANGES_ROOT", "/")
+# Where packages put programs below /etc. Someone can turn one off by taking away that right.
+SCRIPTS = re.compile(r"etc/(cron\.(hourly|daily|weekly|monthly)|init\.d|network/if-[a-z-]+\.d|kernel/[a-z]+\.d)/")
 OWNER = int(os.environ.get("CHANGES_OWNER", "0"))
 IMAGE = os.environ.get("CHANGES_IMAGE", "/usr/local/lib/roamspace/image.json")
 PLACES = ["etc", "opt", "root", "srv", "usr/local", "usr/share/keyrings", "var/lib/dpkg/arch"]
 # The engine writes the names of this machine, users come back with their packages, and as-root.sh makes the list of
 # trusted certificates again.
 NEVER = re.compile(r"etc/((passwd|group|g?shadow|subuid|subgid)-?|hosts|hostname|resolv\.conf|mtab|machine-id|ld\.so\.cache"
-                   r"|\.pwd\.lock|ssl/certs/(ca-certificates\.crt|[0-9a-f]{8}\.\d+))|root/\.cache(/.*)?", re.S)
+                   r"|\.pwd\.lock|ssl/certs/ca-certificates\.crt)|root/\.cache(/.*)?", re.S)
 # Of roamspace itself. An old one that comes back would run instead of the one in a newer image.
 OURS = re.compile(r"opt/t3-[^/]*(/.*)?|usr/local/(lib|share)/roamspace(/.*)?|usr/local/share/novnc(/.*)?"
                   r"|usr/local/lib/node_modules/(@anthropic-ai|@openai|@opencode)(/.*)?"
@@ -102,7 +104,7 @@ def image() -> None:
     known = {name: content(os.path.join(ROOT, name)) for place in ("opt", "usr/local") for name, about in walk(place)
              if stat.S_ISREG(about.st_mode) or stat.S_ISLNK(about.st_mode)}
     with open(IMAGE, "w") as file:
-        json.dump(known, file)
+        json.dump({"files": known, "modes": {name: stat.S_IMODE(about.st_mode) for name, about in walk("etc") if stat.S_ISREG(about.st_mode)}}, file)
 
 
 def changed(since: str, state: str, last: str) -> int:
@@ -126,14 +128,16 @@ def changed(since: str, state: str, last: str) -> int:
         path = os.path.join(ROOT, name)
         try:
             if stat.S_ISREG(about.st_mode) or stat.S_ISLNK(about.st_mode):
-                if name.startswith("etc/ssl/certs/") and re.match(r"link /usr/(local/)?share/ca-certificates/", content(path) if stat.S_ISLNK(about.st_mode) else ""):
+                if stat.S_ISLNK(about.st_mode) and (re.fullmatch(r"etc/ssl/certs/[0-9a-f]{8}\.\d+", name) or (
+                        name.startswith("etc/ssl/certs/") and re.match(r"link /usr/(local/)?share/ca-certificates/", content(path)))):
                     continue
                 # Such as after `chown -R` of all of /usr/local.
-                if name in known and content(path) == known[name]:
+                if name in known["files"] and content(path) == known["files"][name]:
                     continue
                 # What a package brought is there again anyway. Also a newer one, which must not become an old one later.
                 # Unless someone changed who may read it.
-                usual = not name.startswith("etc/") or (about.st_uid, about.st_gid, stat.S_IMODE(about.st_mode)) == (OWNER, OWNER, 0o644)
+                mode = known["modes"].get(name, 0o755 if SCRIPTS.match(name) else 0o644)
+                usual = not name.startswith("etc/") or (about.st_uid, about.st_gid, stat.S_IMODE(about.st_mode)) == (OWNER, OWNER, mode)
                 if stat.S_ISREG(about.st_mode) and usual and name in original and is_as_packaged(path, original[name]):
                     continue
                 if not name.startswith("etc/") and name in packaged and name not in original:

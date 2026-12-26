@@ -35,10 +35,22 @@ agent() {
   if [ "$name" = opencode ]; then
     (cd "$next/lib/node_modules/$package" && mv -f node_modules/@opencode/cli-linux-x64-baseline/bin/opencode bin/opencode.exe && rm -r node_modules) && "$next/bin/$name" --version || { rm -rf "$next"; return 1; }
   fi
-  if ! runs "$at"; then
-    rm -rf "$at.old" && mv "$at" "$at.old" && mv "$next/lib/node_modules/$package" "$at" && cp -P --remove-destination "$next/bin/$name" "$HOME/.local/bin/$name" || { rm -rf "$at"; mv "$at.old" "$at"; }
+  if runs "$at"; then rm -rf "$next"; return 0; fi
+  # The working one only moves aside if there is room for it, and comes back if the new one does not get there.
+  rm -rf "$at.old" && [ ! -e "$at.old" ] && mv "$at" "$at.old" || { rm -rf "$next"; return 1; }
+  if mv "$next/lib/node_modules/$package" "$at" && cp -P --remove-destination "$next/bin/$name" "$HOME/.local/bin/$name"; then
+    rm -rf "$at.old" "$next"
+  else
+    rm -rf "$at" "$next"
+    mv "$at.old" "$at"
+    return 1
   fi
-  rm -rf "$at.old" "$next"
+}
+
+# The file has the date of the first time that it failed. The doctor tells about it if that is long ago.
+try() {
+  local failed=$here/failed-$1
+  if { if [ "$1" = system ]; then system; else agent "$1" "$3"; fi; }; then rm -f "$failed"; elif [ ! -e "$failed" ]; then echo "$2" > "$failed"; fi
 }
 
 once() {
@@ -49,13 +61,10 @@ once() {
   local newest
   newest=$(curl -fsSI -m 20 https://github.com/rhernaus/roamspace/releases/latest | sed -n 's|^location: .*/tag/v\([0-9.]*\).*|\1|Ip')
   [ -z "$newest" ] || echo "$newest" > "$here/newest"
-  local failed=()
-  system || failed+=("the system")
-  agent claude @anthropic-ai/claude-code || failed+=("Claude Code")
-  agent codex @openai/codex || failed+=("Codex")
-  agent opencode @opencode/cli || failed+=("OpenCode")
-  # The doctor tells about it if it stays.
-  if [ ${#failed[@]} = 0 ]; then rm -f "$here/failed"; elif [ ! -e "$here/failed" ]; then printf '%s\n' "${failed[@]}" > "$here/failed"; fi
+  try system "the system"
+  try claude "Claude Code" @anthropic-ai/claude-code
+  try codex Codex @openai/codex
+  try opencode OpenCode @opencode/cli
   touch "$here/looked"
 }
 
