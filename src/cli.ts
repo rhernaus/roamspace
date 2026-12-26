@@ -768,9 +768,11 @@ const cloudBudgetCommand = Command.make("budget", {
         const asks = Option.isSome(flags.month) || Option.isSome(flags.sizes) || Option.isSome(flags.hours);
         if (off) {
           if (asks || Option.isSome(flags.total)) return yield* usage("Use --off only with a provider and --for.");
-          // Each on its own, so that trouble with one does not keep the others.
-          const ended = yield* Effect.forEach(named === null ? Object.keys(CLOUDS) : [named], (cloud) =>
-            Effect.exit(machine.setBudget(cloud, names, null)),
+          // At the same time, so that trouble with one does not hold up the others.
+          const ended = yield* Effect.forEach(
+            named === null ? Object.keys(CLOUDS) : [named],
+            (cloud) => Effect.exit(machine.setBudget(cloud, names, null)),
+            { concurrency: "unbounded" },
           );
           for (const one of ended) yield* one;
           yield* Console.log(
