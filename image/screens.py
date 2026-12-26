@@ -40,6 +40,8 @@ PAGE = os.environ.get("SCREENS_PAGE", "/usr/local/share/roamspace/screen.html")
 NOVNC = os.environ.get("SCREENS_NOVNC", "/usr/local/share/novnc")
 MOST = 40
 SIZE = "1440x900"
+# How long the agent's own input waits after the user's last click or key, in seconds.
+PAUSE = 10
 
 
 def display(n: int) -> str:
@@ -84,7 +86,7 @@ class Screens:
         self.last = 0
         self.lock = threading.Lock()
         self.passwords: dict[int, str] = {}
-        self.control: dict[int, object] = {}  # by which page the user uses it now
+        self.used: dict[int, float] = {}  # until when it counts as in use by the user
         self.has_page = False
 
     def create(self, label: str) -> dict:
@@ -113,6 +115,8 @@ class Screens:
             file.write(hidden.stdout)
         start_on(n, "Xtigervnc", display(n), "-geometry", SIZE, "-depth", "24", "-localhost", "-rfbport", str(port(n)),
                  "-SecurityTypes", "VncAuth", "-PasswordFile", f"{folder}/password", "-AlwaysShared",
+                 # To the server, everyone comes from this machine. Some wrong passwords would keep the user out too.
+                 "-UseBlacklist=0",
                  "-desktop", f"{os.uname().nodename}, screen {n}", log=f"{folder}/x.log")
         self.until(lambda: answers(n), f"{folder}/x.log")
         # It would miss the window of a program that starts before it is ready.
@@ -133,7 +137,7 @@ class Screens:
     def remove(self, n: int) -> None:
         """Programs from an agent's own shell are not in the slice. They lose their screen, and end by that."""
         self.passwords.pop(n, None)
-        self.control.pop(n, None)
+        self.used.pop(n, None)
         subprocess.run(["systemctl", "--user", "stop", f"screen-{n}.slice"], capture_output=True)
         for folder in (f"{DIR}/{n}", f"{PROFILES}/{n}"):
             shutil.rmtree(folder, ignore_errors=True)
@@ -160,7 +164,7 @@ class Session(socketserver.StreamRequestHandler):
                         start_on(n, *asked["argv"], cwd=asked["cwd"], log=log)
                         reply = {"log": log}
                     elif asked["op"] == "control":
-                        reply = {"user": n in screens.control}
+                        reply = {"user": screens.used.get(n, 0) > time.monotonic()}
                     elif asked["op"] == "list":
                         reply = {"screens": sorted(screens.live.items())}
                     else:
@@ -214,6 +218,8 @@ class Page(http.server.BaseHTTPRequestHandler):
 
     def connect(self, n: int) -> None:
         screens: Screens = self.server.screens  # type: ignore[attr-defined]
+        if n not in screens.passwords:  # another program could have that port
+            return self.send_error(404)
         try:
             vnc = socket.create_connection(("127.0.0.1", port(n)), timeout=5)
         except OSError:
@@ -235,8 +241,6 @@ class Page(http.server.BaseHTTPRequestHandler):
             except (OSError, EOFError):
                 pass  # one of the two is gone
             finally:
-                if screens.control.get(n) is self:
-                    screens.control.pop(n, None)
                 for one in (vnc, self.connection):
                     with contextlib.suppress(OSError):
                         one.shutdown(socket.SHUT_RDWR)
@@ -268,7 +272,7 @@ class Page(http.server.BaseHTTPRequestHandler):
             size = second & 0x7F
             if size > 125:
                 size = int.from_bytes(self.read(2 if size == 126 else 8), "big")
-            if size > 1 << 20 or not second & 0x80:
+            if size > (125 if first & 0x08 else 1 << 20) or not second & 0x80:
                 return
             mask = self.read(4)
             data = self.read(size)
@@ -283,14 +287,13 @@ class Page(http.server.BaseHTTPRequestHandler):
             elif kind == 1:
                 word, _, password = data.decode(errors="replace").partition(" ")
                 known = screens.passwords.get(n)
-                if word == "control" and known and secrets.compare_digest(password.encode(), known.encode()):
-                    screens.control[n] = self
-                elif word == "release" and screens.control.get(n) is self:
-                    screens.control.pop(n, None)
+                if word == "active" and known and secrets.compare_digest(password.encode(), known.encode()):
+                    # The page repeats this. So one that sleeps or loses its connection cannot hold the agent back.
+                    screens.used[n] = time.monotonic() + PAUSE
             elif kind == 9:
                 self.frame(10, data)
             elif kind == 8:
-                return
+                return self.frame(8, b"")
 
 
 class Pages(http.server.ThreadingHTTPServer):
@@ -388,7 +391,8 @@ def screen() -> dict:
     mine.update(ask({"op": "create", "label": os.path.basename(os.getcwd())}))
     if had_one:
         had_one = False
-        raise RuntimeError("Your screen was gone, with all programs on it. You have a new, empty one now.")
+        raise RuntimeError("Your screen was gone, with all programs on it. You have a new, empty one now. "
+                           "Call screen_info to show it to the user again.")
     return dict(mine)
 
 
@@ -407,9 +411,10 @@ def may_act() -> None:
     """For whoever has the lock. Two mice at the same time help nobody, as with the browser of T3 Code."""
     screen()
     if ask({"op": "control"})["user"]:
-        raise RuntimeError("The user is using your screen now. You can still look. Use wait, and go on when the status of T3 "
-                           "Code's preview says that they do not have control of its tab. If they have more to do, such as to "
-                           "sign in, end your turn, and ask them to tell you when they are done.")
+        raise RuntimeError("The user is using your screen now. You can still look. Use wait, and go on when it says ok. If you "
+                           "showed the screen in T3 Code's preview, its status also has to say that they do not have control of "
+                           "the tab. If they have more to do, such as to sign in, end your turn, and ask them to tell you when "
+                           "they are done.")
 
 
 def spawn(*argv: str) -> str:
@@ -512,14 +517,18 @@ def scroll(x: int, y: int, direction: str = "down", amount: int = 3) -> str:
 def type_text(text: str) -> str:
     """Type text into the window that has the focus."""
     with input_lock:
-        # xdotool sends no key for a line break in some programs. A letter that is not on the keyboard gets one for a
-        # moment, and slow programs need that moment.
-        for i, line in enumerate(text.split("\n")):
-            if i > 0:
-                act("key", "Return")
-            if line:
-                delay = 12 if line.isascii() else 60
-                act("type", "--delay", str(delay), "--", line, timeout=30 + len(line) * delay / 250)
+        # In short parts, because the user can take over meanwhile. xdotool sends no key for a line break in some programs.
+        # A letter that is not on the keyboard gets one for a moment, and slow programs need that moment.
+        done = 0
+        try:
+            for part in re.findall(r"\n|[^\n]{1,20}", text):
+                if part == "\n":
+                    act("key", "Return")
+                else:
+                    act("type", "--delay", "12" if part.isascii() else "60", "--", part)
+                done += len(part)
+        except RuntimeError as error:
+            raise RuntimeError(f"{error} Only the first {done} of {len(text)} characters are typed.") from None
     return "ok"
 
 

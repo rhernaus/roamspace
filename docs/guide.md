@@ -493,7 +493,7 @@ Give control back when you are done. If the agent stopped meanwhile, tell it to 
 
 | | |
 | --- | --- |
-| **Outside T3 Code** | Ask the agent for the address of its screen. It opens in any browser on your tailnet, and in a VNC viewer. This needs a workspace [on Tailscale](#reach-a-workspace). In a VNC viewer, you and the agent share one mouse |
+| **Outside T3 Code** | Ask the agent for the address of its screen. It opens in any browser on your tailnet. This needs a workspace [on Tailscale](#reach-a-workspace). There is also one for a VNC viewer, where you and the agent share one mouse |
 | **Who can see it** | Whoever has its address, which has a password in it. It is only for that screen. Agents in one workspace are not shielded from each other |
 | **The machine needs** | Podman, or Docker 28 or newer. Without that, the workspace works, but has no screens |
 | **Memory** | About 100 MB for each screen, and what runs on it, up to 6 GB |

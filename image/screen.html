@@ -26,28 +26,26 @@
   // T3 Code has a button above its preview, and says who has control. It does not tell this page, so nothing here shows
   // it: the two would contradict each other. While someone clicks or types here, and for a moment after, the service
   // holds back the agent's own clicks and keys.
-  const PAUSE = 10_000;
-  let timer;
-  const control = (mine) => {
-    if (socket.readyState !== WebSocket.OPEN) return;
-    socket.send(mine ? `control ${password}` : "release");
-    rfb.viewOnly = !mine;
-  };
+  let told = 0;
+  let using = 0;
   const active = () => {
-    if (rfb.viewOnly) control(true);
-    clearTimeout(timer);
-    timer = setTimeout(() => control(false), PAUSE);
+    using = Date.now();
+    if (using - told < 1000 || socket.readyState !== WebSocket.OPEN) return;
+    told = using;
+    socket.send(`active ${password}`);
   };
-  rfb.viewOnly = true;
   // Before noVNC gets them, so that the first click counts too.
-  for (const name of ["pointerdown", "mousedown", "touchstart", "wheel"]) view.addEventListener(name, active, { capture: true, passive: true });
-  view.addEventListener("pointermove", () => { if (!rfb.viewOnly) active(); }, { capture: true, passive: true });
+  for (const name of ["pointerdown", "pointerup", "wheel"]) document.addEventListener(name, active, { capture: true, passive: true });
+  // Who only watches does not move the agent's mouse.
+  view.addEventListener("mousemove", (event) => {
+    if (event.buttons !== 0 || Date.now() - using < 5000) active();
+    else event.stopPropagation();
+  }, { capture: true });
 
   let refused = false;
   rfb.addEventListener("connect", () => { status.textContent = ""; });
   rfb.addEventListener("securityfailure", () => { refused = true; });
   rfb.addEventListener("disconnect", () => {
-    clearTimeout(timer);
     status.textContent = refused
       ? "This address is not right anymore. Ask the agent for the new one."
       : "The connection ended. Reload the page. If that does not help, the agent's session is over, and its screen is gone.";
@@ -60,26 +58,53 @@
     }
   };
   // noVNC listens on its canvas. What it does not take as a key arrives as text.
+  const pass = (name, { key, code, location, ctrlKey, altKey, shiftKey, metaKey, repeat }, locks = {}) =>
+    view.querySelector("canvas")?.dispatchEvent(
+      new KeyboardEvent(name, { key, code, location, ctrlKey, altKey, shiftKey, metaKey, repeat, cancelable: true, ...locks }),
+    );
+  const down = new Map(); // Control, Alt, Shift and Command
+  let lifted = [];
+  addEventListener("blur", () => { down.clear(); lifted = []; });
   for (const name of ["keydown", "keyup"]) {
     keys.addEventListener(name, (event) => {
-      if (name === "keydown") active();
-      if (event.isComposing || event.key === "Unidentified" || event.key === "Process") return;
-      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "v") {
-        // The text of a paste comes as keys, and would be shortcuts with Control, Alt or Command still down.
-        for (const held of ["Control", "Meta", "Alt", "Shift"].flatMap((one) => [`${one}Left`, `${one}Right`])) {
-          view.querySelector("canvas").dispatchEvent(new KeyboardEvent("keyup", { code: held }));
-        }
+      active();
+      if (event.isComposing || ["Unidentified", "Process", "Dead"].includes(event.key)) return;
+      if (name === "keydown") {
+        for (const one of lifted) if (down.has(one)) pass("keydown", down.get(one));
+        lifted = [];
+      }
+      if (/^(Control|Meta|Alt|Shift)/.test(event.code)) {
+        if (name === "keydown") down.set(event.code, { key: event.key, code: event.code, location: event.location });
+        else down.delete(event.code);
+      }
+      if (name === "keydown" && (event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "v") {
+        // The text of a paste comes as keys, and would be shortcuts with Control or Command down. The next key gets
+        // them back.
+        lifted = [...down.keys()];
+        for (const one of lifted) pass("keyup", { code: one });
         return;
       }
-      if (!view.querySelector("canvas").dispatchEvent(new KeyboardEvent(name, event))) event.preventDefault();
+      const [modifierCapsLock, modifierNumLock] = ["CapsLock", "NumLock"].map((one) => event.getModifierState(one));
+      if (pass(name, event, { modifierCapsLock, modifierNumLock }) === false) event.preventDefault();
     });
   }
-  keys.addEventListener("input", (event) => {
-    if (event.isComposing) return;
+  const typed = () => {
     active();
     type(keys.value);
     keys.value = "";
+  };
+  keys.addEventListener("input", (event) => { if (!event.isComposing) typed(); });
+  // On a phone, this is all that says so, because the field is always empty.
+  keys.addEventListener("beforeinput", (event) => {
+    if (event.isComposing || event.inputType !== "deleteContentBackward" || keys.value !== "") return;
+    active();
+    rfb.sendKey(0xff08);
   });
-  keys.addEventListener("compositionend", () => { type(keys.value); keys.value = ""; });
-  view.addEventListener("pointerup", () => keys.focus());
+  keys.addEventListener("compositionupdate", active);
+  keys.addEventListener("compositionend", typed);
+  // noVNC puts something above the whole page while a button is down.
+  document.addEventListener("pointerup", () => keys.focus({ preventScroll: true }));
+  addEventListener("focus", () => keys.focus({ preventScroll: true }));
+  // A new password in the same tab.
+  addEventListener("hashchange", () => location.reload());
 </script>

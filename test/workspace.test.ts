@@ -234,28 +234,56 @@ describe.skipIf(IMAGE === undefined)("a workspace", () => {
     assert.strictEqual(sh("ss -Hltn 'sport >= 5900 and sport < 5960' | awk '{print $4}' | grep -vE '^(127.0.0.1|\\[::1\\]):'"), "");
 
     // The page to watch it on, for T3 Code's preview and for a browser on the tailnet.
-    const [, password] = /with the path \/1#(\w{8}) /u.exec((await one.use("screen_info")).text)!;
+    const [, page, password] = /with the path (\/\d+)#(\w{8}) /u.exec((await one.use("screen_info")).text)!;
     const get = (file: string) => sh(`curl -s --path-as-is -o /tmp/got -w '%{http_code}' http://127.0.0.1:5910${file}; head -c 9 /tmp/got`);
-    assert.strictEqual(get("/1"), "200<!doctype");
+    assert.strictEqual(get(page!), "200<!doctype");
     assert.match(get("/novnc/core/rfb.js"), /^200/u);
-    assert.match(get("/novnc/../roamspace/screen.html.js"), /^404/u);
-    assert.match(get("/novnc/../../../../etc/passwd"), /^404/u);
-    // What the page does: its connection leads to the VNC server, and says when someone uses the screen.
-    const watch = (says: string) => {
-      const script = `const s = new WebSocket("ws://127.0.0.1:5910/1"); s.binaryType = "arraybuffer";
-        s.onmessage = ({ data }) => { console.log(Buffer.from(data).toString()); s.send(process.argv[1]); s.send("nothing"); setTimeout(() => console.log("said"), 500); };`;
-      const child = spawn(engine, [...prefix, "exec", "-i", NAME, "timeout", "60", "node", "-e", script, says], { stdio: ["ignore", "pipe", "inherit"] });
-      const lines: string[] = [];
-      readline.createInterface(child.stdout).on("line", (line) => lines.push(line));
-      return { lines, said: () => until(20, () => lines.includes("said")) };
-    };
+    const outside = "../../lib/node_modules/corepack/dist/corepack.js";
+    assert.strictEqual(inside("test", "-e", `/usr/local/share/novnc/${outside}`).status, 0);
+    assert.match(get(`/novnc/${outside}`), /^404/u);
     const click = () => one.ask("tools/call", { name: "click", arguments: { x: 720, y: 450 } });
-    const stranger = watch("control wrong-one");
-    assert.isTrue(await stranger.said());
-    assert.strictEqual(stranger.lines[0], "RFB 003.008");
+
+    // It leads to screens only, also when something else has such a port.
+    sh("python3 -m http.server 5930 --bind 127.0.0.1 > /dev/null 2>&1 &");
+    assert.strictEqual(sh("curl -s -o /dev/null -w '%{http_code}' -H 'Upgrade: websocket' -H 'Connection: Upgrade' -H 'Sec-WebSocket-Key: eA==' http://127.0.0.1:5910/20"), "404");
+    // Without the password, nobody holds the agent back or keeps the user out, however often they try.
+    const stranger = `(async () => { for (let i = 0; i < 8; i += 1) await new Promise((next) => {
+      const s = new WebSocket("ws://127.0.0.1:5910${page}"); s.onclose = next;
+      s.onmessage = () => { s.send("active wrong-one"); s.close(); }; }); console.log("done"); })()`;
+    assert.strictEqual(inside("timeout", "20", "node", "-e", stranger).out, "done");
     assert.isUndefined((await click()).isError);
-    const owner = watch(`control ${password}`);
-    assert.isTrue(await owner.said());
+
+    // With it, someone uses the real page in a browser: they click, type, and paste.
+    await one.use("launch", { command: "xterm -T theirs -geometry 80x24+300+200 -e 'cat > /tmp/theirs'" });
+    await shows(one, "theirs");
+    const user = `(async () => {
+      const wait = (ms) => new Promise((next) => setTimeout(next, ms));
+      let tab;
+      for (let i = 0; i < 100 && !tab; i += 1, await wait(200)) tab = await fetch("http://127.0.0.1:9333/json").then((all) => all.json()).then((all) => all.find((each) => each.type === "page"), () => undefined);
+      const s = new WebSocket(tab.webSocketDebuggerUrl); await new Promise((next) => { s.onopen = next; });
+      let last = 0; const waiting = new Map();
+      s.onmessage = ({ data }) => { const answer = JSON.parse(data); waiting.get(answer.id)?.(answer.result); };
+      const ask = (method, params = {}) => new Promise((next) => { waiting.set((last += 1), next); s.send(JSON.stringify({ id: last, method, params })); });
+      const run = async (expression) => (await ask("Runtime.evaluate", { expression, awaitPromise: true, userGesture: true })).result.value;
+      const key = async (key, code, keyCode, more = {}) => { for (const type of ["rawKeyDown", "keyUp"]) await ask("Input.dispatchKeyEvent", { type, key, code, windowsVirtualKeyCode: keyCode, ...more, ...(type === "keyUp" ? { commands: [] } : {}) }); };
+      await ask("Browser.grantPermissions", { permissions: ["clipboardReadWrite", "clipboardSanitizedWrite"] });
+      for (let i = 0; i < 100 && await run('document.getElementById("status")?.textContent') !== ""; i += 1) await wait(200);
+      await wait(1000);
+      const { x, y } = JSON.parse(await run('(() => { const at = document.querySelector("canvas").getBoundingClientRect(); return JSON.stringify({ x: at.x + at.width * 0.35, y: at.y + at.height * 0.35 }); })()'));
+      await run("document.activeElement.blur()"); // they were somewhere else before
+      for (const type of ["mousePressed", "mouseReleased"]) await ask("Input.dispatchMouseEvent", { type, x, y, button: "left", clickCount: 1 });
+      await wait(500);
+      await ask("Input.insertText", { text: "typed é " });
+      await run('navigator.clipboard.writeText("p\u00e4ss{}$ 1")');
+      await ask("Input.dispatchKeyEvent", { type: "rawKeyDown", key: "Control", code: "ControlLeft", windowsVirtualKeyCode: 17, modifiers: 2, location: 1 });
+      await key("v", "KeyV", 86, { modifiers: 2, commands: ["paste"] });
+      await ask("Input.dispatchKeyEvent", { type: "keyUp", key: "Control", code: "ControlLeft", windowsVirtualKeyCode: 17, location: 1 });
+      await wait(300);
+      await key("Enter", "Enter", 13);
+      console.log("done"); process.exit();
+    })()`;
+    sh(`chromium --headless --no-sandbox --user-data-dir=/tmp/user --remote-debugging-port=9333 --window-size=1000,700 'http://127.0.0.1:5910${page}#${password}' > /tmp/user.log 2>&1 &`);
+    assert.strictEqual(inside("timeout", "60", "node", "-e", user).out, "done", sh("tail -5 /tmp/user.log"));
     const stopped = await click();
     assert.isTrue(stopped.isError);
     assert.include(stopped.content[0].text, "The user is using your screen now.");
@@ -264,10 +292,17 @@ describe.skipIf(IMAGE === undefined)("a workspace", () => {
     // It can still look, and the other agent notices nothing.
     assert.strictEqual((await one.use("screenshot")).type, "image");
     await two.use("click", { x: 720, y: 450 });
-    // Closing the page ends that.
-    sh("pkill -f 'new WebSocket'");
-    assert.strictEqual((await one.use("wait", { seconds: 1 })).text, "ok");
+    assert.strictEqual(sh("cat /tmp/theirs"), "typed é päss{}$ 1");
+    // The page is still open, but nobody uses it.
+    await one.use("wait", { seconds: 11 });
+    assert.strictEqual((await one.use("wait", { seconds: 0 })).text, "ok");
     await one.use("click", { x: 720, y: 450 });
+    sh("pkill -f 'user-data-dir=/tmp/user'");
+    // Who takes over while it types does not get the rest of the text.
+    const typing = one.ask("tools/call", { name: "type_text", arguments: { text: "a".repeat(2000) } });
+    await new Promise((resolve) => setTimeout(resolve, 1000));
+    inside("timeout", "20", "node", "-e", `const s = new WebSocket("ws://127.0.0.1:5910${page}"); s.onopen = () => { s.send("active ${password}"); s.close(); };`);
+    assert.match((await typing).content[0].text, /The user is using your screen now\..* Only the first \d+ of 2000 characters are typed\./u);
 
     // A program that uses too much memory ends alone.
     const cap = "cat /sys/fs/cgroup/session/screen.slice/screen-1.slice/memory.max";
