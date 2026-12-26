@@ -4,7 +4,7 @@
 | --- | --- |
 | Start | [Set up](#set-up-the-first-machine) · [Reach a workspace](#reach-a-workspace) |
 | Work faster | [Commands on other machines](#run-commands-on-other-machines) · [Lend](#lend-your-own-machines) · [Rent](#rent-a-machine) |
-| Change machines | [Move](#add-a-machine-move-a-workspace) · [Bring projects and threads](#bring-projects-and-threads-along) · [After a breakdown](#when-a-machine-is-lost) |
+| Change machines | [Move](#add-a-machine-move-a-workspace) · [Bring projects and threads](#bring-projects-and-threads-along) · [Bring a large project](import.md) · [After a breakdown](#when-a-machine-is-lost) |
 | Work elsewhere | [Commands where only you can log in](#run-commands-where-only-you-can-log-in) |
 | Change a workspace | [Agents](#other-agents-and-accounts) · [Docker](#docker-in-a-workspace) · [Your own image](#your-own-image) |
 | Look after it | [Update](updates.md) · [Delete](#delete) · [Remove roamspace](#remove-roamspace) |
@@ -92,6 +92,8 @@ t3 project add /state/workspaces/my-project
 ```
 
 Files that Git ignores, such as `.env`, do not come along. Copy those yourself.
+
+**A large project**, with many repositories, worktrees or work that you did not push: [copy the whole folder](import.md).
 
 **A thread:** move it to the workspace with T3 Code's own [Continue on another
 machine](https://github.com/pingdotgg/t3code/blob/main/docs/user/remote-access.md#continue-a-thread-on-another-machine).
