@@ -1,3 +1,5 @@
+import * as NodeFS from "node:fs";
+import * as NodePath from "node:path";
 import * as NodeSqlite from "node:sqlite";
 
 import * as Context from "effect/Context";
@@ -42,7 +44,7 @@ export class WorkspaceContents extends Context.Service<
     /** Fails when a restored T3 database is damaged. */
     readonly check: (directory: string) => Effect.Effect<void, WorkspaceContentsError>;
     /**
-     * What the owner cannot read, because a container inside made it as another user. No save can
+     * What the owner cannot read, such as what a container inside made as another user. No save can
      * hold it. The whole folder counts when that is what cannot be read.
      */
     readonly unreadable: (
@@ -75,12 +77,30 @@ export class WorkspaceContents extends Context.Service<
   }
 >()("roamspace/WorkspaceContents") {}
 
+/** False if a link in the workspace leads out of it. The service would then touch this machine's own files. */
+export const staysInside = (directory: string, file: string) => {
+  try {
+    const [root, folder] = [directory, NodePath.dirname(file)].map((one) => NodeFS.realpathSync(one)) as [string, string];
+    return folder === root || folder.startsWith(`${root}${NodePath.sep}`);
+  } catch (error) {
+    // Then there is nothing to touch.
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return true;
+    throw error;
+  }
+};
+
 const make = Effect.gen(function* () {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const runner = yield* ProcessRunner.ProcessRunner;
   const database = (directory: string) => path.join(directory, ...T3.DATABASE);
 
+  /** A workspace can put anything there. A pipe would hold up all others here, because this waits for it. */
+  const isUsable = (directory: string, file: string) =>
+    staysInside(directory, file) &&
+    ["", "-wal", "-shm", "-journal"].every(
+      (part) => NodeFS.lstatSync(`${file}${part}`, { throwIfNoEntry: false })?.isFile() !== false,
+    );
   const query = <A>(
     directory: string,
     use: (db: NodeSqlite.DatabaseSync) => A,
@@ -88,6 +108,7 @@ const make = Effect.gen(function* () {
   ) =>
     Effect.try({
       try: () => {
+        if (!isUsable(directory, database(directory))) throw new Error("not a file in the workspace");
         const db = new NodeSqlite.DatabaseSync(database(directory), {
           readOnly,
           timeout: 5000,
@@ -155,7 +176,8 @@ const make = Effect.gen(function* () {
         command: "find",
         args: [
           directory, "-xdev", "-path", `${directory}/cache`, "-prune", "-o",
-          "!", "-uid", String(process.getuid?.()), "!", "-readable", "-prune", "-print0",
+          // It says the same of a link that leads nowhere.
+          "!", "-type", "l", "(", "!", "-readable", "-o", "-type", "d", "!", "-executable", ")", "-prune", "-print0",
         ],
         timeout: "5 minutes",
       })
@@ -164,18 +186,30 @@ const make = Effect.gen(function* () {
           (cause) => new WorkspaceContentsError({ detail: "Could not read the workspace.", cause }),
         ),
       );
-    return stdout.split("\0").filter((file) => file !== "");
+    // It also says it of what disappeared meanwhile. A name that is not UTF-8 is damaged here, so nobody can tell.
+    return stdout
+      .split("\0")
+      .filter((file) => file !== "" && (file.includes("\ufffd") || NodeFS.lstatSync(file, { throwIfNoEntry: false }) !== undefined));
   });
 
   const bytes = (directory: string) =>
-    Effect.map(run("Could not measure the workspace.", "du", [
-      "-sxk",
-      `--exclude=${directory}/cache`,
-      directory,
-    ]), (output) => {
-      const kilobytes = Number.parseInt(output, 10);
-      return Number.isNaN(kilobytes) ? 0 : kilobytes * 1024;
-    });
+    runner
+      .run({
+        command: "du",
+        args: ["-sxk", `--exclude=${directory}/cache`, directory],
+        timeout: "5 minutes",
+      })
+      .pipe(
+        Effect.mapError(({ message }) => message),
+        // Its exit code also says that a file disappeared meanwhile, and then the rest still counts.
+        Effect.flatMap(({ stdout, stderr }) => {
+          const kilobytes = Number.parseInt(stdout, 10);
+          return Number.isNaN(kilobytes) ? Effect.fail(stderr.trim().slice(-300)) : Effect.succeed(kilobytes * 1024);
+        }),
+        Effect.mapError(
+          (why) => new WorkspaceContentsError({ detail: `Could not measure the workspace. ${why}` }),
+        ),
+      );
   /** All but what no save holds, such as caches, which can be larger than the rest. */
   const copy = Effect.fn("WorkspaceContents.copy")(function* (directory: string, target: string) {
     const failed = (cause: { readonly message: string }) =>
@@ -210,7 +244,16 @@ const make = Effect.gen(function* () {
         ...T3.CONNECT_SECRETS.map((name) => path.join(directory, ...T3.SECRETS, `${name}.bin`)),
         path.join(directory, "tailscale"),
       ],
-      (target) => fs.remove(target, { recursive: true, force: true }),
+      (target) =>
+        Effect.andThen(
+          Effect.try({
+            try: () => {
+              if (!staysInside(directory, target)) throw new Error("a link leads out of the workspace");
+            },
+            catch: (cause) => cause as Error,
+          }),
+          fs.remove(target, { recursive: true, force: true }),
+        ),
       { discard: true },
     ).pipe(
       Effect.mapError(

@@ -66,6 +66,8 @@ const makeWorld = (crashAt = 0, after = false) => {
     seconds: undefined as number | undefined,
     create: undefined as Effect.Effect<never, CloudError> | undefined,
     providerDown: false,
+    /** Whether the provider's next list fails, and nothing else. */
+    isBlindOnce: false,
     bucketDown: false,
     report: "ready ssh-ed25519 AAAA" as string | undefined,
     slow: undefined as Duration.Input | undefined,
@@ -146,7 +148,13 @@ const makeWorld = (crashAt = 0, after = false) => {
       answers: () => call(Effect.succeed(true)),
       cloud: {
         find: (name) =>
-          provider(Effect.map(Clock.currentTimeMillis, (now) => alive(now).find((one) => one.name === name)?.id)),
+          provider(
+            Effect.flatMap(Clock.currentTimeMillis, (now) => {
+              if (!world.isBlindOnce) return Effect.succeed(alive(now).find((one) => one.name === name)?.id);
+              world.isBlindOnce = false;
+              return Effect.fail(new CloudError({ detail: "no list now" }));
+            }),
+          ),
         remove: (id) =>
           provider(
             Effect.map(Clock.currentTimeMillis, (now) => {
@@ -433,6 +441,23 @@ it.effect("a machine that lasts longer and cannot be deleted is paid for as long
     const [machine] = world.machines;
     assert.isNotNull(machine!.to);
     assert.isAtLeast(world.budget.rentals[0]!.cost, (PRICE * (machine!.to! - machine!.from)) / HOUR);
+  }),
+);
+
+it.effect("a machine that ended while nobody looked costs no more when the provider fails once", () =>
+  Effect.gen(function* () {
+    yield* TestClock.setTime(START);
+    const world = makeWorld();
+    const service = world.start();
+    yield* Effect.forkDetach(service.ask(RENT));
+    yield* pass(world, service, 30 * MINUTE, true);
+    // Home was off for hours, and the first look afterwards gets no answer.
+    yield* TestClock.setTime(START + 10 * HOUR);
+    world.isBlindOnce = true;
+    yield* pass(world, service, 2 * MINUTE);
+    assert.isFalse(world.isBlindOnce);
+    assert.isTrue(world.budget.rentals[0]!.settled);
+    assert.isAtMost(world.budget.rentals[0]!.cost, PRICE);
   }),
 );
 
@@ -955,6 +980,21 @@ it.effect("a free machine and a rented one of the same name are never confused",
     yield* pass(world, service, MINUTE, true);
     assert.include(heard.at(-1)!.text, "This workspace has rented-small already.");
     assert.deepStrictEqual(world.wanted, ["default from c", "default from own", "small from c"]);
+  }),
+);
+
+it.effect("agents get a machine of the owner for 12 hours at most", () =>
+  Effect.gen(function* () {
+    yield* TestClock.setTime(START);
+    for (const [hours, most] of [[72, 12], [2, 2], [undefined, 12]] as const) {
+      const world = makeWorld();
+      world.own = [{ size: "big", cpus: 16, memoryGb: 15, price: 0, busy: 1, unavailable: null }];
+      const service = world.start();
+      const from = yield* Clock.currentTimeMillis;
+      yield* Effect.forkDetach(service.ask({ at: 0, ask: "rent", size: "big", ...(hours && { hours }) }));
+      yield* pass(world, service, 10_000, true);
+      assert.deepStrictEqual([...world.files.values()].map(({ until }) => (until - from) / HOUR), [most]);
+    }
   }),
 );
 

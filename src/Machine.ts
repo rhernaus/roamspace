@@ -423,7 +423,13 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
         .pipe(Effect.mapError(failed(`Could not create ${root}.`)));
       const storedKey = yield* fs
         .readFileString(files.saveKey)
-        .pipe(Effect.orElseSucceed(() => undefined));
+        .pipe(
+          // Any other trouble must not put a new key in its place: only this one opens the saves.
+          Effect.catch((error) =>
+            error.reason._tag === "NotFound" ? Effect.succeed(undefined) : Effect.fail(error),
+          ),
+          Effect.mapError(failed(`Could not read ${files.saveKey}, which opens your saves.`)),
+        );
       if (storedKey !== undefined && invite.saveKey !== null && storedKey !== invite.saveKey)
         return yield* new WorkspaceSetupError({
           detail: `${files.saveKey} holds another save key. Remove ${root} if this machine has no workspaces to keep.`,
@@ -1027,7 +1033,7 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
       state.without =
         first === undefined
           ? null
-          : `Containers made files that you cannot read, so they are in no save and do not move: ${first}${result.success.without.length > 1 ? ` and ${result.success.without.length - 1} more` : ""}.`;
+          : `You cannot read some files, so they are in no save and do not move: ${first}${result.success.without.length > 1 ? ` and ${result.success.without.length - 1} more` : ""}.`;
       yield* report(name, state, trouble(state));
     });
 

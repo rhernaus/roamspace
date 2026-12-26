@@ -290,10 +290,12 @@ it("the reviewer judges by what the user wrote until now, and by nothing that an
   relay = makeService(100);
   let heard: { asked: { text: string }; chat: ReadonlyArray<{ at: string; from: string; text: string }>; why: string };
   review = (input) => Effect.sync(() => ((heard = JSON.parse(input)), LOW));
+  let asks = 0;
   const ask = async (thread: string) => {
     await start("only look");
     greet();
-    const { waits } = await answer({ command: "id", why: "x", thread });
+    // Another one each time: nobody knows whether the one before ran, so that would need their approval.
+    const { waits } = await answer({ command: `echo ${(asks += 1)}`, why: "x", thread });
     return { ...heard, needsApproval: waits!.tellUser };
   };
   const at = Date.parse("2026-12-25T09:00:00Z");
@@ -362,6 +364,82 @@ it("what the user refused needs their approval the next time, and the reviewer h
   greet();
   await answer({ command: "id", why: "x" });
   assert.deepStrictEqual(heard!.earlier, [{ command: "rm -rf /srv/old ", decision: "ran", code: 0 }]);
+  // And what they refused before that still needs their approval, but not in a new workspace of the same name.
+  for (const [workspace, tellUser] of [["w1", true], ["w1", true], ["w2", false]] as const) {
+    running = workspace;
+    await start();
+    greet();
+    assert.strictEqual((await answer({ command: "rm -rf /srv/old", why: "x" })).waits!.tellUser, tellUser);
+  }
+});
+
+it("needs approval for what the user may have refused when nobody could read it", async () => {
+  relay = makeService(100);
+  const isAsked = async () => (await answer({ command: "reboot", why: "x" })).waits!.tellUser;
+  await start();
+  greet();
+  assert.isFalse(await isAsked());
+  await start();
+  greet();
+  assert.isTrue(await isAsked());
+  // One of a version until 0.12.2, which only kept the last command.
+  running = "w2";
+  await start();
+  const file = path.join(session().folder, "session.json");
+  fs.writeFileSync(file, JSON.stringify({ ...JSON.parse(fs.readFileSync(file, "utf8")), before: { command: "reboot", decision: "refused" } }));
+  greet();
+  assert.isTrue(await isAsked());
+});
+
+it("does not send a command that was checked before the user decided about another one", async () => {
+  relay = makeService(100);
+  for (const decided of ["refused\n", "ran 0 auto\n"]) {
+    await start();
+    const keys = greet();
+    // Both are being checked before either is sent, and the second until the user decided about the first.
+    const checked: Array<() => void> = [];
+    review = () => Effect.promise(() => new Promise<void>((resolve) => checked.push(resolve))).pipe(Effect.as(LOW));
+    const both = [1, 2].map(() => answer({ command: "systemctl restart shop", why: "x" }));
+    for (let i = 0; i < 300 && checked.length < 2; i += 1) await sleep(50);
+    checked[0]!();
+    await Promise.race(both);
+    objects.set(`relay/${keys.id}/out`, answerOf(keys, 1, decided));
+    await answer({});
+    checked[1]!();
+    assert.strictEqual((await Promise.all(both)).filter(({ text }) => /Another command was asked .* was not sent/u.test(text!)).length, 1);
+    assert.isTrue(objects.get(`relay/${keys.id}/in`)!.startsWith("1 "));
+    assert.strictEqual((await Effect.runPromise(relay.history("demo")))!.steps.length, 1);
+  }
+});
+
+it("never gives the answer to a command of a newer session", async () => {
+  relay = makeService(100);
+  for (const isThere of [true, false]) {
+    await start();
+    const old = greet();
+    const { waits } = await answer({ command: "echo old", why: "x" });
+    if (isThere) objects.set(`relay/${old.id}/out`, answerOf(old, 1, "ran 0\nold"));
+    await start();
+    const keys = greet();
+    await answer({ command: "echo new", why: "x" });
+    objects.set(`relay/${keys.id}/out`, answerOf(keys, 1, "ran 42\nnew"));
+    assert.deepStrictEqual((await answer({})).relay, { command: "echo new", code: 42, output: base64("new") });
+    const got = await answer({ step: waits!.step });
+    if (isThere) assert.deepStrictEqual(got.relay, { command: "echo old", code: 0, output: base64("old") });
+    else assert.match(got.text!, /may have run/u);
+  }
+  assert.match((await answer({ step: "0123456789abcdef/1" })).text!, /started another session\. Nobody here knows/u);
+  // Also if that session is damaged.
+  const damaged = path.join(root, "demo", "fedcba9876543210");
+  fs.mkdirSync(damaged);
+  fs.writeFileSync(path.join(damaged, "session.json"), "");
+  assert.match((await answer({ step: "fedcba9876543210/1" })).text!, /started another session\. Nobody here knows/u);
+  // Nor to a new workspace of the same name.
+  const step = `${session().id}/1`;
+  assert.strictEqual((await answer({ step })).relay!.command, "echo new");
+  running = "w2";
+  await start();
+  assert.match((await answer({ step })).text!, /started another session\. Nobody here knows/u);
 });
 
 it("the owner's command sees at once that they typed the code, and that they left", async () => {
@@ -560,7 +638,7 @@ it("whoever waits hears about their own command, and an old one never comes back
   // The first to know asks for the next one, while the other still sleeps.
   const [early] = [await Promise.race(first)];
   const second = answer({ command: "echo 2", why: "x" });
-  await sleep(2000);
+  for (let i = 0; i < 80 && !objects.get(`relay/${keys.id}/in`)!.startsWith("2 "); i += 1) await sleep(100);
   assert.isTrue(objects.get(`relay/${keys.id}/in`)!.startsWith("2 "));
   put(2, "refused\n");
   for (const one of [early, ...(await Promise.all(first))])
@@ -789,7 +867,8 @@ describe.skipIf(process.platform !== "linux")("with the other machine", () => {
 
   const type = (text: string) => box.stdin!.write(text);
   const shows = async (text: string, from = 0) => {
-    for (let i = 0; i < 100 && !screen.slice(from).includes(text); i += 1) await sleep(100);
+    // Making the secret takes long on a busy machine.
+    for (let i = 0; i < 300 && !screen.slice(from).includes(text); i += 1) await sleep(100);
     assert.isTrue(screen.slice(from).includes(text), `no "${text}" in:\n${screen.slice(from)}`);
   };
   /** In a real terminal, as for a person. */
@@ -873,7 +952,8 @@ describe.skipIf(process.platform !== "linux")("with the other machine", () => {
         );
     }, 100);
     await connect();
-  });
+    // As long as a test may take: this makes the secret too.
+  }, 60_000);
   afterEach(() => {
     clearInterval(serving);
     box.kill();
@@ -1036,9 +1116,10 @@ describe.skipIf(process.platform !== "linux")("with the other machine", () => {
     review = () => Effect.succeed(verdict("high", "yes", "Deletes."));
     const got = away("--why", "x", "echo boom");
     await shows("Risk:       *** HIGH *** Deletes.");
-    await sleep(300);
-    type("y\r");
-    await sleep(1000);
+    // Keys from before the question do not count.
+    const question = "[q] stop > ";
+    await press(question, "y");
+    await shows(question, screen.indexOf(question) + question.length);
     assert.isFalse(screen.includes("Running"));
     type("yes\r");
     await shows("Exit code 0");
@@ -1355,7 +1436,8 @@ describe.skipIf(process.platform !== "linux")("with the other machine", () => {
     const refused = await ask(script, [["20 of 71 lines", "n\r"], ["or press Enter", "too much\r"]]);
     assert.match(refused.said, /They say: "too much"/u);
     await again(80, "aa");
-    assert.strictEqual((await ask(script, [])).out, said);
+    // Not the same one: they refused that.
+    assert.strictEqual((await ask(`${script}\n:`, [])).out, said);
     assert.strictEqual((await ask(`echo ${"z".repeat(15_990)}`, [])).out.length, 15_991);
   });
 
