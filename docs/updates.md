@@ -66,7 +66,7 @@ can keep Docker, and needs no btrfs. So first look what each machine with worksp
 | **Docker** | Release its workspaces **before the update**: the new version cannot start them there again if that fails. Then install Podman, make the disk if it has none, update, run `roamspace setup`, and start them. Images and volumes of [Docker in a workspace](guide.md#docker-in-a-workspace) do not come along |
 
 - **Does `roamspace release` name files that you cannot read?** A container in the workspace made them. They are in no save. Do you need
-  them? Then give them to you with `sudo chown`, start the workspace, and release it again.
+  them? Then give them to you with `sudo chown`, start the workspace, and release it again. Did you update already? Then only release it again.
 - **Update all machines at the same time.** After its first start, an older version cannot read a workspace anymore, and there is no
   way back.
 - **The first start** takes a minute longer. It makes a disk with a new system, and copies `/state` to it, without `/state/cache`.
