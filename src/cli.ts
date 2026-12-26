@@ -573,15 +573,25 @@ const saveCommand = Command.make("save", {
   ),
 );
 
-const listCommand = Command.make("list", homeFlag).pipe(
+const listCommand = Command.make("list", {
+  ...homeFlag,
+  name: Argument.String("name").pipe(Argument.withDescription("Only this workspace."), Argument.optional),
+}).pipe(
+  // What people type first.
+  Command.withAlias("status"),
   Command.withDescription("Show all your workspaces and where they are, and the extra machines in use from here."),
   Command.withHandler((flags) =>
     withMachine(
       flags,
       Effect.fnUntraced(function* (machine) {
         const host = yield* machine.host;
-        const { workspaces, missing } = yield* host.all;
-        const rentals = yield* machine.rentals;
+        const only = Option.getOrUndefined(flags.name);
+        const all = yield* host.all;
+        const { missing } = all;
+        const workspaces = all.workspaces.filter(({ name }) => only === undefined || name === only);
+        const rentals = (yield* machine.rentals).filter(({ name }) => only === undefined || name === only);
+        if (only !== undefined && workspaces.length === 0)
+          return yield* usage(`There is no workspace named ${only}${missing === null ? "" : `, as far as this machine knows. ${missing}`}. See all with \`roamspace list\`.`);
         if (missing !== null) yield* Console.log(`Workspaces of your other machines are not in this list. ${missing}`);
         else if (workspaces.length === 0 && rentals.length === 0) yield* Console.log("No workspaces yet.");
         for (const workspace of workspaces) {
@@ -614,7 +624,7 @@ const listCommand = Command.make("list", homeFlag).pipe(
             ].join("\n"),
           );
         }
-        const lending = yield* machine.lending;
+        const lending = only === undefined ? yield* machine.lending : undefined;
         if (lending !== undefined) {
           const loans = lending === "unknown" ? [] : lending.loans;
           yield* Console.log(

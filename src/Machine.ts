@@ -1365,7 +1365,6 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
       const { headers } = await fetch("https://www.cloudflare.com", { method: "HEAD", signal: AbortSignal.timeout(10_000) });
       return (Date.parse(headers.get("date") ?? "") - (began + Date.now()) / 2) / 1000;
     }).pipe(Effect.orElseSucceed(() => undefined));
-    const group = /^0::(.*)$/mu.exec(textIn("/proc/self/cgroup"))?.[1]?.split("/user@")[0] ?? "";
     const user = process.getuid?.() ?? 1000;
     return {
       engine: isDocker ? "Docker" : "Podman",
@@ -1376,7 +1375,7 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
       watches: numberIn("/proc/sys/fs/inotify/max_user_watches"),
       instances: numberIn("/proc/sys/fs/inotify/max_user_instances"),
       // Docker's own daemon divides them.
-      controllers: isDocker ? "memory" : textIn(`/sys/fs/cgroup${group}/user@${user}.service/cgroup.controllers`),
+      controllers: isDocker ? "memory" : textIn(`/sys/fs/cgroup/user.slice/user-${user}.slice/user@${user}.service/cgroup.controllers`),
       freeDisk: disk.bavail * disk.bsize,
       ...memory(),
       clock: clock === undefined || Number.isNaN(clock) ? undefined : clock,

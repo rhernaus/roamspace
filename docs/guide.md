@@ -581,10 +581,11 @@ To turn this off for a workspace, run `touch /state/no-updates` in it.
 ## Check your machines
 
 ```sh
+roamspace status    # where each workspace runs, its last save and any problem. The same as `roamspace list`
 roamspace doctor
 ```
 
-It checks this machine and the workspaces on it, changes nothing, and says what to do about each problem. Agents can run
+`doctor` checks this machine and the workspaces on it, changes nothing, and says what to do about each problem. Agents can run
 `workspace-doctor`. See also the [known problems](known-problems.md).
 
 ## Time zone
