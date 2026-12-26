@@ -101,7 +101,7 @@ const world = () => {
           const host = `${name}.example.ts.net`;
           const web = (tailscale.taken ?? []).map((port) => [`${host}:${port}`, { Handlers: { "/": { Proxy: "http://127.0.0.1:3773" } } }]);
           if (served) web.push([`${host}:${served.at}`, { Handlers: { "/": { Proxy: served.to } } }]);
-          return done(0, JSON.stringify({ Web: Object.fromEntries(web) }));
+          return done(0, JSON.stringify({ TCP: Object.fromEntries(web.map(([at]) => [String(at).split(":")[1], { HTTPS: true }])), Web: Object.fromEntries(web) }));
         }
         if (!tailscale.mayServe) return done(1);
         if (input.args.at(-1) === "off") {
@@ -187,6 +187,16 @@ it.live("without a bucket, the first machine keeps the storage itself, and only 
       assert.strictEqual(yield* race((yield* records.readShared(`race-${round}`))!.etag), 1);
     }
 
+    // Who has a link can do that one thing. With an address, it is for others.
+    if (REAL !== undefined)
+      yield* Effect.promise(async () => {
+        const [put, get] = await Effect.runPromise(Effect.all([records.objects.link("PUT", "a", 60), records.objects.link("GET", "a", 60)]));
+        assert.strictEqual((await fetch(put, { method: "PUT", body: "hello" })).status, 200);
+        assert.strictEqual(await (await fetch(get)).text(), "hello");
+        assert.strictEqual((await fetch(get.replace("/a?", "/race-0.json?"))).status, 403);
+        assert.strictEqual((await fetch(get.split("?")[0]!)).status, 403);
+      });
+
     // After a theft, the server has to take the new key.
     const secretAccessKey = "ab".repeat(32);
     fs.writeFileSync(path.join(one.home, "storage/keys.json"), JSON.stringify({ ...keys, secretAccessKey }));
@@ -216,6 +226,10 @@ it.live.skipIf(REAL !== undefined)("other machines get an address on the tailnet
     // It keeps its own way, so its saves do not need Tailscale. What it gives to others has the address.
     assert.match(one.read("storage.json").endpoint, /^http:\/\/127/u);
     assert.strictEqual(one.read("storage.json").address, invite.storage.endpoint);
+    const { objects } = yield* WorkspaceRecords.pipe(
+      Effect.provide(recordsOf(one.read("storage.json")).pipe(Layer.provide(Layer.mergeAll(NodeCrypto.layer, one.web)))),
+    );
+    assert.isTrue((yield* objects.link("PUT", "a", 60)).startsWith(`${invite.storage.endpoint}/`));
     yield* one.use((it) => it.invite("two", false));
     assert.lengthOf(one.ran.filter((line) => line.startsWith("tailscale serve --bg")), 1);
 
@@ -232,7 +246,7 @@ it.live.skipIf(REAL !== undefined)("if Tailscale is missing or refuses, it says 
   Effect.gen(function* () {
     const { machine } = world();
     for (const [name, tailscale, why] of [
-      ["none", null, "which does not run here"],
+      ["none", null, "which does not work here"],
       ["refuses", { mayServe: false }, "sudo tailscale serve --bg --https=8443 http://127.0.0.1:"],
       ["full", { mayServe: true, taken: [8443, 10000, 8444, 8445, 8446] }, "already serves something else"],
     ] as const) {
@@ -298,6 +312,8 @@ it.live.skipIf(REAL !== undefined)("whoever has a bucket keeps it, also without 
     yield* two.setup(bucket);
     assert.isNull((yield* two.setup(null)).keeps);
     assert.deepStrictEqual(two.read("storage.json"), bucket);
+    assert.isNull(yield* two.use((it) => it.notPublic));
+    assert.lengthOf(two.ran.filter((line) => line.startsWith("tailscale")), 0);
     assert.isFalse(fs.existsSync(two.unit));
   }),
 );

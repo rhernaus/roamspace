@@ -539,7 +539,6 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
         Effect.provideContext(context),
         Effect.scoped,
       );
-      const verify = Context.get(ports, WorkspaceRecords.WorkspaceRecords).verify;
       if (own !== undefined) {
         // With the keys, it counts as one that has saves.
         yield* fs
@@ -547,15 +546,10 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
           .pipe(Effect.mapError(failed(`Could not create ${data}.`)));
         yield* store(files.ownStorageKeys, OwnStorage, own);
         yield* runStorage(own, Context.get(ports, WorkspaceContainers.WorkspaceContainers));
-        // It needs a moment to start.
-        yield* Effect.retry(verify, {
-          times: 20,
-          schedule: Schedule.spaced("500 millis"),
-          while: (error) => error._tag === "StorageUnavailableError" && !error.rejected,
-        });
       }
       // A rented machine cannot write to the bucket.
-      if (invite.rented !== true && own === undefined) yield* verify;
+      if (invite.rented !== true)
+        yield* Context.get(ports, WorkspaceRecords.WorkspaceRecords).verify;
       yield* Context.get(ports, WorkspaceSaves.WorkspaceSaves).prepare.pipe(
         // A wrong one must not be in the way of the right one. The owner still has it.
         Effect.tapError(() =>
@@ -712,6 +706,18 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
         "RestartSec=2",
       ],
     });
+    // It needs a moment to start. Without a key it refuses, which is an answer too.
+    yield* HttpClient.get(storageOf(own).endpoint).pipe(
+      Effect.timeout("5 seconds"),
+      Effect.retry({ times: 20, schedule: Schedule.spaced("500 millis") }),
+      Effect.provideContext(context),
+      Effect.mapError(
+        () =>
+          new WorkspaceSetupError({
+            detail: `The storage on this machine does not answer. See \`journalctl --user -u ${STORAGE_SERVICE}\`.`,
+          }),
+      ),
+    );
   });
 
   /** Its keys, if this machine keeps the storage. A copied folder only counts after `setup`. */
@@ -756,7 +762,7 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
       ),
       Effect.mapError(() =>
         refuse(
-          "Your workspaces are stored on this machine, and others reach that over Tailscale, which does not run here. Install it on all of them, and try again.",
+          "Your workspaces are stored on this machine, and others reach that over Tailscale, which does not work here. Set it up on all of them, and try again.",
         ),
       ),
     );

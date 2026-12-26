@@ -96,7 +96,9 @@ const decodeStatus = Schema.decodeUnknownSync(Schema.fromJsonString(ServeStatus)
 export const readServe = (json: string, port: number) => {
   const { TCP, Web } = decodeStatus(json.trim() || "{}");
   const web = Object.entries(Web ?? {});
-  const found = web.find(([, { Handlers }]) => Handlers?.["/"]?.Proxy === localOf(port))?.[0];
+  // Not one that somebody made without HTTPS.
+  const isSecure = (host: string) => (TCP?.[host.split(":").at(-1)!] as { HTTPS?: boolean } | undefined)?.HTTPS === true;
+  const found = web.find(([host, { Handlers }]) => isSecure(host) && Handlers?.["/"]?.Proxy === localOf(port))?.[0];
   const taken = new Set([...Object.keys(TCP ?? {}), ...web.map(([host]) => host.split(":").at(-1)!)]);
   return {
     address: found === undefined ? undefined : `https://${found.replace(/:443$/u, "")}`,
