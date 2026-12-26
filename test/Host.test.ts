@@ -43,6 +43,7 @@ const makeWorld = Effect.gen(function* () {
   const copies: Array<boolean> = [];
   const open = new Set<string>();
   let isSnapshot = false;
+  const subvolumes = new Set<string>();
   const docker = new Set<string>();
   const equipped = new Set<string>();
   const installed: string[] = [];
@@ -262,6 +263,7 @@ const makeWorld = Effect.gen(function* () {
         create: (state) =>
           Effect.suspend(() => {
             assert.isTrue(open.has(path.dirname(state)));
+            if (disk !== "plain") subvolumes.add(state);
             return Effect.orDie(fs.makeDirectory(state, { mode: 0o700 }));
           }),
         canSnapshot: () => Effect.sync(() => disk !== "plain"),
@@ -270,15 +272,20 @@ const makeWorld = Effect.gen(function* () {
             Effect.suspend(() => {
               copies.push(isFrozen());
               isSnapshot = true;
+              if (disk !== "full") subvolumes.add(target);
               return disk === "full" ? Effect.succeed(false) : Effect.as(Effect.orDie(fs.copy(source, target)), true);
             }),
           ),
         hasGaps: () => Effect.sync(() => isSnapshot && disk === "gaps"),
         drop: (directory) =>
           Effect.suspend(() =>
-            disk === "plain"
-              ? Effect.succeed(false)
-              : external(Effect.as(Effect.orDie(fs.remove(directory, { recursive: true, force: true })), true)),
+            subvolumes.has(directory)
+              ? external(
+                  Effect.orDie(fs.remove(directory, { recursive: true, force: true })).pipe(
+                    Effect.map(() => subvolumes.delete(directory)),
+                  ),
+                )
+              : Effect.succeed(false),
           ),
         forgetAddresses: (state) =>
           Effect.orDie(fs.writeFileString(path.join(state, "unlinked"), "")),
@@ -365,6 +372,7 @@ const makeWorld = Effect.gen(function* () {
       copyTakes = ms;
     },
     uploads,
+    subvolumes,
     copies,
     useDisk: (kind: typeof disk) => {
       disk = kind;
@@ -566,6 +574,26 @@ it.effect("what an interrupted save left goes, also when the workspace does not 
       }),
     ),
   ).pipe(provide),
+);
+
+it.effect("deletes subvolumes at once, and not file by file", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const world = yield* makeWorld;
+    world.useDisk("snapshots");
+    const [a, b] = [world.machine("a"), world.machine("b")];
+    yield* a.start({ create: { image } });
+    yield* a.save;
+    yield* a.release;
+    yield* b.start();
+    yield* b.release;
+    // It moved on elsewhere, so the older files are here too.
+    yield* a.start();
+    assert.lengthOf([...world.subvolumes].filter((one) => one.startsWith(a.disk)), 2);
+    yield* a.remove();
+    assert.deepStrictEqual([...world.subvolumes].filter((one) => one.startsWith(a.disk)), []);
+    assert.isFalse(yield* fs.exists(`${a.disk}/${NAME}/states`));
+  }).pipe(Effect.scoped, provide),
 );
 
 it.effect("a workspace whose files are gone does not start empty, and can continue from its last save", () =>

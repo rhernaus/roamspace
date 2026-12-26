@@ -171,9 +171,12 @@ package `btrfs-progs`. An extra disk is not needed: btrfs can be in a file on th
 instead of 2. T3 Code itself was as fast as before. With a disk or partition of its own, btrfs should lose less. Then leave
 out `fallocate`, give `mkfs.btrfs` and `/etc/fstab` that disk instead of the file, and leave out `loop,`.
 
+**After a restart of the machine,** `sudo mount ~/.roamspace/workspaces` helps if `roamspace start` says `permission
+denied`. Then btrfs was not mounted. Until it is, workspaces that belong here do not run.
+
 **Is your home folder on btrfs already?** Then add the mount option `user_subvol_rm_allowed` to it, so that roamspace can
-delete its snapshots. New workspaces then do this by themselves. For an existing one, release it, rename its folder in
-`~/.roamspace/workspaces`, and start it.
+delete its snapshots. New workspaces then do this by themselves. For existing ones, follow the steps above, but leave out
+`fallocate`, `mkfs.btrfs` and everything with `sudo`, and make the new folder with `mkdir workspaces`.
 
 ## When a machine is lost
 

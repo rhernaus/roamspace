@@ -916,6 +916,7 @@ const make = Effect.fn("WorkspaceHost.make")(function* (options: {
           // The name can be in use again here.
           const lease = yield* readLease(name);
           if (lease?.deleting !== workspace || lease.pending.length > 0) return;
+          yield* local(changeStates(name, removeUnused(name, lease)));
           for (const entry of ["states", "problem.json", "lease.json"])
             yield* local(discard(path.join(root(name), entry)));
         }),
@@ -969,7 +970,7 @@ const make = Effect.fn("WorkspaceHost.make")(function* (options: {
     }
     // Not earlier: no save has it, and until here the workspace can go on.
     yield* containers.forgetDocker(lease.id);
-    yield* keep(name, {
+    const nothing = yield* keep(name, {
       id: lease.id,
       phase: "released",
       current: null,
@@ -978,6 +979,8 @@ const make = Effect.fn("WorkspaceHost.make")(function* (options: {
       kept: [],
       deleting: plan.workspace,
     });
+    // One by one, because that is how subvolumes go at once.
+    yield* local(changeStates(name, removeUnused(name, nothing)));
     for (const entry of ["states", "stage"]) yield* local(discard(path.join(root(name), entry)));
     return plan;
   });
