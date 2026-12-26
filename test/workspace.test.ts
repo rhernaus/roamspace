@@ -92,6 +92,7 @@ describe.skipIf(IMAGE === undefined)("a workspace", () => {
   };
 
   const launch = async () => {
+    if (inside("true").status === 0) await use((containers) => containers.keepChanges(ID, true));
     await use((containers) => containers.launch({ id: ID, name: "demo", image: IMAGE!, directory: state, docker: false }));
     assert.isTrue(await until(60, () => sh("[ -e /run/roamspace/installed ] && echo yes") === "yes"), sh("cat /var/log/roamspace.log"));
   };
@@ -138,6 +139,8 @@ describe.skipIf(IMAGE === undefined)("a workspace", () => {
     const known = inside("bash", "-c", "kubectl version --client; echo $?; sh -c 'kubectl version --client'");
     assert.match(known.out, /^Client Version: .*\n(?:.*\n)*0\nClient Version/u, known.errors);
     assert.include(known.errors, "mise use -g kubectl@latest");
+    // Many scripts only look what is there.
+    assert.strictEqual(sh("echo 'restic version 2> /dev/null; echo $?' > /tmp/look.sh; bash /tmp/look.sh; ls /state/mise/shims | grep -c restic"), "127\n0");
   });
 
   it("gives an agent that is root nothing of the machine", () => {
@@ -196,12 +199,12 @@ describe.skipIf(IMAGE === undefined)("a workspace", () => {
 
     // A save asks for it first, so it has the last change too.
     sh("echo last | sudo tee /etc/my-last");
-    await use((containers) => containers.keepChanges(ID));
+    await use((containers) => containers.keepChanges(ID, false));
     const tar = path.join(state, "system.tar");
     assert.include(spawnSync("tar", ["tf", tar], { encoding: "utf8" }).stdout, "etc/my-last");
     // Without a change since, it does nothing. If it cannot be written, the old one stays.
     const before = fs.statSync(tar).mtimeMs;
-    await use((containers) => containers.keepChanges(ID));
+    await use((containers) => containers.keepChanges(ID, false));
     assert.strictEqual(fs.statSync(tar).mtimeMs, before);
     const full = "echo x > /etc/my-other; ulimit -f 1; trap '' XFSZ; /usr/local/lib/roamspace/as-root keep";
     assert.notStrictEqual(inside("sudo", "bash", "-c", full).status, 0);
@@ -212,6 +215,11 @@ describe.skipIf(IMAGE === undefined)("a workspace", () => {
     assert.isTrue(await until(40, () => sh("grep -c figlet /state/packages; tar tf /state/system.tar | grep -c my-setting") === "0\n0"));
     await launch();
     assert.strictEqual(sh("ls /etc/my-setting; command -v figlet; mine"), "mine");
+
+    // The way back after something broke.
+    sh("touch /state/clean-system");
+    await launch();
+    assert.strictEqual(sh("command -v mine; ls /state/clean-system /etc/my-last; tail -1 /usr/local/bin/tailscale | grep mine; ls /usr/games/sl"), "");
   });
 
   it("gives each agent a screen of its own, for as long as it is there", { timeout: 120_000 }, async () => {
@@ -233,6 +241,15 @@ describe.skipIf(IMAGE === undefined)("a workspace", () => {
     );
     await until(10, () => sh("cat /tmp/typed0 /tmp/typed1").split("\n").length === 2);
     assert.strictEqual(sh("cat /tmp/typed0 /tmp/typed1"), "agent 0, zoë\nagent 1, zoë");
+    // One who takes over finds a window back after minimizing it, and cannot scroll to an empty desktop.
+    const see = (what: string) => sh(`DISPLAY=${screens[0]} ${what}`);
+    assert.include(see("xprop -root _NET_NUMBER_OF_DESKTOPS"), "= 1");
+    const state = () => see("xprop -id $(DISPLAY=" + screens[0] + " xdotool search --name '^mine0$' | tail -1) WM_STATE | grep -c Iconic");
+    assert.isTrue(await until(10, () => see("xwininfo -root -tree | grep -c '1440x28'") !== "0"), see("xwininfo -root -tree"));
+    await one.use("click", { x: 100, y: 886 });
+    assert.isTrue(await until(5, () => state() === "1"), "the bar minimizes it");
+    await one.use("click", { x: 100, y: 886 });
+    assert.isTrue(await until(5, () => state() === "0"), "the bar brings it back");
     // Neither sees the other's.
     assert.notInclude((await one.use("windows")).text, "mine1");
     // A save freezes the workspace for a moment.

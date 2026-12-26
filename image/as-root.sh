@@ -17,6 +17,7 @@ new=/state/cache/roamspace
 give() { chown "$(cat "$own/user")" "$@"; }
 
 keep() {
+  [ ! -e /state/clean-system ] || return 0
   exec 8> "$own/lock"
   flock 8
   touch "$own/keeping"
@@ -55,7 +56,12 @@ install_again() {
   local names=() name options=(-q -y -o DPkg::Lock::Timeout=600 -o Dpkg::Options::=--force-confold)
   mapfile -t names < "$own/missing"
   [ ${#names[@]} -gt 0 ] || return 0
-  for _ in $(seq 60); do ! apt-get -q -o APT::Update::Error-Mode=any update || break; sleep 10; done
+  # Until Debian answers. Another source can be gone for good.
+  for _ in $(seq 60); do
+    ! apt-get -q -o APT::Update::Error-Mode=any update || break
+    ! compgen -G '/var/lib/apt/lists/*debian.org*Packages*' > /dev/null || break
+    sleep 10
+  done
   # One of them can be gone.
   apt-get "${options[@]}" install -- "${names[@]}" || for name in "${names[@]}"; do apt-get "${options[@]}" install -- "$name" || true; done
   comm -13 <(dpkg-query -W -f '${Package}\n' | sort -u) <(sort -u "$own/missing") > "$own/missing.next"
@@ -104,6 +110,7 @@ case $1 in
     chmod 644 /etc/passwd /etc/group
     install -d -m 700 -o "$2" -g "$3" "/run/user/$2"
     touch "$own/began"
+    [ ! -e /state/clean-system ] || rm -f "$changes" "$packages" /state/clean-system
     # It asks for a right that a container may not have, and then does not start at all. It can do without.
     /usr/bin/ping -V > /dev/null 2>&1 || setcap -r /usr/bin/ping || true
     if [ ! -s "$changes" ] || tar xpf "$changes" -C /; then touch "$own/restored"; else echo "The changes in $changes could not all be put back."; fi

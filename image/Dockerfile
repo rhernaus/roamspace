@@ -23,7 +23,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends postgresql-comm
     python3-pil python3-pip python3-requests python3-tk python3-websockets python3-yaml libsecret-1-dev \
     at-spi2-core python3-pyatspi x11-xserver-utils \
     libgl1-mesa-dri libvulkan1 mesa-utils mesa-va-drivers mesa-vulkan-drivers vulkan-tools \
-    chromium dbus-user-session openbox tigervnc-standalone-server tigervnc-tools x11-utils xdotool xterm \
+    chromium dbus-user-session openbox tigervnc-standalone-server tigervnc-tools tint2 x11-utils xdotool xterm \
     && ln -s /usr/bin/fdfind /usr/local/bin/fd && ln -s /usr/lib/postgresql/*/bin/* /usr/local/bin/ 2> /dev/null; \
     rm -rf /var/lib/apt/lists/* /etc/ssh/ssh_host_* && initdb --version
 RUN get() { curl -fsSLo /tmp/dl "$1" && echo "$2  /tmp/dl" | sha256sum -c -; } \
@@ -88,6 +88,9 @@ RUN cd /etc/systemd/user && mkdir -p screen-.slice.d /etc/codex \
     && ln -s /usr/bin/chromium /usr/local/bin/google-chrome && ln -s /usr/bin/chromium /usr/local/bin/google-chrome-stable
 # Its own sandbox works in a workspace. Not everywhere else, such as in a build of an image.
 COPY chromium.sh /etc/chromium.d/roamspace
+COPY tint2rc /etc/xdg/tint2/tint2rc
+# Someone who scrolls or pinches on an empty part of a screen would go to another desktop, and see all windows disappear.
+RUN sed -i 's|<number>4</number>|<number>1</number>|' /etc/xdg/openbox/rc.xml && grep -q '<number>1</number>' /etc/xdg/openbox/rc.xml
 COPY gitconfig /etc/gitconfig
 COPY known_hosts /etc/ssh/ssh_known_hosts
 COPY profile.sh /etc/profile.d/roamspace.sh

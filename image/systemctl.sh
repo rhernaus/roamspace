@@ -2,7 +2,7 @@
 # systemctl, service, systemd-run and journalctl. A workspace has a systemd for its user, which programs do not find by
 # themselves, and none for the whole system. For that, Debian's own start scripts do the same.
 name=${0##*/}
-for word; do
+[ "$name" = service ] || for word; do
   case $word in --user | --user-unit*) export XDG_RUNTIME_DIR=${XDG_RUNTIME_DIR:-/run/user/$(id -u)}; exec "/usr/bin/$name" "$@" ;; esac
 done
 root() { if [ "$(id -u)" = 0 ]; then "$@"; else sudo -n "$@"; fi; }
@@ -13,7 +13,7 @@ run() {
     return 5
   fi
   # Without this, that script calls systemctl, which is this one.
-  root env SYSTEMCTL_SKIP_REDIRECT=1 "/etc/init.d/$unit" "$verb" "${@:3}"
+  root env -i PATH=/usr/sbin:/usr/bin:/sbin:/bin LANG="${LANG:-}" SYSTEMCTL_SKIP_REDIRECT=1 "/etc/init.d/$unit" "$verb" "${@:3}"
 }
 case $name in
   service)

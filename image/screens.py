@@ -108,6 +108,8 @@ class Screens:
         # It would miss the window of a program that starts before it is ready.
         start_on(n, "openbox", "--startup", f"touch {folder}/ready", log=f"{folder}/openbox.log")
         self.until(lambda: os.path.exists(f"{folder}/ready"), f"{folder}/openbox.log")
+        # For whoever takes over the screen.
+        start_on(n, "tint2", "-c", "/etc/xdg/tint2/tint2rc", log=f"{folder}/tint2.log")
         return {"n": n, "display": display(n), "password": password}
 
     @staticmethod

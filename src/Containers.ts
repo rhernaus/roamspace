@@ -93,8 +93,11 @@ export class WorkspaceContainers extends Context.Service<
     readonly forgetDocker: (id: string) => Effect.Effect<void, ContainerError>;
     /** Removes a directory with files that a container made as another user. */
     readonly erase: (directory: string) => Effect.Effect<void, ContainerError>;
-    /** Writes down what changed in the system of a running workspace, so that a save has it. Never fails. */
-    readonly keepChanges: (id: string) => Effect.Effect<void>;
+    /**
+     * Writes down what changed in the system of a running workspace, so that a save has it. Never fails. Not a part of
+     * `stop`, because a copy that lost its workspace has to stop at once.
+     */
+    readonly keepChanges: (id: string, isLast: boolean) => Effect.Effect<void>;
     readonly pause: (id: string) => Effect.Effect<void, ContainerError>;
     readonly unpause: (id: string) => Effect.Effect<void, ContainerError>;
     /** Returns only after the engine confirms the container is gone. */
@@ -301,8 +304,8 @@ const make = Effect.fn("WorkspaceContainers.make")(function* (options: Container
     });
   });
   // A workspace that cannot do this, such as when its disk is full, must still be able to stop, save and move.
-  const keepChanges = (id: string, onlyChanged: boolean) =>
-    execute(id, [], ["sh", "-c", KEEP, "sh", ...(onlyChanged ? ["changed"] : [])]).pipe(
+  const keepChanges = (id: string, isLast: boolean) =>
+    execute(id, [], ["sh", "-c", KEEP, "sh", ...(isLast ? [] : ["changed"])]).pipe(
       Effect.asVoid,
       Effect.catch((error) =>
         Effect.logWarning(`The last changes to the system of this workspace are not kept. ${error.detail}`, { id }),
@@ -310,8 +313,6 @@ const make = Effect.fn("WorkspaceContainers.make")(function* (options: Container
     );
   const stop = Effect.fn("WorkspaceContainers.stop")(function* (id: string) {
     const { workspace, helper } = yield* both(id);
-    // What an agent changed in the system in the last moments. Nothing waits for one that does not answer.
-    if (workspace === "running") yield* keepChanges(id, false);
     // The agents first, so that none asks something while the helper stops. That can take half a minute.
     if (helper !== "absent" && workspace === "running")
       yield* Effect.ignore(call("stop the workspace", ["stop", "-t", "30", containerName(id)]));
@@ -876,7 +877,7 @@ const make = Effect.fn("WorkspaceContainers.make")(function* (options: Container
     attachDocker,
     forgetDocker,
     erase,
-    keepChanges: (id) => keepChanges(id, true),
+    keepChanges,
     pause,
     unpause,
     stop,

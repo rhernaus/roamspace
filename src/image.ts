@@ -18,6 +18,7 @@ import start from "../image/start.sh" with { type: "text" };
 import sudoers from "../image/sudoers" with { type: "text" };
 import systemctl from "../image/systemctl.sh" with { type: "text" };
 import tailscale from "../image/tailscale.sh" with { type: "text" };
+import tint2rc from "../image/tint2rc" with { type: "text" };
 import { TESTED_T3 } from "./t3.ts";
 
 export const RECIPE: Readonly<Record<string, string>> = {
@@ -39,6 +40,7 @@ export const RECIPE: Readonly<Record<string, string>> = {
   sudoers,
   "systemctl.sh": systemctl,
   "tailscale.sh": tailscale,
+  tint2rc,
 };
 
 const TESTED_T3_SHA256 = "f0e117ca1fd9319a6161db432f99db7f51ef26d59e1efdb5dd3001eab97f75b2";

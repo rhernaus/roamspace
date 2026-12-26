@@ -1,0 +1,31 @@
+# The bar on the screens of agents. Agents can do without, but whoever takes over a screen needs it to find a window again.
+# It is at the bottom, so that a point in a window stays the same point on the screen.
+rounded = 0
+border_width = 0
+background_color = #1b1b1f 100
+rounded = 0
+border_width = 0
+background_color = #3d3d46 100
+panel_items = TC
+panel_position = bottom center horizontal
+panel_size = 100% 28
+panel_background_id = 1
+panel_layer = top
+strut_policy = follow_size
+wm_menu = 1
+taskbar_mode = single_desktop
+taskbar_name = 0
+task_icon = 0
+task_text = 1
+task_maximum_size = 400 28
+task_padding = 12 0 0
+task_font = Liberation Sans 10
+task_font_color = #b5b5bd 100
+task_active_font_color = #ffffff 100
+task_active_background_id = 2
+mouse_left = toggle_iconify
+mouse_middle = none
+time1_format = %a %d %b %H:%M
+time1_font = Liberation Sans 10
+clock_font_color = #d5d5dc 100
+clock_padding = 12 0

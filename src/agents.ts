@@ -167,7 +167,7 @@ export const answerAsk = Effect.fn("agents.answerAsk")(function* (
   reply: (answer: Answer) => Effect.Effect<void>,
 ) {
   if (question === null)
-    return yield* reply({ state: "refused", text: "The service does not understand that. Use 1 to 72 hours and a size that `away --status` shows." });
+    return yield* reply({ state: "refused", text: "The service does not understand that. If roamspace was just updated, the user first has to restart this workspace. Otherwise, use 1 to 72 hours and a size that `away --status` shows." });
   const { ask } = question;
   const now = yield* Clock.currentTimeMillis;
   const refuse = (text: string) => reply({ state: "refused", text });

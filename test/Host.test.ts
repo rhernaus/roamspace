@@ -45,6 +45,8 @@ const makeWorld = Effect.gen(function* () {
   let isSnapshot = false;
   const subvolumes = new Set<string>();
   const docker = new Set<string>();
+  /** Each time that the changes to a system were written down, and whether it was for a stop. */
+  const kept: boolean[] = [];
   /** What Docker in a workspace keeps, for each container. No save has it. */
   const volumes = new Set<string>();
   // Writes that left this machine without an answer and may still arrive.
@@ -172,7 +174,11 @@ const makeWorld = Effect.gen(function* () {
           ),
         forgetDocker: (id) => engine(Effect.sync(() => void volumes.delete(id))),
         erase: () => Effect.void,
-        keepChanges: () => Effect.void,
+        keepChanges: (id, isLast) =>
+          Effect.sync(() => {
+            assert.strictEqual(containers.get(id)?.status, "running");
+            kept.push(isLast);
+          }),
         stop: (id) => engine(Effect.sync(() => void containers.delete(id))),
         exec: () => Effect.succeed(""),
         enter: (id) =>
@@ -351,6 +357,7 @@ const makeWorld = Effect.gen(function* () {
     containers,
     entered,
     docker,
+    kept,
     volumes,
     makeUnreadable: (files: ReadonlyArray<string>) => {
       unreadable = files;
@@ -1317,6 +1324,24 @@ it("saves when a turn ends, although a save during that turn already counted it"
   assert.isFalse(isSaveDue(saved, { busy: 0, total: 3 }, 2000));
   assert.isTrue(isSaveDue(saved, { busy: 1, total: 4 }, 1000 + 5 * 60_000));
 });
+
+it.effect("what changed in the system is written down before a save and a stop, but a copy that lost its workspace stops at once", () =>
+  Effect.gen(function* () {
+    const world = yield* makeWorld;
+    const [a, b] = [world.machine("a"), world.machine("b")];
+    yield* a.start({ create: { image } });
+    yield* a.write("one");
+    yield* a.save;
+    assert.deepStrictEqual(world.kept.splice(0), [false]);
+    yield* a.start({ restart: true });
+    assert.deepStrictEqual(world.kept.splice(0), [true]);
+    yield* b.start({ continueFromLastSave: true });
+    assert.strictEqual(yield* a.supervise, "fenced");
+    assert.deepStrictEqual(world.kept, []);
+    yield* b.release;
+    assert.deepStrictEqual(world.kept, [true]);
+  }).pipe(Effect.scoped, provide),
+);
 
 it.effect("Docker moves along and can be switched, which restarts the workspace once", () =>
   Effect.gen(function* () {

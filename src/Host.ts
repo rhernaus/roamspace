@@ -468,6 +468,7 @@ const make = Effect.fn("WorkspaceHost.make")(function* (options: {
         "busy",
         `A turn in ${name} is running or waiting for you. Finish or stop it first.${hint}`,
       );
+    if ((yield* containers.status(lease.id)) === "running") yield* containers.keepChanges(lease.id, true);
     yield* containers.stop(lease.id);
     const after = yield* contents.runs(directory);
     if (after.busy > 0 || after.total !== before.total)
@@ -484,6 +485,7 @@ const make = Effect.fn("WorkspaceHost.make")(function* (options: {
         "busy",
         `An agent in ${name} waits for your answer, and would not continue after a restart. Answer it first, or stop that turn.`,
       );
+    if ((yield* containers.status(lease.id)) === "running") yield* containers.keepChanges(lease.id, true);
     yield* containers.stop(lease.id);
   });
 
@@ -807,7 +809,7 @@ const make = Effect.fn("WorkspaceHost.make")(function* (options: {
 
   const save = Effect.fn("WorkspaceHost.save")(function* (name: string) {
     const { directory, lease } = yield* saveable(name);
-    if ((yield* containers.status(lease.id)) === "running") yield* containers.keepChanges(lease.id);
+    if ((yield* containers.status(lease.id)) === "running") yield* containers.keepChanges(lease.id, false);
     if (yield* contents.canSnapshot(directory)) {
       // What is written now does not have to be written while the workspace stands still.
       yield* Effect.ignore(contents.sync(directory));
