@@ -2,6 +2,7 @@ import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
@@ -83,11 +84,15 @@ export type WorkspaceHostError =
 export interface StartInput {
   readonly name: string;
   /** Only `create` may write a workspace's first record. */
-  readonly create?: { readonly image: string; readonly docker?: boolean } | undefined;
+  readonly create?:
+    | { readonly image: string; readonly docker?: boolean; readonly timeZone?: string }
+    | undefined;
   /** Switches to this image, which is how T3 Code inside is updated. */
   readonly image?: string | undefined;
   /** Switches Docker inside it on or off. */
   readonly docker?: boolean | undefined;
+  /** Switches to this time zone. */
+  readonly timeZone?: string | undefined;
   /** Also if it runs here already, with nothing to change. */
   readonly restart?: boolean | undefined;
   /** The owner's explicit decision after losing the machine that has it. */
@@ -192,6 +197,12 @@ export class WorkspaceHost extends Context.Service<
       name: string,
       packages: ReadonlyArray<string>,
     ) => Effect.Effect<void, WorkspaceHostError>;
+    /** Runs a command with this program's own input and output. Gives its exit code. */
+    readonly enter: (
+      name: string,
+      args: ReadonlyArray<string>,
+      terminal: boolean,
+    ) => Effect.Effect<number, WorkspaceHostError>;
     /** Workspaces with anything on this machine. */
     readonly local: Effect.Effect<ReadonlyArray<string>>;
     /** Those, and all others in the bucket. `missing` says why the others are not there. */
@@ -318,6 +329,7 @@ const make = Effect.fn("WorkspaceHost.make")(function* (options: {
     image: record.image,
     directory: stateDir(name, lease.current!.state),
     docker: record.docker === true,
+    timeZone: record.timeZone,
   });
 
   const prepare = Effect.fn("WorkspaceHost.prepare")(function* (image: string, docker: boolean) {
@@ -354,7 +366,7 @@ const make = Effect.fn("WorkspaceHost.make")(function* (options: {
     stored: WorkspaceRecords.StoredRecord | undefined,
     base: Pick<
       WorkspaceRecords.WorkspaceRecord,
-      "workspace" | "image" | "docker" | "snapshot" | "savedAt"
+      "workspace" | "image" | "docker" | "timeZone" | "snapshot" | "savedAt"
     >,
   ) {
     // A claim on an image that cannot run would take the workspace from a machine that can.
@@ -375,6 +387,7 @@ const make = Effect.fn("WorkspaceHost.make")(function* (options: {
       state: "active",
       image: base.image,
       ...(base.docker === true ? { docker: true } : {}),
+      ...(base.timeZone === undefined ? {} : { timeZone: base.timeZone }),
       snapshot: base.snapshot,
       savedAt: base.savedAt,
     };
@@ -470,6 +483,7 @@ const make = Effect.fn("WorkspaceHost.make")(function* (options: {
               workspace: yield* uuid,
               image: input.create.image,
               docker: input.create.docker === true,
+              ...(input.create.timeZone === undefined ? {} : { timeZone: input.create.timeZone }),
               snapshot: null,
               savedAt: null,
             });
@@ -481,7 +495,8 @@ const make = Effect.fn("WorkspaceHost.make")(function* (options: {
             stored.record.state === "active" &&
             stored.record.epoch === 1 &&
             input.create?.image === stored.record.image &&
-            (input.create.docker === true) === (stored.record.docker === true);
+            (input.create.docker === true) === (stored.record.docker === true) &&
+            input.create.timeZone === stored.record.timeZone;
           if (input.create !== undefined && !isRepeated)
             return yield* refuse("exists", `A workspace named ${name} already exists.`);
 
@@ -489,6 +504,7 @@ const make = Effect.fn("WorkspaceHost.make")(function* (options: {
             ...stored.record,
             image: input.image ?? stored.record.image,
             docker: input.docker ?? stored.record.docker === true,
+            ...(input.timeZone === undefined ? {} : { timeZone: input.timeZone }),
           };
           // Repeating a takeover that worked must not roll back the work since.
           if (record.state === "active" && owned) {
@@ -498,7 +514,8 @@ const make = Effect.fn("WorkspaceHost.make")(function* (options: {
               if (
                 input.restart !== true &&
                 record.image === stored.record.image &&
-                record.docker === (stored.record.docker === true)
+                record.docker === (stored.record.docker === true) &&
+                record.timeZone === stored.record.timeZone
               )
                 return { continuedFrom: null };
               yield* prepare(record.image, record.docker);
@@ -932,6 +949,39 @@ const make = Effect.fn("WorkspaceHost.make")(function* (options: {
     yield* containers.install((yield* requireLocal(name)).id, packages);
   });
 
+  const enter: WorkspaceHost["Service"]["enter"] = Effect.fn("WorkspaceHost.enter")(
+    function* (name, args, terminal) {
+      const start = Effect.gen(function* () {
+        const { id, current } = yield* requireLocal(name);
+        const status = yield* containers.status(id);
+        // An interrupted save left it so.
+        if (status === "paused") yield* containers.unpause(id);
+        else if (status !== "running")
+          return yield* refuse(
+            "missing",
+            `${name} does not run here. Start it with \`roamspace start ${name}\`.`,
+          );
+        // The command removes this file when it starts. The engine does not tell.
+        const waiting = path.join("cache", `.starts-${yield* uuid}`);
+        const file = path.join(stateDir(name, current.state), waiting);
+        if (!WorkspaceContents.staysInside(stateDir(name, current.state), file))
+          return yield* refuse("local-state", `The folder /state/cache of ${name} is a link that leads out of the workspace.`);
+        // Anyone may empty the cache, also while the workspace runs.
+        yield* local(fs.makeDirectory(path.dirname(file), { recursive: true, mode: 0o700 }));
+        yield* local(fs.writeFileString(file, ""));
+        const command = yield* containers
+          .enter(id, ["sh", "-c", 'rm -f "$1"; shift; exec "$@"', "sh", `/state/${waiting}`, ...args], terminal)
+          .pipe(Effect.ensuring(Effect.ignore(fs.remove(file, { force: true }))), Effect.forkScoped);
+        for (let attempt = 0; attempt < 400 && (yield* local(fs.exists(file))); attempt += 1)
+          yield* Effect.sleep("50 millis");
+        return command;
+      });
+      // The engine refuses to start a command while a save holds the workspace still. So it starts under the lock.
+      // Once it runs, a save may go on: the command then stands still for a moment too.
+      return yield* Effect.scoped(Effect.flatMap(exclusively(name, start), Fiber.join));
+    },
+  );
+
   const status = Effect.fn("WorkspaceHost.status")(function* (name: string) {
     const found = yield* readLease(name);
     const answer = yield* Effect.result(records.read(name));
@@ -992,6 +1042,7 @@ const make = Effect.fn("WorkspaceHost.make")(function* (options: {
     status,
     exec,
     install,
+    enter,
     local: localNames,
     all,
   });

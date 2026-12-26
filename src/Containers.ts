@@ -1,4 +1,5 @@
 import * as Context from "effect/Context";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -35,6 +36,7 @@ export interface ContainerSpec {
   /** Mounted at /state. */
   readonly directory: string;
   readonly docker: boolean;
+  readonly timeZone?: string | undefined;
 }
 
 /** Relative to the workspace's state directory. The image's DOCKER_HOST names it too. */
@@ -86,6 +88,12 @@ export class WorkspaceContainers extends Context.Service<
       args: ReadonlyArray<string>,
       options?: { readonly stdin?: string; readonly show?: boolean },
     ) => Effect.Effect<string, ContainerError>;
+    /** Runs a command with this program's own input and output, however long it takes. Gives its exit code. */
+    readonly enter: (
+      id: string,
+      args: ReadonlyArray<string>,
+      terminal: boolean,
+    ) => Effect.Effect<number, ContainerError>;
     /**
      * Prepares a running workspace for `install` and for the screens of agents. Does nothing the next time for the same
      * claim, and can be repeated after an interruption.
@@ -450,6 +458,7 @@ const make = Effect.fn("WorkspaceContainers.make")(function* (options: Container
         "/tmp:rw,exec,mode=1777",
         "--env-file",
         options.loginFile,
+        ...(spec.timeZone === undefined ? [] : ["-e", `TZ=${spec.timeZone}`]),
         // It sees that it runs in a container, and would look for its own at another address.
         ...(spec.docker ? ["-e", "TESTCONTAINERS_HOST_OVERRIDE=localhost"] : []),
         "-v",
@@ -611,6 +620,25 @@ const make = Effect.fn("WorkspaceContainers.make")(function* (options: Container
     },
   );
 
+  const enter: WorkspaceContainers["Service"]["enter"] = (id, args, terminal) =>
+    runner
+      .show({
+        command: command!,
+        args: [...prefix, "exec", terminal ? "-it" : "-i", containerName(id), ...args],
+        timeout: Duration.infinity,
+        stdin: { caller: true },
+      })
+      .pipe(
+        Effect.mapError(
+          (cause) =>
+            new ContainerError({
+              operation: "run a command in the workspace",
+              detail: "it did not finish",
+              cause,
+            }),
+        ),
+      );
+
   const lent = Effect.gen(function* () {
     const args = ["ps", "-a", "--filter", "label=roamspace-lent", "--format", "{{.Names}}\t{{.State}}"];
     return (yield* call("list containers", args)).split("\n").flatMap((line) => {
@@ -734,6 +762,7 @@ const make = Effect.fn("WorkspaceContainers.make")(function* (options: Container
     exec,
     equip,
     install,
+    enter,
     lend,
     lent,
     endLent,

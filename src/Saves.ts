@@ -107,6 +107,21 @@ const summaryLine = Schema.decodeUnknownEffect(
   ),
 );
 
+/** What restic says went wrong: the first thing, and how it ended. With `--json`, each line is an object. */
+export const describeErrors = (stderr: string): string => {
+  const lines = stderr.trim().split("\n").map((line) => {
+    try {
+      const { error, message } = JSON.parse(line);
+      return String(error?.message ?? message ?? line);
+    } catch {
+      return line;
+    }
+  });
+  // The path is at the start, and the reason at the end.
+  const cut = (line: string) => (line.length > 800 ? `${line.slice(0, 400)}…${line.slice(-400)}` : line);
+  return [...new Set([lines[0]!, lines.at(-1)!])].map(cut).join("\n");
+};
+
 /** Its exit codes for a repository that does not exist, and one that another run holds. */
 const MISSING = 10;
 const LOCKED = 11;
@@ -203,7 +218,7 @@ const make = Effect.fn("WorkspaceSaves.make")(function* (options: {
     args: ReadonlyArray<string>,
     scope?: {
       readonly cwd: string;
-      readonly timeout: "30 seconds" | "12 hours";
+      readonly timeout: "2 minutes" | "12 hours";
       readonly partial: boolean;
     },
   ) {
@@ -228,7 +243,7 @@ const make = Effect.fn("WorkspaceSaves.make")(function* (options: {
           ),
         );
     // A frozen workspace cannot wait. Its save is tried again later.
-    const canWait = scope?.timeout !== "30 seconds";
+    const canWait = scope?.timeout !== "2 minutes";
     let result = yield* attempt(canWait ? ["--retry-lock", "1m", ...args] : args);
     if (result.code === LOCKED && canWait) {
       // Removes locks that were not renewed for 30 minutes, or whose process on a machine with
@@ -240,7 +255,7 @@ const make = Effect.fn("WorkspaceSaves.make")(function* (options: {
     if (result.code !== 0 && !(result.code === 3 && scope?.partial === true))
       return yield* new SaveError({
         operation,
-        detail: result.stderr.trim().slice(-400),
+        detail: describeErrors(result.stderr),
         missing: result.code === MISSING,
       });
     return result.stdout;
@@ -312,6 +327,8 @@ const make = Effect.fn("WorkspaceSaves.make")(function* (options: {
         [
           "backup",
           "--json",
+          // Otherwise it also looks at every file for an estimate that nobody sees, while the workspace may wait.
+          "--no-scan",
           "--host",
           input.name,
           "--tag",
@@ -325,7 +342,7 @@ const make = Effect.fn("WorkspaceSaves.make")(function* (options: {
         ],
         {
           cwd: input.directory,
-          timeout: input.source === "frozen" ? "30 seconds" : "12 hours",
+          timeout: input.source === "frozen" ? "2 minutes" : "12 hours",
           partial: input.source === "live",
         },
       );

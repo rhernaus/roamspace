@@ -4,7 +4,7 @@
 | --- | --- |
 | Start | [Set up](#set-up-the-first-machine) · [Reach a workspace](#reach-a-workspace) |
 | Work faster | [Commands on other machines](#run-commands-on-other-machines) · [Lend](#lend-your-own-machines) · [Rent](#rent-a-machine) |
-| Change machines | [Move](#add-a-machine-move-a-workspace) · [Bring projects and threads](#bring-projects-and-threads-along) · [After a breakdown](#when-a-machine-is-lost) |
+| Change machines | [Move](#add-a-machine-move-a-workspace) · [Bring projects and threads](#bring-projects-and-threads-along) · [Bring a large project](import.md) · [After a breakdown](#when-a-machine-is-lost) |
 | Work elsewhere | [Commands where only you can log in](#run-commands-where-only-you-can-log-in) |
 | Change a workspace | [Agents](#other-agents-and-accounts) · [Screens](#screens-for-agents) · [Debian packages](#debian-packages) · [Docker](#docker-in-a-workspace) · [Your own image](#your-own-image) |
 | Look after it | [Update](updates.md) · [Delete](#delete) · [Remove roamspace](#remove-roamspace) |
@@ -93,22 +93,38 @@ t3 project add /state/workspaces/my-project
 
 Files that Git ignores, such as `.env`, do not come along. Copy those yourself.
 
+**A large project**, with many repositories, worktrees or work that you did not push: [copy the whole folder](import.md).
+
 **A thread:** move it to the workspace with T3 Code's own [Continue on another
 machine](https://github.com/pingdotgg/t3code/blob/main/docs/user/remote-access.md#continue-a-thread-on-another-machine).
 The code and the recent conversation go along. Files that Git ignores and running programs stay behind.
 
 This also works from a Mac. roamspace itself runs on Linux, so your laptop is then only the screen.
 
+**A command from outside:** on the machine that runs the workspace, `roamspace exec demo -- <command>` runs it inside,
+with your input and output. A save can hold the workspace still for a moment, and then `docker exec` and `podman exec`
+fail. This waits instead. If you stop it halfway, the command inside can go on. Over SSH, name the program in full,
+because `~/.local/bin` is often not in the `PATH` there:
+
+```bash
+tar -c notes | ssh my-server '~/.local/bin/roamspace exec demo -- tar -x -C /state/workspaces'
+```
+
 ## Saves
 
 ![roamspace saves a workspace when its agents are done, and about every five minutes. When machine A breaks, you continue from the last save on machine B. Work after that save stays on machine A.](images/saves.svg)
 
-A save usually stops the workspace for less than a second, or for a few seconds above 1 GB. `roamspace save demo` shows
-the last save and any problem. If the bucket cannot be reached, work goes on and saves resume later. Old saves stay in
+A save usually stops the workspace for less than a second, or for a few seconds above 1 GB. With hundreds of thousands of
+files it can take 10 seconds or more, because each one is checked. After two minutes it
+gives up, and tries again later. `roamspace save demo` shows the last save and any
+problem. If the bucket cannot be reached, work goes on and saves resume later. Old saves stay in
 the bucket until you delete the workspace.
 
 **Not saved, and not moved:** what is in `/state/cache`, and Rust's `target` folders. Put other large build output in
 `/state/cache` too, because a save cannot finish while gigabytes keep changing.
+
+**After a large copy,** `roamspace save demo --now` saves the workspace at once, and waits until a save that has all of it
+is done.
 
 ## When a machine is lost
 
@@ -440,6 +456,19 @@ container wrote in your project as another user, are not saved either. `roamspac
 It needs `/dev/net/tun` and unprivileged user namespaces, which roamspace checks. The second container is [less locked
 down](how-it-works.md#security) than the workspace, so turn it on only where you need it.
 
+## Time zone
+
+A new workspace has the time zone of the machine where you created it. For a server, that is often UTC. An older one stays
+in UTC until you choose another. T3 Code uses it for
+scheduled tasks, and commands for local times. To choose another one:
+
+```bash
+roamspace start demo --time-zone Europe/Amsterdam      # it restarts
+```
+
+It moves along. `create` has the same option. A task for 09:00 then runs at 09:00 in the new time zone. Only its first run
+after the change is still at the old moment, because T3 Code planned that one already.
+
 ## Your own image
 
 For what is not in Debian, or if commands on other machines need it too, start from the image that roamspace built (`docker images localhost/roamspace`):
@@ -454,6 +483,18 @@ Push it to a registry that all your machines can reach, and use it:
 ```sh
 roamspace start demo --image registry.example.com/my-workspace:1
 ```
+
+## Tests in a browser
+
+The image has the system libraries for Chromium, but not Chromium itself, which is about 700 MB. For a project's own
+tests, run this in the workspace, and again after a move:
+
+```bash
+npx playwright install chromium
+```
+
+Playwright starts it as it should. If you start a browser in another way, add `--no-sandbox`, because its own sandbox
+does not work in a workspace. The browser of T3 Code's preview is another one. T3 Code gets it by itself.
 
 ## Delete
 

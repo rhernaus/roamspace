@@ -29,7 +29,7 @@ const makeWorld = Effect.gen(function* () {
   const directory = yield* fs.makeTempDirectoryScoped();
   const objects = new Map<string, WorkspaceRecords.StoredRecord>();
   const snapshots = new Map<string, { workspace: string; work: string }>();
-  const containers = new Map<string, { directory: string; status: "running" | "paused" }>();
+  const containers = new Map<string, { directory: string; status: "running" | "paused"; timeZone?: string | undefined }>();
   let backups = 0;
   let messageDuringStop = false;
   let size = 1;
@@ -43,6 +43,8 @@ const makeWorld = Effect.gen(function* () {
   let holdWrites = false;
   const held: Array<() => boolean> = [];
   let busy = 0;
+  const entered: string[] = [];
+  let copyTakes = 0;
   const missingImages = new Set<string>();
   const offline = new Set<string>();
   const engineDown = new Set<string>();
@@ -133,7 +135,7 @@ const makeWorld = Effect.gen(function* () {
         launch: (spec) =>
           engine(
             Effect.sync(() => {
-              containers.set(spec.id, { directory: spec.directory, status: "running" });
+              containers.set(spec.id, { directory: spec.directory, status: "running", timeZone: spec.timeZone });
               if (spec.docker) volumes.add(spec.id);
             }),
           ),
@@ -171,6 +173,11 @@ const makeWorld = Effect.gen(function* () {
         erase: () => Effect.void,
         stop: (id) => engine(Effect.sync(() => void containers.delete(id))),
         exec: () => Effect.succeed(""),
+        enter: (id) =>
+          Effect.sync(() => {
+            entered.push(containers.get(id)?.status ?? "absent");
+            return 3;
+          }),
         extract: () => Effect.void,
         lend: () => Effect.succeed({ port: 1, hostKey: "" }),
         lent: Effect.succeed([]),
@@ -224,7 +231,12 @@ const makeWorld = Effect.gen(function* () {
         unreadable: () => Effect.sync(() => unreadable),
         bytes: () => Effect.sync(() => size),
         copy: (source, target) =>
-          external(Effect.orDie(fs.copy(source, target, { overwrite: true }))),
+          external(
+            Effect.andThen(
+              copyTakes === 0 ? Effect.void : Effect.sleep(copyTakes),
+              Effect.orDie(fs.copy(source, target, { overwrite: true })),
+            ),
+          ),
         forgetAddresses: (state) =>
           Effect.orDie(fs.writeFileString(path.join(state, "unlinked"), "")),
         separateHistory: (state, epoch) =>
@@ -262,6 +274,7 @@ const makeWorld = Effect.gen(function* () {
         use((host) => host.start({ name: NAME, ...input })),
       release: use((host) => host.release(NAME)),
       save: use((host) => host.save(NAME)),
+      enter: use((host) => host.enter(NAME, ["true"], false)),
       plan: (force = false) => use((host) => host.planRemoval({ name: NAME, force })),
       remove: (force = false) =>
         use((host) =>
@@ -297,12 +310,16 @@ const makeWorld = Effect.gen(function* () {
     engineDown,
     snapshots,
     containers,
+    entered,
     docker,
     equipped,
     installed,
     volumes,
     makeUnreadable: (files: ReadonlyArray<string>) => {
       unreadable = files;
+    },
+    slowCopy: (ms: number) => {
+      copyTakes = ms;
     },
     grow: (bytes: number) => {
       size = bytes;
@@ -1038,6 +1055,25 @@ it.effect("a container that starts after its workspace moved away is stopped", (
   }).pipe(Effect.scoped, provide),
 );
 
+it.live("a command from outside starts once, and never while a save holds the workspace still", () =>
+  Effect.gen(function* () {
+    const world = yield* makeWorld;
+    const a = world.machine("a");
+    yield* a.start({ create: { image } });
+    world.slowCopy(300);
+    const during = Effect.delay(a.enter, "100 millis");
+    const [, code] = yield* Effect.all([a.save, during], { concurrency: 2 });
+    assert.strictEqual(code, 3);
+    assert.deepEqual(world.entered, ["running"]);
+    // Such as after a service that died during a save.
+    for (const container of world.containers.values()) container.status = "paused";
+    yield* a.enter;
+    world.containers.clear();
+    assert.include((yield* Effect.flip(a.enter)).message, "does not run here");
+    assert.deepEqual(world.entered, ["running", "running"]);
+  }).pipe(Effect.scoped, provide),
+);
+
 it.effect("a running turn blocks a release and an image change", () =>
   Effect.gen(function* () {
     const world = yield* makeWorld;
@@ -1102,6 +1138,32 @@ it.effect("Docker moves along and can be switched, which restarts the workspace 
     world.docker.clear();
     yield* b.supervise;
     assert.strictEqual(world.docker.size, 0);
+    assert.strictEqual(yield* b.work, "one\n");
+  }).pipe(Effect.scoped, provide),
+);
+
+it.effect("a time zone moves along, and changing it restarts the workspace once", () =>
+  Effect.gen(function* () {
+    const world = yield* makeWorld;
+    const [a, b] = [world.machine("a"), world.machine("b")];
+    const epoch = () => world.objects.get(NAME)!.record.epoch;
+    const zones = Effect.map(b.running, (all) => all.map(({ timeZone }) => timeZone));
+    yield* a.start({ create: { image, timeZone: "Europe/Amsterdam" } });
+    yield* a.write("one");
+    yield* a.release;
+    yield* b.start();
+    assert.deepEqual(yield* zones, ["Europe/Amsterdam"]);
+
+    const before = epoch();
+    yield* b.start({ timeZone: "Europe/Amsterdam" });
+    assert.strictEqual(epoch(), before, "already set");
+    yield* b.start({ timeZone: "Asia/Tokyo" });
+    assert.strictEqual(epoch(), before + 1);
+    // Later changes and restarts say nothing about it.
+    yield* b.start({ docker: true });
+    world.containers.clear();
+    yield* b.supervise;
+    assert.deepEqual(yield* zones, ["Asia/Tokyo"]);
     assert.strictEqual(yield* b.work, "one\n");
   }).pipe(Effect.scoped, provide),
 );
