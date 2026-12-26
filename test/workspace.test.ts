@@ -92,7 +92,7 @@ describe.skipIf(IMAGE === undefined)("a workspace", () => {
   };
 
   const launch = async () => {
-    if (inside("true").status === 0) await use((containers) => containers.keepChanges(ID, true));
+    if (inside("true").status === 0) await use((containers) => containers.keepChanges(ID));
     await use((containers) => containers.launch({ id: ID, name: "demo", image: IMAGE!, directory: state, docker: false }));
     assert.isTrue(await until(60, () => sh("[ -e /run/roamspace/installed ] && echo yes") === "yes"), sh("cat /var/log/roamspace.log"));
   };
@@ -199,12 +199,18 @@ describe.skipIf(IMAGE === undefined)("a workspace", () => {
 
     // A save asks for it first, so it has the last change too.
     sh("echo last | sudo tee /etc/my-last");
-    await use((containers) => containers.keepChanges(ID, false));
+    await use((containers) => containers.keepChanges(ID));
     const tar = path.join(state, "system.tar");
     assert.include(spawnSync("tar", ["tf", tar], { encoding: "utf8" }).stdout, "etc/my-last");
+    // Also what a root shell does that was there before, twice in one second, and with any name.
+    const back = "p='/opt/a\\nb'; echo 1 > \"$p\"; echo one > /etc/my-last; /usr/local/lib/roamspace/as-root keep; echo two > /etc/my-last";
+    assert.strictEqual(inside("sudo", "bash", "-c", back).status, 0);
+    await use((containers) => containers.keepChanges(ID));
+    assert.strictEqual(spawnSync("tar", ["xOf", tar, "etc/my-last"], { encoding: "utf8" }).stdout, "two\n");
+    assert.include(spawnSync("tar", ["tf", tar, "--quoting-style=literal"], { encoding: "utf8" }).stdout, "opt/a\\nb\n");
     // Without a change since, it does nothing. If it cannot be written, the old one stays.
     const before = fs.statSync(tar).mtimeMs;
-    await use((containers) => containers.keepChanges(ID, false));
+    await use((containers) => containers.keepChanges(ID));
     assert.strictEqual(fs.statSync(tar).mtimeMs, before);
     const full = "echo x > /etc/my-other; ulimit -f 1; trap '' XFSZ; /usr/local/lib/roamspace/as-root keep";
     assert.notStrictEqual(inside("sudo", "bash", "-c", full).status, 0);

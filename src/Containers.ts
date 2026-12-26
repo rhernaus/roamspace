@@ -97,7 +97,7 @@ export class WorkspaceContainers extends Context.Service<
      * Writes down what changed in the system of a running workspace, so that a save has it. Never fails. Not a part of
      * `stop`, because a copy that lost its workspace has to stop at once.
      */
-    readonly keepChanges: (id: string, isLast: boolean) => Effect.Effect<void>;
+    readonly keepChanges: (id: string) => Effect.Effect<void>;
     readonly pause: (id: string) => Effect.Effect<void, ContainerError>;
     readonly unpause: (id: string) => Effect.Effect<void, ContainerError>;
     /** Returns only after the engine confirms the container is gone. */
@@ -160,7 +160,7 @@ export interface ContainerOptions {
 const containerName = (id: string) => `roamspace-${id}`;
 const helperName = (id: string) => `${containerName(id)}-docker`;
 /** An image from before 0.15.0 has nothing to keep. See `image/as-root.sh`. */
-const KEEP = '[ ! -e /run/roamspace/began ] || exec sudo -n /usr/local/lib/roamspace/as-root keep "$@"';
+const KEEP = '[ ! -e /run/roamspace/began ] || exec sudo -n /usr/local/lib/roamspace/as-root keep';
 /**
  * What a container may ask of the kernel: all, for browsers with a sandbox of their own and programs that debug others.
  * But for two things, the kernel does not look at which container asks:
@@ -304,8 +304,8 @@ const make = Effect.fn("WorkspaceContainers.make")(function* (options: Container
     });
   });
   // A workspace that cannot do this, such as when its disk is full, must still be able to stop, save and move.
-  const keepChanges = (id: string, isLast: boolean) =>
-    execute(id, [], ["sh", "-c", KEEP, "sh", ...(isLast ? [] : ["changed"])]).pipe(
+  const keepChanges = (id: string) =>
+    execute(id, [], ["sh", "-c", KEEP]).pipe(
       Effect.asVoid,
       Effect.catch((error) =>
         Effect.logWarning(`The last changes to the system of this workspace are not kept. ${error.detail}`, { id }),
