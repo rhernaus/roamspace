@@ -23,9 +23,11 @@ others_use_sudo() { pgrep -ax sudo | grep -qv roamspace/as-root; }
 finished() { others_use_sudo || mv "$own/keeping" "$own/kept"; }
 # Another name for the archive, before a new one takes its place. That is the same file, so it cannot end halfway.
 set_aside() {
-  local old=/state/system-old.tar
+  local old=/state/system-old.tar one
   [ ! -e "$old" ] || old=/state/system-old-$(date +%Y%m%d-%H%M%S).tar
-  if ln "$changes" "$old"; then rm -f "$own/untouchable"; else echo "$1" > "$own/untouchable"; old=$changes; fi
+  # An earlier start that was cut off can have done this already.
+  for one in /state/system-old*.tar; do [ ! "$one" -ef "$changes" ] || old=$one; done
+  if [ "$old" -ef "$changes" ] || ln "$changes" "$old"; then rm -f "$own/untouchable"; else echo "$1" > "$own/untouchable"; old=$changes; fi
   echo "$1 All of it is in $old." > "$own/incomplete"
   cat "$own/incomplete"
   cp "$own/incomplete" /state/system-note && give /state/system-note || true # until news.sh has told it
