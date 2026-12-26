@@ -27,6 +27,17 @@ elif ! starts_with "$note" "$new" && starts_with "$note" "$ours"; then
   { cat "$new" && tail -c "+$(($(stat -c %s "$ours") + 1))" "$note"; } | replace "$note" || true
 fi
 if starts_with "$note" "$new" && ! cmp -s "$new" "$ours"; then replace "$ours" < "$new" || true; fi
+# T3 Code updates an agent where it finds it, and nobody here can write to the image. So the workspace gets its own copy
+# once, which comes first in PATH. If that fails, the one in the image still works. The link comes last, so half a copy
+# does not count.
+own_agent() {
+  local bin=$HOME/.local/bin/$1 package=lib/node_modules/$2
+  [ ! -x "$bin" ] || return 0
+  mkdir -p "$(dirname "$HOME/.local/$package")" && rm -rf "$HOME/.local/$package" "$bin" \
+    && cp -R --reflink=auto "/usr/local/$package" "$HOME/.local/$package" && cp -P "/usr/local/bin/$1" "$bin"
+}
+own_agent claude @anthropic-ai/claude-code || echo "This workspace has no own copy of Claude Code." >&2
+own_agent codex @openai/codex || echo "This workspace has no own copy of Codex." >&2
 # Left by the last run. The helper makes it again.
 rm -f "$XDG_CACHE_HOME/docker.sock"
 # Its device identity and what it serves are in /state, so the address moves along.

@@ -311,7 +311,8 @@ Command:    truncate -s 0 /var/log/shop/debug.log
 
 ## Other agents and accounts
 
-Claude Code and Codex are in the image. Enable T3 Code's other providers under **Settings → Providers**, and [install
+Claude Code and Codex are in the image. A workspace gets its own copy of both, which T3 Code can update. Enable T3
+Code's other providers under **Settings → Providers**, and [install
 them](https://github.com/pingdotgg/t3code/blob/main/docs/user/install.md#providers) in a T3 Code terminal if T3 Code
 does not do that itself. roamspace's own tests only cover Claude Code.
 
