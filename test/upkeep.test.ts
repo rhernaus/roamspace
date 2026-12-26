@@ -71,8 +71,15 @@ it("keeps the old one if the new one does not arrive, does not start, or has no 
   assert.strictEqual(version(), "1.0.0");
   fs.chmodSync(`${modules()}.old/stuck`, 0o700);
 
+  // Its command cannot be replaced.
+  fs.chmodSync(at(".local/bin"), 0o500);
+  assert.strictEqual(update(), "failed");
+  assert.strictEqual(version(), "1.0.0");
+  fs.chmodSync(at(".local/bin"), 0o700);
+
   assert.strictEqual(update(), "fine");
   assert.strictEqual(version(), "2.0.0");
+  assert.deepStrictEqual(fs.readdirSync(at(".local/bin")), ["codex"]);
 });
 
 it("waits while it runs", () => {

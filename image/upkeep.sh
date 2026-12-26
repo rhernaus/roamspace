@@ -38,7 +38,7 @@ agent() {
   if runs "$at"; then rm -rf "$next"; return 0; fi
   # The working one only moves aside if there is room for it, and comes back if the new one does not get there.
   rm -rf "$at.old" && [ ! -e "$at.old" ] && mv "$at" "$at.old" || { rm -rf "$next"; return 1; }
-  if mv "$next/lib/node_modules/$package" "$at" && cp -P --remove-destination "$next/bin/$name" "$HOME/.local/bin/$name"; then
+  if mv "$next/lib/node_modules/$package" "$at" && cp -P "$next/bin/$name" "$HOME/.local/bin/.$name.next" && mv -fT "$HOME/.local/bin/.$name.next" "$HOME/.local/bin/$name"; then
     rm -rf "$at.old" "$next"
   else
     rm -rf "$at" "$next"

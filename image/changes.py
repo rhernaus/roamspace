@@ -82,7 +82,7 @@ def is_as_packaged(path: str, known: str) -> bool:
 def is_made_again(path: str) -> bool:
     """A link that update-ca-certificates makes: to a certificate that it knows, or to such a link by the hash of its name."""
     to = os.readlink(path)
-    if "/" not in to and os.path.islink(os.path.join(os.path.dirname(path), to)):
+    if re.fullmatch(r"[0-9a-f]{8}\.\d+", os.path.basename(path)) and "/" not in to and os.path.islink(os.path.join(os.path.dirname(path), to)):
         to = os.readlink(os.path.join(os.path.dirname(path), to))
     return re.match(r"/usr/(local/)?share/ca-certificates/", to) is not None
 
