@@ -381,7 +381,8 @@ tests, run this in the workspace, and again after a move:
 npx playwright install chromium
 ```
 
-The browser of T3 Code's preview is another one. T3 Code gets it by itself.
+Playwright starts it as it should. If you start a browser in another way, add `--no-sandbox`, because its own sandbox
+does not work in a workspace. The browser of T3 Code's preview is another one. T3 Code gets it by itself.
 
 ## Delete
 
