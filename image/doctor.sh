@@ -8,7 +8,7 @@ free() { df --output=avail -BG "$1" | tail -1 | tr -dc 0-9; }
 
 check "T3 Code answers" FAIL "Ask the user to run \`roamspace restart\` for this workspace." curl -fsS http://127.0.0.1:3773/.well-known/t3/environment
 check "sudo" FAIL "The workspace needs a restart with the newest roamspace." sudo -n true
-check "the internet" FAIL "Is the machine online?" curl -fsSI http://archive.ubuntu.com
+check "the internet" FAIL "Is the machine online?" curl -fsSI https://github.com
 check "screens" WARN "The machine needs Podman, or Docker 28 or newer. See /tmp/session.log and /var/log/roamspace.log." screens list
 check "the browser's own sandbox" WARN "Chromium starts without it here." unshare -Ur chroot / true
 check "its own systemd" WARN "See /tmp/session.log." systemctl --user is-active screens.service
