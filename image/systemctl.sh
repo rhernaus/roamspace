@@ -58,13 +58,22 @@ case $name in
     run "$@"
     ;;
   systemctl)
-    words=() now=
-    for word; do case $word in --now) now=1 ;; -*) ;; *) words+=("$word") ;; esac; done
+    words=() now='' quiet=''
+    for word; do case $word in --now) now=1 ;; -q | --quiet) quiet=1 ;; -*) ;; *) words+=("$word") ;; esac; done
     verb=${words[0]:-} status=0
+    # While a package installs, nothing starts unless this allows it, and nobody reads advice. Ubuntu's own tools ask it too.
+    if [ -n "${DPKG_MAINTSCRIPT_NAME:-}" ]; then
+      allowed=()
+      for unit in "${words[@]:1}"; do /usr/sbin/policy-rc.d "${unit%.service}" "$verb" > /dev/null 2>&1; [ $? = 101 ] || allowed+=("$unit"); done
+      case $verb in
+        enable) exit 0 ;;
+        start | stop | restart | reload | try-restart | force-reload) words=("$verb" "${allowed[@]}") ;;
+      esac
+    fi
     case $verb in
       start | stop | restart | reload | status | try-restart | force-reload | is-active)
         for unit in "${words[@]:1}"; do
-          if [ "$verb" = is-active ]; then run "$unit" status > /dev/null 2>&1 && echo active || { echo inactive; status=3; }
+          if [ "$verb" = is-active ]; then run "$unit" status > /dev/null 2>&1 && word=active || word=inactive status=3; [ -n "$quiet" ] || echo $word
           else run "$unit" "$verb" || status=$?; fi
         done
         ;;

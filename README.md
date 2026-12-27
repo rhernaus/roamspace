@@ -175,8 +175,8 @@ step in the guide](docs/guide.md#set-up-the-first-machine)
 
 - **Agents:** Claude Code, Codex and OpenCode are in the image. T3 Code's other providers [work
   too](docs/guide.md#other-agents-and-accounts).
-- **Tools:** compilers, Postgres, Redis, `git`, `gh`, `glab` and T3 Code's browser. Agents are root in it, and
-  [every file stays](docs/guide.md#what-agents-can-change), as on any computer.
+- **Tools:** the basics, such as a C compiler, Python, Node, `git`, `gh`, `glab` and Chrome. Agents are root in it, install
+  what your project needs, and [every file stays](docs/guide.md#what-agents-can-change), as on any computer.
 - **Docker:** each workspace has [a Docker of its own](docs/guide.md#docker-in-a-workspace). Its volumes are saved and move along.
 - **GPU and Android emulators:** with `--devices`, it can use [the GPU and KVM](docs/guide.md#gpu-and-virtual-machines) of
   its machine.

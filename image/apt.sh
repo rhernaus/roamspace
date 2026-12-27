@@ -9,7 +9,8 @@ if [ "$verb" != update ] && [ -n "$verb" ] && ! compgen -G '/var/lib/apt/lists/*
 case $name:$verb in
   apt-cache:* | *: | *:look | *:search | *:show | *:list | *:policy | *:depends | *:rdepends | *:changelog | *:download | *:source | *:help) exec "$real" "$@" ;;
 esac
-# Something else can be installing, such as upkeep.sh.
-wait=(-o DPkg::Lock::Timeout=600)
-[ "$(id -u)" = 0 ] && exec "$real" "${wait[@]}" "$@"
-exec sudo -n "$real" "${wait[@]}" "$@"
+# Something else can be installing, such as upkeep.sh. And packages such as Postgres need our systemctl: Ubuntu's own finds no
+# systemd for the whole system, and then they fail.
+own=(-o DPkg::Lock::Timeout=600 -o DPkg::Path=/opt/roamspace/bin:/usr/sbin:/usr/bin:/sbin:/bin)
+[ "$(id -u)" = 0 ] && exec "$real" "${own[@]}" "$@"
+exec sudo -n "$real" "${own[@]}" "$@"

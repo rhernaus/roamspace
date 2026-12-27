@@ -9,15 +9,24 @@ if [[ $session =~ ^[A-Za-z0-9-]{8,64}$ ]]; then
   fi
   mkdir -p "$here" && touch "$here/$session"
 fi
-# Is there a newer roamspace? upkeep.sh looked. At most once a day for each version.
-said=/state/home/.config/roamspace
+# Of sessions that start at the same moment, only one hears the rest.
+said=/state/home/.config/roamspace waiting=/state/home/.local/state/roamspace/waiting
+mkdir -p $said && exec 9> $said/lock && flock 9 || exit 0
 if [ -s /state/system-note ]; then
   echo "About this workspace: $(cat /state/system-note) Tell the user, and put back what your work needs."
   rm -f /state/system-note
 fi
+# From here on it is about updates, at most once a day.
+[ ! -e /state/no-updates ] || exit 0
+# Which ones wait? upkeep.sh looked. If someone installed packages since, it first has to look again.
+if [ -s $waiting ] && [ $waiting -nt /var/lib/dpkg/status ] && [ -z "$(find $said/told-updates -mmin -1440 2> /dev/null)" ]; then
+  touch $said/told-updates
+  echo "Updates wait in this workspace: $(cat $waiting). Only security fixes, Google Chrome and the agents themselves are updated automatically. Install these if that suits your work now, or tell the user that you can."
+fi
+# Is there a newer roamspace? For each version.
 version=$(cat /state/home/.local/state/roamspace/newest 2> /dev/null) || exit 0
 mine=$(cat /run/away/out/version 2> /dev/null) || exit 0
 [ -n "$version" ] && [ "$version" != "$mine" ] && [ "$(printf '%s\n' "$mine" "$version" | sort -V | tail -1)" = "$version" ] || exit 0
 [ ! -e "$said/skip-$version" ] && [ -z "$(find "$said/told-$version" -mmin -1440 2> /dev/null)" ] || exit 0
-mkdir -p "$said" && touch "$said/told-$version"
+touch "$said/told-$version"
 echo "roamspace $version is out. This workspace runs on $mine. At the end of your next reply, tell the user in one line, with https://github.com/rhernaus/roamspace/releases/tag/v$version. They update with \`roamspace update\` on the machine, not in here. If they do not want it: touch $said/skip-$version"

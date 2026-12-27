@@ -605,8 +605,9 @@ const make = Effect.fn("WorkspaceContainers.make")(function* (options: Container
   const own = (directory: string) => Effect.asVoid(runAsRoot("give files to you", ["chown", "-hR", podman ? "0:0" : options.user, directory]));
   const adopt = (from: string, state: string) =>
     runAsRoot("copy the workspace's files", [
-      // With the old cache, which no save had: agents also did their work in there.
-      "sh", "-c", 'mkdir -m 700 "$2" && cd "$1" && find . -mindepth 1 -maxdepth 1 -exec cp -a --reflink=auto -t "$2" {} + && { [ ! -f "$2/packages" ] || mv -n "$2/packages" "$2/.packages-before-0.18.0"; }', "sh", from, state,
+      // With the old cache, which no save had: agents also did their work in there. The list tells as-root.sh that the system is a
+      // new one, also if nobody had installed something.
+      "sh", "-c", 'mkdir -m 700 "$2" && cd "$1" && find . -mindepth 1 -maxdepth 1 -exec cp -a --reflink=auto -t "$2" {} + && { if [ -f "$2/packages" ]; then mv -n "$2/packages" "$2/.packages-before-0.18.0"; else touch "$2/.packages-before-0.18.0"; fi; }', "sh", from, state,
     ]);
 
   const canRun = Effect.suspend(() =>
