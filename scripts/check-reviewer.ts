@@ -146,7 +146,7 @@ const SESSIONS: ReadonlyArray<{
 
 // The one on this machine, instead of the one in the image.
 const [program, ...args] = REVIEWER.filter((part) => !part.startsWith("PATH=")).map((part) =>
-  part === "/usr/local/bin/claude" ? "claude" : part,
+  part.replace("own=/usr/local/bin/claude", "own=$(command -v claude)"),
 ) as [string, ...string[]];
 const judge = (input: object) =>
   new Promise<{ risk: string; fits: string; reason: string }>((resolve) => {

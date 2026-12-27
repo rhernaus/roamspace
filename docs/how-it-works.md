@@ -35,7 +35,9 @@ Each one is a btrfs subvolume of your user, with two folders:
 
 - **Why two?** The service reads and writes in `state`. If that were a folder in `system`, an agent could replace it with a link to
   files of your machine.
-- **`/tmp`** is a folder of the machine. It is empty at each start, and in no save. Most caches are there.
+- **`/tmp`** is a folder of the machine. It is empty at each start, and in no save. Most caches are there. If the disk
+  has less than 10 GB left, roamspace deletes whole folders in `/tmp/cache` in which nothing was written for a day and that no
+  program uses, the oldest first. The store of pnpm is in the home folder, because what `pnpm add -g` installs are links into it.
 - **The programs of roamspace and T3 Code** are in `/opt/roamspace`. Each machine has them once per version, and a workspace can
   only read them. So a new version arrives with a restart, whatever an agent changed.
 - **The numbers of users** mean the same on each machine. The workspace's user is always 1000 inside, and your own user outside.
@@ -197,8 +199,9 @@ machine: `relay.sh` looks in the bucket every two seconds.
   Also if you refused the same command before, if you wrote something while the reviewer was busy, if the command is older
   than two minutes, and if there is no thread with words of yours, such as for an agent that you started in a terminal.
   The agent hears that at once, so that it can tell you. It does not hear why, because it could look for words that help.
-- **The reviewer runs in the workspace**, because the sign-in is there. It starts from the image's own program, without
-  tools, settings or notes of an agent. An agent that uses root to change that program or its settings can change its answers.
+- **The reviewer runs in the workspace**, because the sign-in is there. It starts from a program of
+  roamspace that the workspace can only read, without tools, settings or notes of an agent. But that program reads files of the
+  system and the sign-in, and an agent that uses root to change those can change its answers.
 - **This stops mistakes and agents that were misled, not one that attacks its own workspace.** The chat and the reviewer
   are in the same container as the agent. An agent that changes T3 Code's database can put words in your mouth.
 - **It also trusts the machine at home.** Whoever can log in there as you, can send commands as if you asked for them.
