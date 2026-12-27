@@ -55,7 +55,7 @@ everything in `~/.roamspace/storage`. The saves in it are encrypted.
 | **If that machine breaks** | You need [a second copy](#a-second-copy), or all saves are gone | The saves are safe |
 | **Rented machines and `relay.sh`** | Only [with an address on the internet](#an-address-on-the-internet), or on your tailnet | They work |
 
-Old saves stay until you delete the workspace, so the folder grows: look with `du -sh ~/.roamspace/storage`.
+How large is it? Look with `du -sh ~/.roamspace/storage`. [Which old saves stay](#delete-old-saves) is your choice.
 
 The first `roamspace machine add` gives the storage an address on your tailnet, with `tailscale serve`. If Tailscale does
 not allow that, roamspace shows the command to run.
@@ -215,8 +215,8 @@ tar -c notes | ssh my-server '~/.local/bin/roamspace exec demo -- tar -x -C /sta
 Work goes on during a save: roamspace takes a snapshot of the workspace's disk, and uploads what changed.
 
 `roamspace save demo` shows until when the last save has your work, and any problem. If the storage cannot be reached, work goes
-on and saves resume later. Old saves stay there, so you can [get a file back](#get-a-file-or-folder-back). To limit how many, [delete old
-ones](#delete-old-saves).
+on and saves resume later. From older saves, you can [get a file back](#get-a-file-or-folder-back). [Which of them stay](#delete-old-saves) is
+your choice.
 
 **Every file is saved and moves,** wherever it is in the workspace, also sign-ins. Only `/tmp` is not. Most caches are there, so
 downloads and builds can take longer after a restart.
@@ -247,14 +247,16 @@ is in none. A save from before 0.18.0 only has `/state`.
 
 ### Delete old saves
 
-All saves stay, until you choose what to keep. This is one choice, for all your workspaces and on all your machines:
+**A new setup deletes old saves by itself.** Did you set up before 0.20.0? Then all saves stay, until you choose what to keep. This is one
+choice, for all your workspaces and on all your machines. A new setup begins with this one:
 
 ```sh
 roamspace thin --days 2 --daily 30 --monthly 12
 ```
 
 It keeps all saves of the last 2 days, then the last one of each day for 30 days, and then the last one of each month for
-12 months. The newest save of a workspace always stays, and so does the last one from before those 2 days. First it says how many saves this deletes, and asks.
+12 months. The newest save of a workspace always stays, and so does the last one from before those 2 days. If you run it, it first says how many saves
+this deletes, and asks.
 
 **roamspace then does it every day,** on the machine that has the workspace. `roamspace thin` shows your choice, and
 counts in the storage how many saves still have to go. If deleting fails, `roamspace list` says why, and it is tried again

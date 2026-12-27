@@ -615,6 +615,11 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
           storedKey === undefined && invite.saveKey !== null ? Effect.ignore(fs.remove(files.saveKey)) : Effect.void,
         ),
       );
+      // Only with a new save key: whoever has one already has a setup, which goes on as it was.
+      if (existing === undefined && invite.saveKey === null)
+        yield* makePolicy(Context.get(ports, WorkspaceRecords.WorkspaceRecords)).begin.pipe(
+          Effect.mapError((cause) => new WorkspaceSetupError({ detail: cause.message, cause })),
+        );
       // Another machine keeps it now. This older copy must never decide again who runs what. If this breaks off,
       // nothing starts here until the machine is added again.
       if (own === undefined && kept !== undefined) {

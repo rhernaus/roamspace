@@ -175,6 +175,23 @@ it.live("setup changes from Docker to Podman, but not while a workspace runs wit
   }),
 );
 
+it.live.skipIf(REAL !== undefined)("only a new setup begins with a choice of old saves to delete", () =>
+  Effect.gen(function* () {
+    const { machine } = world();
+    const [one, two] = [machine("one"), machine("two")];
+    const keep = one.use((it) => Effect.flatMap(it.policy, ({ read }) => read));
+    const { saveKey } = yield* one.setup(null);
+    assert.deepStrictEqual(yield* keep, { days: 2, daily: 30, monthly: 12 });
+    // As if it was set up with an older version, which left no choice.
+    const [choice] = [...one.mine.objects.keys()].filter((key) => key.endsWith("/keep.json"));
+    assert.isTrue(one.mine.objects.delete(choice!));
+    yield* one.setup(null);
+    const invite = yield* one.use((it) => it.invite("two", false));
+    yield* two.setup(invite.storage, saveKey);
+    assert.isNull(yield* keep);
+  }),
+);
+
 it.live("without a bucket, the first machine keeps the storage itself, and only it can reach that", () =>
   Effect.gen(function* () {
     const { machine } = world();

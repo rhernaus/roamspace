@@ -34,7 +34,7 @@ import * as WorkspaceMachine from "./Machine.ts";
 import { WorkspaceStorage } from "./Records.ts";
 import { lineFor } from "./relay.ts";
 import { TESTED_T3 } from "./t3.ts";
-import type { Keep } from "./thinning.ts";
+import { type Keep, KEEP } from "./thinning.ts";
 
 const nameArgument = Argument.String("name").pipe(
   Argument.withDescription("Workspace name: lowercase letters, digits and dashes."),
@@ -157,6 +157,9 @@ const setupCommand = Command.make("setup", {
             `\nIt keeps the saves of all your workspaces, in ${keeps}. So leave this machine on, and keep a second copy. This says how:\n  https://github.com/rhernaus/roamspace/blob/main/docs/guide.md#a-second-copy`,
           );
         if (first && Option.isNone(flags.saveKey)) {
+          yield* Console.log(
+            `\nOld saves are deleted by themselves. Each workspace keeps ${describeKeep(KEEP)}. To keep all: roamspace thin --off. To choose something else: roamspace thin --help`,
+          );
           const warning = "Without it nobody can open your saves, and it cannot be recovered";
           // What an agent or a script runs ends up in a transcript.
           yield* Console.log(
@@ -690,8 +693,6 @@ const describeKeep = ({ days, daily, monthly }: Keep) =>
     ...(daily > days ? [`the last one of each day for ${daily} days`] : []),
     ...(monthly > 0 ? [`the last one of each month for ${monthly === 1 ? "a month" : `${monthly} months`}`] : []),
   ].join(", ");
-const KEEP: Keep = { days: 2, daily: 30, monthly: 12 };
-
 const thinCommand = Command.make("thin", {
   ...homeFlag,
   days: Flag.Int("days").pipe(Flag.withDescription(`Keep all saves of so many days. ${KEEP.days} if you never said.`), Flag.optional),
