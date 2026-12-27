@@ -234,10 +234,10 @@ def environment(pid: int) -> dict[str, str]:
 def session_of(pid: int) -> str:
     """Of the agent whose shell started it. bash-env.sh says which one that is, for as long as no other agent came in between."""
     env = environment(pid)
-    known = [env.get("CLAUDE_CODE_SESSION_ID", ""), env.get("CODEX_THREAD_ID", "")]
+    known = [env.get(name, "") for name in ("CLAUDE_CODE_SESSION_ID", "CODEX_THREAD_ID", "OPENCODE_SESSION_ID")]
     if env.get("ROAMSPACE_SESSIONS") == "/".join(known):
         return env.get("ROAMSPACE_SESSION", "")
-    return "" if all(known) else "".join(known)
+    return "" if len(list(filter(None, known))) > 1 else "".join(known)
 
 
 def parent(pid: int) -> int:
