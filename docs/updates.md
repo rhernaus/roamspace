@@ -61,11 +61,17 @@ Each workspace gets [a Docker of its own](guide.md#docker-in-a-workspace) at its
 along.
 
 - **Did you turn it off before, with `--no-docker`?** An older version did not write that down, so it comes on once. Turn it off
-  again with `roamspace start demo --no-docker`. From now on, that stays, also after a move.
-- **Restart it before you move it.** At that restart, Docker takes along the volumes that it already has, and only then do they move.
-  That can take minutes for large ones. The workspace works meanwhile, and `docker` waits. The first save after it is larger, once.
+  again with `roamspace start demo --no-docker`, also before that restart. From now on, that stays, also after a move.
+- **Restart it before you move it.** At that restart, Docker takes along the volumes that it already has. Until it has them all, `roamspace
+  release` and `move` refuse, and name them. That can take minutes for large ones. The workspace works meanwhile, and `docker` waits. The
+  first save after it is larger, once.
+- **That needs room.** Podman's volumes are mostly on another disk than the workspaces. Then the largest volume has to fit on the disk of the
+  workspaces, with 1 GB to spare. If it does not, Docker does not start, `roamspace list` says how much it needs, and the volume stays where it is.
+- **Can Docker not work on that machine, or do you not need them?** Then release or move it with `--leave-volumes`. They stay on that machine, and
+  come along after the next start there. Only `roamspace delete` there deletes them.
 - **Were there volumes on several machines?** Each machine takes its own along when the workspace starts there. If two have the same
-  name, the older one becomes `<name>.old-1`.
+  name, the older one becomes `<name>.old-1`. The labels of the ones that come later stay behind. Compose then uses such a volume, but
+  warns each time that it did not create it, and `docker compose down -v` does not delete it.
 - **Update all machines at the same time.** An older version starts the workspace without Docker, and forgets `--no-docker`. The volumes
   stay on its disk.
 - **A machine that misses something for Docker** starts the workspace without it, and `roamspace list` says what to do.

@@ -669,10 +669,12 @@ of your machine. Published ports are on the workspace's `localhost`. Mount only 
 
 | | In saves, and after a move |
 | --- | --- |
-| **Volumes**, also those without a name | Yes, with their labels, users and rights. A database continues as after a loss of power |
-| **Images and containers** | No. `docker compose up` gets and makes them again, with the same volumes |
+| **Volumes with a name** | Yes, with their labels, users and rights. A database continues as after a loss of power |
+| **Volumes without a name** | Yes, but a new container does not use them. So give each volume with data a name, as `db:` in a Compose file |
+| **Images and containers** | No. `docker compose up` gets and makes them again, with the same named volumes |
 
-- **Large volumes make large saves.** `docker volume prune` deletes the ones without a name that no container uses.
+- **After a move, no container uses the volumes without a name**, and `docker volume prune` then deletes them. First look with
+  `docker volume ls` if you need one. Before a move, it deletes what containers no longer use, which makes saves smaller.
 - **A volume as it was before:** `roamspace restore demo /images/volumes/<volume> --to <folder>`. An agent can do that with
   `workspace-restore /images/volumes/<volume>`. That puts the files in the workspace, and not in Docker.
 - **T3 Code does not wait for it.** Docker is ready a few seconds after a start, and `docker` waits for that.

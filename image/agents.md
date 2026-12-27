@@ -49,8 +49,9 @@ It can stop between turns and continue on another machine.
   page, a headless browser is faster: `google-chrome`, or Playwright's `channel: "chrome"`.
   Show pages to the user with T3 Code's preview tools. The browser on your screen stays signed in to websites, also for later sessions.
 - **Docker** works, with `docker` and `docker compose`, unless the user turned it off. Mount only folders under `/state`. Volumes are saved and
-  move along. Images and containers do not, so keep data in volumes, and the commands that make a container in a file. If the
-  machine misses something for Docker, `docker` says what. Tell the user.
+  move along. Images and containers do not, so keep the commands that make a container in a file, and data in volumes **with a name**: a new
+  container does not use one without. After a move, no container uses those, so look at them before `docker volume prune`, which deletes them. If
+  the machine misses something for Docker, `docker` says what. Tell the user.
 - **GPU and KVM** are there only if the user turned them on, on the machine itself: `roamspace start <workspace> --devices`. That
   restarts the workspace.
 - **About roamspace:** the user runs `roamspace` on the machine itself, not in here. For questions about it, read

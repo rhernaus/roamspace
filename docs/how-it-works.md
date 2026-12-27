@@ -60,10 +60,11 @@ Docker runs in a second container, the helper, with the network and `/state` of 
 - **Docker's list of volumes is in that folder too**, with their labels. So a new Docker on another machine knows them all, and
   Compose does as well.
 - **Volumes from before 0.19.0** were in the Podman volume. The helper takes them along before Docker starts, one by one. Each is
-  copied, written to the disk and given its name, and only then is the old one deleted. So a stop at any moment loses nothing. If both have a
-  volume with the same name, the older one becomes `<name>.old-1`.
+  copied, written to the disk and given its name, and only then is the old one deleted. So a stop at any moment loses nothing, and no save
+  has half a volume. A random mark in both says that one is the copy of the other. Without it, a volume with the same name is another one, and the older
+  one becomes `<name>.old-1`. A release looks for old volumes itself, without Docker, and refuses while there are any.
 - **Nothing waits for the helper:** not T3 Code, and not a save. The service looks at it every ten seconds. If it ends again and
-  again, the service tries less often, up to every five minutes.
+  again, the service tries less often, up to every five minutes. It also starts it again if the socket in `/tmp` is gone.
 - **An older roamspace starts such a workspace without Docker**, and leaves the volumes on the disk. It also forgets `--no-docker`.
 
 ## One owner at a time
