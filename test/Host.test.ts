@@ -388,6 +388,7 @@ const makeWorld = Effect.gen(function* () {
       start: (input?: Omit<WorkspaceHost.StartInput, "name">) =>
         use((host) => host.start({ name: NAME, ...input })),
       release: use((host) => host.release(NAME)),
+      releaseWithoutVolumes: use((host) => host.release(NAME, true)),
       save: use((host) => host.save(NAME)),
       history: (wanted?: string) => use((host) => host.history(NAME, wanted)),
       bring: (wanted: string, to: string, save?: string) =>
@@ -1874,6 +1875,90 @@ it.effect("Docker only runs beside the copy that this machine has, also after a 
         yield* b.release;
         assert.strictEqual(world.docker.size, 0, label);
         assert.strictEqual(yield* b.docker, "off", label);
+        return crashed;
+      }),
+    ),
+  ).pipe(provide),
+);
+
+it.effect("one of before 0.19.0 that runs without Docker keeps the choice for that, and goes on", () =>
+  Effect.gen(function* () {
+    const world = yield* makeWorld;
+    const a = world.machine("a");
+    yield* a.start({ create: { image, docker: false } });
+    // It wrote nothing for a workspace without.
+    const { docker: _docker, ...record } = world.objects.get(NAME)!.record;
+    world.objects.set(NAME, { record, etag: JSON.stringify(record) });
+    const { epoch, claim } = record;
+    yield* a.start({ docker: false });
+    assert.deepInclude(world.objects.get(NAME)!.record, { docker: false, epoch, claim }, "it did not restart");
+    yield* a.save;
+    yield* a.start({ restart: true });
+    assert.strictEqual(yield* a.docker, "off");
+  }).pipe(Effect.scoped, provide),
+);
+
+it.effect("a workspace does not leave without its volumes from before 0.19.0, unless its owner wants that", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const world = yield* makeWorld;
+    const [a, b] = [world.machine("a"), world.machine("b")];
+    const lease = Effect.map(fs.readFileString(path.join(a.disk, NAME, "lease.json")), (text) => JSON.parse(text));
+    const refused = Effect.map(Effect.flip(a.release), ({ message }) => message);
+    yield* a.start({ create: { image } });
+    const { id } = yield* lease;
+    world.left.set(id, ["db", "a\nb"]);
+    // Nothing started Docker for this, and nothing stopped.
+    const running = yield* a.running;
+    assert.include(yield* refused, 'in no save yet, so they would stay on this machine: db, "a\\nb". Docker is taking them along');
+    assert.deepStrictEqual([world.docker.size, world.uploads.length, yield* a.running], [0, 0, running]);
+
+    const older = yield* lease;
+    delete older.current.docker;
+    yield* fs.writeFileString(path.join(a.disk, NAME, "lease.json"), JSON.stringify(older));
+    assert.include(yield* refused, `run \`roamspace restart ${NAME}\``);
+    yield* a.start({ restart: true, docker: false });
+    assert.include(yield* refused, `it is off. Turn it on with \`roamspace start ${NAME} --docker\``);
+    yield* a.start({ docker: true });
+    world.makeUnable("run Docker");
+    world.containers.clear();
+    assert.include(yield* refused, `run \`roamspace start ${NAME}\``);
+
+    // Its owner can go on, also where Docker never works. They stay there for the next time.
+    yield* a.start();
+    yield* a.releaseWithoutVolumes;
+    assert.isTrue(world.left.has(id));
+    yield* b.start();
+    yield* b.release;
+    world.makeUnable(undefined);
+    yield* a.start();
+    assert.include(yield* refused, "db");
+    assert.deepStrictEqual([yield* a.docker, yield* a.docker], ["starting", "ready"]);
+    yield* a.release;
+  }).pipe(Effect.scoped, provide),
+);
+
+it.effect("no save has half a volume, and no crash lets a workspace go without the others", () =>
+  atEveryStep((at, when) =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const world = yield* makeWorld;
+        const a = world.machine("a");
+        yield* a.start({ create: { image } });
+        const [container] = yield* a.running;
+        for (const one of ["done", ".next"]) yield* fs.makeDirectory(path.join(container!.directory, "volumes", one, "_data"), { recursive: true });
+        const [id] = world.containers.keys();
+        world.left.set(id!, ["db"]);
+        const crashed = yield* world.crashing(at, when, Effect.all([a.save, Effect.exit(a.release)]));
+        yield* a.supervise;
+        assert.strictEqual(world.objects.get(NAME)!.record.state, "active", `step ${at} ${when}`);
+        assert.isTrue(yield* fs.exists(path.join((yield* a.running)[0]!.directory, "volumes/.next")), "Docker goes on with it");
+        yield* a.save;
+        yield* a.releaseWithoutVolumes;
+        assert.isTrue(world.uploads.every(({ volumes }) => volumes.join() === "done"), `step ${at} ${when}`);
         return crashed;
       }),
     ),

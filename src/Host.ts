@@ -203,8 +203,8 @@ export class WorkspaceHost extends Context.Service<
     readonly shareImage: (
       image: string,
     ) => Effect.Effect<"not here yet" | "kept" | "nothing to do", WorkspaceHostError>;
-    /** Saves it, and lets another machine continue with it. */
-    readonly release: (name: string) => Effect.Effect<void, WorkspaceHostError>;
+    /** Saves it, and lets another machine continue with it. With `leaveVolumes`, also if it has some from before 0.19.0 that then stay. */
+    readonly release: (name: string, leaveVolumes?: boolean) => Effect.Effect<void, WorkspaceHostError>;
     /** Saves without stopping. A running turn is saved as if the machine had lost power. */
     readonly save: (name: string) => Effect.Effect<string, WorkspaceHostError>;
     /** What its saves have at `file`, or all of them without one. Also of a workspace on another machine. */
@@ -673,8 +673,15 @@ const make = Effect.fn("WorkspaceHost.make")(function* (options: {
                 (input.docker ?? hasDocker) === hasDocker &&
                 record.devices === (stored.record.devices === true) &&
                 record.timeZone === stored.record.timeZone
-              )
+              ) {
+                // Then only the record does not have the choice yet, and the next start reads that.
+                if (record.docker !== (stored.record.docker !== false)) {
+                  const { docker: _docker, ...others } = stored.record;
+                  if (!(yield* records.write(name, { ...others, ...(record.docker ? {} : { docker: false }) }, stored.etag)))
+                    return yield* refuse("claimed-first", `Another machine claimed ${name} first.`);
+                }
                 return { continuedFrom: null };
+              }
               yield* prepare(record.image);
               // Most of the work, while the workspace still runs.
               if (lease.current!.disk !== true) ready = yield* furnish(name, lease, record.image);
@@ -876,6 +883,12 @@ const make = Effect.fn("WorkspaceHost.make")(function* (options: {
     return { record: stored.record, whole: lease.current!.disk === true, directory: stateDir(name, lease.current!.state) };
   });
 
+  /** Of a volume that Docker is taking along, this is what it has until now. It still has all of it beside the disk. */
+  const dropHalfVolume = Effect.fn("WorkspaceHost.dropHalfVolume")(function* (directory: string) {
+    const half = path.join(directory, "volumes/.next");
+    if (yield* local(fs.exists(half))) yield* containers.erase(half);
+  });
+
   const save = Effect.fn("WorkspaceHost.save")(function* (name: string) {
     const stage = stageDir(name);
     const { record, whole } = yield* exclusively(
@@ -895,9 +908,10 @@ const make = Effect.fn("WorkspaceHost.make")(function* (options: {
       }),
     );
     // Not under the lock: a slow upload must not delay the ownership check.
-    const snapshot = yield* saves
-      .backup({ name, workspace: record.workspace, directory: stage, parent: record.snapshot, whole })
-      .pipe(Effect.ensuring(Effect.ignore(discard(stage))));
+    const snapshot = yield* dropHalfVolume(stage).pipe(
+      Effect.andThen(saves.backup({ name, workspace: record.workspace, directory: stage, parent: record.snapshot, whole })),
+      Effect.ensuring(Effect.ignore(discard(stage))),
+    );
     yield* exclusively(
       name,
       Effect.gen(function* () {
@@ -1036,7 +1050,27 @@ const make = Effect.fn("WorkspaceHost.make")(function* (options: {
     return chosen.surplus.length;
   });
 
-  const release = Effect.fn("WorkspaceHost.release")(function* (name: string) {
+  /** They are beside the images, where no save has them. So the next machine would start without. */
+  const mustHaveVolumes = Effect.fn("WorkspaceHost.mustHaveVolumes")(function* (name: string, lease: Lease, record: WorkspaceRecords.WorkspaceRecord) {
+    const left = yield* containers.leftVolumes(lease.id);
+    if (left.length === 0) return;
+    // An agent can have given a folder any name.
+    const names = left.slice(0, 20).map((one) => (/^[\w. -]+$/u.test(one) ? one : JSON.stringify(one)));
+    const isRunning = (yield* containers.status(lease.id)) === "running";
+    const { disk, docker } = lease.current!;
+    const todo =
+      record.docker === false || docker === false
+        ? `Docker takes them along, but it is off. Turn it on with \`roamspace start ${name} --docker\`, and try again once \`docker volume ls\` works in the workspace.`
+        : isRunning && disk === true && docker === true
+          ? "Docker is taking them along to the disk of the workspace. Try again in a few minutes. If it does not get ready, `roamspace list` says why, such as that the disk has no room."
+          : `Docker takes them along when the workspace starts: run \`roamspace ${isRunning ? "restart" : "start"} ${name}\`, and try again once \`docker volume ls\` works in the workspace.`;
+    return yield* refuse(
+      "local-state",
+      `${name} has volumes of Docker from before 0.19.0 that are in no save yet, so they would stay on this machine: ${names.join(", ")}${left.length > names.length ? `, and ${left.length - names.length} more` : ""}. ${todo} Or let them stay with --leave-volumes: nothing deletes them, and they come along after the next start on this machine.`,
+    );
+  });
+
+  const release: WorkspaceHost["Service"]["release"] = Effect.fn("WorkspaceHost.release")(function* (name, leaveVolumes = false) {
     const releasing = Effect.gen(function* () {
       const { stored, lease } = yield* owned(name);
       if (stored.record.state === "saved") {
@@ -1044,16 +1078,19 @@ const make = Effect.fn("WorkspaceHost.make")(function* (options: {
         yield* keep(name, releasedAs(lease, stored.record));
         return;
       }
+      if (!leaveVolumes) yield* mustHaveVolumes(name, lease, stored.record);
       // Old saves can be on their way out for minutes. The workspace goes on meanwhile.
       yield* saves.free(stored.record.workspace);
       yield* mustHaveFiles(name, lease, stored);
       // If it died during a turn and cannot start here again, that turn never ends.
       if (["running", "paused"].includes(yield* containers.status(lease.id))) yield* stopIdle(name, lease);
       else yield* containers.stop(lease.id);
+      const directory = stateDir(name, lease.current!.state);
+      yield* dropHalfVolume(directory);
       const snapshot = yield* saves.backup({
         name,
         workspace: stored.record.workspace,
-        directory: stateDir(name, lease.current!.state),
+        directory,
         parent: stored.record.snapshot,
         whole: lease.current!.disk === true,
       });
