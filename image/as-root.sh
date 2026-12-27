@@ -54,6 +54,7 @@ case $1 in
     systemd-tmpfiles --create --prefix=/run > /dev/null 2>&1 || true
     # Docker looks here before all other places but the user's own. In a workspace from before 0.20.0, those have older plugins.
     [ -e /usr/local/lib/docker/cli-plugins ] || { mkdir -p /usr/local/lib/docker && ln -sfn /opt/roamspace/docker/cli-plugins /usr/local/lib/docker/cli-plugins; } || true
+    { mkdir -p /etc/opencode/plugins && ln -sfn /opt/roamspace/lib/opencode.js /etc/opencode/plugins/roamspace.js; } || true
     [ ! -d /run/postgresql ] || chmod 1777 /run/postgresql # for a database of the workspace's user
     install -d -m 700 -o t3 -g t3 /run/user/1000
     divide || echo "So there are no screens in this workspace."

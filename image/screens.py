@@ -3,16 +3,17 @@
 
   screens serve   the service that makes and removes screens, and shows them on a web page (screen.html). The user's own
                   systemd runs it, see session.sh
-  screens tools   the MCP server that gives one agent session the tools to see and use its screen
+  screens tools   the MCP server that gives one agent session, or each session of OpenCode, the tools for its screen
   screens list    the open screens
   screens main    the main screen for a person, which shows the others. Prints its address and password
   screens view N  shows screen N there, on its own page
   screens menu    what the menu of the bar has
   screens browser asks for the browser with the sign-ins, for browser.sh. Fails if someone still uses it
+  screens away ID says that this session of OpenCode stopped, for opencode.js
 
 A session holds one connection to the service, from its first use of a tool. When that closes, because the session
 ended or was killed, its screen waits for it for half an hour. T3 Code ends an agent that does nothing for two minutes, and
-starts it again with the next message, while the user may still be busy on the screen. After that, the service removes the
+starts it again with the next message, while the user may still be busy on the screen. After half an hour, the service removes the
 screen and all that runs on it. Everything on screen N is in screen-N.slice, which also limits its memory.
 
 From t3os-space and desktop_mcp.py of t3os (https://github.com/pingdotgg/t3os), Copyright (c) 2026 T3 Tools Inc., MIT.
@@ -234,10 +235,10 @@ def environment(pid: int) -> dict[str, str]:
 def session_of(pid: int) -> str:
     """Of the agent whose shell started it. bash-env.sh says which one that is, for as long as no other agent came in between."""
     env = environment(pid)
-    known = [env.get("CLAUDE_CODE_SESSION_ID", ""), env.get("CODEX_THREAD_ID", "")]
+    known = [env.get(name, "") for name in ("CLAUDE_CODE_SESSION_ID", "CODEX_THREAD_ID", "OPENCODE_SESSION_ID")]
     if env.get("ROAMSPACE_SESSIONS") == "/".join(known):
         return env.get("ROAMSPACE_SESSION", "")
-    return "" if all(known) else "".join(known)
+    return "" if len(list(filter(None, known))) > 1 else "".join(known)
 
 
 def parent(pid: int) -> int:
@@ -363,6 +364,7 @@ class Screens:
         self.passwords: dict[int, str] = {}
         self.used: dict[int, float] = {}  # when the user last clicked or typed there
         self.sessions: dict[int, str] = {}
+        self.agents: dict[int, socket.socket] = {}  # the connection with its session
         self.given: dict[int, dict] = {}  # what a session gets to know about its screen
         self.waiting: dict[int, threading.Event] = {}  # for its session, the oldest first. The event ends that
         self.leaving: set[int] = set()  # what runs there ends now
@@ -385,7 +387,7 @@ class Screens:
 
     def name(self, n: int, session: str) -> None:
         """Tells the shells of an agent session which screen is theirs."""
-        if re.fullmatch(r"[A-Za-z0-9-]{1,64}", session):
+        if re.fullmatch(r"[A-Za-z0-9_-]{1,64}", session):
             self.sessions[n] = session
             os.makedirs(SESSIONS, mode=0o700, exist_ok=True)
             with open(f"{SESSIONS}/.{session}", "w") as file:
@@ -414,7 +416,7 @@ class Screens:
                 self.waiting.pop(n).set()
                 if answers(n):
                     self.name(n, session)
-                    return {**self.given[n], "news": self.news.pop(session, "")}
+                    return {**self.given[n], "news": self.news.pop(session, "back")}
         if n is not None:
             self.remove(n)
             self.news[session] = "gone"
@@ -422,6 +424,13 @@ class Screens:
         self.name(made["n"], session)
         self.given[made["n"]] = made
         return {**made, "news": self.news.pop(session, "")}
+
+    def away(self, session: str) -> None:
+        """Its turn is over, and its tools still run. Without its connection, the screen waits, until its next call."""
+        with self.lock:
+            for n, its in self.sessions.items():
+                if its == session and n in self.agents and n not in self.waiting:
+                    self.agents[n].shutdown(socket.SHUT_RDWR)
 
     def release(self, n: int) -> None:
         """Its session is not there anymore. Takes until the screen is gone, or has its session back."""
@@ -548,7 +557,7 @@ class Screens:
         for folder in (f"{DIR}/{n}", f"{PROFILES}/{n}"):
             erase(folder)
         with self.lock:
-            for about in (self.live, self.used, self.sessions, self.given):
+            for about in (self.live, self.used, self.sessions, self.agents, self.given):
                 about.pop(n, None)  # type: ignore[attr-defined]
             self.leaving.discard(n)
 
@@ -568,6 +577,10 @@ class Session(socketserver.StreamRequestHandler):
                     if asked["op"] == "create" and n is None:
                         reply = screens.open(str(asked.get("label", "")), str(asked.get("session", "")))
                         n = reply["n"]
+                        screens.agents[n] = self.connection
+                    elif asked["op"] == "away":
+                        screens.away(asked["session"])
+                        reply = {}
                     elif asked["op"] == "main":
                         reply = screens.open_main()
                     elif asked["op"] == "run" and n is not None:
@@ -830,8 +843,8 @@ def screen() -> dict:
     if news == "browser":
         raise RuntimeError("You have your screen back, but another agent needed the browser on it, so that is closed. It wrote down "
                            "its sign-ins. Open your page again.")
-    if had_one or news == "gone":
-        had_one = False
+    lost, had_one = had_one and news != "back" or news == "gone", False
+    if lost:
         raise RuntimeError("Your screen was gone, with all programs on it. You have a new, empty one now. "
                            "Call screen_info to show it to the user again.")
     return dict(mine)
@@ -1178,8 +1191,16 @@ def call(rid, params: dict) -> None:
         send({"id": rid, "result": {"content": [{"type": "text", "text": text}], "isError": True}})
 
 
+def pass_on(child: subprocess.Popen) -> None:
+    for line in child.stdout:  # type: ignore[union-attr]
+        with output_lock:
+            sys.stdout.write(line)
+            sys.stdout.flush()
+
+
 def tools() -> None:
     """MCP over standard input and output, one message per line."""
+    others: dict[str, subprocess.Popen] = {}
     for line in sys.stdin:
         try:
             message = json.loads(line)
@@ -1190,6 +1211,16 @@ def tools() -> None:
             continue
         if method == "tools/call":
             global session
+            # OpenCode has one of these for all its sessions in a folder. So each session gets a process of its own, which ends
+            # with this one.
+            one = str((params.get("_meta") or {}).get("ai.opencode/sessionID", ""))
+            if one and one != session:
+                if one not in others:
+                    others[one] = subprocess.Popen([sys.executable, __file__, "tools"], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                                   text=True, bufsize=1, env={**os.environ, "CLAUDE_CODE_SESSION_ID": one})
+                    threading.Thread(target=pass_on, args=(others[one],), daemon=True).start()
+                others[one].stdin.write(line)  # type: ignore[union-attr]
+                continue
             # First what comes with the call: a Codex that Claude Code started has the name of that session too.
             session = re.sub(r"[^A-Za-z0-9-]", "", str((params.get("_meta") or {}).get("threadId", "")))[:64] or session
             # Not in turn, so that a long wait holds nothing up.
@@ -1206,13 +1237,13 @@ def tools() -> None:
             send({"id": rid, "error": {"code": -32601, "message": f"no method {method}"}})
 
 
-def once(op: str) -> dict:
+def once(op: str, **more: str) -> dict:
     with socket.socket(socket.AF_UNIX) as conn:
         try:
             conn.connect(SOCK)
         except OSError:
             sys.exit("This workspace has no screens, or just started.")
-        conn.sendall(json.dumps({"op": op}).encode() + b"\n")
+        conn.sendall(json.dumps({"op": op, **more}).encode() + b"\n")
         reply = json.loads(conn.makefile().readline())
     return sys.exit(reply["error"]) if "error" in reply else reply
 
@@ -1247,10 +1278,14 @@ def menu() -> None:
     print(f'<openbox_pipe_menu xmlns="http://openbox.org/3.4/menu">{"".join(rows)}</openbox_pipe_menu>')
 
 
+def away() -> None:
+    once("away", session=sys.argv[2])
+
+
 def ask_for_browser() -> None:
     sys.exit(0 if once("browser")["free"] else 1)
 
 
 if __name__ == "__main__":
-    {"serve": serve, "tools": tools, "list": show, "main": main_screen, "view": view, "menu": menu,
+    {"serve": serve, "tools": tools, "list": show, "main": main_screen, "view": view, "menu": menu, "away": away,
      "browser": ask_for_browser}.get(sys.argv[1] if len(sys.argv) > 1 else "", lambda: sys.exit(__doc__))()

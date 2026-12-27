@@ -31,7 +31,7 @@ const env = {
   SCREENS_DIR: file("run"), SCREENS_CACHE: file("cache"), SCREENS_BROWSER: file("browser"), SCREENS_FIRST: `${FIRST}`,
   SCREENS_BUSY: `${BUSY}`, SCREENS_SHARE: file("share"), SCREENS_PAGE: path.join(IMAGE, "screen.html"),
 } as Record<string, string | undefined>;
-for (const name of ["DISPLAY", "ROAMSPACE_DISPLAY", "ROAMSPACE_SESSION", "ROAMSPACE_SESSIONS", "CLAUDE_CODE_SESSION_ID", "CODEX_THREAD_ID", "XDG_DATA_DIRS"]) delete env[name];
+for (const name of ["DISPLAY", "ROAMSPACE_DISPLAY", "ROAMSPACE_SESSION", "ROAMSPACE_SESSIONS", "CLAUDE_CODE_SESSION_ID", "CODEX_THREAD_ID", "OPENCODE_SESSION_ID", "XDG_DATA_DIRS"]) delete env[name];
 
 const sh = (script: string, more: Record<string, string> = {}) =>
   spawnSync("bash", ["-c", script], { encoding: "utf8", env: { ...env, ...more }, timeout: 300_000 }).stdout.trim();
@@ -57,10 +57,10 @@ const agent = (session: string, cwd = folder, more: Record<string, string> = {})
   });
   let last = 0;
   /** With its error, if there is one. */
-  const ask = (name: string, given: object = {}) =>
+  const ask = (name: string, given: object = {}, _meta: object = {}) =>
     new Promise<{ content: { type: string; text: string; data: string }[]; isError?: boolean }>((resolve) => {
       waiting.set((last += 1), resolve);
-      child.stdin!.write(`${JSON.stringify({ jsonrpc: "2.0", id: last, method: "tools/call", params: { name, arguments: given } })}\n`);
+      child.stdin!.write(`${JSON.stringify({ jsonrpc: "2.0", id: last, method: "tools/call", params: { name, arguments: given, _meta } })}\n`);
     });
   const use = async (name: string, given: object = {}) => {
     const { content, isError } = await ask(name, given);
@@ -373,6 +373,23 @@ describe.skipIf(!able)("a screen whose agent is away", { timeout: 300_000 }, () 
     assert.strictEqual(shell("away", "echo $DISPLAY"), shown);
     assert.notInclude(list(), "waits");
     await back.end();
+  });
+
+  it("gives each session of OpenCode its own, although they share the tools", async () => {
+    const tools = agent("");
+    const display = async (session: string) => /DISPLAY=(:\d+)/u.exec((await tools.ask("screen_info", {}, { "ai.opencode/sessionID": session })).content[0]!.text)![1]!;
+    const [one, two] = await Promise.all([display("ses_one"), display("ses_two")]);
+    assert.notStrictEqual(one, two);
+    assert.strictEqual(await display("ses_one"), one);
+    assert.strictEqual(sh("echo $DISPLAY", { OPENCODE_SESSION_ID: "ses_two" }), two);
+    // The turn of one is over, and it goes on later. The other still works.
+    sh("screens away ses_one");
+    await until(() => list().split("\n").some((line) => line.includes("waits") && line.includes(one)), list);
+    assert.isFalse(list().split("\n").some((line) => line.includes("waits") && line.includes(two)));
+    assert.strictEqual(await display("ses_one"), one);
+    assert.isFalse(list().split("\n").some((line) => line.includes("waits") && line.includes(one)));
+    await tools.end();
+    await until(() => list().split("\n").filter((line) => line.includes("waits") && [one, two].some((its) => line.includes(its))).length === 2, list);
   });
 
   it("gives the browser with the sign-ins to an agent that needs it, unless the user is busy there", async () => {

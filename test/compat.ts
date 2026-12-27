@@ -47,6 +47,9 @@ switch (check) {
   case "session":
     console.log(T3.SESSION);
     break;
+  case "texts":
+    console.log(`title:\`${T3.TEXTS}\${`);
+    break;
   case "typed":
     console.log(T3.TYPED.map((source) => `["\`]${source}["\`]`).join(",[[:space:]]*"));
     break;

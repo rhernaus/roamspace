@@ -1,5 +1,7 @@
-// A model that lets Claude Code or Codex run the commands it was started with, one after the other. So a test sees what their
+// A model that lets Claude Code, Codex or OpenCode run the commands it was started with, one after the other. So a test sees what their
 // shells are like, without a sign-in. node test/model.mjs <command>... prints its port, and then a line of JSON with each output.
+// What it was asked goes to the file in MODEL_LOG, if there is one. For OpenCode, a command can also be the name of another tool.
+import { appendFileSync } from "node:fs";
 import http from "node:http";
 
 const commands = process.argv.slice(2);
@@ -13,11 +15,13 @@ const claude = ({ messages = [], tools = [], model }) => {
   const outputs = messages.flatMap(({ content }) => (Array.isArray(content) ? content : [])).filter(({ type }) => type === "tool_result");
   heard(outputs.map(({ content }) => textOf(content)));
   // It also asks for a title and such, without tools.
-  const command = tools.some(({ name }) => name === "Bash") ? commands[outputs.length] : undefined;
+  const shell = tools.find(({ name }) => name === "Bash" || name === "shell")?.name;
+  const command = shell ? commands[outputs.length] : undefined;
+  const other = tools.find(({ name }) => name === command)?.name;
   const [content_block, delta, stop_reason] =
     command === undefined
       ? [{ type: "text", text: "" }, { type: "text_delta", text: "done" }, "end_turn"]
-      : [{ type: "tool_use", id: `t${outputs.length}`, name: "Bash", input: {} }, { type: "input_json_delta", partial_json: JSON.stringify({ command, description: "x" }) }, "tool_use"];
+      : [{ type: "tool_use", id: `t${outputs.length}`, name: other ?? shell, input: {} }, { type: "input_json_delta", partial_json: JSON.stringify(other ? {} : { command, description: "x" }) }, "tool_use"];
   const usage = { input_tokens: 1, output_tokens: 1 };
   return [
     { type: "message_start", message: { id: `m${outputs.length}`, type: "message", role: "assistant", model, content: [], stop_reason: null, stop_sequence: null, usage } },
@@ -50,6 +54,7 @@ const server = http.createServer((asked, answer) => {
   let body = "";
   asked.on("data", (chunk) => (body += chunk));
   asked.on("end", () => {
+    if (process.env.MODEL_LOG) appendFileSync(process.env.MODEL_LOG, `${body}\n`);
     const events = /\/responses/u.test(asked.url) ? codex : /\/messages(?!\/count)/u.test(asked.url) ? claude : undefined;
     answer.writeHead(200, { "content-type": events ? "text/event-stream" : "application/json" });
     answer.end(events ? events(JSON.parse(body)).map((one) => `event: ${one.type}\ndata: ${JSON.stringify(one)}\n\n`).join("") : "{}");

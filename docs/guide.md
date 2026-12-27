@@ -685,7 +685,9 @@ agent can ask you to sign in again, because its sign-in was renewed since.
 
 Agents install languages and tools with [mise](https://mise.jdx.dev), `uv`, `npm` and `apt-get`. Those move along. A
 [short note](../image/agents.md) tells them how a workspace works. Your own rules for Claude Code go in
-`/state/claude/CLAUDE.md`. For Codex, put them below the note in `/state/codex/AGENTS.md`.
+`/state/claude/CLAUDE.md`. For Codex, put them below the note in `/state/codex/AGENTS.md`. For OpenCode,
+they go in `~/.config/opencode/AGENTS.md`. OpenCode gets the note, news about the workspace and the tools for a screen from a plugin.
+To turn that off, put `"plugins": ["-roamspace"]` in `~/.config/opencode/opencode.json`.
 
 **Very large projects**, and several dev servers at once, can need more file watchers on each machine:
 
@@ -697,8 +699,8 @@ printf 'fs.inotify.max_user_watches=524288\nfs.inotify.max_user_instances=1024\n
 
 ![Two agents in the workspace demo each use a screen of their own. You watch the second screen in T3 Code, and can take control.](images/feature-screens.svg)
 
-Claude Code and Codex have tools to look at a screen, click and type. Each session gets a screen of its own at its first
-use, with a browser.
+Claude Code, Codex and OpenCode have tools to look at a screen, click and type. Each session gets a screen of its own at its
+first use, with a browser.
 
 **When the agent stops, its screen stays** for up to 30 minutes, with all programs on it. So you can take your time to sign in,
 and the agent goes on there when you tell it to. While you use the screen, it stays longer. At most three screens wait like this:
@@ -731,7 +733,7 @@ there opens the others. You can click and type there too, and that agent then wa
 | **With [`--devices`](#gpu-and-virtual-machines)** | They draw with the GPU of AMD and Intel. With NVIDIA, headless browsers, Vulkan and CUDA use it, but the processor draws OpenGL in windows |
 | **Your own background** | Save it as `~/.config/roamspace/wallpaper.png` in the workspace |
 | **A workspace from before 0.15.0** | Restart it once: `roamspace restart demo` |
-| **You do not want the tools** | For Claude Code: `claude mcp remove --scope user screen`. For Codex, `enabled = false` below `[mcp_servers.screen]` in `/state/codex/config.toml` |
+| **You do not want the tools** | For Claude Code: `claude mcp remove --scope user screen`. For Codex, `enabled = false` below `[mcp_servers.screen]` in `/state/codex/config.toml`. For OpenCode, `"mcp": { "servers": { "screen": { "type": "local", "command": [], "disabled": true } } }` in `~/.config/opencode/opencode.json` |
 
 ## What agents can change
 

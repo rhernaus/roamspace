@@ -98,6 +98,8 @@ done
 ok "questions for the user can be counted"
 session=$(probe session)
 inside sh -c "grep -qaF $session /opt/roamspace/t3/t3 || grep -rqaF $session /opt/roamspace/t3" || fail "T3 Code still marks the processes of a Claude session"
+texts=$(probe texts)
+inside sh -c "grep -qaF '$texts' /opt/roamspace/t3/t3 || grep -rqaF '$texts' /opt/roamspace/t3" || fail "T3 Code still names the sessions in which OpenCode writes a title"
 variable=$(probe thread) || fail "a message of an agent is in its thread, and does not count as the user's"
 ok "a message of an agent is in its thread, and does not count as the user's"
 knows() { inside sh -c "cat /proc/[0-9]*/environ 2> /dev/null | tr '\\0' '\\n' | grep -qxF '$variable'"; }

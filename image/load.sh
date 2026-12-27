@@ -1,6 +1,6 @@
 #!/bin/bash
-# After each command of an agent, in Claude Code and Codex: was a program ended because the memory was full, or is the machine
-# overloaded now? Then the agent hears it, and otherwise nothing. This runs very often, so it starts no program unless there is
+# After each command of an agent: was a program ended because the memory was full, or is the machine overloaded now? Claude Code and
+# Codex start it as a hook, and opencode.js for OpenCode. Then the agent hears it, and otherwise nothing. This runs very often, so it starts no program unless there is
 # something to say. One agent of the workspace hears it. What it told is gone after a restart, like the count of the system.
 here=/run/user/$UID ended=0 told=0 free='' waiting='' news=''
 {
