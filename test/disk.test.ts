@@ -177,7 +177,7 @@ describe.skipIf(IMAGE === undefined || DISK === undefined || RESTIC === undefine
     await a!.use((host) => host.start({ name: "old" }));
     assert.strictEqual(objects.get("old")!.record.version, 2);
     assert.strictEqual(a!.inside("old", "cat /state/workspaces/link/a /state/claude/note /state/cache/review/a.patch /state/workspaces/inner/b; ls -d /state/system 2> /dev/null; stat -c %U /state/workspaces/site/a"), "work\na note\na patch\nin a subvolumet3");
-    assert.strictEqual(a!.inside("old", "for i in $(seq 600); do [ -e /state/.packages-before-0.18.0 ] || break; sleep 0.5; done; ls /usr/games/cowsay /state/packages /state/.packages* 2> /dev/null; cat /state/system-note"), "/usr/games/cowsay\nIt has a new system since roamspace 0.18.0, and that does not have these packages: not-a-package-anymore.");
+    assert.strictEqual(a!.inside("old", "for i in $(seq 600); do [ -e /state/.packages-before-0.18.0 ] || break; sleep 0.5; done; ls /usr/games/cowsay /state/packages /state/.packages* 2> /dev/null; grep -o 'Gone are Go' /state/system-note; grep -o 'before: .*' /state/system-note"), "/usr/games/cowsay\nGone are Go\nbefore: not-a-package-anymore.");
     // The old files stay until a save has the new disk.
     assert.isTrue(fs.existsSync(`${directory}/workspaces/site/a`));
     await a!.use((host) => host.save("old"));

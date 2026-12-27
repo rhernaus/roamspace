@@ -238,6 +238,29 @@ it("tells one agent of those that start at the same moment, and nothing if the u
   assert.strictEqual(await news(), "About this workspace: Something is gone. Tell the user, and put back what your work needs.\n");
 });
 
+it("tells the agents of a workspace from before 0.18.0 which software its new system does not have", () => {
+  const start = () => {
+    const text = script("as-root.sh");
+    return spawnSync("bash", ["-c", `${text.slice(0, text.indexOf("\n# A systemd of the user's own"))}\nexport PATH="${at("bin")}:$PATH"; install_once`], { env: settings(), encoding: "utf8" });
+  };
+  program("runuser", "true");
+  program("apt-get", `[ -e "${home}/online" ] || exit 100; [[ $* != *gone* ]]`);
+  write("state/system-note", "Something else.\n");
+  write("state/.packages-before-0.18.0", "cowsay\ngone\n");
+  // Without a network, the next start does it again.
+  start();
+  assert.strictEqual(fs.readFileSync(at("state/system-note"), "utf8"), "Something else.\n");
+  write("online", "");
+  for (const _ of [1, 2]) start();
+  const note = fs.readFileSync(at("state/system-note"), "utf8");
+  assert.match(note, /^Something else\.\nIt has a new system, .*Gone are Go, .*`apt-get install -y <package>`.* before: gone\.\n$/u);
+  // Also if nobody had installed something.
+  fs.rmSync(at("state/system-note"));
+  write("state/.packages-before-0.18.0", "");
+  start();
+  assert.match(fs.readFileSync(at("state/system-note"), "utf8"), /Gone are Go, .*cloudflared\.\n$/u);
+});
+
 it("says how to get a command that is not there, and installs nothing", () => {
   write("lib/commands", "dot graphviz\ncargo cargo\ncargo rustup\ngofmt golang-go\nact artemis\npsql postgresql-client-common\ngsutil gsutil\n");
   write("lib/descriptions", "artemis\tgenome browser\nrustup\tthe installer of Rust\n");

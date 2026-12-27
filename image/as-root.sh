@@ -6,17 +6,17 @@ umask 022
 own=/run/roamspace
 
 # What a workspace from before 0.18.0 had installed. It only kept the names, and its system was another one. The list goes when
-# this is done, so after a stop halfway or without a network, the next start does it again.
+# this is done, so after a stop halfway or without a network, the next start does it again. Other software was in its image.
 install_once() {
-  local list=/state/.packages-before-0.18.0 names=() name failed=() options=(-q -y -o DPkg::Lock::Timeout=600)
+  local list=/state/.packages-before-0.18.0 note=/state/system-note names=() name failed=() options=(-q -y -o DPkg::Lock::Timeout=600)
   [ -e "$list" ] || return 0
   mapfile -t names < <(grep . "$list" || true)
   if [ ${#names[@]} -gt 0 ]; then
     apt-get -q -o APT::Update::Error-Mode=any update || return 0
     # One of them can be gone.
     apt-get "${options[@]}" install -- "${names[@]}" || for name in "${names[@]}"; do apt-get "${options[@]}" install -- "$name" || failed+=("$name"); done
-    [ ${#failed[@]} -eq 0 ] || echo "It has a new system since roamspace 0.18.0, and that does not have these packages: ${failed[*]}." > /state/system-note
   fi
+  echo "It has a new system, with only the basics. Gone are Go, Bun, yq, just, hyperfine, cloudflared, Clang, CMake, Postgres, Redis, SQLite, the MySQL client, FFmpeg, ShellCheck, debuggers and most \`-dev\` packages. Install what you need: \`apt-get install -y <package>\`, or \`mise use -g <tool>\` for Go, Bun, yq, just, hyperfine and cloudflared.$([ ${#failed[@]} -eq 0 ] || echo " Ubuntu does not have these packages, which someone installed before: ${failed[*]}.")" >> $note
   rm -f "$list"
   # An agent's own services can need one of these programs, and failed without it.
   runuser -u t3 -- env XDG_RUNTIME_DIR=/run/user/1000 /usr/bin/systemctl --user --no-block start default.target || true
