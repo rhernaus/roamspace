@@ -75,28 +75,38 @@ const ROOM_LEFT_KB = 1024 ** 2;
  * Docker starts. A stop at any moment loses nothing, and the next start goes on: a volume only goes once the disk has all of it.
  * A name does not tell that, because another machine can have made one with the same. So each gets a mark, which its copy has too.
  * Docker's own list has the labels, which Compose looks at. If the disk has a list already, the other one stays where it is:
- * volumes work without.
+ * volumes work without. It goes first, because nobody would miss it once the volumes are there.
  */
 export const takeAlong = (from: string, to: string) => `at=${from} new=${to}
 fail() { rm -rf $new/.next; echo "$1"; exit 1; }
 # An agent could put anything there.
 [ ! -L $at ] && [ -d $at ] || { rm -rf $at && mkdir $at; } || exit 1
 cd $at && rm -rf .gone .try $new/.next || fail "The volumes from before 0.19.0 cannot be read."
+[ -L metadata.db ] || [ ! -f metadata.db ] || [ -e $new/metadata.db ] ||
+  { cp -a metadata.db $new/.next && sync -f $new/.next && mv -T $new/.next $new/metadata.db; } ||
+  fail "Docker's list of volumes cannot be copied to the disk of the workspace. Is that full?"
 # On the same file system, a copy shares its room.
 shares=
 echo 1 > .try && cp --reflink=always .try $new/.next 2> /dev/null && shares=yes
 rm -rf .try $new/.next
 take() {
-  need=$(du -sk "$1" | cut -f1) free=$(df -k --output=avail $new | tail -n 1)
-  [ -n "$shares" ] || [ $((need + ${ROOM_LEFT_KB})) -le $((free)) ] ||
-    fail "The volume \${1#./} from before 0.19.0 needs $((need / 1024 + 1)) MB on the disk of the workspace, where ${ROOM_LEFT_KB / 1024} MB have to stay free, and only $((free / 1024)) MB are free now."
-  cp -a --reflink=auto "$1" $new/.next && sync -f $new/.next && mv -T $new/.next "$2" ||
-    fail "The volume \${1#./} from before 0.19.0 cannot be copied to the disk of the workspace. Is that full?"
+  # Not for each file, such as one that btrfs does not copy on write.
+  if [ -z "$shares" ] || ! cp -a --reflink=always "$1" $new/.next 2> /dev/null; then
+    rm -rf $new/.next
+    need=$(du -sk "$1") && all=$(du -sck ./* | tail -n 1) && free=$(df -k --output=avail $new | tail -n 1) ||
+      fail "The volume \${1#./} from before 0.19.0 cannot be measured."
+    # Behind the number is a name, which can be anything.
+    need=\${need%%[!0-9]*} all=\${all%%[!0-9]*}
+    [ $((need + ${ROOM_LEFT_KB})) -le $((free)) ] ||
+      fail "The volume \${1#./} from before 0.19.0 needs $((need / 1024 + 1)) MB on the disk of the workspace, and all that are left need $((all / 1024 + 1)) MB. There, ${ROOM_LEFT_KB / 1024} MB have to stay free, and only $((free / 1024)) MB are free now."
+    cp -a --reflink=auto "$1" $new/.next || fail "The volume \${1#./} from before 0.19.0 cannot be copied to the disk of the workspace. Is that full?"
+  fi
+  sync -f $new/.next && mv -T $new/.next "$2" || fail "The volume \${1#./} from before 0.19.0 cannot be written to the disk of the workspace."
 }
 for one in ./*; do
   [ ! -L "$one" ] && [ -d "$one/_data" ] || continue
   # On the disk first, or a loss of power makes a second copy.
-  [ -s "$one/.roamspace" ] || { cat /proc/sys/kernel/random/uuid > "$one/.new" && mv -T "$one/.new" "$one/.roamspace" && sync -f .; } || fail "The volume \${one#./} cannot be marked. Is the disk of Podman full?"
+  { [ -s "$one/.roamspace" ] || { cat /proc/sys/kernel/random/uuid > "$one/.new" && mv -T "$one/.new" "$one/.roamspace"; }; } && sync -f . || fail "The volume \${one#./} cannot be marked. Is the disk of Podman full?"
   copy=
   for made in $new/*; do ! cmp -s "$one/.roamspace" "$made/.roamspace" || copy=$made; done
   if [ -z "$copy" ]; then
@@ -104,10 +114,9 @@ for one in ./*; do
     while [ -e "$copy" ] || [ -L "$copy" ]; do n=$((n + 1)) copy=$new/\${one#./}.old-$n; done
     take "$one" "$copy"
   fi
-  # Also if an earlier try made the copy: only this says that it is there.
-  sync -f $new && mv -T "$one" .gone && rm -rf .gone "$copy/.roamspace" || fail "The volume \${one#./} cannot be moved to the disk of the workspace."
-done
-[ -L metadata.db ] || [ ! -f metadata.db ] || [ -e $new/metadata.db ] || take ./metadata.db $new/metadata.db`;
+  # Also if an earlier try made the copy: only this says that it is there. Without its mark, an old one that comes back is another.
+  sync -f $new && mv -T "$one" .gone && sync -f . && rm -rf .gone "$copy/.roamspace" || fail "The volume \${one#./} cannot be moved to the disk of the workspace."
+done`;
 // Its own DNS relay only asks the first server, so the workspace's servers come before it.
 const DOCKERD = `{ cat /tmp/dns; grep -v ^nameserver /etc/resolv.conf; echo nameserver 10.0.2.3; } > /tmp/resolv
 cat /tmp/resolv > /etc/resolv.conf

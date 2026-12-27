@@ -39,12 +39,12 @@ const place = (name: string) => {
     fs.linkSync(path.join(where, volume, "_data/deep/file"), path.join(where, volume, "_data/same"));
   };
   /** After `first`. No test can see what a real `sync` does, and that waits for all that others write. */
-  const run = (first = "") => {
-    const { signal, status, stdout } = spawnSync("bash", ["-c", `sync() { true; }\n${first}\n${WorkspaceContainers.takeAlong(from, to)}`], { encoding: "utf8" });
+  const run = (first = "", shell = "sh") => {
+    const { signal, status, stdout } = spawnSync(shell, ["-c", `sync() { true; }\n${first}\n${WorkspaceContainers.takeAlong(from, to)}`], { encoding: "utf8" });
     return { signal, status, stdout };
   };
   /** Kills it before command number `at`. */
-  const killed = (at: number) => run(`set -T; count=0; trap '[ $((count++)) != ${at} ] || kill -9 $$' DEBUG`).signal !== null;
+  const killed = (at: number) => run(`set -T; count=0; trap '[ $((count++)) != ${at} ] || kill -9 $$' DEBUG`, "bash").signal !== null;
   // Without the mark, which can stay on the disk after a stop.
   const list = (where = to) => spawnSync("find . -mindepth 1 ! -name .roamspace -printf '%p %y %m %n %T@ %l\\n' | grep -v '^[^ ]* d ' | sort; find . -name file | sort | xargs -d '\\n' cat", { cwd: where, shell: true, encoding: "utf8" }).stdout;
   const read = (...files: string[]) => files.map((file) => fs.readFileSync(path.join(to, file), "utf8"));
@@ -106,19 +106,43 @@ it("goes on with a copy that another machine changed since", () => {
 });
 
 it("deletes no volume before its copy is on the disk for sure", () => {
-  const one = place("sync");
-  one.add("db", "a database");
   // The first one that fails is that of the mark, then of the copy, then of its name.
-  for (let good = 0; good < 5; good += 1) {
-    const { status } = one.run(`good=${good}; sync() { [ $((good--)) -gt 0 ]; }`);
-    if (status === 0) break;
+  for (const good of [0, 1, 2]) {
+    const one = place(`sync-${good}`);
+    one.add("db", "a database");
+    assert.strictEqual(one.run(`good=${good}; sync() { good=$((good - 1)); [ $good -ge 0 ]; }`).status, 1);
     assert.strictEqual(fs.readFileSync(path.join(one.from, "db/_data/same"), "utf8"), "a database", `after ${good}`);
     // Also the next time.
     assert.strictEqual(one.run("sync() { return 1; }").status, 1);
     assert.strictEqual(fs.readFileSync(path.join(one.from, "db/_data/same"), "utf8"), "a database", `after ${good}`);
+    assert.strictEqual(one.run().status, 0);
+    assert.deepStrictEqual([fs.readdirSync(one.from), fs.readdirSync(one.to)], [[], ["db"]]);
   }
-  assert.strictEqual(one.run().status, 0);
-  assert.deepStrictEqual([fs.readdirSync(one.from), fs.readdirSync(one.to)], [[], ["db"]]);
+
+  // Only a loss of power would show it if one of these was missing, or came later.
+  const order = place("order");
+  order.add("db", "a database");
+  fs.writeFileSync(path.join(order.from, "metadata.db"), "labels");
+  const told = path.join(root, "order/log");
+  const tell = `tell() { echo "$*" >> ${told}; }; sync() { tell sync "$@"; }; mv() { tell mv "$@"; command mv "$@"; }; rm() { tell rm "$@"; command rm "$@"; }`;
+  assert.strictEqual(order.run(tell).status, 0);
+  const log = fs.readFileSync(told, "utf8").replaceAll(order.to, "disk").trim().split("\n");
+  assert.deepStrictEqual(log.filter((line) => !/^rm .*\.(?:next|try)$/u.test(line)), [
+    // First the list with the labels, because without volumes nobody would miss it.
+    "sync -f disk/.next",
+    "mv -T disk/.next disk/metadata.db",
+    // The mark, before there is a copy.
+    "mv -T ./db/.new ./db/.roamspace",
+    "sync -f .",
+    // The copy, and then its name.
+    "sync -f disk/.next",
+    "mv -T disk/.next disk/db",
+    "sync -f disk",
+    // Only then the old one goes, and that is sure before the copy loses its mark.
+    "mv -T ./db .gone",
+    "sync -f .",
+    "rm -rf .gone disk/db/.roamspace",
+  ]);
 });
 
 it("leaves room for the other workspaces, and what it could not copy takes none", () => {
@@ -128,7 +152,7 @@ it("leaves room for the other workspaces, and what it could not copy takes none"
   const only = (free: number) => `df() { printf 'Avail\\n${free}\\n'; }`;
   const small = one.run(`${never}; ${only(1024 * 1024)}`);
   assert.strictEqual(small.status, 1);
-  assert.match(small.stdout, /^The volume db from before 0\.19\.0 needs \d+ MB .*only 1024 MB/u);
+  assert.match(small.stdout, /^The volume db from before 0\.19\.0 needs 1 MB on the disk of the workspace, and all that are left need 1 MB\. .*only 1024 MB/u);
   assert.notInclude(small.stdout, "copied");
   // Others can fill the disk meanwhile.
   const { status, stdout } = one.run('cp() { case $* in *--reflink=always*) return 1 ;; esac; command cp "$@"; echo "No space left on device" >&2; return 1; }');
@@ -137,8 +161,40 @@ it("leaves room for the other workspaces, and what it could not copy takes none"
   assert.deepStrictEqual(fs.readdirSync(one.to), []);
   assert.strictEqual(fs.readFileSync(path.join(one.from, "db/_data/same"), "utf8"), "a database");
   // On the same file system, the copy shares its room.
-  assert.strictEqual(one.run(`cp() { [ "$1" != --reflink=always ] || shift; command cp "$@"; }; ${only(1)}`).status, 0);
+  assert.strictEqual(one.run(`cp() { case "$1 $2" in "--reflink=always "*) shift ;; "-a --reflink=always") shift 2; set -- -a "$@" ;; esac; command cp "$@"; }; ${only(1)}`).status, 0);
   assert.deepStrictEqual(one.read("db/_data/same"), ["a database"]);
+
+  // The list with the labels is small, and Docker starts without old volumes, however full the disk is.
+  const list = place("list");
+  fs.writeFileSync(path.join(list.from, "metadata.db"), "labels");
+  assert.strictEqual(list.run(`${never}; ${only(5)}`).status, 0);
+  assert.deepStrictEqual(list.read("metadata.db"), ["labels"]);
+  // It is there before the volumes, so a stop between them cannot leave it behind.
+  list.add("db", "a database");
+  fs.rmSync(path.join(list.to, "metadata.db"));
+  assert.strictEqual(list.run(`${never}; ${only(5)}`).status, 1);
+  assert.deepStrictEqual(fs.readdirSync(list.to), ["metadata.db"]);
+
+  // An agent can give a folder any name, and what cannot be measured is not small.
+  const odd = place("odd");
+  odd.add("a\n5 b", "a database");
+  assert.strictEqual(odd.run(`${never}; ${only(1024 * 1024 + 900)}`).status, 0);
+  assert.deepStrictEqual(odd.read("a\n5 b/_data/same"), ["a database"]);
+  const unknown = place("unknown");
+  unknown.add("db", "a database");
+  const { status: failed, stdout: why } = unknown.run(`${never}; du() { return 1; }`);
+  assert.strictEqual(failed, 1);
+  assert.include(why, "cannot be measured");
+  assert.deepStrictEqual([fs.readdirSync(unknown.from), fs.readdirSync(unknown.to)], [["db"], []]);
+
+  // One small file can share its room, and the volume not. Then it is a copy as any other.
+  const partly = place("partly");
+  partly.add("db", "a database");
+  const some = 'cp() { case "$*" in *.try*) shift ;; *--reflink=always*) command cp -a "$3" "$4"; return 1 ;; esac; command cp "$@"; }';
+  assert.strictEqual(partly.run(`${some}; ${only(5)}`).status, 1);
+  assert.deepStrictEqual(fs.readdirSync(partly.to), []);
+  assert.strictEqual(partly.run(some).status, 0);
+  assert.deepStrictEqual(partly.read("db/_data/same"), ["a database"]);
 });
 
 it("follows no link that an agent left, and stops if it cannot get there", () => {
