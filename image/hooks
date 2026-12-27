@@ -1,5 +1,6 @@
 {
   "hooks": {
-    "SessionStart": [{ "hooks": [{ "type": "command", "command": "/opt/roamspace/lib/news", "timeout": 10 }] }]
+    "SessionStart": [{ "hooks": [{ "type": "command", "command": "/opt/roamspace/lib/news", "timeout": 10 }] }],
+    "PostToolUse": [{ "matcher": "Bash", "hooks": [{ "type": "command", "command": "/opt/roamspace/lib/load", "timeout": 10 }] }]
   }
 }

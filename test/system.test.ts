@@ -498,3 +498,49 @@ it("starts Tailscale again if it stopped, and leaves it alone while it runs", as
     await ended;
   }
 }, 700_000);
+
+it("tells an agent after a command that the memory was full or that the machine is overloaded, and does not repeat it", () => {
+  const cpus = os.availableParallelism();
+  /** How many programs were ended, GB free, how much of a minute work waited, and how much work there is. */
+  const machine = (ended: number, free: number, waiting: number, load: number) => {
+    write("proc/events", `oom 9\noom_kill ${ended}\noom_group_kill 0\n`);
+    write("proc/meminfo", `MemTotal: 33554432 kB\nMemFree: 1 kB\nMemAvailable: ${free * 1048576} kB\n`);
+    write("proc/pressure/cpu", `some avg10=99.00 avg60=${waiting.toFixed(2)} avg300=99.00 total=1\nfull avg10=0.00 avg60=0.00 avg300=0.00 total=0\n`);
+    write("proc/loadavg", `${load.toFixed(2)} 1.00 1.00 1/2 3\n`);
+  };
+  const script = scriptOf("load.sh").replaceAll("/sys/fs/cgroup/memory.events", at("proc/events")).replaceAll("/proc/", `${at("proc")}/`).replaceAll(`${home}${home}`, home);
+  const here = `run/user/${os.userInfo().uid}`;
+  fs.mkdirSync(at(here), { recursive: true });
+  const hears = () => {
+    const { stdout, stderr, status } = spawnSync("bash", ["-c", script], { env: settings(), encoding: "utf8", input: '{"tool_name":"Bash"}' });
+    assert.deepStrictEqual([stderr, status], ["", 0]);
+    if (stdout === "") return "";
+    const { hookEventName, additionalContext } = JSON.parse(stdout).hookSpecificOutput;
+    assert.strictEqual(hookEventName, "PostToolUse");
+    assert.match(additionalContext, / with `away` in front of them\. `away --status` shows which have room\.$/u);
+    return String(additionalContext);
+  };
+  const later = () => {
+    const past = new Date(Date.now() - 31 * 60_000);
+    fs.utimesSync(at(here, "load-told"), past, past);
+  };
+  // Busy, but nothing waits long. And one program that waits, while most CPUs are free.
+  machine(0, 8, 20, cpus * 2);
+  assert.strictEqual(hears(), "");
+  machine(0, 8, 90, cpus / 2);
+  assert.strictEqual(hears(), "");
+  machine(1, 8, 0, 0);
+  assert.match(hears(), /^The memory was full, so the system ended 1 of the programs in this workspace\. Run heavy/u);
+  assert.strictEqual(hears(), "");
+  machine(3, 1.5, 0, 0);
+  assert.match(hears(), /ended 2 of the programs in this workspace\. This machine is almost out of memory: less than 2 GB is free\. Run heavy/u);
+  machine(3, 8, 40, cpus);
+  assert.strictEqual(hears(), "");
+  later();
+  assert.match(hears(), /^This machine is overloaded, so everything here is slow now\. Run heavy/u);
+  assert.strictEqual(hears(), "");
+  // `away` just said it.
+  later();
+  write("tmp-cache/away-hint", "");
+  assert.strictEqual(hears(), "");
+});

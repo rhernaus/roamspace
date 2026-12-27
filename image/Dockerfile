@@ -122,6 +122,7 @@ COPY --chmod=755 missing.sh /opt/roamspace/lib/missing
 COPY --chmod=755 upkeep.sh /opt/roamspace/lib/upkeep
 COPY --chmod=755 health.sh /opt/roamspace/lib/health
 COPY --chmod=755 news.sh /opt/roamspace/lib/news
+COPY --chmod=755 load.sh /opt/roamspace/lib/load
 COPY --chmod=755 as-root.sh /opt/roamspace/lib/as-root
 COPY --chmod=755 session.sh /opt/roamspace/lib/session
 COPY --chmod=440 sudoers /etc/sudoers.d/roamspace
