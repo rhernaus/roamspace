@@ -359,17 +359,17 @@ describe.skipIf(IMAGE === undefined || DISK === undefined)("a workspace", () => 
       await run("document.activeElement.blur()"); // they were somewhere else before
       for (const type of ["mousePressed", "mouseReleased"]) await ask("Input.dispatchMouseEvent", { type, x, y, button: "left", clickCount: 1 });
       await wait(500);
+      // T3 Code's preview sends a paste without the V. Command with D or E does nothing, so with Command down
+      // these letters of the text would be missing. This comes first: a new character changes the screen's keyboard, and until
+      // Openbox knows that, which takes a moment on a busy machine, it does not stop these keys.
+      await ask("Input.dispatchKeyEvent", { type: "rawKeyDown", key: "Meta", code: "MetaLeft", windowsVirtualKeyCode: 91, modifiers: 4, location: 1 });
+      for (const [one, code] of [["d", 68], ["e", 69]]) await key(one, "Key" + one.toUpperCase(), code, { modifiers: 4 });
       await ask("Input.insertText", { text: "typed é " });
-      await run('navigator.clipboard.writeText("p\u00e4ss{}$ 1")');
+      await ask("Input.dispatchKeyEvent", { type: "keyUp", key: "Meta", code: "MetaLeft", windowsVirtualKeyCode: 91, location: 1 });
+      await run('navigator.clipboard.writeText("p\u00e4ss{}$ 1 done")');
       await ask("Input.dispatchKeyEvent", { type: "rawKeyDown", key: "Control", code: "ControlLeft", windowsVirtualKeyCode: 17, modifiers: 2, location: 1 });
       await key("v", "KeyV", 86, { modifiers: 2, commands: ["paste"] });
       await ask("Input.dispatchKeyEvent", { type: "keyUp", key: "Control", code: "ControlLeft", windowsVirtualKeyCode: 17, location: 1 });
-      // T3 Code's preview sends a paste without the V. Command with D or E does nothing, so with Command down
-      // these letters of the text would be missing.
-      await ask("Input.dispatchKeyEvent", { type: "rawKeyDown", key: "Meta", code: "MetaLeft", windowsVirtualKeyCode: 91, modifiers: 4, location: 1 });
-      for (const [one, code] of [["d", 68], ["e", 69]]) await key(one, "Key" + one.toUpperCase(), code, { modifiers: 4 });
-      await ask("Input.insertText", { text: " done" });
-      await ask("Input.dispatchKeyEvent", { type: "keyUp", key: "Meta", code: "MetaLeft", windowsVirtualKeyCode: 91, location: 1 });
       // On a German Mac, Option and L make an @.
       await ask("Input.dispatchKeyEvent", { type: "rawKeyDown", key: "Alt", code: "AltLeft", windowsVirtualKeyCode: 18, modifiers: 1, location: 1 });
       await key("@", "KeyL", 76, { modifiers: 1 });
@@ -456,7 +456,14 @@ describe.skipIf(IMAGE === undefined || DISK === undefined)("a workspace", () => 
     await third.use("open_url", { url: "data:text/html,<title>Only of the third</title>" });
     await shows(third, "Only of the third");
     assert.notInclude((await second.use("windows")).text, "Only of the third");
-    for (const one of [third, second]) one.end();
+    // Chrome would leave the slice of its screen by itself, and with that also its memory limit.
+    assert.match(sh("cat /proc/$(pgrep -fo -- '--user-data-dir=/tmp/cache/screens/[0-9]+ ')/cgroup"), /\/screen-\d+\.slice\//u);
+    // One from an agent's own shell is not in a slice. Its copy goes too, also while it still writes.
+    const fourth = agent("fourth");
+    await fourth.use("screen_info");
+    sh(`CLAUDE_CODE_SESSION_ID=fourth bash -c 'setsid google-chrome "data:text/html,<title>Of the fourth</title>" > /dev/null 2>&1 &'`);
+    await shows(fourth, "Of the fourth");
+    for (const one of [fourth, third, second]) one.end();
     assert.isTrue(await gone());
     assert.strictEqual(sh("ls /tmp/cache/screens | wc -l; ls /state/browser | grep -c Default; pkill -f 4567"), "0\n1");
   });

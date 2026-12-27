@@ -78,10 +78,21 @@ def start_on(n: int, *argv: str, cwd: str = "/state/workspaces", log: str = "/de
     subprocess.run(
         ["systemd-run", "--user", "--quiet", "--collect", f"--unit={unit}", f"--slice=screen-{n}.slice",
          f"--setenv=DISPLAY={display(n)}", f"--working-directory={cwd}",
+         # The browser's helpers still write new sign-ins after it ended, and one tab that uses too much memory ends alone.
+         "--property=ExitType=cgroup", "--property=OOMPolicy=continue",
          f"--property=StandardOutput=append:{log}", f"--property=StandardError=append:{log}", "--",
          *(one.replace("$", "$$") for one in argv)],  # systemd would fill in variables itself
         check=True, capture_output=True, text=True, timeout=300)
     return unit
+
+
+def end_browser(profile: str, signal: str) -> None:
+    """Sends it to all processes of the browser with this profile until there are none, for at most a minute."""
+    end = time.monotonic() + 60
+    # Not every process that names it: that can also be a script of an agent.
+    command = f"^[^ ]*/chrome .*--user-data-dir={profile}( |$)"
+    while time.monotonic() < end and subprocess.run(["pkill", signal, "-f", "--", command]).returncode == 0:
+        time.sleep(0.05)
 
 
 def answers(n: int) -> bool:
@@ -182,7 +193,9 @@ class Screens:
 
     def start(self, n: int) -> dict:
         folder = f"{DIR}/{n}"
-        shutil.rmtree(folder, ignore_errors=True)
+        # An old copy of the browser too: browser.sh would go on with that one, and its old sign-ins.
+        for old in (folder, f"{PROFILES}/{n}"):
+            shutil.rmtree(old, ignore_errors=True)
         os.makedirs(folder, mode=0o700)
         # VNC uses no more than 8 characters. It is gone with the screen.
         password = "".join(secrets.choice("abcdefghijkmnopqrstuvwxyz23456789") for _ in range(8))
@@ -239,18 +252,17 @@ class Screens:
         with contextlib.suppress(OSError, ValueError):
             with open(BROWSER_LOCK) as file:
                 shown, pid = file.read().split()
-            with open(f"/proc/{pid}/cmdline") as file:
-                # Chrome can write its own command again, with spaces.
-                is_browser = re.search(r"--user-data-dir=/state/browser[\0 ]", file.read())
-            if shown == display(n) and is_browser:
-                # Not SIGTERM: Chrome then thinks that the whole computer stops, hurries, and can lose what it did not write yet.
-                os.kill(int(pid), signal.SIGINT)
-                # One of its helpers writes them, and ends some moments after the browser itself, and after its lock is free.
-                for _ in range(1200):
-                    if subprocess.run(["pgrep", "-f", "--", "--user-data-dir=/state/browser( |$)"], capture_output=True).returncode != 0:
-                        break
-                    time.sleep(0.05)
+            if shown == display(n):
+                with contextlib.suppress(OSError), open(f"/proc/{pid}/cmdline") as file:
+                    # Chrome can write its own command again, with spaces.
+                    if re.search(r"--user-data-dir=/state/browser[\0 ]", file.read()):
+                        # Not SIGTERM: Chrome then thinks that the whole computer stops, hurries, and can lose what it did not write yet.
+                        os.kill(int(pid), signal.SIGINT)
+                # One of its helpers writes them, and ends some moments after the browser itself, also if the user closed that.
+                end_browser("/state/browser", "-0")  # only waits
         subprocess.run(["systemctl", "--user", "stop", f"screen-{n}.slice"], capture_output=True)
+        # One from an agent's own shell still writes in its copy, and then a part of that would stay.
+        end_browser(f"{PROFILES}/{n}", "-KILL")
         for file in glob.glob(f"{SESSIONS}/*"):
             with contextlib.suppress(OSError), open(file) as named:
                 if named.read().strip() == display(n):
