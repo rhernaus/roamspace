@@ -35,7 +35,7 @@ Each one is a btrfs subvolume of your user, with two folders:
 
 - **Why two?** The service reads and writes in `state`. If that were a folder in `system`, an agent could replace it with a link to
   files of your machine.
-- **`/tmp`** is a folder of the machine. It is empty at each start, and in no save. All caches are there.
+- **`/tmp`** is a folder of the machine. It is empty at each start, and in no save. Most caches are there.
 - **The programs of roamspace and T3 Code** are in `/opt/roamspace`. Each machine has them once per version, and a workspace can
   only read them. So a new version arrives with a restart, whatever an agent changed.
 - **The numbers of users** mean the same on each machine. The workspace's user is always 1000 inside, and your own user outside.
