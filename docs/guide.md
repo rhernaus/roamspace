@@ -719,7 +719,7 @@ with a fourth, the oldest one goes.
 
 **The browser stays signed in,** for all agents of the workspace, and also after a move. While one agent uses it, a second
 one gets a copy, with the sign-ins of that moment. What you sign in to in a copy is gone with that screen, and the
-agent tells you so first. A screen that waits gives the browser up if another agent needs it, but not in the five minutes after
+page says so above the screen. A screen that waits gives the browser up if another agent needs it, but not in the five minutes after
 your last click or key there.
 
 **Ask for it in your own words:**
@@ -733,13 +733,20 @@ your last click or key there.
 **To take control:** press **Take control** above it, as for any page in the preview, and use the screen. The agent waits.
 The bar at the bottom shows all windows, and has a menu with a browser and a terminal. Give control back when you are done. If the agent stopped meanwhile, tell it to go on.
 
-**To watch several agents:** `roamspace screens demo` shows the address of each screen, and of a main screen. The menu
-there opens the others. You can click and type there too, and that agent then waits.
+**On a phone or a tablet,** a bar below the screen opens the keyboard, and has a right click and the keys that a phone does not
+have. **Zoom** makes text large enough to read. Swipe to move over the screen, and to scroll at its edge. In the browser of
+the phone itself, you can also pinch to zoom, hold for a right click, and hold and move to drag.
+
+**To copy from the screen:** copy there as usual, or select text in a terminal. Then press the message that appears, and you have
+it on your own device. In T3 Code, press Ctrl+C once more instead. That needs a real keyboard, so on a phone, open the address in its browser.
+
+**To watch several agents:** `roamspace screens demo` shows the address of the main screen, a page with all screens of the
+workspace, live. New ones appear by themselves. Press one to open it. It also shows the address of each screen.
 
 | | |
 | --- | --- |
 | **Outside T3 Code** | Ask the agent for the address of its screen. It opens in any browser on your tailnet. This needs a workspace [on Tailscale](#reach-a-workspace). There is also one for a VNC viewer, where you and the agent share one mouse |
-| **Who can see it** | Whoever has its address, which has a password in it. It is only for that screen. Agents in one workspace are not shielded from each other |
+| **Who can see it** | Whoever has its address, which has a password in it. It is only for that screen, but that of the main screen opens all. Agents in one workspace are not shielded from each other |
 | **Memory** | About 100 MB for each screen, and what runs on it, up to 6 GB. Also for one that waits for its agent |
 | **With [`--devices`](#gpu-and-virtual-machines)** | They draw with the GPU of AMD and Intel. With NVIDIA, headless browsers, Vulkan and CUDA use it, but the processor draws OpenGL in windows |
 | **Your own background** | Save it as `~/.config/roamspace/wallpaper.png` in the workspace |

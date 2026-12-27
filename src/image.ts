@@ -16,6 +16,7 @@ import hooks from "../image/hooks" with { type: "text" };
 import knownHosts from "../image/known_hosts" with { type: "text" };
 import lent from "../image/lent.sh" with { type: "text" };
 import load from "../image/load.sh" with { type: "text" };
+import main from "../image/main.html" with { type: "text" };
 import mimeapps from "../image/mimeapps.list" with { type: "text" };
 import missing from "../image/missing.sh" with { type: "text" };
 import news from "../image/news.sh" with { type: "text" };
@@ -51,6 +52,7 @@ export const RECIPE: Readonly<Record<string, string>> = {
   known_hosts: knownHosts,
   "lent.sh": lent,
   "load.sh": load,
+  "main.html": main,
   "mimeapps.list": mimeapps,
   "missing.sh": missing,
   "news.sh": news,

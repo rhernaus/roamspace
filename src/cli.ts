@@ -984,7 +984,7 @@ const execCommand = Command.make("exec", {
 );
 
 const screensCommand = Command.make("screens", { ...homeFlag, name: nameArgument }).pipe(
-  Command.withDescription("Open a main screen in a workspace, from which you can watch the screens of all its agents. Shows its address and password."),
+  Command.withDescription("Show the address of a workspace's main screen, a page with the screens of all its agents, and the address of each screen."),
   Command.withHandler((flags) =>
     withMachine(
       flags,
