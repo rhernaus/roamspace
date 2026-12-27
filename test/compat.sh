@@ -21,14 +21,17 @@ hash=
   hash=$(sed -n 's/.*TESTED_T3_SHA256 = "\(.*\)".*/\1/p' src/image.ts)
 docker build -q --build-arg T3_VERSION="$version" --build-arg T3_SHA256="$hash" -t "$tag" image > /dev/null || fail "the image builds"
 ok "the image builds with T3 Code $version"
-# Mostly waiting, so these run beside the other checks. Their results come last.
-LENT_IMAGE=$tag npx vitest run test/lent.test.ts > "$work/lent.log" 2>&1 &
-lent=$!
+# First, because it keeps the disk busy for minutes, and some of the tests watch the time.
 if [ -n "${WORKSPACE_DISK:-}" ]; then
   loaded=$(docker save "$tag" | podman load -q | sed -n 's/^Loaded image[^:]*: //p')
   [ -n "$loaded" ] || fail "Podman gets the image"
   # Podman copies it once for the workspace's user. Not twice at the same time.
   podman rm "$(podman create --userns=keep-id:uid=1000,gid=1000 "$loaded")" > /dev/null
+fi
+# Mostly waiting, so these run beside the other checks. Their results come last.
+LENT_IMAGE=$tag npx vitest run test/lent.test.ts > "$work/lent.log" 2>&1 &
+lent=$!
+if [ -n "${WORKSPACE_DISK:-}" ]; then
   LENT_IMAGE=$loaded npx vitest run test/workspace.test.ts > "$work/agents.log" 2>&1 &
   agents=$!
   LENT_IMAGE=$loaded npx vitest run test/disk.test.ts > "$work/disks.log" 2>&1 &
