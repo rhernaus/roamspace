@@ -11,7 +11,7 @@ import { install, isNewer, newest } from "../src/update.ts";
 const GB = 1024 ** 3;
 const good: Facts = {
   ...{ engine: "Podman", answers: true, runs: true, service: true, watches: 524_288, instances: 1024, controllers: "cpu memory pids" },
-  ...{ disks: [{ at: "/", free: 100 * GB, has: ["workspaces", "images", "settings"] }], freeMemory: 20 * GB, memory: 30 * GB, clock: 0.4, noDisk: null },
+  ...{ disks: [{ at: "/", free: 100 * GB, has: ["workspaces", "images", "settings"] }], unseen: [], freeMemory: 20 * GB, memory: 30 * GB, clock: 0.4, noDisk: null },
 };
 const bad = (facts: Partial<Facts>) => judge({ ...good, ...facts }).filter(({ state }) => state !== "ok");
 
@@ -32,6 +32,11 @@ it("finds nothing on a good machine, and each problem on another", () => {
     // Only the full one of two, by its name.
     [{ disks: [{ at: "/btrfs", free: 2 * GB, has: ["workspaces"] }, { at: "/", free: 90 * GB, has: ["images", "settings"] }] }, "fail", "disk at /btrfs, with workspaces: 2 GB free"],
     [{ disks: [{ at: "/btrfs", free: 12 * GB, has: ["workspaces"] }] }, "warn", "about 5 GB"],
+    [{ disks: [{ at: "/data", free: 2 * GB, has: ["saves"] }] }, "fail", "All machines save here, and that can fail. Make room."],
+    [{ disks: [{ at: "/data", free: 12 * GB, has: ["saves"] }] }, "warn", "roamspace thin"],
+    [{ disks: [{ at: "/", free: 12 * GB, has: ["workspaces", "images", "settings"] }] }, "warn", "with workspaces, images and settings: 12 GB"],
+    // It says so, and warns for nothing.
+    [{ unseen: [{ has: "images", why: "Could not look." }] }, "info", "-     disk with images: not checked. Could not look."],
     [{ freeMemory: 1 * GB }, "warn", "burst"],
     [{ clock: -400 }, "fail", "set-ntp"],
     [{ clock: undefined }, "warn", "online"],

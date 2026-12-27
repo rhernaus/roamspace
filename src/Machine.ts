@@ -19,7 +19,7 @@ import { HttpClient } from "effect/http";
 
 import packageJson from "../package.json" with { type: "json" };
 import type { CloudError, Offers } from "./clouds.ts";
-import { type Facts, memory, numberIn, textIn } from "./doctor.ts";
+import { type Facts, memory, numberIn, textIn, type Use } from "./doctor.ts";
 import * as ProcessRunner from "./ProcessRunner.ts";
 import { makeRelay, REVIEWER, startOf } from "./relay.ts";
 import * as WorkspaceContainers from "./Containers.ts";
@@ -1733,17 +1733,28 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
     // Images, and what containers write outside their workspace, can be on another disk.
     const store = yield* says(engine!, ...prefix, "info", "-f", isDocker ? "{{.DockerRootDir}}" : "{{.Store.GraphRoot}}");
     const contents = Context.get(yield* built, WorkspaceContents.WorkspaceContents);
-    const disks = new Map<string, { at: string; free: number; has: Array<"workspaces" | "images" | "settings"> }>();
-    for (const [folder, what] of [[files.workspaces, "workspaces"], [store, "images"], [root, "settings"]] as const) {
-      if (folder === "") continue;
-      const found = yield* Effect.option(contents.disk(folder));
-      if (found._tag === "None") continue; // this user may not look there
-      const { id, at, free } = found.value;
-      const known = disks.get(id);
-      if (known === undefined) disks.set(id, { at, free, has: [what] });
-      else known.has.push(what);
-    }
     const runs = (yield* Effect.flatMap(host, (workspaces) => workspaces.local)).length > 0 || (yield* lending) === undefined;
+    const keeps = (yield* keptHere) !== undefined;
+    const disks = new Map<string, { at: string; free: number; has: Array<Use> }>();
+    const unseen: Array<{ readonly has: Use; readonly why: string }> = [];
+    const uses: ReadonlyArray<readonly [Use, string]> = [
+      ...(runs ? [["workspaces", files.workspaces] as const] : []),
+      ...(keeps ? [["saves", path.join(files.ownStorage, "data")] as const] : []),
+      // Without an answer of the engine, there is no folder. That is a finding of its own.
+      ...(store === "" ? [] : [["images", store] as const]),
+      ["settings", root],
+    ];
+    for (const [has, folder] of uses) {
+      const found = yield* Effect.result(contents.disk(folder));
+      if (found._tag === "Failure") {
+        unseen.push({ has, why: found.failure.message });
+        continue;
+      }
+      const { id, at, free } = found.success;
+      const known = disks.get(id);
+      if (known === undefined) disks.set(id, { at, free, has: [has] });
+      else known.has.push(has);
+    }
     const clock = yield* Effect.tryPromise(async () => {
       const began = Date.now();
       const { headers } = await fetch("https://www.cloudflare.com", { method: "HEAD", signal: AbortSignal.timeout(10_000) });
@@ -1754,13 +1765,13 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
       engine: isDocker ? "Docker" : "Podman",
       answers: store !== "",
       service: yield* succeeds(["systemctl", "--user", "is-active", SERVICE]),
-      storage:
-        (yield* keptHere) === undefined ? undefined : yield* succeeds(["systemctl", "--user", "is-active", STORAGE_SERVICE]),
+      storage: keeps ? yield* succeeds(["systemctl", "--user", "is-active", STORAGE_SERVICE]) : undefined,
       watches: numberIn("/proc/sys/fs/inotify/max_user_watches"),
       instances: numberIn("/proc/sys/fs/inotify/max_user_instances"),
       // Docker's own daemon divides them.
       controllers: isDocker ? "memory" : textIn(`/sys/fs/cgroup/user.slice/user-${user}.slice/user@${user}.service/cgroup.controllers`),
       disks: [...disks.values()],
+      unseen,
       ...memory(),
       clock: clock === undefined || Number.isNaN(clock) ? undefined : clock,
       noDisk: runs ? yield* noDisk : null,

@@ -15,6 +15,7 @@ import { afterEach, assert, beforeEach, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import { HttpClient, HttpClientResponse } from "effect/http";
+import { vi } from "vitest";
 
 import * as WorkspaceMachine from "../src/Machine.ts";
 import { isOnInternet, readServe } from "../src/ownStorage.ts";
@@ -327,6 +328,33 @@ it.live.skipIf(REAL !== undefined)("an update of the storage that broke off is f
         assert.notInclude(one.ran, restart, "that was enough");
       }
   }),
+);
+
+it.live.skipIf(REAL !== undefined)("roamspace doctor looks at each disk for what this machine has on it", () =>
+  Effect.gen(function* () {
+    // It asks for the time.
+    vi.stubGlobal("fetch", () => Promise.reject(new Error("offline")));
+    yield* Effect.addFinalizer(() => Effect.sync(() => vi.unstubAllGlobals()));
+    const one = world().machine("one");
+    yield* one.setup(null);
+    const look = Effect.map(one.use((it) => it.facts), ({ disks, unseen }) => ({ has: disks.map(({ has }) => has), at: disks.map(({ at }) => at), unseen }));
+    // The engine does not answer, which is a finding of its own.
+    assert.deepInclude(yield* look, { has: [["workspaces", "saves", "settings"]], unseen: [] });
+    one.engines.images = folder;
+    assert.deepStrictEqual((yield* look).has, [["workspaces", "saves", "images", "settings"]]);
+    // Its data on another disk.
+    fs.rmSync(path.join(one.home, "storage/data"), { recursive: true });
+    fs.symlinkSync("/proc", path.join(one.home, "storage/data"));
+    one.engines.images = path.join(folder, "gone");
+    const seen = yield* look;
+    assert.deepStrictEqual(seen.has, [["workspaces", "settings"], ["saves"]]);
+    assert.strictEqual(seen.at[1], "/proc");
+    assert.strictEqual(seen.unseen[0]!.has, "images");
+    assert.include(seen.unseen[0]!.why, one.engines.images);
+    // It only lends, so no workspace needs room.
+    fs.writeFileSync(path.join(one.home, "lending.json"), JSON.stringify({ address: "100.64.0.1" }));
+    assert.deepStrictEqual((yield* look).has, [["saves"], ["settings"]]);
+  }).pipe(Effect.scoped),
 );
 
 it.live.skipIf(REAL !== undefined)("other machines get an address on the tailnet, which takes nobody's place", () =>
