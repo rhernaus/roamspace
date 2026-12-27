@@ -204,10 +204,12 @@ describe.skipIf(IMAGE === undefined || DISK === undefined)("a workspace", () => 
       workspaces: {
         status: () => Effect.succeed({ owned: true, record: { state: "active" } } as never),
         history: () => Effect.die("not asked for"),
+        names: () => Effect.die("not asked for"),
         bring: ({ file, directory }) =>
           Effect.sync(() => {
-            fs.mkdirSync(path.join(directory, path.basename(file)));
-            fs.writeFileSync(path.join(directory, path.basename(file), "a"), "back", { mode: 0o600 });
+            const folder = path.join(directory, path.basename(String(file)));
+            fs.mkdirSync(folder);
+            fs.writeFileSync(path.join(folder, "a"), "back", { mode: 0o600 });
             return save;
           }),
         erase: (directory) => Effect.promise(() => use((containers) => containers.erase(directory))),

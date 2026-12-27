@@ -158,7 +158,7 @@ const STORAGE_SERVICE = "roamspace-storage.service";
 const SLICE_UNIT = "[Unit]\nDescription=roamspace: the workspaces\n\n[Slice]\nMemoryMax=90%\n";
 const TIDY_EVERY = "1 hour";
 /** The questions that src/saved.ts answers. */
-const SAVED: ReadonlySet<string> = new Set(["save", "saves", "restore", "restored"]);
+const SAVED: ReadonlySet<string> = new Set(["save", "saves", "missing", "restore", "restored"]);
 const SHARE_IMAGES_EVERY_MS = 60_000;
 const SHARE_IMAGES_RETRY_MS = 2 * 60 * 60_000;
 const SUPERVISE_EVERY = "10 seconds";

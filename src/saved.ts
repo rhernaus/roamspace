@@ -12,7 +12,7 @@ import type { Save } from "./Saves.ts";
 type Trouble = { readonly message: string };
 
 export interface SavedPorts {
-  readonly workspaces: Pick<WorkspaceHost["Service"], "status" | "history" | "bring" | "erase">;
+  readonly workspaces: Pick<WorkspaceHost["Service"], "status" | "history" | "names" | "bring" | "erase">;
   /** Makes a save that has all work until now, and waits for it. */
   readonly save: (name: string) => Effect.Effect<SaveAnswer, Trouble>;
   /** A folder that the workspace can only read. So nothing in it decides where the service writes. */
@@ -22,6 +22,8 @@ export interface SavedPorts {
 /** How a save is named to people. */
 export const shortId = (id: string) => id.slice(0, 8);
 
+/** The file with all names in a save. */
+const NAMES = "names.gz";
 /** What starts empty, or belongs to the machine. */
 const IN_NO_SAVE = /^\/(?:tmp|run|proc|sys|dev)(?:\/|$)/u;
 /** A file of the workspace that a save can have. Without a slash at the start, it is seen from `/state`. */
@@ -86,6 +88,25 @@ export const answerSaved = Effect.fn("saved.answerSaved")(
       });
     }
 
+    const part = NodePath.join(folder, `${id}.part`);
+    /** The workspace sees it once it is complete, and makes a copy of it. */
+    const handOver = <A, E>(fill: Effect.Effect<A, E>) =>
+      Effect.gen(function* () {
+        yield* Effect.sync(() => NodeFS.mkdirSync(part, { recursive: true, mode: 0o700 }));
+        const found = yield* fill;
+        yield* Effect.sync(() => NodeFS.renameSync(part, NodePath.join(folder, id)));
+        return found;
+      }).pipe(Effect.ensuring(ports.workspaces.erase(part)), patiently);
+    if (question.ask === "missing") {
+      const { id: save, at } = yield* handOver(ports.workspaces.names({ name, save: question.save, before: question.before, target: NodePath.join(part, NAMES) }));
+      return yield* reply({ state: "done", restored: { id, name: NAMES, kind: "names", save: shortId(save), at } });
+    }
+    if (question.paths !== undefined) {
+      const { id: save, at } = yield* handOver(ports.workspaces.bring({ name, file: question.paths, save: question.save, directory: part, for: "workspace" }));
+      yield* Effect.logInfo("An agent restores what is gone", { name, save: shortId(save), count: question.paths.length });
+      return yield* reply({ state: "done", restored: { id, name: "", kind: "folder", save: shortId(save), at } });
+    }
+
     if (question.path === undefined) return yield* refuse("Name a file or folder.");
     const place = placeOf(question.path);
     if ("problem" in place) return yield* refuse(place.problem);
@@ -107,15 +128,7 @@ export const answerSaved = Effect.fn("saved.answerSaved")(
       });
     }
 
-    const part = NodePath.join(folder, `${id}.part`);
-    const work = Effect.gen(function* () {
-      yield* Effect.sync(() => NodeFS.mkdirSync(part, { recursive: true, mode: 0o700 }));
-      // The workspace makes a copy of it.
-      const found = yield* ports.workspaces.bring({ name, file, save: question.save, before: question.before, directory: part, for: "workspace" });
-      yield* Effect.sync(() => NodeFS.renameSync(part, NodePath.join(folder, id)));
-      return found;
-    }).pipe(Effect.ensuring(ports.workspaces.erase(part)));
-    const found = yield* patiently(work);
+    const found = yield* handOver(ports.workspaces.bring({ name, file, save: question.save, before: question.before, directory: part, for: "workspace" }));
     yield* Effect.logInfo("An agent restores something", { name, save: shortId(found.id) });
     return yield* reply({
       state: "done",

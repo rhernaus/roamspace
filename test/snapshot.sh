@@ -15,6 +15,6 @@ disk() {
   sudo mount -o "loop,noatime$2" "$work/$1" "$work/$1.disk"
   sudo chown "$(id -u):$(id -g)" "$work/$1.disk"
 }
-disk own ,user_subvol_rm_allowed
+disk own ,user_subvol_rm_allowed,flushoncommit
 disk strict ''
 SNAPSHOT_DISK=$work/own.disk SNAPSHOT_DISK_STRICT=$work/strict.disk npx vitest run test/snapshot.test.ts "$@"

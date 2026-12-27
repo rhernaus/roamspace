@@ -13,7 +13,7 @@ sudo chmod 755 "$work"
 sudo truncate -s 60G "$work/file"
 sudo mkfs.btrfs -q "$work/file"
 sudo mkdir "$work/disk"
-sudo mount -o loop,noatime,compress=zstd:1,user_subvol_rm_allowed "$work/file" "$work/disk"
+sudo mount -o loop,noatime,compress=zstd:1,user_subvol_rm_allowed,flushoncommit "$work/file" "$work/disk"
 sudo chown "$(id -u):$(id -g)" "$work/disk"
 WORKSPACE_DISK=$work/disk "$@"
 df -h "$work/disk" | tail -1

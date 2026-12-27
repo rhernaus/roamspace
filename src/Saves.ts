@@ -72,18 +72,20 @@ export class WorkspaceSaves extends Context.Service<
       saves: ReadonlyArray<Save>,
       file: string,
     ) => Effect.Effect<ReadonlyMap<string, Entry>, SaveError>;
+    /** Writes the names of all that is in a save to `target`: a line of JSON for each, packed with gzip. A folder comes before what is in it. */
+    readonly list: (workspace: string, save: Save, target: string) => Effect.Effect<void, SaveError>;
     /** How much room `bring` needs there, in bytes. */
     readonly weigh: (
       workspace: string,
       save: Save,
-      file: string,
+      file: string | ReadonlyArray<string>,
       directory: string,
     ) => Effect.Effect<number, SaveError>;
-    /** Puts one file or folder of a save in `directory`, which is empty, under its own name. */
+    /** Puts one file or folder of a save in `directory`, which is empty, under its own name. Several come with the folders above them. */
     readonly bring: (
       workspace: string,
       save: Save,
-      file: string,
+      file: string | ReadonlyArray<string>,
       directory: string,
     ) => Effect.Effect<void, SaveError>;
     /** The old saves that `keep` does not need. Never one of `always`. */
@@ -324,11 +326,14 @@ const make = Effect.fn("WorkspaceSaves.make")(function* (options: {
       readonly env?: Readonly<Record<string, string>>;
       readonly lines?: (line: string) => boolean;
       readonly most?: number;
+      /** Writes the output there, packed. */
+      readonly into?: string;
     },
   ) {
     yield* install;
     const settings = yield* access(repository);
-    const [command, ...prefix] = scope?.asRoot === true ? [...containers.asRoot, options.binary] : [options.binary];
+    const pack = scope?.into === undefined ? [] : ["bash", "-o", "pipefail", "-c", '"${@:2}" | gzip -1 > "$1"', "bash", scope.into];
+    const [command, ...prefix] = [...pack, ...(scope?.asRoot === true ? containers.asRoot : []), options.binary];
     const attempt = (attemptArgs: ReadonlyArray<string>) =>
       runner
         .run({
@@ -490,8 +495,12 @@ const make = Effect.fn("WorkspaceSaves.make")(function* (options: {
       return found;
     },
   );
-  /** One item of a save, without the folders above it. */
-  const only = (save: Save, file: string) => {
+  const listNames: WorkspaceSaves["Service"]["list"] = (workspace, save, target) =>
+    Effect.asVoid(restic("look in the saves of", { workspace }, ["ls", "--no-lock", "--json", "--", save.id], { timeout: "30 minutes", into: target }));
+  /** One item of a save, without the folders above it. Or several, with those. */
+  const only = (save: Save, file: string | ReadonlyArray<string>) => {
+    if (typeof file !== "string")
+      return ["--no-lock", ...file.flatMap((one) => ["--include", escape(placeIn(save, one) ?? one)]), "--", save.id];
     const place = placeIn(save, file) ?? file;
     return ["--no-lock", "--include", `/${escape(path.basename(place))}`, "--", `${save.id}:${path.dirname(place)}`];
   };
@@ -625,6 +634,7 @@ const make = Effect.fn("WorkspaceSaves.make")(function* (options: {
     restore,
     all,
     find,
+    list: listNames,
     weigh,
     bring,
     surplus,

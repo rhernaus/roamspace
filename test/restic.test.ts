@@ -6,6 +6,7 @@ import { randomBytes } from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
+import { gunzipSync } from "node:zlib";
 
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { afterAll, assert, beforeAll, describe, it } from "@effect/vitest";
@@ -135,6 +136,30 @@ describe.skipIf(RESTIC === undefined)("restic", () => {
     assert.deepStrictEqual([old, disk].map(({ id }) => listed.find((one) => one.id === id)!.whole), [false, true]);
     const target = NodeFS.mkdtempSync(NodePath.join(root, "whole-"));
     assert.isTrue(await Effect.runPromise(saves.restore("w1", disk.id, target)));
+  });
+
+  it("names all that a save has, and restores several things at once with their dates and rights", async () => {
+    for (const name of ["system/usr/a [1]*.txt", "system/usr/folder/deep/b", "state/c", "state/not this"]) put(name, name);
+    NodeFS.chmodSync(at("system/usr/folder"), 0o750);
+    NodeFS.utimesSync(at("system/usr/folder"), 1000, 1000);
+    const disk = await save(true);
+    const target = NodePath.join(root, "names.gz");
+    await Effect.runPromise(saves.list("w1", disk, target));
+    const names = gunzipSync(NodeFS.readFileSync(target)).toString().trim().split("\n").map((line) => JSON.parse(line));
+    const usr = names.filter((one) => one.path?.startsWith("/system/usr/")).map(({ path, type, size }) => [path, type, size]);
+    assert.deepStrictEqual(usr, [
+      ["/system/usr/a [1]*.txt", "file", 21],
+      ["/system/usr/folder", "dir", undefined],
+      ["/system/usr/folder/deep", "dir", undefined],
+      ["/system/usr/folder/deep/b", "file", 24],
+    ]);
+    const to = NodeFS.mkdtempSync(NodePath.join(root, "several-"));
+    const files = ["/usr/a [1]*.txt", "/usr/folder", "/state/c"];
+    assert.strictEqual(await Effect.runPromise(saves.weigh("w1", disk, files, to)), 21 + 24 + 7 + 5 * 4096);
+    await Effect.runPromise(saves.bring("w1", disk, files, to));
+    assert.deepStrictEqual(NodeFS.readdirSync(to, { recursive: true }).sort(), ["state", "state/c", "system", "system/usr", "system/usr/a [1]*.txt", "system/usr/folder", "system/usr/folder/deep", "system/usr/folder/deep/b"]);
+    const { mode, mtimeMs } = NodeFS.statSync(NodePath.join(to, "system/usr/folder"));
+    assert.deepStrictEqual([mode & 0o777, mtimeMs], [0o750, 1_000_000]);
   });
 
   it("a save has the time of its snapshot, and one without changes is no new save", async () => {

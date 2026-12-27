@@ -2,7 +2,7 @@
  * The disk of a workspace with everything real but the bucket: Podman, btrfs and restic. test/compat.sh runs this with the
  * image it built, and WORKSPACE_DISK, a folder on btrfs, and RESTIC. Without those, there is nothing to test.
  */
-import { execFileSync, spawnSync } from "node:child_process";
+import { execFileSync, spawn, spawnSync } from "node:child_process";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
@@ -20,6 +20,7 @@ import * as WorkspaceHost from "../src/Host.ts";
 import * as ProcessRunner from "../src/ProcessRunner.ts";
 import * as WorkspaceRecords from "../src/Records.ts";
 import * as WorkspaceSaves from "../src/Saves.ts";
+import { answerSaved } from "../src/saved.ts";
 
 const { LENT_IMAGE: IMAGE, WORKSPACE_DISK: DISK, RESTIC } = process.env;
 
@@ -104,7 +105,23 @@ describe.skipIf(IMAGE === undefined || DISK === undefined || RESTIC === undefine
           return "not ready in time";
         }),
       );
-    return { home, use, lease, read, directory, inside, docker };
+    /** As `inside`, while the service answers what it asks. */
+    const served = (name: string, script: string) =>
+      use((host) =>
+        Effect.gen(function* () {
+          const asks = makeAsks(path.join(home, "asks"));
+          const ports = { workspaces: host, save: () => Effect.die("not asked for"), out: (one: string) => asks.folders(one).out };
+          const child = spawn("podman", ["exec", `roamspace-${read(name).id}`, "bash", "-c", script]);
+          let [out, code] = ["", undefined as number | null | undefined];
+          for (const stream of [child.stdout, child.stderr]) stream.on("data", (chunk) => (out += chunk));
+          child.on("close", (ended) => (code = ended));
+          for (; code === undefined; yield* Effect.sleep("100 millis"))
+            for (const { id, ask } of yield* asks.take(name, Date.now())) yield* answerSaved(ports, name, id, ask!, (answer) => asks.answer(name, id, answer));
+          assert.strictEqual(code, 0, out);
+          return out;
+        }),
+      );
+    return { home, use, lease, read, directory, inside, docker, served };
   };
   const [a, b] = IMAGE === undefined || DISK === undefined || RESTIC === undefined ? [] : [machine("a"), machine("b")];
   const image = IMAGE!;
@@ -172,6 +189,28 @@ describe.skipIf(IMAGE === undefined || DISK === undefined || RESTIC === undefine
     assert.isFalse(fs.existsSync(theirs));
     const { versions } = await b!.use((host) => host.history("one", "/etc/my-setting"));
     assert.deepStrictEqual(versions.map(({ size }) => size), [6, 8]);
+  });
+
+  it("finds and restores all that someone deleted, also Node and the other programs in /usr/local", { timeout: 900_000 }, async () => {
+    await a!.use((host) => host.start({ name: "gone", create: { image } }));
+    a!.inside("gone", `sudo bash -ec '
+      useradd -m bob; mkdir -p /data/private; echo his > /data/private/note; chown -R bob /data/private; chmod 700 /data/private; ln /data/private/note /data/private/same
+      ln -s nowhere /data/link; setfattr -n user.kind -v mine /data/link 2> /dev/null || true; touch -hd 2020-01-02T03:04:05 /data/private/note /data/private /data/link'
+      mkdir -p /state/workspaces/site/docs && cd /state/workspaces/site && echo a > docs/a && echo b > b && git init -q && git add . && git -c user.name=x -c user.email=x@example.invalid commit -qm x`);
+    /** Rights, owner, date, links and size of each. */
+    const known = () => a!.inside("gone", "sudo find /usr/local /data /state/workspaces /state/mise -printf '%p %y %m %U:%G %T@ %n %s %l\\n' 2> /dev/null | grep -vE '^/(state/workspaces|usr/local|data) ' | awk '$2 == \"d\" { $7 = \"\" } 1' | sort");
+    const before = known();
+    await a!.use((host) => host.save("gone"));
+    const nothing = await a!.served("gone", "workspace-restore --missing");
+    assert.isBelow(nothing.split("\n").length, 12, nothing);
+    a!.inside("gone", "sudo sh -c 'rm -rf /usr/local/* /data/private /data/link /state/workspaces/site'; ! command -v node; echo new > /state/workspaces/new");
+    const list = await a!.served("gone", "workspace-restore --missing --before now");
+    for (const line of [/^ {2}\/usr\/local\/bin\/ {2}\d+ files, /mu, /^ {2}\/data\/private\/ {2}2 files, 8 bytes$/mu, /^ {2}\/data\/link {2}/mu, /^ {2}\/state\/workspaces\/site\/ {2}/mu]) assert.match(list, line);
+    assert.isBelow(list.split("\n").length, 40, list);
+    assert.include(await a!.served("gone", "workspace-restore --missing --apply"), "All of it is back.");
+    assert.strictEqual(a!.inside("gone", "cat /state/workspaces/new; rm /state/workspaces/new; node -p 1"), "new\n1");
+    assert.deepStrictEqual(known().split("\n"), before.split("\n"));
+    assert.strictEqual(a!.inside("gone", "git -C /state/workspaces/site status --short && git -C /state/workspaces/site fsck 2>&1"), "");
   });
 
   it("is made from a workspace of roamspace 0.15.0, which loses nothing and gets its packages once", { timeout: 900_000 }, async () => {

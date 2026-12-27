@@ -165,6 +165,41 @@ onDisk("can be used if snapshots work, and a snapshot fails loudly if not", (con
   }),
 );
 
+onDisk("a snapshot has no file that was written and renamed as an empty one", (contents, state, stage) =>
+  Effect.gen(function* () {
+    // As Git does it, without a sync. Without `flushoncommit`, nearly each snapshot has some.
+    const writers = Array.from({ length: 4 }, (_, i) =>
+      spawn(process.execPath, [
+        "-e",
+        `const fs = require("node:fs");
+         const pause = new Int32Array(new SharedArrayBuffer(4));
+         for (let i = 0; ; i++) {
+           const folder = process.argv[1] + "/" + Math.floor(i / 1000);
+           fs.mkdirSync(folder, { recursive: true });
+           fs.writeFileSync(folder + "/new", "x".repeat(5000));
+           fs.renameSync(folder + "/new", folder + "/" + i);
+           if (i % 4 === 0) Atomics.wait(pause, 0, 0, 1);
+         }`,
+        `${state}/${i}`,
+      ]),
+    );
+    try {
+      let seen = 0;
+      for (let round = 0; round < 6; round += 1) {
+        yield* Effect.sleep("1 second");
+        yield* contents.snapshot(state, stage);
+        const names = execFileSync("find", [stage, "-type", "f", "!", "-name", "new", "-printf", "%s\n"], { encoding: "utf8", maxBuffer: 1 << 28 }).trim().split("\n");
+        assert.isAbove(names.length, seen);
+        assert.deepStrictEqual(names.filter((size) => size === "0"), []);
+        seen = names.length;
+        assert.isTrue(yield* contents.drop(stage));
+      }
+    } finally {
+      for (const writer of writers) writer.kill("SIGKILL");
+    }
+  }),
+);
+
 onDisk("a snapshot during writes has an intact database", (contents, state, stage) =>
   Effect.gen(function* () {
     const file = [state, ...T3.DATABASE].join("/");
