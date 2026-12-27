@@ -177,6 +177,45 @@ it.live("the status of one workspace asks for that one only, and says until when
   }),
 );
 
+it.live("old copies go after a question, and ones with work that no save has only if someone says so", () =>
+  Effect.gen(function* () {
+    const save = "a".repeat(64);
+    const lease = (more: object) =>
+      put("home/workspaces/demo/lease.json", JSON.stringify({ id: "c", phase: "released", pending: [], saved: [save], kept: [], deleting: null, current: { claim: "one", workspace: RECORD.workspace, state: "s", from: null, disk: true }, ...more }));
+    // It moved to another machine.
+    const records = { demo: { ...RECORD, claim: "two", machine: "other" } };
+    program("bin/podman", `case "$1 $2 $3" in "unshare btrfs filesystem") echo "     Total   Exclusive  Set shared  Filename"; for one in "\${@:6}"; do echo " 3221225472  2147483648  1073741824  $one"; done;; "unshare sh "*) shift; exec "$@";; esac`);
+    put("home/restic", `#!/bin/bash\necho '${JSON.stringify([{ id: save, time: RECORD.savedAt, tags: [RECORD.workspace] }])}'\n`, 0o700);
+    const copy = (name: string) => at("home/workspaces/demo/states", name);
+    const make = (name: string) => put(`home/workspaces/demo/states/${name}/work`, "work");
+    make("s");
+    lease({});
+    assert.include(yield* run(["list"], { records }), `demo: on other, with the image own:1\n  last save: `);
+    assert.include(yield* run(["list", "demo"], { records }), `  old copy, with all its work in the saves: ${copy("s")}\n  To make room: roamspace delete demo --old-copies`);
+    const shown = yield* run(["delete", "demo", "--old-copies"], { records });
+    assert.include(shown, `  ${copy("s")}\n    All its work is in the saves.\nWithout them, at least 2`);
+    assert.include(shown, "refused: Not a terminal, so nothing was deleted.");
+    assert.isTrue(NodeFS.existsSync(copy("s")));
+    const asked: string[] = [];
+    assert.include(yield* run(["delete", "demo", "--old-copies", "--yes"], { records, asked }), "✓ The old copies are gone.");
+    assert.isFalse(NodeFS.existsSync(copy("s")));
+    // Nothing of the workspace itself.
+    assert.deepStrictEqual([...new Set(asked)], ["/b/p/workspaces/demo.json"]);
+    assert.include(yield* run(["delete", "demo", "--old-copies"], { records }), "This machine has no old copies of demo.");
+
+    make("s");
+    make("lost");
+    lease({ kept: ["lost"] });
+    const refused = yield* run(["delete", "demo", "--old-copies", "--yes"], { records });
+    assert.include(refused, `  ${copy("lost")}\n    It can have work that is in NO save.\n  ${copy("s")}\n    All its work is in the saves.\nWithout them, at least 4`);
+    assert.include(refused, "refused: Nothing was deleted");
+    assert.isTrue(NodeFS.existsSync(copy("lost")) && NodeFS.existsSync(copy("s")));
+    assert.include(yield* run(["delete", "demo", "--old-copies", "--yes", "--force"], { records }), "✓ The old copies are gone.");
+    assert.deepStrictEqual(NodeFS.readdirSync(at("home/workspaces/demo/states")), []);
+    assert.include(yield* run(["delete", "demo", "--old-copies"], { records: {} }), "refused: There is no workspace named demo in your storage.");
+  }),
+);
+
 it.live("an update never waits for an answer that nobody can give", () =>
   Effect.gen(function* () {
     const refusal = "refused: Not a terminal, so nothing changed. Confirm with --yes.";

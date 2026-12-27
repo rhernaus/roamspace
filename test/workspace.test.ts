@@ -123,6 +123,25 @@ describe.skipIf(IMAGE === undefined || DISK === undefined)("a workspace", () => 
     await use((containers) => Effect.andThen(containers.stop(ID), Effect.andThen(containers.forgetDocker(ID), containers.erase(folder))));
   }, 600_000);
 
+  it("loses a program that takes too much memory, and goes on", { timeout: 600_000 }, () => {
+    // The limit for all workspaces is of systemd, and a test must not change that. This one is of the workspace's own group.
+    const manager = execFileSync(engine, ["info", "--format", "{{.Host.CgroupManager}}"], { encoding: "utf8" }).trim();
+    const parent = execFileSync(engine, ["inspect", "--format", "{{.HostConfig.CgroupParent}}", NAME], { encoding: "utf8" }).trim();
+    assert.strictEqual(parent === WorkspaceContainers.SLICE, manager === "systemd");
+    const server = sh("pgrep -of 't3 serve'");
+    assert.match(server, /^\d+$/u);
+    // As T3 Code starts its agents.
+    const { status, out } = inside("bash", "-c", `
+      at=/sys/fs/cgroup/main; [ -d $at ] || exit 1
+      echo $(($(cat $at/memory.current) + 1000000000)) | sudo tee $at/memory.max > /dev/null
+      echo 0 | sudo tee $at/memory.swap.max > /dev/null # GitHub has 4 GB of it.
+      { echo 300 > /proc/self/oom_score_adj; } 2> /dev/null # GitHub gives everything a higher one.
+      python3 -c 'a = [bytearray(b"x") * 1000000 for _ in range(4000)]'; echo $?
+      echo max | sudo tee $at/memory.swap.max $at/memory.max`);
+    assert.deepStrictEqual([status, out], [0, "137\nmax"]);
+    assert.strictEqual(sh("pgrep -of 't3 serve'"), server);
+  });
+
   it("lets an agent do what it can on a computer of its own", { timeout: 600_000 }, () => {
     const works = (what: string) => {
       const { status, out, errors } = inside("timeout", "100", "bash", "-c", what);

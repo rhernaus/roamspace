@@ -59,7 +59,7 @@ export const judge = (facts: Facts): ReadonlyArray<Finding> => {
         : [bad("fail", "the storage does not run", "No machine can save or start a workspace. Run `systemctl --user start roamspace-storage`.")]),
     /\bmemory\b/u.test(facts.controllers)
       ? ok("control groups")
-      : bad("warn", "control groups", "This user may not divide memory between programs, so agents may have no screens."),
+      : bad("warn", "control groups", "This user may not divide memory between programs, so workspaces can take all of it, and agents may have no screens."),
     facts.watches >= 524_288 && facts.instances >= 1024
       ? ok("file watchers")
       : bad(

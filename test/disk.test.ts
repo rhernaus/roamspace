@@ -168,6 +168,15 @@ describe.skipIf(IMAGE === undefined || DISK === undefined || RESTIC === undefine
     assert.isAbove(was.size, 10_000);
     assert.strictEqual(b!.inside("one", "sudo cat /home/bob/note; sudo stat -c '%U %a %h' /home/bob/note /data/same; cat /etc/my-setting /state/workspaces/site/a; ls /tmp/cache/x /usr/bin/tree 2>/dev/null; ping -c1 -W2 127.0.0.1 | grep -c '1 received'; sudo id -u"), "his\nbob 600 1\nroot 644 2\nlater\nwork\nmore\n1\n0");
 
+    // The first machine still has its copy, and deletes only that.
+    const { copies, frees } = await a!.use((host) => host.oldCopies("one"));
+    const directory = a!.directory("one");
+    assert.deepStrictEqual(copies, [{ directory, saved: true }]);
+    assert.isAbove(frees ?? 0, 0);
+    await a!.use((host) => host.removeCopies("one", copies));
+    assert.isFalse(fs.existsSync(directory));
+    assert.strictEqual(b!.inside("one", "cat /state/workspaces/site/a"), "work\nmore");
+
     // One file, for the owner of this machine, and one for the workspace.
     const [mine, theirs] = ["mine", "theirs"].map((name) => path.join(b!.home, name)) as [string, string];
     for (const one of [mine, theirs]) fs.mkdirSync(one);
@@ -297,6 +306,14 @@ describe.skipIf(IMAGE === undefined || DISK === undefined || RESTIC === undefine
     fs.mkdirSync(mine);
     await a!.use((host) => host.bring({ name: "docker", file: "/images/volumes/demo_db/_data/PG_VERSION", directory: mine, for: "owner" }));
     assert.strictEqual(fs.readFileSync(path.join(mine, "PG_VERSION"), "utf8"), "17\n");
+
+    // An old copy goes with the volumes on its disk, and leaves what is beside that.
+    const old = b!.directory("docker");
+    const { copies } = await b!.use((host) => host.oldCopies("docker"));
+    assert.deepStrictEqual(copies, [{ directory: old, saved: true }]);
+    await b!.use((host) => host.removeCopies("docker", copies));
+    assert.isFalse(fs.existsSync(old));
+    execFileSync("podman", ["volume", "exists", `roamspace-${b!.read("docker").id}-docker`]);
   });
 
   it("takes the volumes along that Docker had before 0.20.0, and can go without Docker", { timeout: 900_000 }, async () => {

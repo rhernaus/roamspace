@@ -1,5 +1,6 @@
 /** With real btrfs disks. Without the ones that `test/snapshot.sh` makes, this does nothing. */
 import { execFileSync, spawn, spawnSync } from "node:child_process";
+import { randomBytes } from "node:crypto";
 import * as NodeFS from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 
@@ -31,6 +32,19 @@ const onDisk = (name: string, test: (contents: WorkspaceContents.WorkspaceConten
       yield* test(contents, state, stage);
     }).pipe(Effect.provide(live)),
   );
+
+onDisk("tells how much room a disk gives, without what another one shares with it", (contents, state, stage) =>
+  Effect.gen(function* () {
+    const MB = 1024 ** 2;
+    for (const name of ["shared", "own"]) {
+      NodeFS.writeFileSync(`${state}/${name}`, randomBytes(8 * MB));
+      yield* contents.sync(state);
+      if (name === "shared") yield* contents.snapshot(state, stage);
+    }
+    assert.approximately(((yield* contents.frees([state])) ?? -1) / MB, 8, 1);
+    assert.isUndefined(yield* contents.frees([`${state}-gone`]));
+  }),
+);
 
 onDisk("a snapshot has everything, and goes without root", (contents, state, stage) =>
   Effect.gen(function* () {
