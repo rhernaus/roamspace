@@ -64,6 +64,21 @@
     );
   const down = new Map(); // Control, Alt, Shift and Command
   let lifted = [];
+  // Text goes to the screen as keys, which would be shortcuts with Control or Command down. The next key gets them back.
+  // Not at the V of a paste, because T3 Code's preview sends only the Command and the text.
+  const write = (text) => {
+    for (const one of down.keys()) if (!lifted.includes(one)) {
+      pass("keyup", { code: one });
+      lifted.push(one);
+    }
+    type(text);
+  };
+  // On a Mac, Option also makes characters, such as @ with L on a German keyboard. T3 Code's preview sends that as Alt and @.
+  // It is a shortcut only where Alt leaves the character as it is, so on its own key of a US keyboard.
+  const own = { "@": "Shift Digit2", "#": "Shift Digit3", "~": "Shift Backquote", "{": "Shift BracketLeft", "}": "Shift BracketRight",
+    "|": "Shift Backslash", "[": "BracketLeft", "]": "BracketRight", "\\": "Backslash" };
+  const isOption = ({ key, code, altKey, ctrlKey, metaKey, shiftKey }) => altKey && !ctrlKey && !metaKey
+    && (/^[^ -~]$/u.test(key) || (key in own && own[key] !== (shiftKey ? "Shift " : "") + code));
   addEventListener("blur", () => { down.clear(); lifted = []; });
   for (const name of ["keydown", "keyup"]) {
     keys.addEventListener(name, (event) => {
@@ -71,6 +86,11 @@
       // Not when a key goes up: Shift can do that while a letter with an accent is not ready yet.
       if (name === "keydown" && (event.isComposing || ["Unidentified", "Process", "Dead"].includes(event.key))) return;
       if (name === "keydown" && (event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "v") return; // the text comes as input
+      if (name === "keydown" && isOption(event)) {
+        event.preventDefault();
+        write(event.key);
+        return;
+      }
       const [modifierCapsLock, modifierNumLock] = ["CapsLock", "NumLock"].map((one) => event.getModifierState(one));
       const locks = { modifierCapsLock, modifierNumLock };
       if (name === "keydown") {
@@ -87,13 +107,7 @@
   }
   const typed = () => {
     active();
-    // Text goes to the screen as keys, which would be shortcuts with Control or Command down: Command and D hides all windows.
-    // The next key gets them back. Not at the V of a paste, because T3 Code's preview sends only the Command and the text.
-    for (const one of down.keys()) if (!lifted.includes(one)) {
-      pass("keyup", { code: one });
-      lifted.push(one);
-    }
-    type(keys.value);
+    write(keys.value);
     keys.value = "";
   };
   keys.addEventListener("input", (event) => { if (!event.isComposing) typed(); });

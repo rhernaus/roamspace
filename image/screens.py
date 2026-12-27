@@ -49,6 +49,9 @@ SESSIONS = f"{DIR}/by-session"
 # The page to watch a screen on, and noVNC, which it uses.
 PAGE = os.environ.get("SCREENS_PAGE", "/opt/roamspace/share/screen.html")
 NOVNC = os.environ.get("SCREENS_NOVNC", "/opt/roamspace/share/novnc")
+# Of the window manager. Who has settings of their own there keeps them.
+OPENBOX = "/opt/roamspace/lib/openbox.xml"
+OWN_OPENBOX = os.path.expanduser("~/.config/openbox/rc.xml")
 MOST = 40
 MAIN = MOST + 1  # for a person, who sees the others from there
 WALLPAPER = os.path.expanduser("~/.config/roamspace/wallpaper.png")
@@ -205,7 +208,8 @@ class Screens:
             subprocess.run(["systemctl", "--user", "stop", f"screen-{n}.slice"], capture_output=True)
             serve_x(300)
         # It would miss the window of a program that starts before it is ready.
-        unit = start_on(n, "openbox", "--startup", f"touch {folder}/ready", log=f"{folder}/openbox.log")
+        settings = OWN_OPENBOX if os.path.exists(OWN_OPENBOX) else OPENBOX
+        unit = start_on(n, "openbox", "--config-file", settings, "--startup", f"touch {folder}/ready", log=f"{folder}/openbox.log")
         self.until(lambda: os.path.exists(f"{folder}/ready"), unit, f"{folder}/openbox.log")
         threading.Thread(target=keep_awake, args=(n, password), daemon=True).start()
         # For whoever takes over the screen.
