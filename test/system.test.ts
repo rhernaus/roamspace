@@ -239,17 +239,27 @@ it("tells one agent of those that start at the same moment, and nothing if the u
 });
 
 it("says how to get a command that is not there, and installs nothing", () => {
-  write("lib/commands", "dot graphviz\ncargo cargo\ncargo rustup\ngo golang-go\n");
-  program("mise", `[ "$1" = registry ] || { touch "${home}/installed"; exit; }; case $2 in go | rust | kubectl) ;; *) exit 1 ;; esac`);
+  write("lib/commands", "dot graphviz\ncargo cargo\ncargo rustup\ngofmt golang-go\nact artemis\npsql postgresql-client-common\ngsutil gsutil\n");
+  write("lib/descriptions", "artemis\tgenome browser\nrustup\tthe installer of Rust\n");
+  program("mise", `[ "$1 $2" = "registry --" ] || { touch "${home}/installed"; exit; }; case $3 in go | rust | kubectl | act | gcloud) ;; *) exit 1 ;; esac`);
   const missing = (name: string) => {
     const { errors, out, status } = run("missing.sh", "", [name, "--version"]);
-    assert.deepStrictEqual([out, status], ["", 127]);
-    return errors;
+    assert.deepStrictEqual([out, status, errors.split("\n")[0]], ["", 127, `${name}: command not found`]);
+    return errors.split("\n").slice(1).join("\n");
   };
-  assert.strictEqual(missing("dot"), "dot: command not found\nInstall it with: apt-get install -y graphviz");
-  assert.strictEqual(missing("kubectl"), "kubectl: command not found\nInstall it with: mise use -g kubectl");
-  assert.strictEqual(missing("go"), "go: command not found\nInstall it with: apt-get install -y golang-go, or: mise use -g go");
-  assert.strictEqual(missing("cargo"), "cargo: command not found\nIt is in these packages: cargo rustup. Install one with: apt-get install -y <package>, or: mise use -g rust");
+  for (const [name, hint] of [
+    ["dot", "Install it with: apt-get install -y graphviz"],
+    ["kubectl", "Install it with: mise use -g kubectl"],
+    ["act", "Install it with: apt-get install -y artemis (genome browser), or: mise use -g act"],
+    ["cargo", "It is in these packages: cargo, rustup (the installer of Rust). Install one with: apt-get install -y <package>, or: mise use -g rust"],
+    ["gofmt", "Install it with: apt-get install -y golang-go, or: mise use -g go"],
+    ["rustfmt", "Install it with: mise use -g rust"],
+    ["psql", "Install it with: apt-get install -y postgresql-client"],
+    ["pg_ctl", "Install it with: apt-get install -y postgresql. Then it is in /usr/lib/postgresql/18/bin"],
+    ["gsutil", "Install it with: mise use -g gcloud"],
+  ] as const)
+    assert.strictEqual(missing(name), hint);
   assert.include(missing("nosuchcommand"), "Neither Ubuntu nor mise has a command with this name");
+  assert.include(missing("--help"), "Neither Ubuntu nor mise has a command with this name");
   assert.isFalse(fs.existsSync(at("installed")));
 });

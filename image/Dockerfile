@@ -136,5 +136,8 @@ RUN cd /opt/roamspace && mv lib/bash-env.sh lib/bash-env && cp /usr/bin/tini bin
     && for part in main universe; do curl -fsS http://archive.ubuntu.com/ubuntu/dists/resolute/$part/cnf/Commands-amd64.xz | xz -dc; done \
        | awk '/^name: / {name = $2} /^commands: / {n = split($2, all, ","); for (i = 1; i <= n; i++) print all[i], name}' > lib/commands \
     && grep -qx 'xxd xxd' lib/commands \
+    && for part in main universe; do curl -fsS http://archive.ubuntu.com/ubuntu/dists/resolute/$part/binary-amd64/Packages.xz | xz -dc; done \
+       | awk 'NR == FNR {known[$2]; next} /^Package: / {name = $2} /^Description: / && name in known {print name "\t" substr($0, 14)}' lib/commands - > lib/descriptions \
+    && grep -q '^xxd	' lib/descriptions \
     && mkdir -p /var/lib/roamspace && apt-mark showmanual > /var/lib/roamspace/packages && grep -qx git /var/lib/roamspace/packages
 ENTRYPOINT ["/opt/roamspace/bin/tini", "--", "/opt/roamspace/bin/start-workspace"]
