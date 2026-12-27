@@ -38,9 +38,9 @@ In a folder without Git, only what you name with --send goes along, such as: awa
 Use quotes for more than one command: away 'pnpm build && pnpm test'
 Variables that anyone may see go behind it: away CI=1 pnpm test
 
-If a command did not simply work, or ran on another machine, the last line says what came of it, and whether to run it
-again. If it worked, the exit code is 0. It is 75 if nothing ran, if nobody knows whether it ran, or if it worked and
-not all files came back as asked.
+If a command without --relay did not simply work, or ran on another machine, the last line says what came of it, and
+whether to run it again. If it worked, the exit code is 0. It is 75 if nothing ran, if nobody knows whether it ran, or if
+it worked and not all files came back as asked. If a signal stopped this, it is the code of that signal, such as 143.
 
 A copy gets the tools that you installed here with: mise use -g, and those that the project asks for. A new one also
 runs the project's Setup action from t3.json first.
@@ -79,11 +79,13 @@ const USED = path.join(ASKS, "in/used");
 const WORK = process.env.AWAY_DIR ?? "/tmp/cache/away";
 /** When agents last heard that this machine is overloaded. */
 const HINTED = path.join(path.dirname(WORK), "away-hint");
-/** The next three are about the machine that this command goes to. */
+/** The next four are about the machine that this command goes to. */
 let DOOR;
 let DIR;
 /** A copy, because the service closes the door before the last commands are done. */
 let SSH_CONFIG;
+/** Git's list of the files that go there. */
+let INDEX;
 /** What it is called. */
 let place;
 /** What gets a command into the container there. On a machine of the owner, SSH ends in it. */
@@ -132,6 +134,8 @@ class Failure extends Error {}
 
 /** Programs that go on if this one stops, unless it ends them. */
 const children = new Set();
+/** Those that may go on, because they send the project. */
+const sending = new Set();
 /** How far this is with a command: `before` it can run, while it `runs`, and `after` that. */
 let stage = "before";
 
@@ -153,10 +157,11 @@ const call = (command, args, { env = {}, raw = false, ok = [0], name, input, std
     child.stdout?.on("data", (data) => out.push(data));
     child.stderr?.on("data", (data) => (tell ? process.stderr.write(data) : errors.push(data)));
     child.stdin?.on("error", () => {}).end(input);
-    if (log === undefined) children.add(child);
+    const running = log === undefined ? children : sending;
+    running.add(child);
     child.on("error", (error) => reject(new Failure(`${command} does not run: ${error.message}`)));
     child.on("close", (status) => {
-      children.delete(child);
+      running.delete(child);
       if (log !== undefined) {
         fs.closeSync(errorsTo);
         errors.push(fs.readFileSync(log));
@@ -575,6 +580,7 @@ const goTo = ({ door, config, host, label, isOwn }) => {
   enter = isOwn ? "" : "docker exec -i away ";
   const file = path.join(DIR, `ssh_config-${process.pid}`);
   SSH_CONFIG = file;
+  INDEX = path.join(DIR, `index-${process.pid}`);
   try {
     fs.mkdirSync(DIR, { recursive: true, mode: 0o700 });
     fs.writeFileSync(file, config, { mode: 0o600 });
@@ -730,7 +736,7 @@ const tellStaying = (files) => {
 
 /** Makes a commit of the files as they are now, without a trace in the project's own repository. */
 const takeSnapshot = async (project, send) => {
-  const index = path.join(DIR, `index-${process.pid}`);
+  const index = INDEX;
   const objects = path.join(DIR, "objects");
   fs.mkdirSync(objects, { recursive: true });
   const env = {
@@ -994,9 +1000,9 @@ const statesOf = (project, paths) => {
 
 /**
  * Puts the command's file beside another version here, as `workspace-restore` does. Returns its name, or undefined if
- * Git here ignores the one, and would not ignore the other. With that end, no program takes it for what it is a version
- * of. It is a new file of the project like any other, so it also goes along with the next command, as each
- * command starts with the files that are here.
+ * Git here ignores the one, and would not ignore the other, or if the new name is too long. With that end, no program
+ * takes it for what it is a version of. It is a new file of the project like any other, so it also goes along with the
+ * next command, as each command starts with the files that are here.
  */
 const putBeside = async ({ root, common }, file, source) => {
   const from = `${file}.from-${place.split(" ").at(-1).replace(/[^\w.-]/gu, "-")}`;
@@ -1006,7 +1012,13 @@ const putBeside = async ({ root, common }, file, source) => {
     // It can have been ignored for what is in it, and then this one would go along with the next command or commit.
     const ignored = common ? await ignoredOf(root, [file, name]) : [];
     if (ignored.includes(file) && !ignored.includes(name)) return undefined;
-    const old = statOf(target);
+    let old;
+    try {
+      old = statOf(target);
+    } catch (error) {
+      if (error.code === "ENAMETOOLONG") return undefined;
+      throw error;
+    }
     if (old?.isFile() && (await digest(target).catch(() => "")) === (await digest(source))) return name;
     // Who may read it is the same as for the one here. Nobody starts it by accident.
     if (!old && putFile(source, target, (statOf(path.join(root, file))?.mode ?? 0o600) & 0o666)) return name;
@@ -1118,7 +1130,17 @@ const bringBack = async (project, snapshot, wanted, extra, states, id) => {
         ? lines(await snapshot.git(["ls-tree", "-r", "-z", "--name-only", snapshot.commit, "--", ...wanted], { raw: true }))
         : [],
     );
-    const ignored = snapshot ? await ignoredNames(project.root, wanted) : [];
+    /** Git refuses to say anything about one behind a link, and then also about the others. */
+    const isSeen = (file) => {
+      const full = path.join(project.root, file);
+      try {
+        statOf(full);
+        return !isLinked(parentOf(full));
+      } catch {
+        return false;
+      }
+    };
+    const ignored = snapshot ? await ignoredNames(project.root, wanted.filter(isSeen)) : [];
     /** Git here cannot restore it, or would not show it. So naming its folder is not enough. */
     const unknown = (file) =>
       (!sent.has(file) || within(file, extra)) && !wanted.includes(file) && !within(file, ignored);
@@ -1161,6 +1183,10 @@ const bringBack = async (project, snapshot, wanted, extra, states, id) => {
       const named = parts.slice(0, risky + 1).join(path.sep);
       if (risky !== -1 && !wanted.some((one) => within(one, [named])))
         return `can start programs or hold secrets. Name ${named} itself to get it.`;
+      // A link can lead out of the project, or to its Git hooks.
+      const parent = parentOf(path.join(project.root, file));
+      if (isLinked(parent)) return "is behind a link here.";
+      if (!fs.statSync(parent).isDirectory()) return "needs a folder where a file is.";
       const now = statOf(path.join(project.root, file), { bigint: true });
       if (now?.isDirectory()) return "is a folder here.";
       const conflict = conflictOf(file);
@@ -1168,10 +1194,7 @@ const bringBack = async (project, snapshot, wanted, extra, states, id) => {
       if (conflict !== undefined && (risky !== -1 || (now && !now.isFile()))) return `${conflict} To get it, first remove it here.`;
       const unsent = snapshot ? unknown(file) : !wanted.includes(file) && packed.files[file]?.start === undefined;
       if (states.has(file) && now && unsent && !within(file, extra) && !extra.includes("")) return "was not sent, so it stays. Name it itself to get it.";
-      // A link can lead out of the project, or to its Git hooks.
-      const parent = parentOf(path.join(project.root, file));
-      if (isLinked(parent)) return "is behind a link here.";
-      return fs.statSync(parent).isDirectory() ? undefined : "needs a folder where a file is.";
+      return undefined;
     };
     const allowed = (file) => {
       const reason = whyNot(file);
@@ -1186,16 +1209,18 @@ const bringBack = async (project, snapshot, wanted, extra, states, id) => {
     }
     let written = 0;
     const besides = [];
+    // Before any gets its place, which can change it: two names can be the same file.
+    const modes = new Map([...came].map((file) => [file, statOf(path.join(files, file)).mode]));
     const putBack = async (file) => {
       const [source, target] = [path.join(files, file), path.join(project.root, file)];
       const [old, next] = [target, source].map((one) => statOf(one));
-      const runs = (next.mode & 0o100) !== 0;
+      const runs = (modes.get(file) & 0o100) !== 0;
       const same = old?.isFile() && old.size === next.size && ((old.mode & 0o100) !== 0) === runs;
       if (same && (await digest(source)) === (await digest(target).catch(() => ""))) return;
       if (!allowed(file)) return;
       if (conflictOf(file) === undefined) {
         // A new file takes the place of the old one, or of a link. Who may read it stays the same.
-        const mode = old?.isFile() ? (old.mode & 0o666) | (runs ? (old.mode & 0o444) >> 2 : 0) : next.mode & 0o777;
+        const mode = old?.isFile() ? (old.mode & 0o666) | (runs ? (old.mode & 0o444) >> 2 : 0) : modes.get(file) & 0o777;
         const isFree = () => whyNot(file) === undefined && conflictOf(file) === undefined;
         if (putFile(source, target, mode, old && isFree)) {
           written += 1;
@@ -1246,7 +1271,7 @@ const conclude = (what, { at, code, stayed = 0, beside = 0, absent = [], exit: c
   const [text, exit] = {
     nothing: ["nothing ran, and nothing here changed. Solve that and run it again, or run it without `away`.", NOT_RUN],
     unknown: ["nobody knows how far the command got. Nothing here changed. Run it again only if doing it twice does no harm.", cut ?? NOT_RUN],
-    stopped: [`ran here until it was stopped, exit code ${code}. Run it again only if doing it twice does no harm.`, code],
+    stopped: [`ran here and got a signal to stop, exit code ${code}. What it started can still run. Run it again only if doing it twice does no harm.`, code],
     cut: [`ran ${at}, exit code ${code}. Then this was stopped while files came back, so some can be missing.${code === 0 ? " The command worked and need not run again, unless you need them." : ""}`, cut],
     ended: [`ran ${at}, exit code ${code}.${code === 0 ? "" : " That is from the command itself."}${none ? ` ${none}.` : ""}${also}`, code],
     worked: [
@@ -1289,14 +1314,18 @@ let ran;
 /** While the command runs, it gets the signal itself. */
 const stopAt = (signal) => {
   if (stage === "runs") return;
+  for (const child of children) child.kill("SIGKILL");
   if (stage === "before") {
     conclude("nothing");
-    // In the usual way: what sends the project goes on without this, and needs files that this would remove.
+    if (SSH_CONFIG !== undefined) {
+      for (const file of [INDEX, `${INDEX}.lock`]) fs.rmSync(file, { force: true });
+      // What sends the project goes on without this, and needs it.
+      if (sending.size === 0) fs.rmSync(SSH_CONFIG, { force: true });
+    }
     process.removeAllListeners(signal);
     process.kill(process.pid, signal);
     return;
   }
-  for (const child of children) child.kill("SIGKILL");
   dropBox();
   process.exit(conclude(ran ? "cut" : "unknown", { ...ran, exit: 128 + os.constants.signals[signal] }));
 };
@@ -1870,7 +1899,8 @@ const there = {
       // Whether it began or not: without a record, that cannot be known anymore.
       fs.writeFileSync(file, "no record", { flag: "wx" });
     } catch {}
-    const text = fs.readFileSync(file, "utf8");
+    // One that nobody could write, as on a full disk, is empty. An empty answer only comes from an older version.
+    const text = fs.readFileSync(file, "utf8") || "no record";
     const pid = /^runs (\d+)$/u.exec(text)?.[1];
     if (pid !== undefined)
       try {

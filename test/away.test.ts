@@ -1794,7 +1794,7 @@ it("puts nothing beside what can start programs or hold secrets, a link, or what
   for (const file of all) assert.strictEqual(read(file), "here\n");
   const long = "x".repeat(250);
   write(`dist/${long}`, "old\n");
-  assert.include(away(["--send", "dist", "--back", "dist", `echo there > dist/${long}; echo here > '${home}/dist/${long}'`]).said, `not brought back: dist/${long} cannot be written here: ENAMETOOLONG: name too long.`);
+  assert.include(away(["--send", "dist", "--back", "dist", `echo there > dist/${long}; echo here > '${home}/dist/${long}'`]).said, `not brought back: dist/${long} changed here meanwhile. To get it, first remove it here.`);
   fs.rmSync(path.join(home, "sub/b.txt"));
   const link = away(["--back", "sub/b.txt", `echo there > sub/b.txt; ln -s ../a.txt '${home}/sub/b.txt'`]);
   assert.include(link.said, "sub/b.txt changed here meanwhile. To get it, first remove it here.");
@@ -1880,6 +1880,7 @@ it("finds a rented machine where an older version does not look, and says that i
   assert.include(away(["true"]).said, "To use it: away --on one 'true'".replaceAll("'", ""));
   assert.include(away(["--on", "one", "true"]).said, "ran on the rented machine one for");
   assert.include(away(["--help"]).out, BY_NAME);
+  for (const text of ["If a command without --relay did not simply work", "it is the code of that signal"]) assert.include(away(["--help"]).out, text);
 });
 
 it("runs nothing with --env in a container from before an update, and says why", () => {
@@ -1917,6 +1918,41 @@ case "$*" in *"--there run"*) "$@" < <(exec sleep 30 2> /dev/null) & until [ -e 
   const half = away(["exit 4"]);
   assert.strictEqual(half.code, 75);
   assert.include(half.said, "nobody knows how far the command got");
+  // An empty record is not that of an older container either.
+  hook(`fs.writeFileSync = (file, text, ...rest) => {
+    if (/^runs /u.test(text)) { real.writeFileSync(file, ""); process.exit(1); }
+    return real.writeFileSync(file, text, ...rest);
+  };`);
+  env.TOKEN = "x";
+  const empty = away(["--env", "TOKEN", "true"]);
+  assert.strictEqual(empty.code, 75);
+  assert.include(empty.said, "nobody knows how far the command got");
+  assert.notInclude(empty.said, "from before an update");
+});
+
+it("keeps who may read a file that has two names there", () => {
+  fs.chmodSync(path.join(home, "a.txt"), 0o644);
+  const names = ["0.txt", "a.txt", "z.txt"];
+  const { code, said } = away([...names.flatMap((name) => ["--back", name]), "echo new > a.txt; chmod 600 a.txt; ln a.txt 0.txt; ln a.txt z.txt"]);
+  assert.strictEqual(code, 0, said);
+  assert.deepStrictEqual(names.map((name) => fs.statSync(path.join(home, name)).mode & 0o777), [0o600, 0o644, 0o600]);
+});
+
+it("brings back the other files when Git can say nothing about one", () => {
+  write("closed/x", "old\n");
+  git("add", "-A");
+  git("commit", "-qm", "More");
+  const { code, said } = away([
+    ...["sub/b.txt", "closed/x", "a.txt"].flatMap((file) => ["--back", file]),
+    `for file in sub/b.txt closed/x a.txt; do echo there > $file; done; cd '${home}'; mv sub old; ln -s old sub; chmod 0 closed`,
+  ]);
+  fs.chmodSync(path.join(home, "closed"), 0o700);
+  assert.strictEqual(code, 75);
+  assert.strictEqual(read("a.txt"), "there\n", said);
+  assert.include(said, "not brought back: sub/b.txt is behind a link here.");
+  assert.include(said, "not brought back: closed/x cannot be written here: EACCES: permission denied.");
+  assert.match(said, /The command worked and need not run again, but 2 files stayed there: see above\.$/u);
+  assert.strictEqual(read("old/b.txt") + read("closed/x"), "b\nold\n");
 });
 
 it("loses no file when someone else writes it at the same moment", () => {
@@ -2035,10 +2071,35 @@ case "$*" in *"--there ${mode} "*) touch "${mark}"; exec sleep 30;; *) exec "$@"
   const before = await stopIt(["touch ran"], () => fs.existsSync(mark));
   assert.strictEqual(before.code, 143);
   assert.include(before.last, "nothing ran");
+  const kept = () => fs.readdirSync(env.AWAY_DIR!, { recursive: true }).map(String).filter((one) => /\/(index|ssh_config)-/u.test(one));
+  assert.deepStrictEqual(kept(), []);
+  // Also while Git looks at the files, which then does not go on.
+  const real = spawnSync("which", ["git"], { encoding: "utf8" }).stdout.trim();
+  fs.rmSync(mark);
+  script("git", `case "$*" in *"add --update"*) echo $$ > "${mark}.new"; mv "${mark}.new" "${mark}"; exec sleep 30;; esac; exec ${real} "$@"`);
+  assert.include((await stopIt(["touch ran"], () => fs.existsSync(mark))).last, "nothing ran");
+  assert.deepStrictEqual(kept(), []);
+  // Empty for one that ended, also if nobody asked for its exit code yet.
+  const line = `/proc/${fs.readFileSync(mark, "utf8").trim()}/cmdline`;
+  await until(() => {
+    try {
+      return fs.readFileSync(line, "utf8") === "";
+    } catch {
+      return true;
+    }
+  });
+  // What still sends the project needs its configuration.
+  fs.rmSync(path.join(bin, "git"));
+  fs.rmSync(mark);
+  script("docker", `shift 3; export AWAY_PREFIX="${there}"
+case "$*" in *git-receive-pack*) touch "${mark}"; sleep 1; "$@"; touch "${mark}.sent";; *) exec "$@";; esac`);
+  assert.include((await stopIt(["touch ran"], () => fs.existsSync(mark))).last, "nothing ran");
+  assert.match(kept().join(), /^[^,]*\/ssh_config-\d+$/u);
+  await until(() => fs.existsSync(`${mark}.sent`));
   // Here, the signal is not from the command.
   fs.rmSync(path.join(dir, "ssh_config"));
   const here = await stopIt([`touch '${home}/up'; exec sleep 30`], () => fs.existsSync(path.join(home, "up")));
-  assert.deepStrictEqual([here.code, here.last], [143, "away: ran here until it was stopped, exit code 143. Run it again only if doing it twice does no harm."]);
+  assert.deepStrictEqual([here.code, here.last], [143, "away: ran here and got a signal to stop, exit code 143. What it started can still run. Run it again only if doing it twice does no harm."]);
 }, 60_000);
 
 it("leaves out what is no ID of a thread, and says once why a provider cannot be used", async () => {
