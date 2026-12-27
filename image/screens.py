@@ -111,6 +111,8 @@ def start_on(n: int, *argv: str, cwd: str = "/state/workspaces", log: str = "/de
          *(f"--setenv={name}={value}" for name, value in os.environ.items() if name.startswith("SCREENS_")),
          # The browser's helpers still write new sign-ins after it ended, and one tab that uses too much memory ends alone.
          "--property=ExitType=cgroup", "--property=OOMPolicy=continue",
+         # Or one that does not want to end keeps the whole screen for a minute and a half.
+         "--property=TimeoutStopSec=10",
          f"--property=StandardOutput=append:{log}", f"--property=StandardError=append:{log}", "--",
          *(one.replace("$", "$$") for one in argv)],  # systemd would fill in variables itself
         check=True, capture_output=True, text=True, timeout=300)
@@ -736,7 +738,8 @@ def serve() -> None:
 
 ABOUT = """You have a private screen, with its own mouse, keyboard and browser. It starts when you first use one of these
 tools. Use it for programs with a window, and for a website where the user has to sign in or wants to watch. For your own
-tests of a web page, a headless browser is faster. The screen and all programs on it stop when your session ends.
+tests of a web page, a headless browser is faster. When you end your turn, the screen and its programs stay for up to 30 minutes,
+so the user can go on there, and your next use of a tool gives it back to you.
 Before you start on it, show it to the user: screen_info says how. They can take control of that tab, as its status says. Then wait until they give it back."""
 
 BUTTONS = {"left": "1", "middle": "2", "right": "3"}
@@ -770,6 +773,16 @@ def is_open() -> bool:
         return False
 
 
+def folder() -> str:
+    """The working directory. An agent can delete that, such as a worktree, and perhaps make it again. Without one, not the
+    home folder: a command could change a file there."""
+    try:
+        return os.getcwd()
+    except FileNotFoundError:
+        path = os.readlink("/proc/self/cwd").removesuffix(" (deleted)")
+        return path if os.path.isdir(path) else "/"
+
+
 def screen() -> dict:
     """This session's screen. Makes it at the first use, and again if it is gone. For whoever has the lock."""
     global had_one
@@ -797,23 +810,27 @@ def screen() -> dict:
     mine.update(conn=conn, io=conn.makefile("rw"))
     conn.settimeout(max(5, end - time.monotonic()))
     try:
-        mine.update(ask({"op": "create", "label": os.path.basename(os.getcwd()), "session": session}))
+        mine.update(ask({"op": "create", "label": os.path.basename(folder()), "session": session}))
     except TimeoutError:
         mine.clear()
         conn.close()
         raise RuntimeError("Your screen is slow to start, such as with a busy disk. Try again in a minute.") from None
     conn.settimeout(None)
-    if had_one:
+    news = mine.pop("news", "")
+    if news == "browser":
+        raise RuntimeError("You have your screen back, but another agent needed the browser on it, so that is closed. It wrote down "
+                           "its sign-ins. Open your page again.")
+    if had_one or news == "gone":
         had_one = False
         raise RuntimeError("Your screen was gone, with all programs on it. You have a new, empty one now. "
                            "Call screen_info to show it to the user again.")
     return dict(mine)
 
 
-def run(*args: str, timeout: float = 30) -> bytes:
+def run(*args: str, timeout: float = 30, given: str | None = None) -> bytes:
     with lock:
         shown = screen()["display"]
-    out = subprocess.run(args, env={**os.environ, "DISPLAY": shown}, capture_output=True, timeout=timeout)
+    out = subprocess.run(args, env={**os.environ, "DISPLAY": shown}, input=given and given.encode(), capture_output=True, timeout=timeout)
     errors = out.stderr.decode(errors="replace").strip()
     # xdotool only warns about a key that it does not know.
     if out.returncode != 0 or "No such key name" in errors:
@@ -834,7 +851,7 @@ def may_act() -> None:
 def spawn(*argv: str) -> str:
     with lock:
         may_act()
-        return ask({"op": "run", "argv": argv, "cwd": os.getcwd()})["log"]
+        return ask({"op": "run", "argv": argv, "cwd": folder()})["log"]
 
 
 TOOLS: dict = {}
@@ -876,24 +893,46 @@ def screen_info() -> str:
     path = f"/{s['n']}#{s['password']}"
     if s["has_page"]:
         lines.append("To show it to the user, so that they can watch and take control: open this workspace's port "
-                     f"{port(0)} with the path {path} in a new tab of T3 Code's preview. Leave that tab open while you use the screen, "
+                     f"{PAGES} with the path {path} in a new tab of T3 Code's preview. Leave that tab open while you use the screen, "
                      "and do not click in it yourself: use these tools.")
     if name:
-        page = f"in a browser at http://{name}:{port(0)}{path}, or " if s["has_page"] else ""
+        page = f"in a browser at http://{name}:{PAGES}{path}, or " if s["has_page"] else ""
         lines.append(f"If they want an address, they can also open it from their tailnet, {page}with a VNC viewer at "
                      f"vnc://{name}:{port(s['n'])}, password {s['password']}.")
     if len(lines) == 1:
         lines.append("The user cannot watch it. Show them screenshots.")
+    lines.append("If the user has to do something there, such as to sign in, end your turn. The screen stays as it is for up to 30 "
+                 "minutes, with its programs, and they can use it meanwhile. After that, or if three newer ones wait, it is gone. "
+                 "While you are away, only its browser can close, if another agent needs that. Sign-ins stay. When you go on, use "
+                 "one of these tools before a program from your shell: that gives the screen back to you.")
     return "\n".join(lines)
 
 
 @tool
-def screenshot():
-    """See your whole screen. The other tools use the pixels of this image."""
-    image = run("import", "-window", "root", "png:-")
+def screenshot(x: int = 0, y: int = 0, width: int = 0, height: int = 0):
+    """See your whole screen. The other tools use the pixels of this image. For small text and small targets, give x, y, width
+    and height of a part of the screen: you get that enlarged, and how to go from its pixels to those of the screen."""
+    with lock:
+        before = screen()
+    wide, high = map(int, SIZE.split("x"))
+    part, note = [], ""
+    if width or height or x or y:
+        width, height = min(width or wide, wide - x), min(height or high, high - y)
+        if x < 0 or y < 0 or width < 1 or height < 1:
+            raise RuntimeError(f"That is not a part of the screen, which is {SIZE}.")
+        times = max(1, min(8, wide // width, high // height))
+        part = ["-crop", f"{width}x{height}+{x}+{y}", "+repage", "-filter", "point", "-resize", f"{times * 100}%"]
+        note = (f"This is only the part from ({x}, {y}) to ({x + width - 1}, {y + height - 1}) of the screen, {times} times as large. "
+                f"The other tools use the pixels of the whole screen: what is at (a, b) in this image is at ({x} + a / {times}, "
+                f"{y} + b / {times}) there.")
+    # Most of the time goes to compression, and more of that hardly makes it smaller.
+    image = run("import", "-window", "root", *part, "-define", "png:compression-level=1", "-define", "png:compression-filter=0", "png:-")
     if windows() == "There are no windows.":
-        return image, "There are no windows on your screen yet. A program that just started can need a moment."
-    return image
+        note = f"{note} There are no windows on your screen yet. A program that just started can need a moment.".strip()
+    with lock:
+        if screen()["password"] != before["password"]:  # each screen has its own
+            raise RuntimeError("Your screen was replaced meanwhile. Take a new screenshot.")
+    return (image, note) if note else image
 
 
 def act(*args: str, timeout: float = 30) -> None:
@@ -902,9 +941,58 @@ def act(*args: str, timeout: float = 30) -> None:
     run("xdotool", *args, timeout=timeout)
 
 
+@contextlib.contextmanager
+def x_server(shown: str):
+    """Gives a function that asks the X server something and returns its answer, and the number of the root window."""
+    with socket.socket(socket.AF_UNIX) as conn:
+        conn.settimeout(30)
+        conn.connect(f"/tmp/.X11-unix/X{shown.removeprefix(':')}")
+        with conn.makefile("rb") as server:
+            conn.sendall(struct.pack("<BxHHHHxx", ord("l"), 11, 0, 0, 0))
+            accepted, size = struct.unpack("<B5xH", server.read(8))
+            about = server.read(size * 4)
+            if accepted != 1:
+                raise RuntimeError("The screen did not accept a connection.")
+
+            def ask_x(request: bytes) -> bytes:
+                conn.sendall(request)
+                return server.read(32)
+
+            # The root window comes after the name of the maker and the kinds of pictures.
+            maker, kinds = struct.unpack_from("<H", about, 16)[0], about[21]
+            yield ask_x, struct.unpack_from("<I", about, 32 + (maker + 3) // 4 * 4 + 8 * kinds)[0]
+
+
+def pressed(shown: str) -> bool:
+    """Whether the X server says that a mouse button is down. Openbox gets each click first, to give the window the focus. Until it
+    is done with that, the button counts as down, also if xdotool let go of it."""
+    with x_server(shown) as (ask_x, root):
+        return struct.unpack_from("<H", ask_x(struct.pack("<BxHI", 38, 2, root)), 24)[0] >> 8 & 0x1F != 0  # QueryPointer
+
+
+def dragged_by(shown: str) -> int:
+    """The window that something is dragged from to another program or within a page, or was the last time."""
+    with x_server(shown) as (ask_x, _):
+        atom = struct.unpack_from("<I", ask_x(struct.pack("<BBHHxx16s", 16, 0, 6, 13, b"XdndSelection")), 8)[0]  # InternAtom
+        return struct.unpack_from("<I", ask_x(struct.pack("<BxHI", 23, 2, atom)), 8)[0]  # GetSelectionOwner
+
+
+def arrived(shown: str) -> None:
+    """Or the next key would go to the window that had the focus before."""
+    end = time.monotonic() + 50
+    while pressed(shown):
+        if time.monotonic() > end:
+            raise RuntimeError("The click did not arrive yet. Take a screenshot before you type.")
+        time.sleep(0.01)
+
+
 def point(x: int, y: int, *args: str) -> str:
     with input_lock:
         act("mousemove", str(x), str(y), *args)
+        if args:
+            with lock:
+                shown = screen()["display"]
+            arrived(shown)
     return "ok"
 
 
@@ -923,9 +1011,45 @@ def move(x: int, y: int) -> str:
 @tool
 def drag(x1: int, y1: int, x2: int, y2: int) -> str:
     """Drag with the left button from (x1, y1) to (x2, y2)."""
-    # The first movement starts the drag, and the next ones move something.
-    return point(x1, y1, "mousedown", "1", "sleep", "0.05", "mousemove", str((x1 + x2) // 2), str((y1 + y2) // 2),
-                 "sleep", "0.05", "mousemove", str(x2), str(y2), "sleep", "0.05", "mouseup", "1")
+    with input_lock:
+        with lock:
+            shown = screen()["display"]
+        before = dragged_by(shown)
+        try:
+            act("mousemove", str(x1), str(y1), "mousedown", "1", "sleep", "0.1", "mousemove", str((x1 + x2) // 2), str((y1 + y2) // 2))
+            # A browser takes a moment to start the drag, and would miss the drop before that. It then says so to the X server.
+            # Nothing says that a window or a slider moves, so no longer than this.
+            end = time.monotonic() + 1
+            while time.monotonic() < end and dragged_by(shown) in (0, before):
+                time.sleep(0.02)
+            # A web page only takes a drop after some movements above the target, as t3os found. abs() keeps them on the screen.
+            act(*(word for x in (abs(x2 - 2), abs(x2 - 1), x2) for word in ("mousemove", str(x), str(y2), "sleep", "0.1")), "sleep", "0.2")
+        finally:
+            run("xdotool", "mouseup", "1")  # also if the user took over meanwhile
+        arrived(shown)
+    return "ok"
+
+
+def keyboard() -> list[tuple[str, str]]:
+    """The number of each key, and the name of what it types without Shift. Not the first ones, which xdotool takes for a digit."""
+    return re.findall(r"^keycode +(\d{2,}) =(?: (\S+))?", run("xmodmap", "-pke").decode(), re.M)
+
+
+def type_other(part: str) -> None:
+    """Characters that are on no key. xdotool gives each one a key only for a moment, which a slow program misses. So they get one
+    before, and keep it until the program had time to look, as in t3os."""
+    with lock:
+        may_act()
+    codes = dict(zip(dict.fromkeys(part), (code for code, name in keyboard() if not name)))
+    if len(codes) < len(set(part)):
+        raise RuntimeError("This screen has no keys left for other characters.")
+    run("xmodmap", "-", given="".join(f"keycode {code} = U{ord(one):04X} U{ord(one):04X}\n" for one, code in codes.items()))
+    try:
+        time.sleep(0.2)
+        act("key", "--delay", "30", *(codes[one] for one in part))
+        time.sleep(0.2)
+    finally:
+        run("xmodmap", "-", given="".join(f"keycode {code} =\n" for code in codes.values()))
 
 
 @tool
@@ -939,14 +1063,16 @@ def type_text(text: str) -> str:
     """Type text into the window that has the focus."""
     with input_lock:
         # In short parts, because the user can take over meanwhile. xdotool sends no key for a line break in some programs.
-        # A letter that is not on the keyboard gets one for a moment, and slow programs need that moment.
-        done = 0
+        text, done = text.replace("\r\n", "\n").replace("\r", "\n"), 0
+        there = f"\t -~{re.escape(''.join(map(''.join, PAIRS)))}"
         try:
-            for part in re.findall(r"\n|[^\n]{1,20}", text):
+            for part in re.findall(rf"\n|[{there}]{{1,20}}|[^\n{there}]{{1,12}}", text):
                 if part == "\n":
                     act("key", "Return")
+                elif re.match(f"[{there}]", part):
+                    act("type", "--delay", "12", "--", part)
                 else:
-                    act("type", "--delay", "12" if part.isascii() else "60", "--", part)
+                    type_other(part)
                 done += len(part)
         except RuntimeError as error:
             raise RuntimeError(f"{error} Only the first {done} of {len(text)} characters are typed.") from None
@@ -957,7 +1083,13 @@ def type_text(text: str) -> str:
 def key(keys: str) -> str:
     """Press keys, such as "Return", "ctrl+l" or "alt+Tab". With spaces, one after the other: "ctrl+a BackSpace"."""
     with input_lock:
-        act("key", "--clearmodifiers", "--", *keys.split())
+        # By name, xdotool presses Alt too for F5 and for + of the keypad, and Num Lock for its digits: the keyboard has them more
+        # than once. By number, it does not.
+        codes = {name: code for code, name in reversed(keyboard()) if re.match(r"F\d|KP_", name)}
+        try:
+            act("key", "--clearmodifiers", "--", *("+".join(codes.get(one, one) for one in each.split("+")) for each in keys.split()))
+        except RuntimeError as error:
+            raise RuntimeError(f"{error} It pressed the other keys." if "No such key name" in str(error) else str(error)) from None
     return "ok"
 
 
@@ -992,7 +1124,7 @@ def open_url(url: str) -> str:
         time.sleep(0.1)
     if os.path.isdir(f"{PROFILES}/{n}"):
         return ("It is opening. Another agent uses the browser that keeps sign-ins, so you have a copy of it. What someone signs in "
-                "to here is gone when your session ends.")
+                "to here is gone with your screen.")
     return "It is opening. Take a screenshot in a moment."
 
 
@@ -1102,10 +1234,10 @@ def menu() -> None:
     print(f'<openbox_pipe_menu xmlns="http://openbox.org/3.4/menu">{"".join(rows)}</openbox_pipe_menu>')
 
 
-if __name__ == "__main__":
-    {"serve": serve, "tools": tools, "list": show, "main": main_screen, "view": view, "menu": menu,
-     "browser": ask_for_browser}.get(sys.argv[1] if len(sys.argv) > 1 else "", lambda: sys.exit(__doc__))()
 def ask_for_browser() -> None:
     sys.exit(0 if once("browser")["free"] else 1)
 
 
+if __name__ == "__main__":
+    {"serve": serve, "tools": tools, "list": show, "main": main_screen, "view": view, "menu": menu,
+     "browser": ask_for_browser}.get(sys.argv[1] if len(sys.argv) > 1 else "", lambda: sys.exit(__doc__))()

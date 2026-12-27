@@ -257,8 +257,16 @@ describe.skipIf(IMAGE === undefined || DISK === undefined)("a workspace", () => 
     await launch();
   });
 
+  /** How many seconds a screen waits for its agent, also after the user was busy there. The tests cannot wait for half an hour. */
+  const keepScreens = async (seconds: number) => {
+    const settings = "~/.config/systemd/user/screens.service.d";
+    sh(`mkdir -p ${settings} && printf '[Service]\\nEnvironment=SCREENS_KEEP=${seconds} SCREENS_BUSY=${seconds}\\n' > ${settings}/keep.conf && systemctl --user daemon-reload && systemctl --user restart screens`);
+    assert.isTrue(await until(() => inside("screens", "list").status === 0), sh("cat /tmp/session.log"));
+  };
+
   it("gives each agent a screen of its own, for as long as it is there", { timeout: 600_000 }, async () => {
     assert.isTrue(await until(() => inside("screens", "list").status === 0), sh("cat /tmp/session.log"));
+    await keepScreens(3);
     const [one, two] = [agent("session-one"), agent("session-two")];
     const { tools } = await one.ask("tools/list");
     assert.includeMembers(tools.map((tool: { name: string }) => tool.name), ["screenshot", "click", "type_text", "open_url"]);
@@ -458,14 +466,61 @@ describe.skipIf(IMAGE === undefined || DISK === undefined)("a workspace", () => 
     assert.notInclude((await second.use("windows")).text, "Only of the third");
     // Chrome would leave the slice of its screen by itself, and with that also its memory limit.
     assert.match(sh("cat /proc/$(pgrep -fo -- '--user-data-dir=/tmp/cache/screens/[0-9]+ ')/cgroup"), /\/screen-\d+\.slice\//u);
-    // One from an agent's own shell is not in a slice. Its copy goes too, also while it still writes.
+    // The copy of one from an agent's own shell goes too, also while it still writes.
     const fourth = agent("fourth");
     await fourth.use("screen_info");
     sh(`CLAUDE_CODE_SESSION_ID=fourth bash -c 'setsid google-chrome "data:text/html,<title>Of the fourth</title>" > /dev/null 2>&1 &'`);
     await shows(fourth, "Of the fourth");
     for (const one of [fourth, third, second]) one.end();
     assert.isTrue(await gone());
-    assert.strictEqual(sh("ls /tmp/cache/screens | wc -l; ls /state/browser | grep -c Default; pkill -f 4567"), "0\n1");
+    assert.strictEqual(sh("ls /tmp/cache/screens | wc -l; ls /state/browser | grep -c Default"), "0\n1");
+
+    // From here on, a screen waits as long as in a workspace. Who needs its browser gets that one, and no copy.
+    await keepScreens(30 * 60);
+    const away = agent("away");
+    await away.use("open_url", { url: `${url}?who=later` });
+    await shows(away, "Site knows who=user");
+    const display = (session: string) => sh(`CLAUDE_CODE_SESSION_ID=${session} bash -c 'echo $DISPLAY'`);
+    const its = display("away");
+    assert.match(its, /^:1\d\d$/u);
+    away.end();
+    assert.isTrue(await until(() => sh("screens list").includes("waits for its agent")));
+    assert.strictEqual(display("away"), "");
+    const next = agent("next");
+    assert.notInclude((await next.use("open_url", { url })).text, "copy");
+    await shows(next, "Site knows who=later");
+    const back = agent("away");
+    const { content } = await back.ask("tools/call", { name: "windows", arguments: {} });
+    assert.include(content[0].text, "another agent needed the browser");
+    assert.include((await back.use("screen_info")).text, `DISPLAY=${its} `);
+
+    // Programs open links there too, also from a shell, and the browser is in the slice of the screen.
+    sh("echo '<title>By a link</title>' > /tmp/link.html");
+    for (const open of ["xdg-open", ...(sh("command -v gio") === "" ? [] : ["gio open"])]) {
+      sh(`CLAUDE_CODE_SESSION_ID=next bash -c 'setsid ${open} file:///tmp/link.html > /dev/null 2>&1 &'`);
+      await shows(next, "By a link");
+      await next.use("open_url", { url });
+      await shows(next, "Site knows");
+    }
+    assert.match(sh("cat /proc/$(cut -d' ' -f2 /tmp/cache/roamspace/browser)/cgroup"), /\/screen-\d+\.slice\//u);
+    for (const one of [next, back]) one.end();
+    sh("pkill -f 4567; systemctl --user restart screens");
+    assert.isTrue(await gone());
+  });
+
+  it("tells the shells of the real Claude Code and Codex which screen is theirs", { timeout: 600_000 }, () => {
+    spawnSync(engine, [...prefix, "exec", "-i", NAME, "sh", "-c", "cat > /tmp/model.mjs"], { input: fs.readFileSync("test/model.mjs") });
+    const asked = (id: string, start: string) => {
+      const commands = [`mkdir -p /tmp/roamspace-screens/by-session; echo :177 > /tmp/roamspace-screens/by-session/$${id}`, 'echo "[$DISPLAY $(type -t command_not_found_handle)]"'];
+      const script = `node /tmp/model.mjs "$@" > /tmp/model.out & until [ -s /tmp/model.out ]; do kill -0 $! || exit; sleep 0.1; done
+        port=$(head -1 /tmp/model.out); ${start} > /tmp/agent.out 2>&1 < /dev/null; kill $!; tail -1 /tmp/model.out; cat /tmp/agent.out >&2`;
+      return inside("timeout", "300", "bash", "-c", script, "bash", ...commands);
+    };
+    // Without SHLVL, as T3 Code starts them. That is when Bash can skip the file that says it.
+    const claude = asked("CLAUDE_CODE_SESSION_ID", "env -u SHLVL ANTHROPIC_AUTH_TOKEN=none ANTHROPIC_BASE_URL=http://127.0.0.1:$port claude -p hi --model claude-sonnet-5-6 --dangerously-skip-permissions");
+    assert.include(claude.out, "[:177 function]", claude.errors);
+    const codex = asked("CODEX_THREAD_ID", "env -u SHLVL codex exec --skip-git-repo-check --dangerously-bypass-approvals-and-sandbox -c model=x -c model_provider=f -c model_providers.f.name=f -c model_providers.f.wire_api=responses -c model_providers.f.base_url=http://127.0.0.1:$port/v1 hi");
+    assert.include(codex.out, "[:177 function]", codex.errors);
   });
 
   it("goes on with an agent's services after a start, keeps what a job printed, and tells the agent", { timeout: 600_000 }, async () => {
