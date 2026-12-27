@@ -253,7 +253,8 @@ Agents are root in the container, and nothing on your machine:
 - **OpenCode has one server with tools for all its sessions** in a folder. It says with each call which session asks, so each still
   gets a screen of its own. [A plugin](../image/opencode.js), linked in `/etc/opencode/plugins`, gives OpenCode these tools, the note
   for agents and the news. It also says when a session stops, so that its screen begins to wait.
-- **The main screen** has the passwords of all others, so its own password opens all of them.
+- **The main screen** is a page of the same service, with a password of its own. It gets the passwords of all others, so whoever has its
+  address can open all of them.
 - **The page to watch it** has [noVNC](https://novnc.com), and comes from the same service, on port 5910. It passes
   everything on to the X server, which checks the password. While you click or type there, and for 10 seconds after, the
   agent's tools refuse to do so. For longer pauses, agents are told to look at who has control in T3 Code. This is not a

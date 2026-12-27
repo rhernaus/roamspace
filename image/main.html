@@ -1,0 +1,61 @@
+<!doctype html>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width">
+<title>Screens</title>
+<!-- The main screen: all screens of the workspace, live. screens.py serves it as /<number>#<password>, and tells it the others. -->
+<style>
+  body { margin: 0; padding: 12px; min-height: 100dvh; box-sizing: border-box; background: #18181b; color: #fff; font: 14px system-ui, sans-serif }
+  main { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 400px), 1fr)); gap: 12px }
+  a { padding: 10px; border-radius: 10px; background: #27272a; color: inherit; text-decoration: none; overflow-wrap: anywhere }
+  a:hover, a:focus-visible { background: #3f3f46 }
+  /* noVNC would keep a click to itself. */
+  a div { margin-top: 8px; aspect-ratio: 8 / 5; background: #18181b; pointer-events: none }
+</style>
+<main></main>
+<p role="status">Connecting…</p>
+<script type="module">
+  import RFB from "/novnc/core/rfb.js";
+
+  const [main, status] = ["main", "p"].map((name) => document.querySelector(name));
+  const shown = new Map(); // by address, which is new for each screen
+  const add = (address, n) => {
+    const [link, name, view] = ["a", "span", "div"].map((kind) => document.createElement(kind));
+    link.href = address;
+    link.style.order = n;
+    link.append(name, view);
+    main.append(link);
+    shown.set(address, { link, name });
+    const rfb = new RFB(view, new WebSocket(`${location.origin.replace("http", "ws")}/${n}`), { credentials: { password: address.split("#")[1] } });
+    rfb.viewOnly = true;
+    rfb.scaleViewport = true;
+    rfb.qualityLevel = 4;
+    // Is the screen still there, such as after a phone was asleep? Then the next look adds it again.
+    rfb.addEventListener("disconnect", () => {
+      link.remove();
+      shown.delete(address);
+    });
+  };
+  const look = async () => {
+    const answer = await fetch(`${location.pathname}/about`, { headers: { authorization: location.hash.slice(1) } }).catch(() => null);
+    if (!answer?.ok) {
+      status.textContent = answer?.status === 403
+        ? "This address is not right anymore. `roamspace screens` with the name of the workspace shows the new one."
+        : "The workspace does not answer. This page tries again until it does.";
+      return;
+    }
+    const { screens } = await answer.json();
+    status.textContent = screens.length > 0 ? "" : "No agent has a screen now. It comes here when one does.";
+    const now = new Map(screens.map(([n, label, password]) => [`/${n}#${password}`, { n, label }]));
+    for (const [address, { link }] of shown) if (!now.has(address)) {
+      link.remove();
+      shown.delete(address);
+    }
+    for (const [address, { n, label }] of now) {
+      if (!shown.has(address)) add(address, n);
+      shown.get(address).name.textContent = `Screen ${n}, ${label}`;
+    }
+  };
+  look();
+  setInterval(look, 2000);
+  addEventListener("hashchange", () => location.reload());
+</script>

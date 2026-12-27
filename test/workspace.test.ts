@@ -337,10 +337,11 @@ describe.skipIf(IMAGE === undefined || DISK === undefined)("a workspace", () => 
     assert.isTrue(await until(() => sh("ss -Htn state established '( sport = :5911 or sport = :5912 )' | wc -l") === "2"));
     // A person can look at all of them from one place.
     const main = sh("screens main");
-    assert.match(main, /^Main screen: http:\/\/localhost:5910\/41#[a-z2-9]{8}$/mu);
+    const [, all] = /^Main screen: http:\/\/localhost:5910\/41#([a-z2-9]{8})$/mu.exec(main)!;
     assert.match(main, /^Screen 2, \S*: http:\/\/localhost:5910\/2#[a-z2-9]{8}$/mu);
-    assert.include(sh("DISPLAY=:141 screens menu"), 'command>screens view 2<');
-    assert.notInclude(sh("DISPLAY=:101 screens menu"), "screens view");
+    assert.include(sh(`curl -s -H 'Authorization: ${all}' http://127.0.0.1:5910/41/about`), '[2, "');
+    // It is a page, and no screen of its own.
+    assert.strictEqual(sh("ls /tmp/.X11-unix | grep -c X141"), "0");
     // One who takes over finds a window back after minimizing it, and cannot scroll to an empty desktop.
     const see = (what: string) => sh(`DISPLAY=${screens[0]} ${what}`);
     assert.include(see("xprop -root _NET_NUMBER_OF_DESKTOPS"), "= 1");
@@ -350,6 +351,10 @@ describe.skipIf(IMAGE === undefined || DISK === undefined)("a workspace", () => 
     assert.isTrue(await until(() => state() === "1"), "the bar minimizes it");
     await one.use("click", { x: 100, y: 886 });
     assert.isTrue(await until(() => state() === "0"), "the bar brings it back");
+    await one.use("click", { x: 25, y: 886 });
+    await one.use("wait", { seconds: 1 });
+    await one.use("key", { keys: "Down Return" });
+    await shows(one, "xterm");
     // Each has a browser of its own, also from a shell.
     sh(`for d in ${screens.join(" ")}; do DISPLAY=$d setsid google-chrome 'data:text/html,<title>Page'$d'</title>' > /dev/null 2>&1 & done`);
     await shows(one, `Page${screens[0]}`);

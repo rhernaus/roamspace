@@ -29,7 +29,7 @@ const BUSY = 15;
 const env = {
   ...process.env, XDG_RUNTIME_DIR: RUN, PATH: `${file("bin")}:${process.env.PATH}`, BASH_ENV: file("bash-env"),
   SCREENS_DIR: file("run"), SCREENS_CACHE: file("cache"), SCREENS_BROWSER: file("browser"), SCREENS_FIRST: `${FIRST}`,
-  SCREENS_BUSY: `${BUSY}`, SCREENS_SHARE: file("share"), SCREENS_PAGE: path.join(IMAGE, "screen.html"),
+  SCREENS_BUSY: `${BUSY}`, SCREENS_SHARE: file("share"),
 } as Record<string, string | undefined>;
 for (const name of ["DISPLAY", "ROAMSPACE_DISPLAY", "ROAMSPACE_SESSION", "ROAMSPACE_SESSIONS", "CLAUDE_CODE_SESSION_ID", "CODEX_THREAD_ID", "OPENCODE_SESSION_ID", "XDG_DATA_DIRS"]) delete env[name];
 
@@ -45,6 +45,7 @@ const until = async (done: () => boolean | Promise<boolean>, why = () => "") => 
   assert.fail(`It did not happen. ${why()}`);
 };
 
+/** And the browsers of a person. */
 const agents = new Set<ChildProcess>();
 /** The tools, as Claude Code starts them. */
 const agent = (session: string, cwd = folder, more: Record<string, string> = {}) => {
@@ -115,6 +116,50 @@ from.ondragstart = (event) => event.dataTransfer.setData("text", "it");
 to.ondragover = (event) => event.preventDefault();
 to.ondrop = (event) => { event.preventDefault(); document.title = "Dropped " + event.dataTransfer.getData("text") }</script>`;
 
+/** Someone who opens a page of the service in a browser of their own, over plain http, on a phone or with a mouse. */
+const person = async (page: string, phone: boolean) => {
+  const profile = fs.mkdtempSync(file("person-"));
+  const browser = spawn("/usr/bin/google-chrome-stable", ["--headless=new", "--no-sandbox", `--user-data-dir=${profile}`, "--remote-debugging-port=0", "--host-resolver-rules=MAP workspace.test 127.0.0.1", "about:blank"], { stdio: "ignore" });
+  agents.add(browser);
+  const port = () => read(path.join(path.basename(profile), "DevToolsActivePort")).split("\n")[0]!;
+  await until(() => port() !== "");
+  type Tab = { type: string; webSocketDebuggerUrl: string };
+  let tab: Tab | undefined;
+  await until(async () => (tab = ((await (await fetch(`http://127.0.0.1:${port()}/json`)).json()) as Tab[]).find((one) => one.type === "page")) !== undefined);
+  const socket = new WebSocket(tab!.webSocketDebuggerUrl);
+  await new Promise((resolve) => { socket.onopen = resolve; });
+  const waiting = new Map<number, (answer: any) => void>();
+  socket.onmessage = ({ data }) => { const answer = JSON.parse(String(data)); waiting.get(answer.id)?.(answer); };
+  let last = 0;
+  const ask = async (method: string, params: object = {}) => {
+    const { error, result } = await new Promise<any>((resolve) => { waiting.set((last += 1), resolve); socket.send(JSON.stringify({ id: last, method, params })); });
+    assert.isUndefined(error, `${method}: ${JSON.stringify(error)}`);
+    return result;
+  };
+  const run = async (expression: string) => {
+    const { result, exceptionDetails } = await ask("Runtime.evaluate", { expression, returnByValue: true });
+    assert.isUndefined(exceptionDetails, `${expression}: ${JSON.stringify(exceptionDetails)}`);
+    return result.value;
+  };
+  const shows = (expression: string) => until(async () => Boolean(await run(expression)), () => expression);
+  await ask("Emulation.setDeviceMetricsOverride", { width: phone ? 390 : 1300, height: 760, deviceScaleFactor: 1, mobile: phone });
+  if (phone) await ask("Emulation.setTouchEmulationEnabled", { enabled: true, maxTouchPoints: 2 });
+  await ask("Page.navigate", { url: `http://workspace.test:${PAGES}${page}` });
+  const middle = async (selector: string): Promise<{ x: number; y: number }> =>
+    run(`(() => { const at = document.querySelector(${JSON.stringify(selector)}).getBoundingClientRect(); return { x: at.x + at.width / 2, y: at.y + at.height / 2 } })()`);
+  const touch = (type: string, ...touchPoints: { x: number; y: number }[]) => ask("Input.dispatchTouchEvent", { type, touchPoints });
+  return {
+    ask, run, shows, middle, touch,
+    tap: async (selector: string, ms = 30) => {
+      await touch("touchStart", await middle(selector));
+      await new Promise((resolve) => setTimeout(resolve, ms));
+      await touch("touchEnd");
+    },
+    end: () => new Promise<void>((resolve) => { browser.on("close", () => resolve()); browser.kill("SIGKILL"); }),
+  };
+};
+const addressOf = async (one: Agent) => /with the path (\/\d+#\w{8}) /u.exec(await one.use("screen_info"))![1]!;
+
 /** As in a workspace: systemd starts it, without the rights that this shell has, and with the settings that session.sh wrote. */
 const serve = async (more: Record<string, string> = {}) => {
   const given = Object.entries({ ...env, ...more }).filter(([name]) => /^(SCREENS_.*|PATH|BASH_ENV)$/u.test(name));
@@ -156,6 +201,7 @@ beforeAll(() => {
     for (const name of ["google-chrome", "com.google.Chrome"])
       fs.writeFileSync(file(`share/applications/${name}.desktop`), fs.readFileSync(path.join(IMAGE, "chrome.desktop"), "utf8").replace("/opt/roamspace/bin", file("bin")));
   if (fs.existsSync(path.join(IMAGE, "mimeapps.list"))) fs.copyFileSync(path.join(IMAGE, "mimeapps.list"), file("share/applications/mimeapps.list"));
+  for (const name of ["screen.html", "main.html"]) fs.copyFileSync(path.join(IMAGE, name), file(`share/${name}`));
   fs.writeFileSync(file("keys.py"), KEYS);
   fs.writeFileSync(file("page.html"), PAGE);
 });
@@ -483,5 +529,34 @@ describe.skipIf(!able)("a screen whose agent is away", { timeout: 300_000 }, () 
     await nobody.use("screen_info");
     await nobody.end();
     await until(() => list().split("\n").length === 3);
+  });
+});
+
+describe.skipIf(!able)("the pages for a person", { timeout: 300_000 }, () => {
+  beforeAll(async () => {
+    await stop();
+    await serve();
+  });
+
+  it("show all screens on the main one, which opens them", async () => {
+    await stop();
+    await serve({ SCREENS_KEEP: "0" });
+    const one = agent("first");
+    const first = await addressOf(one);
+    const [, main] = /^Main screen: http:\/\/[^/]+(\/\d+#\w{8})$/mu.exec(sh("screens main"))!;
+    const user = await person(main!, true);
+    const shown = `[...document.querySelectorAll("main a")].map((link) => link.getAttribute("href")).sort().join(" ")`;
+    await user.shows(`${shown} === "${first}" && document.querySelector("main canvas")?.width === 1440`);
+    const two = agent("second");
+    const second = await addressOf(two);
+    await user.shows(`${shown} === "${[first, second].sort().join(" ")}"`);
+    await one.end();
+    await user.shows(`${shown} === "${second}"`);
+    await user.tap("main a div");
+    await user.shows(`location.pathname + location.hash === "${second}" && document.getElementById("status")?.textContent === ""`);
+    // Only its own password opens each.
+    const about = async (page: string, authorization: string) => (await fetch(`http://127.0.0.1:${PAGES}${page.split("#")[0]}/about`, { headers: { authorization } })).status;
+    assert.deepStrictEqual(await Promise.all([about(main!, main!.split("#")[1]!), about(main!, second.split("#")[1]!), about(second, main!.split("#")[1]!), about(second, "")]), [200, 403, 403, 403]);
+    await Promise.all([user.end(), two.end()]);
   });
 });
