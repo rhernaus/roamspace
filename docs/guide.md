@@ -786,7 +786,7 @@ and T3 Code.
 The image has Google Chrome, as `google-chrome` and `chromium`. A project that asks Playwright for `channel: "chrome"` gets
 that one. Playwright's own browser belongs to its version. A workspace downloads the newest one a few minutes after its
 start, if the disk has at least 10 GB free. If a project needs another version, run `npx playwright install chromium` in it, and
-again after a restart or a move.
+again after a restart or a move, or if the disk was almost full: then old caches go.
 
 The browser of T3 Code's preview is another one. T3 Code gets it by itself.
 
