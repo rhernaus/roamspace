@@ -19,8 +19,8 @@ It can stop between turns and continue on another machine.
 - **Services:** there is no systemd for the whole system. `sudo service <name> start` works for those with a script in `/etc/init.d`, such as Redis after you installed it.
   For your own, put a unit in `~/.config/systemd/user`, and `systemctl --user enable --now <name>`: it then also runs after
   a restart or a move. Without that, nothing that you start comes back. A database of your own:
-  `apt-get install -y postgresql`, `export PATH=$PATH:/usr/lib/postgresql/18/bin`, `initdb -D /state/pg -U postgres -A trust`
-  and `pg_ctl -D /state/pg -o "-k /tmp" -l /tmp/pg.log start`. Then: `psql -h localhost -U postgres`.
+  `apt-get install -y postgresql`, `/usr/lib/postgresql/18/bin/initdb -D /state/pg -U postgres -A trust` and
+  `/usr/lib/postgresql/18/bin/pg_ctl -D /state/pg -o "-k /tmp" -l /tmp/pg.log start`. Then: `psql -h localhost -U postgres`.
 - **Long jobs:** `systemd-run --user --unit=<name> -d -E PATH <command>` goes on when your own command is cut off. What it
   prints is in `/state/logs/<name>.log`, and the last line says how it ended.
 - **Ports:** on Tailscale, every port here can be reached from the user's tailnet, also one on 127.0.0.1 only.
