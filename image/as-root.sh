@@ -45,6 +45,8 @@ case $1 in
     mkdir -p "$own"
     # /run is empty at each start. This makes the folders that packages need there, as on any computer.
     systemd-tmpfiles --create --prefix=/run > /dev/null 2>&1 || true
+    # Docker looks here before all other places but the user's own. In a workspace from before 0.19.0, those have older plugins.
+    [ -e /usr/local/lib/docker/cli-plugins ] || { mkdir -p /usr/local/lib/docker && ln -sfn /opt/roamspace/docker/cli-plugins /usr/local/lib/docker/cli-plugins; } || true
     [ ! -d /run/postgresql ] || chmod 1777 /run/postgresql # for a database of the workspace's user
     install -d -m 700 -o t3 -g t3 /run/user/1000
     divide || echo "So there are no screens in this workspace."

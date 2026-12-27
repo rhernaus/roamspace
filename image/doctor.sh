@@ -32,6 +32,9 @@ done
 memory=$(awk '/MemAvailable/ {print int($2 / 1048576)}' /proc/meminfo)
 if [ "$memory" -ge 2 ]; then ok "memory: $memory GB free"; else bad WARN "memory: $memory GB free" "Run less at the same time, or use \`away\`."; fi
 if [ "$(cat /proc/sys/fs/inotify/max_user_instances)" -ge 1024 ] && [ "$(cat /proc/sys/fs/inotify/max_user_watches)" -ge 524288 ]; then ok "file watchers"; else bad WARN "file watchers" "Dev servers can stop with \"too many open files\". \`roamspace doctor\` on the machine says what to do."; fi
-timeout 10 docker info > /dev/null 2>&1 && ok "Docker" || echo "-     Docker is off. The user can turn it on with \`roamspace start <workspace> --docker\`"
+if timeout 10 docker info > /dev/null 2>&1; then ok "Docker"
+elif { read -r docker < /run/away/out/docker; } 2> /dev/null && [ "$docker" != off ]; then
+  case $docker in starting | ready) bad WARN "Docker" "It is still starting, or stopped just now. Try again in a minute." ;; *) bad WARN "Docker" "$docker" ;; esac
+else echo "-     Docker is off. The user can turn it on with \`roamspace start <workspace> --docker\`"; fi
 [ -w /dev/kvm ] && ok "KVM" || echo "-     KVM is not there. The user can turn it on with \`roamspace start <workspace> --devices\`"
 exit $failed
