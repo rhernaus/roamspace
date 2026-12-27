@@ -126,10 +126,11 @@ describe.skipIf(IMAGE === undefined)("a lent container", () => {
     assert.notStrictEqual(tunnel.status, 0);
 
     // It gets the packages of the workspace. What Ubuntu does not have, does not hold up the others.
-    const packages = Buffer.from(JSON.stringify({ packages: ["git", "ninja-build", "no-such-package"] })).toString("base64");
-    const installed = ssh(to, `mkdir -p /tmp/cache/away-there && away --there packages ${packages} && command -v ninja`);
-    assert.strictEqual(installed.stdout, "/usr/bin/ninja\n", installed.stderr);
-    assert.include(installed.stderr, "not installed there: no-such-package.");
+    const words = (input: object) => Buffer.from(JSON.stringify(input)).toString("base64");
+    const packages = JSON.stringify({ packages: ["git", "ninja-build", "no-such-package", "git-", "app+1"], older: [], foreign: [] });
+    const installed = ssh(to, `echo '${packages}' | away --there packages ${words({ name: "x" })} && away --there install ${words({ list: "x" })} && command -v ninja git`);
+    assert.strictEqual(installed.stdout, "/usr/bin/ninja\n/usr/bin/git\n", installed.stderr);
+    assert.include(installed.stderr, "Ubuntu does not have these packages of this workspace: no-such-package git- app+1.");
 
     // Whatever is in it, all of it goes.
     ssh(to, "mkdir -p /state/a/b && touch /state/a/b/c && chmod -R a-w /state/a");

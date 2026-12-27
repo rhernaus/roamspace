@@ -1045,7 +1045,7 @@ it("says why it cannot use the machine from a restricted thread, and what is mis
   fs.chmodSync(work, 0o700);
   assert.strictEqual(code, 75);
   assert.include(said, "without full access");
-  assert.include(away(["no-such-program"]).said, "So install others here.");
+  assert.include(away(["no-such-program"]).said, "Nothing else comes along, such as from npm, pip or uv.");
   script("mise", `[ "$1" = ls ] && echo "node  18.20.8 (missing)  $PWD/.nvmrc  18"`);
   assert.include(away(["true"]).said, "not there: node 18.20.8.");
 });
@@ -1558,9 +1558,10 @@ it("brings the tools that were installed here, also later ones, and installs wha
   assert.strictEqual(fs.readFileSync(log, "utf8"), "install\ninstall\n");
 }, 30_000);
 
-/** What apt knows about a machine: its packages, and which of them came along with another one. */
-const installed = (root: string, names: string[], along: string[] = []) => {
-  const text = (name: string, line: string) => `Package: ${name.replace(/:.*/u, "")}\n${line}\nArchitecture: ${name.split(":")[1] ?? "amd64"}\nVersion: 1\n\n`;
+/** What apt knows about a machine: its packages, and which of them came along with another one, or from another source. */
+const installed = (root: string, names: string[], along: string[] = [], foreign: string[] = []) => {
+  const text = (name: string, line: string) =>
+    `Package: ${name.replace(/:.*/u, "")}\n${line}\nMaintainer: ${foreign.includes(name) ? "Someone <x@example.org>" : "Ubuntu <x@lists.ubuntu.com>"}\nArchitecture: ${name.split(":")[1] ?? "amd64"}\nVersion: 1\n\n`;
   for (const [file, all] of [["dpkg/status", names.map((name) => text(name, "Status: install ok installed"))], ["apt/extended_states", along.map((name) => text(name, "Auto-Installed: 1"))]] as const) {
     fs.mkdirSync(path.dirname(path.join(root, file)), { recursive: true });
     fs.writeFileSync(path.join(root, file), all.join(""));
@@ -1571,21 +1572,36 @@ const list = (...names: string[]) => {
   fs.mkdirSync(path.join(env.AWAY_APT!, "roamspace"), { recursive: true });
   fs.writeFileSync(path.join(env.AWAY_APT!, "roamspace/packages"), `${names.join("\n")}\n`);
 };
-/** An apt-get there, which knows only these. */
+/** An apt there, which knows only these. The answer is what it was asked since the last time. */
 const apt = (known: string, more = "") => {
   const [log, status] = [path.join(home, "../apt-log"), path.join(there, "apt/dpkg/status")];
+  fs.mkdirSync(path.join(there, "apt/apt/lists"), { recursive: true });
+  if (known !== "") fs.writeFileSync(path.join(there, "apt/apt/lists/ubuntu_Packages"), "");
   script("docker", `shift 3; export AWAY_PREFIX="${there}" AWAY_APT="${there}/apt"; exec "$@"`);
-  script("apt-get", `while [ "$1" != -- ]; do shift; done; shift; echo "$*" >> "${log}"; ${more}
-for one; do [[ " ${known} " = *" $one "* ]] || { echo "E: Unable to locate package $one" >&2; bad=1; }; done; [ -z "$bad" ] || exit 100
+  script("sudo", `shift; echo "$*" >> "${log}"`);
+  script("apt-cache", `printf '%s\\n' ${known}`);
+  script("apt-get", `[[ " $* " != *" update "* ]] || { echo update >> "${log}"; [ ! -e "${there}/offline" ]; exit; }
+[[ " $* " = *" --no-remove "* ]] || { echo "this can remove something" >&2; exit 100; }
+while [ "$1" != -- ]; do shift; done; shift; echo "$*" >> "${log}"; ${more}
 for one; do printf 'Package: %s\\nStatus: install ok installed\\nArchitecture: amd64\\n\\n' "$one" >> "${status}"; done`);
-  return () => (fs.existsSync(log) ? fs.readFileSync(log, "utf8") : "");
+  return () => {
+    const asked = fs.existsSync(log) ? fs.readFileSync(log, "utf8") : "";
+    fs.rmSync(log, { force: true });
+    return asked;
+  };
+};
+const REPAIR = "dpkg --force-confold --configure -a\nupdate\n";
+/** For what is tried again after an hour. */
+const hourLater = () => {
+  const then = new Date(Date.now() - 61 * 60_000);
+  fs.utimesSync(path.join(env.AWAY_STORE!, "packages-failed"), then, then);
 };
 
 it("installs the packages there that this workspace has too, once for each machine", () => {
   installed(path.join(there, "apt"), ["git", "curl"]);
   installed(env.AWAY_APT!, ["git", "libuv1", "cmake", "g++"], ["libuv1"]);
   list("git");
-  const asked = apt("cmake g++ ninja-build");
+  const asked = apt("cmake g++ ninja-build firefox");
   setup(`grep -c cmake "${there}/apt/dpkg/status" > dist`);
   // Before all else, because a setup can need them.
   const first = away(["cat dist"]);
@@ -1597,47 +1613,127 @@ it("installs the packages there that this workspace has too, once for each machi
   const second = path.join(home, "../second");
   git("clone", "-q", home, second);
   assert.notInclude(away(["true"], fs.realpathSync(second)).said, "packages");
-  installed(env.AWAY_APT!, ["git", "cmake", "ninja-build"]);
-  assert.include(away(["true"]).said, "once: ninja-build.");
-  assert.strictEqual(asked(), "cmake g++\nninja-build\n");
+  installed(env.AWAY_APT!, ["git", "cmake", "ninja-build", "firefox"], [], ["firefox"]);
+  const { said } = away(["true"]);
+  assert.include(said, "once: ninja-build firefox.");
+  assert.include(said, "here from another source, and there from Ubuntu, so perhaps another version: firefox.");
+  assert.strictEqual(asked(), "ninja-build firefox\n");
+  assert.notInclude(away(["exit 1"]).said, "firefox");
 });
 
-it("runs the command also if a package cannot be installed there, and says so when it matters", () => {
+it("sends a list of packages that is too long for an argument, and does without one there that takes none", () => {
   installed(path.join(there, "apt"), ["git"]);
-  installed(env.AWAY_APT!, ["git", "from-elsewhere", "cmake", "wine32:i386"]);
+  const many = Array.from({ length: 5000 }, (_, i) => `a-package-with-a-long-name-${i}`);
+  installed(env.AWAY_APT!, ["git", ...many]);
   list("git");
-  const asked = apt("cmake");
+  const asked = apt("git", "");
+  script("apt-cache", `cat "${env.AWAY_APT}/roamspace/known"`);
+  fs.writeFileSync(path.join(env.AWAY_APT!, "roamspace/known"), "git\n");
+  const { code, out, said } = away(["cat a.txt"]);
+  assert.deepStrictEqual([code, out], [0, "one"], said.slice(0, 1000));
+  assert.include(said, "a-package-with-a-long-name-79 and 4920 more");
+  assert.isBelow(said.length, 10_000);
+  assert.strictEqual(asked(), "");
+  // It goes there only when it changed.
+  const calls = () => fs.readFileSync(path.join(home, "../calls"), "utf8").match(/--there packages/gu)?.length;
+  away(["true"]);
+  assert.strictEqual(calls(), 1);
+  // An older version there.
+  installed(env.AWAY_APT!, ["git", "cmake"]);
+  script("away", `[ "$2" != packages ] || { echo "TypeError: there[mode] is not a function" >&2; exit 1; }; exec "${process.execPath}" "${AWAY}" "$@"`);
+  const older = away(["cat a.txt"]);
+  assert.deepStrictEqual([older.code, older.out], [0, "one"], older.said);
+  assert.notInclude(older.said, "cmake");
+});
+
+it("asks only for exact names, and not again for one that Ubuntu does not have", () => {
+  installed(path.join(there, "apt"), ["git"]);
+  // Apt would take the second for "remove git", and the third for a pattern.
+  installed(env.AWAY_APT!, ["git", "git-", "app+1", "cmake", "wine32:i386"]);
+  list("git");
+  const asked = apt("git cmake");
   const first = away(["cat a.txt"]);
   assert.deepStrictEqual([first.code, first.out], [0, "one"], first.said);
-  assert.include(first.said, "not installed there: from-elsewhere wine32:i386. Commands run without that.");
-  assert.include(first.said, "Unable to locate package from-elsewhere");
+  assert.include(first.said, "Ubuntu does not have these packages of this workspace: git- app+1 wine32:i386. Commands run there without them.");
   // The others are there, and nobody waits for these again.
-  assert.strictEqual(asked(), "from-elsewhere cmake wine32:i386\ncmake\n");
+  assert.strictEqual(asked(), "cmake\n");
   assert.notInclude(away(["true"]).said, "packages");
-  assert.include(away(["exit 3"]).said, "these packages of this workspace could not be installed there, if that is the reason: from-elsewhere wine32:i386.");
-  assert.strictEqual(asked(), "from-elsewhere cmake wine32:i386\ncmake\n");
-  // Without a network, it is not asked for one after the other.
-  installed(env.AWAY_APT!, ["git", "ninja-build", "meson"]);
-  const offline = apt("", 'echo "E: Failed to fetch http://archive.ubuntu.com/x  Temporary failure resolving" >&2; exit 100;');
-  const later = away(["cat a.txt"]);
-  assert.deepStrictEqual([later.code, later.out], [0, "one"]);
-  assert.include(later.said, "not installed there: ninja-build meson.");
-  assert.include(later.said, "Temporary failure resolving");
-  assert.match(offline(), /ninja-build meson\n$/u);
+  assert.include(away(["exit 3"]).said, "that machine does not: git- app+1 wine32:i386. If the command needs one: `away sudo apt-get install -y <package>`.");
+  assert.strictEqual(asked(), "");
 });
 
-it("does not install all that an older system has, and says so once after a command that failed", () => {
+it("installs the others if one package fails, and tries that one again after an hour", () => {
+  installed(path.join(there, "apt"), ["git"]);
+  installed(env.AWAY_APT!, ["git", "cmake", "broken", "meson"]);
+  list("git");
+  // More than what is left of an error.
+  const asked = apt("cmake broken meson", '[[ " $* " != *" broken "* ]] || { echo "E: broken has a conflict" >&2; exit 100; }');
+  const first = away(["cat a.txt"]);
+  assert.deepStrictEqual([first.code, first.out], [0, "one"], first.said);
+  assert.match(first.said, /not installed there: broken\. Commands run without them, and this tries it again in an hour\. .*broken has a conflict/u);
+  assert.strictEqual(asked(), `cmake broken meson\n${REPAIR}cmake\nbroken\nmeson\n`);
+  assert.notInclude(away(["true"]).said, "packages");
+  assert.strictEqual(asked(), "");
+  hourLater();
+  apt("cmake broken meson");
+  assert.include(away(["true"]).said, "once: broken.");
+  assert.strictEqual(asked(), "broken\n");
+  assert.notInclude(away(["exit 1"]).said, "packages");
+});
+
+it("without a connection, does not try packages one by one, and forgets none of them", () => {
+  installed(path.join(there, "apt"), ["git"]);
+  installed(env.AWAY_APT!, ["git", "cmake", "meson"]);
+  list("git");
+  fs.writeFileSync(path.join(there, "offline"), "");
+  // Without its lists, apt knows no package at all.
+  const asked = apt("");
+  const first = away(["cat a.txt"]);
+  assert.deepStrictEqual([first.code, first.out], [0, "one"], first.said);
+  assert.include(first.said, "not installed there: cmake meson.");
+  assert.include(first.said, "It has no lists of packages.");
+  hourLater();
+  apt("cmake meson", 'echo "E: Failed to fetch: Temporary failure resolving" >&2; exit 100;');
+  assert.include(away(["true"]).said, "not installed there: cmake meson.");
+  assert.strictEqual(asked(), `cmake meson\n${REPAIR}`);
+  hourLater();
+  fs.rmSync(path.join(there, "offline"));
+  apt("cmake meson");
+  assert.notInclude(away(["true"]).said, "not installed");
+  assert.strictEqual(asked(), "cmake meson\n");
+});
+
+it("stops an installation that does not end, says meanwhile that it goes on, and then runs the command", () => {
+  installed(path.join(there, "apt"), ["git"]);
+  installed(env.AWAY_APT!, ["git", "cmake", "meson"]);
+  list("git");
+  const asked = apt("cmake meson", "exec sleep 60;");
+  Object.assign(env, { AWAY_SETUP_MS: "3000", AWAY_ALIVE_MS: "200" });
+  const { code, out, said } = away(["cat a.txt"]);
+  assert.deepStrictEqual([code, out], [0, "one"], said);
+  assert.include(said, "still installing packages there…");
+  assert.include(said, "not installed there: cmake meson.");
+  assert.include(said, "It did not end in time.");
+  // The limit is for all of them together.
+  assert.strictEqual(asked(), "cmake meson\n");
+});
+
+it("does not install all that an older system has, and says so once, and each time that a command is not there", () => {
   installed(path.join(there, "apt"), ["git", "curl"]);
   const asked = apt("mousepad cmake");
   installed(env.AWAY_APT!, ["git", "curl", "cmake", "libssl-dev", "coreutils-from-gnu", "mousepad"]);
   assert.include(away(["true"]).said, "once: mousepad.");
-  const { said } = away(["exit 1"]);
-  assert.include(said, "older system, with packages that are not there: cmake libssl-dev. If this command needs one: `away sudo apt-get install -y <package>`.");
-  assert.notInclude(away(["exit 1"]).said, "older system");
+  const lacking = "this workspace has these packages, and that machine does not: cmake libssl-dev. If the command needs one: `away sudo apt-get install -y <package>`.";
+  assert.include(away(["exit 1"]).said, lacking);
+  assert.notInclude(away(["exit 1"]).said, "libssl-dev");
+  assert.include(away(["no-such-program"]).said, lacking);
   assert.strictEqual(asked(), "mousepad\n");
   // A newer system says itself what its image had. There, someone chose cmake, and another image can have less than git.
   list("curl", "git", "libssl-dev");
-  assert.include(away(["true"]).said, "once: cmake.");
+  const newer = away(["exit 1"]).said;
+  assert.include(newer, "once: cmake.");
+  fs.rmSync(path.join(env.AWAY_STORE!, "packages-told"));
+  assert.notInclude(away(["no-such-program"]).said, "libssl-dev");
 });
 
 it("installs packages once for two projects that start at the same time, and goes on when an agent stops waiting", async () => {
@@ -1652,12 +1748,29 @@ it("installs packages once for two projects that start at the same time, and goe
   await until(() => fs.existsSync(path.join(there, "began")));
   first.kill("SIGTERM");
   await new Promise((resolve) => first.on("close", resolve));
-  let heard = "";
-  const waiting = [later([has], home, (said) => (heard = said)), later([has], fs.realpathSync(second))];
-  await until(() => heard.includes("packages that are not there yet"));
+  const heard = ["", ""];
+  const waiting = [later([has], home, (said) => (heard[0] = said)), later([has], fs.realpathSync(second), (said) => (heard[1] = said))];
+  await until(() => heard.every((said) => said.includes("packages that are not there yet")));
+  // The first one still has the lock, and the other project waits for it.
+  await until(() => Number(spawnSync("pgrep", ["-fc", `flock --close ${env.AWAY_STORE}/packages.lock`], { encoding: "utf8" }).stdout) >= 2);
   fs.writeFileSync(path.join(there, "go"), "");
   for (const { code, out, said } of await Promise.all(waiting)) assert.deepStrictEqual([code, out], [0, "1"], said);
   assert.strictEqual(asked(), "cmake\n");
+});
+
+it("installs new packages while another command runs in the same copy, and runs beside it", async () => {
+  installed(path.join(there, "apt"), ["git"]);
+  installed(env.AWAY_APT!, ["git"]);
+  list("git");
+  apt("cmake");
+  const first = later([`touch "${there}/began"; until [ -e "${there}/go" ]; do sleep 0.05; done`]);
+  await until(() => fs.existsSync(path.join(there, "began")));
+  installed(env.AWAY_APT!, ["git", "cmake"]);
+  // It ends while the first one still runs.
+  const second = await later([`grep -c cmake "${there}/apt/dpkg/status"; touch "${there}/go"`]);
+  assert.deepStrictEqual([second.code, second.out], [0, "1"], second.said);
+  assert.notInclude(second.said, "waiting for another command");
+  assert.strictEqual((await first).code, 0);
 });
 
 it("runs the Setup action also if a tool cannot be installed, and says why", () => {

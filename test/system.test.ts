@@ -204,7 +204,7 @@ it.skipIf(!HAS_APT)("tells an agent about the other updates, at most once a day,
 
 it("looks what waits in each round, and a mise that hangs does not stop the rest", () => {
   for (const name of ["npx", "npm"]) program(name, "exit 1");
-  program("mise", "sleep 1000");
+  program("mise", "sleep 100");
   write("fast.sh", script("upkeep.sh").replace("timeout -k 10 300", "timeout -k 10 2"), 0o755);
   const { status } = spawnSync("bash", [at("fast.sh")], { env: settings(), input: "", timeout: 100_000 });
   assert.strictEqual(status, 0);
