@@ -101,6 +101,8 @@ export interface Answer {
       readonly cloud: string;
       /** Without this, it does not answer now. */
       readonly currency?: string;
+      /** Why it does not. */
+      readonly problem?: string;
       /** In millionths of the currency. */
       readonly left?: number;
       readonly month?: number;

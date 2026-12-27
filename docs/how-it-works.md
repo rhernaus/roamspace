@@ -152,7 +152,10 @@ there, it also says why. [`src/hetzner.ts`](../src/hetzner.ts) is a short exampl
 - **For what Git ignores, `--send` uses `rsync`**, because Git would compress large files for minutes and keep them
   twice. The files wait next to the copy until no other command uses it.
 - **`--back` replaces a file at home** only with what the command wrote, and only if the command started with that same
-  file, or without one. `away` names the files that it left where they are.
+  file, or without one. Otherwise the one of the command comes beside it. `away` names those, and the files that it left
+  where they are.
+- **The values of `--env` go over the SSH connection itself**, and not in the arguments of a program, which everyone on a
+  machine can see. The Setup action of a new copy does not get them.
 
 ## Commands where only you can log in
 

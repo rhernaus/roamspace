@@ -401,7 +401,7 @@ it.effect("nothing is rented without a budget, for another workspace or above th
     yield* refused({}, "storage does not answer");
     world.record = { state: "active", workspace: "w1", machine: "home" };
     world.providerDown = true;
-    yield* refused({}, "c does not answer");
+    yield* refused({}, "c cannot be used now: down.");
     assert.deepStrictEqual([world.machines.length, world.budget.rentals.length, world.file], [0, 0, undefined]);
   }),
 );
@@ -1139,9 +1139,9 @@ it.effect("an agent rents from the provider that has the size, and sees all of t
     world.others = {};
     known = yield* status;
     assert.isNull(known.closed);
-    assert.deepStrictEqual(known.providers!.map(({ currency }) => currency), ["$", undefined]);
+    assert.deepStrictEqual(known.providers!.map(({ currency, problem }) => [currency, problem]), [["$", undefined], [undefined, "down"]]);
     yield* service.ask({ ...RENT, size: "big", another: true });
-    assert.include(last(world).text, "d does not answer now.");
+    assert.include(last(world).text, "d cannot be used now: down.");
   }),
 );
 
@@ -1235,7 +1235,13 @@ it.effect("tells what there is, and only offers what the owner allows", () =>
     assert.include(known.closed, "not allowed");
     assert.strictEqual(known.offers!.length, 4);
     world.providerDown = true;
-    assert.include((yield* status).closed, "does not answer");
+    assert.strictEqual((yield* status).closed, "c cannot be used now: down.");
+    // `away` does not wait as long as a slow provider can take.
+    world.providerDown = false;
+    world.slow = MINUTE;
+    yield* Effect.forkDetach(status);
+    yield* pass(world, service, 20_000, true);
+    assert.strictEqual(last(world).status!.closed, "c cannot be used now: it took longer than 12 seconds. Try again in a minute.");
   }),
 );
 
