@@ -22,7 +22,7 @@ import { CAP_CURRENCY, spentIn } from "./budget.ts";
 import type { Offer } from "./clouds.ts";
 import { judge, show } from "./doctor.ts";
 import { install, isNewer, newest } from "./update.ts";
-import type { Unread, WorkspaceHost, WorkspaceStatus } from "./Host.ts";
+import type { WorkspaceHost, WorkspaceStatus } from "./Host.ts";
 import { describeImage, imageForT3 } from "./image.ts";
 import { OWN } from "./pool.ts";
 import { CLOUDS } from "./providers.ts";
@@ -491,7 +491,6 @@ const moveCommand = Command.make("move", {
 
 const isGone = (record: WorkspaceStatus["record"]): record is null =>
   record === null || record?.state === "deleted" || record?.state === "deleting";
-const unreadLine = ({ name, why }: Unread) => `${name}: this machine cannot tell if it is here. ${why}`;
 const lastSave = (record: WorkspaceStatus["record"]) =>
   record?.savedAt ? `work until ${clockTime(Date.parse(record.savedAt))}` : "never";
 const problemOf = Effect.fnUntraced(function* (
@@ -726,9 +725,7 @@ const thinCommand = Command.make("thin", {
           );
         yield* Console.log(`Each workspace ${given ? "will keep" : "keeps"} ${describeKeep(keep)}, and always the newest one.`);
         const host = yield* machine.host;
-        const { workspaces, unread, missing } = yield* host.all;
-        // Another machine can have it, and then deletes its saves too.
-        for (const one of unread) yield* Console.log(`  ${unreadLine(one)}${given ? " It is not known how many of its saves this deletes." : ""}`);
+        const { workspaces, missing } = yield* host.all;
         if (missing !== null) return yield* usage(missing);
         // From the saves themselves, so this also shows when a machine does not do its work.
         yield* Effect.forEach(
@@ -777,12 +774,12 @@ const listCommand = Command.make("list", {
         const host = yield* machine.host;
         const only = Option.getOrUndefined(flags.name);
         if (only !== undefined) yield* checkName(only);
-        const { workspaces, unread, missing } = only === undefined ? yield* host.all : { ...(yield* host.one(only)), unread: [] };
+        const { workspaces, missing } = only === undefined ? yield* host.all : yield* host.one(only);
         const rentals = (yield* machine.rentals).filter(({ name }) => only === undefined || name === only);
         if (only !== undefined && workspaces.length === 0)
-          return yield* usage(`${missing === null ? `There is no workspace named ${only}.` : `This machine cannot tell whether there is a workspace named ${only}. ${missing}`} See all with \`roamspace list\`.`);
+          return yield* usage(`There is no workspace named ${only}${missing === null ? "." : `, as far as this machine knows. ${missing}`} See all with \`roamspace list\`.`);
         if (missing !== null) yield* Console.log(only === undefined ? `Workspaces of your other machines are not in this list. ${missing}` : missing);
-        else if (workspaces.length === 0 && unread.length === 0 && rentals.length === 0) yield* Console.log("No workspaces yet.");
+        else if (workspaces.length === 0 && rentals.length === 0) yield* Console.log("No workspaces yet.");
         for (const workspace of workspaces) {
           const { name, record, owned, container, kept } = workspace;
           const problem = yield* problemOf(machine, workspace);
@@ -813,7 +810,6 @@ const listCommand = Command.make("list", {
             ].join("\n"),
           );
         }
-        for (const one of unread) yield* Console.log(unreadLine(one));
         const lending = only === undefined ? yield* machine.lending : undefined;
         if (lending !== undefined) {
           const loans = lending === "unknown" ? [] : lending.loans;
@@ -869,25 +865,25 @@ const connectCommand = Command.make("connect", {
         const host = yield* machine.host;
         if (Option.isSome(flags.for))
           return yield* Console.log(yield* host.exec(name, ["t3", "connect", "--for", flags.for.value]));
-        const key = Option.isSome(flags.authKey) ? (yield* readFile(flags.authKey.value).pipe(
-          // Not its name: that can be the key itself, by mistake.
-          Effect.catch(() => usage("The file of --auth-key cannot be read. Give a file with the key in it, and not the key itself.")),
-        )).trim() : "";
+        const key = Option.isSome(flags.authKey) ? (yield* readFile(flags.authKey.value)).trim() : "";
+        const join = ["tailscale", "workspace-join", name];
+        const pair = ["t3", "pair", "--tailscale"];
         const show = isTerminal();
         if (!show && key === "")
           return yield* usage("Run this yourself, in a terminal. It shows links that only you may have. A script can use --auth-key.");
-        // The step for SSH is the last one, so it did not run if another one failed.
-        const ssh = Option.match(flags.ssh, { onNone: () => "", onSome: (on) => (on ? " --ssh" : " --no-ssh") });
-        /** What it prints can have a link or the key in it, also if it fails. A refusal of roamspace itself comes before that. */
-        const step = (args: ReadonlyArray<string>, failed: string, again: string, stdin?: string) =>
-          host.exec(name, args, { show, ...(stdin === undefined ? {} : { stdin }) }).pipe(
-            Effect.mapError((error) => (show || error._tag === "WorkspaceRefusedError" ? error : new Error(`${failed} To see why, run this yourself, in a terminal:\n  roamspace connect ${name} ${again}`))),
+        if (show) {
+          yield* host.exec(name, join, { stdin: key, show });
+          yield* host.exec(name, pair, { show });
+        } else {
+          yield* host.exec(name, join, { stdin: key }).pipe(
+            Effect.mapError(({ message }) => new Error(message.replaceAll(key, "<key>").replace(/https?:\/\/\S+/gu, "<link>"))),
           );
-        yield* step(["tailscale", "workspace-join", name], `${name} did not join your tailnet.`, `--tailscale --auth-key <file>${ssh}`, key);
-        // It also gives T3 Code its address there.
-        yield* step(["t3", "pair", "--tailscale"], `${name} joined your tailnet, but T3 Code has no address there yet.`, `--tailscale${ssh}`);
-        if (Option.isSome(flags.ssh))
-          yield* step(["tailscale", "set", `--ssh=${flags.ssh.value}`], `${name} is on your tailnet, but its SSH did not change.`, ssh.trim());
+          // It also gives T3 Code its address there. The link to pair, which it prints, stays here.
+          yield* host.exec(name, pair).pipe(
+            Effect.mapError(() => new Error(`${name} joined your tailnet, but T3 Code has no address there yet. To see why, run \`roamspace connect ${name} --tailscale\` in a terminal.`)),
+          );
+        }
+        if (Option.isSome(flags.ssh)) yield* host.exec(name, ["tailscale", "set", `--ssh=${flags.ssh.value}`]);
         if (!show) yield* Console.log(`✓ ${name} is on your tailnet. To pair T3 Code with it, run this yourself, in a terminal:\n  roamspace connect ${name} --tailscale`);
       }),
     ),
@@ -942,12 +938,7 @@ const doctorCommand = Command.make("doctor", homeFlag).pipe(
         yield* Console.log(["This machine", ...findings.map(show)].join("\n"));
         const host = yield* machine.host;
         let failed = findings.some(({ state }) => state === "fail");
-        const unread = yield* host.unread;
-        for (const { name, why } of unread) {
-          yield* Console.log(`\n${name}\n${show({ state: "fail", about: "This machine cannot tell if it is here", detail: why })}`);
-          failed = true;
-        }
-        for (const name of (yield* host.local).filter((name) => !unread.some((one) => one.name === name))) {
+        for (const name of yield* host.local) {
           if ((yield* host.status(name)).container !== "running") continue;
           yield* Console.log(`\n${name}`);
           const code = yield* host.enter(name, ["sh", "-c", "command -v workspace-doctor > /dev/null || { echo 'WARN  It runs on an older image. Restart it once: roamspace restart'; exit 0; }; exec workspace-doctor"], false);
@@ -1007,14 +998,12 @@ const updateCommand = Command.make("update", {
         }
         // Also if it is the newest already: an earlier attempt can have stopped here.
         const now = isOut ? wanted : version;
-        /** What `refresh` says, below the line of its machine. */
-        const told = (text: string) => (text.trim() === "" ? [] : [text.trim().replace(/^/gmu, "  ")]);
         // The new program, because only that knows what it needs, such as a newer server for the storage.
         const runner = yield* ProcessRunner.ProcessRunner;
         const refreshed = yield* runner.run({ command: "sh", args: ["-c", `${machine.command} refresh`], timeout: "1 hour" });
         if (refreshed.code !== 0)
           return yield* usage(`This machine has ${now}, but the update is not finished. ${(refreshed.stderr.trim() || refreshed.stdout.trim()).slice(-600)}\nSolve that, and run this again.`);
-        yield* Console.log([`✓ This machine has ${now}${isOut ? "" : ", the newest"}.`, ...told(refreshed.stdout)].join("\n"));
+        yield* Console.log(`✓ This machine has ${now}${isOut ? "" : ", the newest"}.`);
         if (!flags.all && peers.length > 0)
           return yield* Console.log(`\nYour other machines need the same version. For ${peers.map(([name]) => name).join(", ")}: roamspace update --all`);
         if (flags.all && !isOut && peers.length > 0 && !(yield* confirm(`Copy it to ${peers.map(([name]) => name).join(", ")}?`))) return;
@@ -1024,7 +1013,7 @@ const updateCommand = Command.make("update", {
           yield* copyTo(peer.target, executable).pipe(
             Effect.andThen(versionOf(peer)),
             Effect.flatMap((there) => (there === now ? runOn(peer.target, `${peer.command} refresh`) : usage(`it still has ${there}, in another place than ~/.local/bin`))),
-            Effect.flatMap((text) => Console.log([`✓ ${name} too.`, ...told(text)].join("\n"))),
+            Effect.andThen(Console.log(`✓ ${name} too.`)),
             Effect.catch((error) => {
               failed += 1;
               return Console.log(`✗ ${name}: ${reasonOf(error).slice(-300)}`);
@@ -1607,11 +1596,7 @@ const joinCommand = Command.make("join", homeFlag).pipe(
 
 const refreshCommand = Command.make("refresh", homeFlag).pipe(
   Command.unlisted,
-  Command.withHandler((flags) =>
-    withMachine(flags, (machine) =>
-      Effect.flatMap(machine.refresh, (off) => Effect.forEach(off, (name) => Console.log(`${name} is switched off here, so it stays off.`), { discard: true })),
-    ),
-  ),
+  Command.withHandler((flags) => withMachine(flags, (machine) => machine.refresh)),
 );
 
 const prepareCommand = Command.make("prepare", {

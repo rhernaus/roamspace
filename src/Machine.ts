@@ -19,7 +19,7 @@ import { HttpClient } from "effect/http";
 
 import packageJson from "../package.json" with { type: "json" };
 import type { CloudError, Offers } from "./clouds.ts";
-import { type Facts, memory, numberIn, textIn, type Use } from "./doctor.ts";
+import { type Facts, memory, numberIn, textIn } from "./doctor.ts";
 import * as ProcessRunner from "./ProcessRunner.ts";
 import { makeRelay, REVIEWER, startOf } from "./relay.ts";
 import * as WorkspaceContainers from "./Containers.ts";
@@ -292,11 +292,8 @@ export class WorkspaceMachine extends Context.Service<
     readonly lacks: Effect.Effect<ReadonlyArray<string>, WorkspaceSetupError>;
     /** For `roamspace doctor`. */
     readonly facts: Effect.Effect<Facts, WorkspaceSetupError>;
-    /**
-     * After an update: lets the storage, if it is here, and the service run what came with it. Workspaces go on. What the
-     * owner switched off stays off, and it names that.
-     */
-    readonly refresh: Effect.Effect<ReadonlyArray<string>, WorkspaceSetupError>;
+    /** After an update: lets the service, and the storage if it is here, run what came with it. Workspaces go on. */
+    readonly refresh: Effect.Effect<void, WorkspaceSetupError>;
     /** This program as one file that another machine can run, if it is one. */
     readonly executable: string | null;
     readonly saveKeyFile: string;
@@ -647,7 +644,6 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
     yield* store(files.peers, Peers, { ...(yield* peers), [name]: peer });
   });
 
-  const unitOf = (name: string) => path.join(NodeOS.homedir(), ".config/systemd/user", name);
   /** Installs a user service, starts it, and restarts it if its text changed. */
   const keepRunning = Effect.fn("WorkspaceMachine.keepRunning")(function* (service: {
     readonly name: string;
@@ -656,8 +652,8 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
     readonly mark: string;
     /** What to do on a machine without systemd. */
     readonly manual: string;
-    /** What it reads when it starts. */
-    readonly settings?: { readonly file: string; readonly text: string };
+    /** Something that it reads when it starts is new. */
+    readonly isChanged?: boolean;
   }) {
     const { name, manual } = service;
     if (!(yield* succeeds(["systemctl", "--user", "show-environment"])))
@@ -675,29 +671,25 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
         detail:
           'Workspaces would stop when you log out. Run `sudo loginctl enable-linger "$(id -un)"` on this machine, then try again.',
       });
-    const unit = unitOf(name);
+    const unit = path.join(NodeOS.homedir(), ".config/systemd/user", name);
     const text = [...service.lines, "", "[Install]", "WantedBy=default.target", ""].join("\n");
-    const read = (file: string) => fs.readFileString(file).pipe(Effect.orElseSucceed(() => ""));
-    const current = yield* read(unit);
-    const { settings } = service;
-    /** There from before something changes until it was restarted with that. Without it, a stop between the two would go unnoticed. */
-    const due = path.join(root, `${name}.restart`);
-    if (current !== text || (settings !== undefined && (yield* read(settings.file)) !== settings.text) || NodeFS.existsSync(due)) {
+    const current = yield* fs.readFileString(unit).pipe(Effect.orElseSucceed(() => ""));
+    if (current !== text || service.isChanged === true) {
       if (current !== "" && !current.includes(service.mark))
         return yield* new WorkspaceSetupError({
           detail: `${unit} already runs workspaces from another folder. ${manual}`,
         });
-      yield* storeText(due, "");
-      if (settings !== undefined) yield* storeText(settings.file, settings.text);
       yield* storeText(unit, text);
       if (
         !(yield* succeeds(["systemctl", "--user", "daemon-reload"])) ||
         !(yield* succeeds(["systemctl", "--user", "restart", name]))
-      )
+      ) {
+        // The next try then does this again.
+        yield* Effect.ignore(fs.remove(unit));
         return yield* new WorkspaceSetupError({
           detail: `${name} did not start. See \`journalctl --user -u ${name}\`, and try again.`,
         });
-      yield* Effect.ignore(fs.remove(due));
+      }
     }
     if (!(yield* succeeds(["systemctl", "--user", "enable", "--now", name])))
       return yield* new WorkspaceSetupError({
@@ -716,8 +708,10 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
     yield* installTool(fs, containers, { image: SERVER_IMAGE, source: SERVER_PATH, binary }).pipe(
       Effect.mapError(failed("Could not get the storage server.")),
     );
+    const before = yield* fs.readFileString(settings).pipe(Effect.orElseSucceed(() => ""));
+    yield* storeText(settings, serverSettings(own));
     yield* keepRunning({
-      settings: { file: settings, text: serverSettings(own) },
+      isChanged: before !== serverSettings(own),
       name: STORAGE_SERVICE,
       mark: quoteUnit(data),
       manual: "Use an S3 bucket instead, with `roamspace setup --storage <file>`.",
@@ -760,37 +754,13 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
     if (own !== undefined)
       yield* runStorage(own, Context.get(yield* built, WorkspaceContainers.WorkspaceContainers));
   });
-  /**
-   * Whether the owner switched it off, such as on a lost machine that came back: its old copies must not run next to the
-   * current ones. So whatever is not clear is an error, and starts nothing.
-   */
-  const switchOf = Effect.fnUntraced(function* (name: string) {
-    const answer = yield* runner.run({ command: "systemctl", args: ["--user", "is-enabled", name], timeout: "20 seconds" }).pipe(
-      // Before version 253, systemd only says on stderr that there is no unit.
-      Effect.map(({ stdout }) => stdout.trim() || (NodeFS.existsSync(unitOf(name)) ? "" : "not-found")),
-      Effect.orElseSucceed(() => ""),
-    );
-    if (answer.startsWith("enabled")) return "on";
-    if (answer === "disabled" || answer.startsWith("masked")) return "off";
-    if (answer === "not-found" && !NodeFS.existsSync(unitOf(name))) return "gone";
-    return yield* new WorkspaceSetupError({
-      detail: `Could not find out if ${name} is switched off here, so nothing was started. See what \`systemctl --user is-enabled ${name}\` says.`,
-    });
-  });
   const refresh = Effect.gen(function* () {
-    const off: string[] = [];
-    const isSetUp = (yield* load(files.machine, Machine)) !== undefined;
-    const storage = isSetUp && (yield* keptHere) !== undefined ? yield* switchOf(STORAGE_SERVICE) : undefined;
-    // A machine without workspaces may not have it.
-    const service = NodeFS.existsSync(unitOf(SERVICE)) ? yield* switchOf(SERVICE) : undefined;
     // First the storage: the service saves all workspaces as soon as it starts.
-    if (storage === "off") off.push(STORAGE_SERVICE);
-    // If it is gone, 0.18.1 removed it, because it did not restart.
-    else if (storage !== undefined) yield* ensureStorage;
-    if (service === "off") off.push(SERVICE);
-    else if (service !== undefined && !(yield* succeeds(["systemctl", "--user", "restart", SERVICE])))
+    if ((yield* load(files.machine, Machine)) !== undefined) yield* ensureStorage;
+    // A machine without workspaces may not have it.
+    const has = NodeFS.existsSync(path.join(NodeOS.homedir(), ".config/systemd/user", SERVICE));
+    if (has && !(yield* succeeds(["systemctl", "--user", "restart", SERVICE])))
       return yield* new WorkspaceSetupError({ detail: `The service did not restart. Run \`systemctl --user restart ${SERVICE}\`.` });
-    return off;
   });
   const ensureService = Effect.gen(function* () {
     yield* ensureStorage;
@@ -1400,13 +1370,12 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
       yield* saveAsks.answer(name, yield* saveAsks.pending(name), { until: 0, problem });
     });
 
-    /** What to tell whoever waits for it. Not from `state`, which can be of a later moment by then. */
+    /** What to tell whoever waits for it. */
     const save = Effect.fn("WorkspaceMachine.save")(function* (
       name: string,
       state: Progress,
       runs: WorkspaceRuns,
     ) {
-      const failed = (problem: string): SaveAnswer => ({ until: 0, problem });
       const result = yield* Effect.result(workspaces.save(name));
       const now = yield* Clock.currentTimeMillis;
       if (result._tag === "Failure") {
@@ -1415,11 +1384,11 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
           result.failure._tag === "WorkspaceRefusedError" &&
           result.failure.reason !== "local-state"
         )
-          return failed(result.failure.message);
+          return { until: 0, problem: result.failure.message };
         state.failures += 1;
         state.retryAt = now + Math.min(SAVE_RETRY_MAX_MS, 10_000 * 2 ** state.failures);
         yield* report(name, state, result.failure.message);
-        return failed(result.failure.message);
+        return { until: 0, problem: result.failure.message };
       }
       Object.assign(state, { savedAt: now, failures: 0, retryAt: 0, lastSave: result.success });
       // A turn that was running is saved again when it ends.
@@ -1740,28 +1709,17 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
     // Images, and what containers write outside their workspace, can be on another disk.
     const store = yield* says(engine!, ...prefix, "info", "-f", isDocker ? "{{.DockerRootDir}}" : "{{.Store.GraphRoot}}");
     const contents = Context.get(yield* built, WorkspaceContents.WorkspaceContents);
-    const runs = (yield* Effect.flatMap(host, (workspaces) => workspaces.local)).length > 0 || (yield* lending) === undefined;
-    const keeps = (yield* keptHere) !== undefined;
-    const disks = new Map<string, { at: string; free: number; has: Array<Use> }>();
-    const unseen: Array<{ readonly has: Use; readonly why: string }> = [];
-    const uses: ReadonlyArray<readonly [Use, string]> = [
-      ...(runs ? [["workspaces", files.workspaces] as const] : []),
-      ...(keeps ? [["saves", path.join(files.ownStorage, "data")] as const] : []),
-      // Without an answer of the engine, there is no folder. That is a finding of its own.
-      ...(store === "" ? [] : [["images", store] as const]),
-      ["settings", root],
-    ];
-    for (const [has, folder] of uses) {
-      const found = yield* Effect.result(contents.disk(folder));
-      if (found._tag === "Failure") {
-        unseen.push({ has, why: found.failure.message });
-        continue;
-      }
-      const { id, at, free } = found.success;
+    const disks = new Map<string, { at: string; free: number; has: Array<"workspaces" | "images" | "settings"> }>();
+    for (const [folder, what] of [[files.workspaces, "workspaces"], [store, "images"], [root, "settings"]] as const) {
+      if (folder === "") continue;
+      const found = yield* Effect.option(contents.disk(folder));
+      if (found._tag === "None") continue; // this user may not look there
+      const { id, at, free } = found.value;
       const known = disks.get(id);
-      if (known === undefined) disks.set(id, { at, free, has: [has] });
-      else known.has.push(has);
+      if (known === undefined) disks.set(id, { at, free, has: [what] });
+      else known.has.push(what);
     }
+    const runs = (yield* Effect.flatMap(host, (workspaces) => workspaces.local)).length > 0 || (yield* lending) === undefined;
     const clock = yield* Effect.tryPromise(async () => {
       const began = Date.now();
       const { headers } = await fetch("https://www.cloudflare.com", { method: "HEAD", signal: AbortSignal.timeout(10_000) });
@@ -1772,13 +1730,13 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
       engine: isDocker ? "Docker" : "Podman",
       answers: store !== "",
       service: yield* succeeds(["systemctl", "--user", "is-active", SERVICE]),
-      storage: keeps ? yield* succeeds(["systemctl", "--user", "is-active", STORAGE_SERVICE]) : undefined,
+      storage:
+        (yield* keptHere) === undefined ? undefined : yield* succeeds(["systemctl", "--user", "is-active", STORAGE_SERVICE]),
       watches: numberIn("/proc/sys/fs/inotify/max_user_watches"),
       instances: numberIn("/proc/sys/fs/inotify/max_user_instances"),
       // Docker's own daemon divides them.
       controllers: isDocker ? "memory" : textIn(`/sys/fs/cgroup/user.slice/user-${user}.slice/user@${user}.service/cgroup.controllers`),
       disks: [...disks.values()],
-      unseen,
       ...memory(),
       clock: clock === undefined || Number.isNaN(clock) ? undefined : clock,
       noDisk: runs ? yield* noDisk : null,

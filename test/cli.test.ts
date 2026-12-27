@@ -56,7 +56,7 @@ beforeEach(() => {
   program("bin/ssh", `HOME="${at("there")}" exec sh -c "\${@: -1}"`);
   program("bin/uname", "echo Linux x86_64");
   // What `process.execPath` is in the packaged program.
-  program("roamspace", `case "$*" in *--version) echo "roamspace v99.0.0";; join) cat > /dev/null; cat "${at("reply")}";; refresh) echo "$FAKE_REFRESH"; [ "$FAKE_BROKEN" != "$HOME" ] || exit 1;; esac`);
+  program("roamspace", `case "$*" in *--version) echo "roamspace v\${FAKE_VERSION:-99.0.0}";; join) cat > /dev/null; cat "${at("reply")}";; esac; exit "\${FAKE_CODE:-0}"`);
   process.env.PATH = `${at("bin")}:${before.path}`;
   process.env.HOME = at("user");
   process.execPath = at("roamspace");
@@ -66,7 +66,7 @@ afterEach(() => {
   process.env.PATH = before.path;
   process.env.HOME = before.home;
   process.execPath = before.execPath;
-  for (const name of ["FAKE_BROKEN", "FAKE_REFRESH"]) delete process.env[name];
+  for (const name of ["FAKE_CODE", "FAKE_VERSION"]) delete process.env[name];
   for (const one of [process.stdin, process.stdout]) delete (one as { isTTY?: boolean }).isTTY;
   NodeFS.rmSync(root, { recursive: true, force: true });
 });
@@ -106,10 +106,6 @@ it.live("the status of one workspace asks for that one only, and says until when
     assert.match(shown, /^demo: here \(\w+\), with .*\n {2}last save: work until \d/u);
     assert.deepStrictEqual([...new Set(asked)], ["/b/p/workspaces/demo.json"]);
     assert.include(yield* run(["status", "nobody"]), "refused: There is no workspace named nobody. See all");
-    // Elsewhere, and `list` shows it.
-    const unknown = yield* run(["status", "other"], { records: { other: { version: 99 } } });
-    assert.include(unknown, "refused: This machine cannot tell whether there is a workspace named other. ");
-    assert.include(unknown, "the ownership record of other is unreadable");
     assert.include(yield* run(["status", "../demo"]), "refused: Use 1 to 40 lowercase letters");
     assert.include(yield* run(["status", "demo"], { records: {} }), "demo: its record is missing from the storage");
     assert.include(yield* run(["status", "demo"], { records: { demo: { ...RECORD, state: "deleted" } } }), "demo: deleted, but this machine still has files of it");
@@ -118,40 +114,6 @@ it.live("the status of one workspace asks for that one only, and says until when
     assert.include(silent, "the ownership record of demo is unreadable");
     assert.include(silent, "demo: the storage does not answer. Here: ");
   }),
-);
-
-it.live("a workspace with a broken file on this machine is named, and the others are still shown and checked", () =>
-  Effect.gen(function* () {
-    vi.stubGlobal("fetch", () => Promise.reject(new Error("offline")));
-    const { exitCode } = process;
-    yield* Effect.addFinalizer(() => Effect.sync(() => {
-      vi.unstubAllGlobals();
-      process.exitCode = exitCode;
-    }));
-    // It sorts before the good one.
-    const records = { demo: RECORD, broken: { ...RECORD, machine: "there" } };
-    program("bin/podman", `case "$*" in *" ps "*|"ps "*) printf 'roamspace-c\\trunning\\n';; esac`);
-    const lease = "home/workspaces/broken/lease.json";
-    for (const damage of [() => NodeFS.symlinkSync("lease.json", at(lease)), () => put(lease, "")]) {
-      NodeFS.mkdirSync(at("home/workspaces/broken"), { recursive: true });
-      NodeFS.rmSync(at(lease), { force: true });
-      damage();
-      const shown = yield* run(["list"], { records });
-      assert.match(shown, /^demo: here \(running\)/mu);
-      assert.match(shown, /^broken: this machine cannot tell if it is here\. Could not use .+$/mu);
-      assert.lengthOf(shown.match(/^broken/gmu)!, 1);
-      NodeFS.rmSync(at("ran"), { force: true });
-      process.exitCode = 0;
-      const checked = yield* run(["doctor"], { records });
-      assert.match(checked, /^broken\nFAIL {2}This machine cannot tell if it is here\n {6}Could not use .+$/mu);
-      assert.match(checked, /^demo$/mu);
-      assert.isTrue(ran().some((line) => line.includes("workspace-doctor")));
-      assert.strictEqual(process.exitCode, 1);
-      // Another machine can have it, and delete there what nobody counted here.
-      const thinned = yield* run(["thin", "--days", "1"], { records });
-      assert.match(thinned, /^ {2}broken: this machine cannot tell if it is here\. .+ It is not known how many of its saves this deletes\.$/mu);
-    }
-  }).pipe(Effect.scoped),
 );
 
 it.live("an update never waits for an answer that nobody can give", () =>
@@ -199,16 +161,7 @@ it.live("an update lets the new program restart what runs, here and on the other
     assert.deepStrictEqual([release.installed, refreshes()], [["99.0.0"], 1]);
     assert.include(yield* run(["update", "--yes", "--all"]), "✓ server too.");
     assert.strictEqual(refreshes(), 3);
-    // What it says is told, for each machine.
-    process.env.FAKE_REFRESH = "roamspace.service is switched off here, so it stays off.";
-    const said = `\n  ${process.env.FAKE_REFRESH}`;
-    const told = yield* run(["update", "--yes", "--all"]);
-    for (const line of ["✓ This machine has 99.0.0.", "✓ server too."]) assert.include(told, line + said);
-    delete process.env.FAKE_REFRESH;
-    // The version is there, and something did not restart. Here, or only there.
-    process.env.FAKE_BROKEN = at("there");
-    assert.include(yield* run(["update", "--yes", "--all"]), "refused: 1 of your machines are not done with the update to 99.0.0.");
-    process.env.FAKE_BROKEN = at("user");
+    process.env.FAKE_CODE = "1";
     assert.include(yield* run(["update", "--yes"]), "refused: This machine has 99.0.0, but the update is not finished.");
   }),
 );
@@ -244,43 +197,18 @@ it.live("connecting on Tailscale shows no link to whoever is not in a terminal",
     assert.strictEqual(NodeFS.readFileSync(at("key"), "utf8"), KEY);
     // T3 Code gets its address by that.
     assert.isTrue(ran().some((line) => line.endsWith("t3 pair --tailscale")));
-    // What goes wrong can name them too, also half of them at the start of what is left of a long error.
-    for (const [step, says, again] of [
-      ["workspace-join", "demo did not join your tailnet.", "--tailscale --auth-key <file> "],
-      ["t3 pair", "demo joined your tailnet, but T3 Code has no address there yet.", "--tailscale "],
-      ["tailscale set", "demo is on your tailnet, but its SSH did not change.", ""],
-    ] as const) {
-      program("bin/podman", `case "$*" in *"${step}"*) printf '%s %s %0390d' "${LINK}" "${KEY}" 0 >&2; exit 1;; esac`);
-      for (const ssh of ["--ssh", "--no-ssh"])
-        assert.strictEqual(
-          yield* connect("--auth-key", at("auth"), ssh),
-          `refused: ${says} To see why, run this yourself, in a terminal:\n  roamspace connect demo ${again}${ssh}`,
-        );
-    }
+    // What goes wrong can name them too.
+    program("bin/podman", `echo "invalid key ${KEY}, or visit https://login.tailscale.com/a/1234" >&2; exit 1`);
+    const failed = yield* connect("--auth-key", at("auth"));
+    assert.include(failed, "invalid key <key>, or visit <link>");
+    program("bin/podman", `case "$*" in *"t3 pair"*) echo "${LINK}" >&2; exit 1;; esac`);
+    const unpaired = yield* connect("--auth-key", at("auth"));
+    assert.include(unpaired, "demo joined your tailnet, but T3 Code has no address there yet");
+    assert.notInclude(unpaired, "secret");
     // In a terminal, the owner gets the links.
     program("bin/podman", "");
     terminal(true);
     assert.strictEqual(yield* connect(), "");
     assert.isTrue(ran().some((line) => line.endsWith("t3 pair --tailscale")));
-  }),
-);
-
-it.live("an auth key in place of its file is not shown", () =>
-  Effect.gen(function* () {
-    for (const is of [false, true]) {
-      terminal(is);
-      const shown = yield* run(["connect", "demo", "--tailscale", "--auth-key", KEY]);
-      assert.include(shown, "refused: The file of --auth-key cannot be read.");
-      assert.notInclude(shown, KEY);
-    }
-    assert.deepStrictEqual(ran(), []);
-  }),
-);
-
-it.live("connecting a workspace that is on another machine says so, also without a terminal", () =>
-  Effect.gen(function* () {
-    put("auth", KEY);
-    const shown = yield* run(["connect", "other", "--tailscale", "--auth-key", at("auth")]);
-    assert.strictEqual(shown, "refused: other is not on this machine.");
   }),
 );

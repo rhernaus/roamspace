@@ -3,28 +3,11 @@ import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 
 export interface Finding {
-  readonly state: "ok" | "info" | "warn" | "fail";
+  readonly state: "ok" | "warn" | "fail";
   readonly about: string;
   /** What to do, unless it is fine. */
   readonly detail: string;
 }
-
-/** What roamspace has on a disk. */
-export type Use = "workspaces" | "saves" | "images" | "settings";
-/** What goes wrong there without room. */
-const FULL: Record<Use, string> = {
-  workspaces: "Work in the workspaces can fail.",
-  saves: "All machines save here, and that can fail.",
-  images: "New images can fail.",
-  settings: "Saving and restoring can fail.",
-};
-/** What still needs room there. */
-const NEEDS: Partial<Record<Use, string>> = {
-  workspaces: "Each workspace has a system of about 5 GB, and grows with its work.",
-  saves: "The saves of all machines are here, and grow. To keep fewer old ones, use `roamspace thin`.",
-  images: "A new image needs about 15 GB for a moment.",
-};
-const list = new Intl.ListFormat("en-GB");
 
 export interface Facts {
   readonly engine: string;
@@ -36,9 +19,7 @@ export interface Facts {
   readonly instances: number;
   readonly controllers: string;
   /** Each once, also if more of this is on the same one. */
-  readonly disks: ReadonlyArray<{ readonly at: string; readonly free: number; readonly has: ReadonlyArray<Use> }>;
-  /** Of which it could not find the disk. */
-  readonly unseen: ReadonlyArray<{ readonly has: Use; readonly why: string }>;
+  readonly disks: ReadonlyArray<{ readonly at: string; readonly free: number; readonly has: ReadonlyArray<"workspaces" | "images" | "settings"> }>;
   readonly freeMemory: number;
   readonly memory: number;
   /** In seconds, compared with a server on the internet. */
@@ -87,12 +68,12 @@ export const judge = (facts: Facts): ReadonlyArray<Finding> => {
           "Dev servers can stop with \"too many open files\". Run `printf 'fs.inotify.max_user_watches=524288\\nfs.inotify.max_user_instances=1024\\n' | sudo tee /etc/sysctl.d/60-watches.conf && sudo sysctl --system`.",
         ),
     ...facts.disks.map(({ at, free, has }) => {
-      const about = `disk at ${at}, with ${list.format(has)}: ${gb(free)} free`;
-      if (free < 5 * GB) return bad("fail", about, `${has.map((use) => FULL[use]).join(" ")} Make room.`);
-      const needs = has.flatMap((use) => NEEDS[use] ?? []);
-      return free < 20 * GB && needs.length > 0 ? bad("warn", about, needs.join(" ")) : ok(about);
+      const about = `disk at ${at}, with ${has.join(" and ")}: ${gb(free)} free`;
+      if (free < 5 * GB) return bad("fail", about, has.includes("workspaces") ? "Work in the workspaces, and saves, can fail. Make room." : "Saves and new images can fail. Make room.");
+      if (free >= 20 * GB) return ok(about);
+      if (has.includes("images")) return bad("warn", about, "A new image needs about 15 GB for a moment.");
+      return has.includes("workspaces") ? bad("warn", about, "Each workspace has a system of about 5 GB, and grows with its work.") : ok(about);
     }),
-    ...facts.unseen.map(({ has, why }): Finding => ({ state: "info", about: `disk with ${has}: not checked. ${why}`, detail: "" })),
     facts.freeMemory < facts.memory / 10
       ? bad("warn", `memory: ${gb(facts.freeMemory)} of ${gb(facts.memory)} free`, "Programs can be ended. Run less, or use `roamspace burst`.")
       : ok(`memory: ${gb(facts.freeMemory)} of ${gb(facts.memory)} free`),
@@ -122,4 +103,4 @@ export const textIn = (file: string) => {
 export const memory = () => ({ memory: NodeOS.totalmem(), freeMemory: NodeOS.freemem() });
 
 export const show = ({ state, about, detail }: Finding) =>
-  `${{ ok: "ok  ", info: "-   ", warn: "WARN", fail: "FAIL" }[state]}  ${about}${detail === "" ? "" : `\n      ${detail}`}`;
+  `${{ ok: "ok  ", warn: "WARN", fail: "FAIL" }[state]}  ${about}${detail === "" ? "" : `\n      ${detail}`}`;

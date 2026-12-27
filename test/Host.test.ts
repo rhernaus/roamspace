@@ -1118,7 +1118,6 @@ it.effect("one workspace is looked up without the others, and nothing that all o
     Effect.gen(function* () {
       const world = yield* makeWorld;
       const [a, b] = [world.machine("a"), world.machine("b")];
-      const fs = yield* FileSystem.FileSystem;
       const same = Effect.fnUntraced(function* (on: typeof a) {
         const { workspaces, missing } = yield* on.one();
         assert.deepStrictEqual(workspaces, (yield* on.all).workspaces);
@@ -1132,14 +1131,6 @@ it.effect("one workspace is looked up without the others, and nothing that all o
       assert.deepStrictEqual((yield* a.one()).workspaces.map(({ name }) => name), [NAME]);
       world.objects.delete("other");
       for (const on of [a, b]) assert.deepStrictEqual(yield* same(on), { found: 1, missing: null });
-      // Something else in the folder can be unreadable, such as a link to itself.
-      yield* fs.symlink("loop", `${a.disk}/loop`);
-      world.offline.add("a");
-      assert.lengthOf((yield* a.one()).workspaces, 1);
-      // The service goes by this too.
-      assert.lengthOf((yield* a.all).workspaces, 1);
-      world.offline.delete("a");
-      yield* fs.remove(`${a.disk}/loop`);
       // Without an answer, only the machine that has it knows it, and both say why.
       for (const [label, on, found] of [["a", a, 1], ["b", b, 0]] as const) {
         world.offline.add(label);
@@ -1156,38 +1147,6 @@ it.effect("one workspace is looked up without the others, and nothing that all o
       // Deleted from b: a still has its files.
       yield* b.remove(true);
       assert.deepStrictEqual([(yield* same(a)).found, (yield* same(b)).found], [1, 0]);
-    }),
-  ).pipe(provide),
-);
-
-it.effect("a workspace of which this machine cannot read what it has hides no other one", () =>
-  Effect.scoped(
-    Effect.gen(function* () {
-      const world = yield* makeWorld;
-      const a = world.machine("a");
-      const fs = yield* FileSystem.FileSystem;
-      yield* a.start({ create: { image } });
-      const { record } = world.objects.get(NAME)!;
-      world.objects.set("other", { record: { ...record, machine: "b" }, etag: "1" });
-      const lease = `${a.disk}/other/lease.json`;
-      yield* fs.makeDirectory(`${a.disk}/other`);
-      yield* fs.makeDirectory(`${a.disk}/lost+found`);
-      yield* fs.symlink("lease.json", `${a.disk}/lost+found/lease.json`);
-      yield* fs.writeFileString(`${a.disk}/notes`, "");
-      for (const damage of [fs.symlink("lease.json", lease), fs.writeFileString(lease, "")]) {
-        yield* fs.remove(lease, { force: true });
-        yield* damage;
-        for (const isOffline of [false, true]) {
-          if (isOffline) world.offline.add("a");
-          const { workspaces, unread, missing } = yield* a.all;
-          assert.deepStrictEqual(workspaces.map(({ name }) => name), [NAME]);
-          assert.deepStrictEqual(unread.map(({ name }) => name), ["other"]);
-          assert.match(unread[0]!.why, /^Could not use this machine's workspace files\. .+$/u);
-          assert.include(unread[0]!.why, lease);
-          assert.strictEqual(missing !== null, isOffline);
-          world.offline.delete("a");
-        }
-      }
     }),
   ).pipe(provide),
 );
