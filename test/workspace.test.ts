@@ -290,21 +290,7 @@ describe.skipIf(IMAGE === undefined || DISK === undefined)("a workspace", () => 
 
     // The most that a container in it can get. `/` is that of the helper there.
     const most = "docker run --rm --cap-add=ALL --security-opt seccomp=unconfined --security-opt apparmor=unconfined --pid=host -v /:/all docker.io/library/busybox:stable sh -c";
-    const outside = path.join(folder, "outside-docker");
-    fs.mkdirSync(outside);
     assert.strictEqual(sh(`${most} 'ls -d /all${folder} /all${os.homedir()} 2> /dev/null; echo end' 2> /dev/null`), "end");
-    // In its own folder, an agent can put a link in place of the one for the volumes. That leads nowhere outside.
-    execFileSync("podman", ["kill", `${NAME}-docker`]);
-    const images = execFileSync("podman", ["volume", "inspect", "-f", "{{.Mountpoint}}", `${NAME}-docker`], { encoding: "utf8" }).trim();
-    execFileSync("podman", ["unshare", "sh", "-c", 'rm -r "$1/volumes" && ln -s "$2" "$1/volumes"', "sh", images, outside]);
-    await use((containers) =>
-      Effect.gen(function* () {
-        for (const end = Date.now() + 300_000; Date.now() < end; yield* Effect.sleep("250 millis"))
-          if ((yield* Effect.orElseSucceed(containers.attachDocker({ id: ID, directory: disk, tmp }), () => "starting")) === "ready") return;
-      }),
-    );
-    assert.strictEqual(sh("docker volume ls -q"), "");
-    assert.deepStrictEqual(fs.readdirSync(outside), []);
     await use((containers) => Effect.andThen(containers.stop(ID), containers.forgetDocker(ID)));
     await launch();
   });

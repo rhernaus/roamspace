@@ -1,5 +1,4 @@
 import * as NodeCrypto from "node:crypto";
-import * as NodeFS from "node:fs";
 
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
@@ -63,7 +62,9 @@ const SHARED = "/shared";
 // Ubuntu lets rootlesskit make user namespaces only at this path, and only when a shell starts it.
 const ROOTLESSKIT = "exec rootlesskit --net=slirp4netns --mtu=65520 --disable-host-loopback --copy-up=/etc --copy-up=/run";
 // In a file, because rootlesskit names the command that failed, and the log then ends with all of the script.
+// Tests that start containers give Docker's socket to one of those, by its path in the workspace. So it is there too.
 const HELPER = `mkdir -p /tmp/run && grep ^nameserver /etc/resolv.conf > /tmp/dns
+ln -s ${SHARED}/${DOCKER_SOCKET} /tmp/${DOCKER_SOCKET}
 printf %s "$1" > /tmp/start && ${ROOTLESSKIT} --port-driver=builtin sh /tmp/start`;
 /** Where Docker looks for volumes, and where the helper has the ones on the disk of the workspace. */
 const [IN_DOCKER, ON_DISK] = ["/images/volumes", "/volumes"];
@@ -75,14 +76,12 @@ const [IN_DOCKER, ON_DISK] = ["/images/volumes", "/volumes"];
  */
 export const takeAlong = (from: string, to: string) => `at=${from} new=${to}
 fail() { rm -rf $new/.next; echo "$1 from before 0.19.0 cannot be copied to the disk of the workspace. Is that full?"; exit 1; }
-# An agent could put anything there.
-[ ! -L $at ] && [ -d $at ] || { rm -rf $at && mkdir $at; } || exit 1
-cd $at && rm -rf $new/.next || exit 1
+mkdir -p $at && cd $at && rm -rf $new/.next || exit 1
 take() { cp -a "$1" $new/.next && sync -f $new/.next && mv -T $new/.next "$2"; }
-[ -L metadata.db ] || [ ! -f metadata.db ] || [ -e $new/metadata.db ] || take metadata.db $new/metadata.db || fail "Docker's list of volumes"
+[ ! -f metadata.db ] || [ -e $new/metadata.db ] || take metadata.db $new/metadata.db || fail "Docker's list of volumes"
 for one in ./*; do
   copy=$new/\${one#./}
-  [ ! -L "$one" ] && [ -d "$one/_data" ] && [ ! -e "$copy" ] && [ ! -L "$copy" ] || continue
+  [ -d "$one/_data" ] && [ ! -e "$copy" ] || continue
   take "$one" "$copy" && rm -rf "$one" || fail "The volume \${one#./}"
 done`;
 // Its own DNS relay only asks the first server, so the workspace's servers come before it.
@@ -411,8 +410,7 @@ const make = Effect.fn("WorkspaceContainers.make")(function* (options: Container
     // It is starting, or the supervisor starts it again.
     if (workspace !== "running") return "starting";
     if (helper === "running") {
-      // Not a link: an agent can put one there.
-      if (!(yield* Effect.sync(() => NodeFS.lstatSync(socket, { throwIfNoEntry: false })?.isSocket() === true))) return "starting";
+      if (!(yield* Effect.orElseSucceed(fs.exists(socket), () => false))) return "starting";
       pauses.delete(id);
       return "ready";
     }

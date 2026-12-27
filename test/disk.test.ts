@@ -218,6 +218,8 @@ describe.skipIf(IMAGE === undefined || DISK === undefined || RESTIC === undefine
     // Files in /state are the same in both, and belong to the same users.
     const run = "docker run --rm -v /state/workspaces:/w docker.io/library/busybox:stable sh -c 'echo made > /w/by-docker; id -u' 2> /dev/null";
     assert.strictEqual(a!.inside("docker", `${run}; stat -c '%U' /state/workspaces/by-docker; cat /state/workspaces/by-docker`), "0\nt3\nmade");
+    // Testcontainers gives the socket to a container, by the path in DOCKER_HOST.
+    assert.strictEqual(a!.inside("docker", "docker run --rm -v ${DOCKER_HOST#unix://}:/socket docker.io/library/busybox:stable sh -c '[ -S /socket ] && echo a socket'"), "a socket");
     // Users that only exist in a container, and their rights.
     a!.inside("docker", `set -e; docker volume create --label com.docker.compose.project=demo demo_db; ${START}
       docker run --rm -v users:/v ${POSTGRES} sh -c 'cd /v; for u in 0 999 1000; do echo $u > u$u; chown $u:$u u$u; done; chmod 600 u999'

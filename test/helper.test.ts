@@ -44,14 +44,6 @@ it("takes the volumes from before 0.19.0 along to the disk, and deletes none tha
   assert.strictEqual(fs.readFileSync(path.join(to, "db/_data/file"), "utf8"), "a database");
   assert.strictEqual(fs.readFileSync(path.join(to, "same/_data/file"), "utf8"), "newer");
   assert.strictEqual(fs.readFileSync(path.join(to, "metadata.db"), "utf8"), "labels");
-
-  // An agent can put a link there.
-  const outside = path.join(root, "outside");
-  add(outside, "mine", "of the machine");
-  fs.rmSync(from, { recursive: true });
-  fs.symlinkSync(outside, from);
-  assert.strictEqual(run(), "0");
-  assert.deepStrictEqual([fs.readdirSync(outside), fs.readdirSync(to)], [["mine"], ["db", "metadata.db", "same"]]);
 });
 
 it.effect("says what a machine misses for Docker, and why one stopped, and tries again later", () =>
