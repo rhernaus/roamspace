@@ -935,7 +935,13 @@ const make = Effect.fn("WorkspaceContainers.make")(function* (options: Container
         catch: (cause) => new ContainerError({ operation: "prepare Docker", detail: cause instanceof Error ? cause.message : "", cause }),
       }),
       (release) => (release === undefined ? Effect.succeed(false) : Effect.as(work, true)),
-      (release) => Effect.sync(() => release?.()),
+      // One that cannot be removed names this process, so it dies with it.
+      (release) =>
+        Effect.sync(() => {
+          try {
+            release?.();
+          } catch {}
+        }),
     );
   const prepareDocker = Effect.gen(function* () {
     while (dockerHere === undefined || (yield* Clock.currentTimeMillis) >= dockerHere.until) {

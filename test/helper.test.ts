@@ -312,6 +312,8 @@ it.effect("says what a machine misses for Docker, without trying each time, and 
       assert.isFalse(asked.some((line) => line.startsWith("build")), "nothing is downloaded in vain");
       known.store = root;
       yield* TestClock.adjust("5 minutes");
+      // Someone cleared its lock meanwhile.
+      known.during = Effect.sync(() => fs.rmSync(file("docker.lock"), { recursive: true }));
       yield* containers.prepareDocker;
       assert.isTrue(known.image);
     }),

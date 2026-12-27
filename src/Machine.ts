@@ -122,7 +122,8 @@ export interface BurstInput {
 const LendingFile = Schema.Struct({ address: Schema.NonEmptyString });
 
 /** What the supervisor last ran into, for `roamspace list`. */
-const Problem = Schema.Struct({ detail: Schema.String });
+/** An older version only wrote `detail`, with all in it. */
+const Problem = Schema.Struct({ detail: Schema.optionalKey(Schema.String), docker: Schema.optionalKey(Schema.String) });
 
 const SERVICE = "roamspace.service";
 const STORAGE_SERVICE = "roamspace-storage.service";
@@ -190,7 +191,7 @@ export class WorkspaceMachine extends Context.Service<
     readonly ensureService: Effect.Effect<void, WorkspaceSetupError>;
     /** Keeps this machine's workspaces running and saved. Never returns. */
     readonly run: Effect.Effect<never, WorkspaceSetupError>;
-    readonly problem: (name: string) => Effect.Effect<string | undefined>;
+    readonly problem: (name: string) => Effect.Effect<{ readonly saves?: string; readonly docker?: string }>;
     /** Asks the service for a save that begins after this. `hear` has the answer once it is over. */
     readonly saveNow: (name: string) => Effect.Effect<
       {
@@ -1310,8 +1311,8 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
   const problemFile = (name: string) => path.join(files.workspaces, name, "problem.json");
   const problem = (name: string) =>
     load(problemFile(name), Problem).pipe(
-      Effect.map((stored) => stored?.detail),
-      Effect.orElseSucceed(() => undefined),
+      Effect.map((stored) => ({ ...(stored?.detail === undefined ? {} : { saves: stored.detail }), ...(stored?.docker === undefined ? {} : { docker: stored.docker }) })),
+      Effect.orElseSucceed(() => ({})),
     );
 
   const saveNow = Effect.fn("WorkspaceMachine.saveNow")(function* (name: string) {
@@ -1346,13 +1347,14 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
       state: Progress,
       problem: string | null,
     ) {
-      state.saves = together(problem, state.old);
-      const detail = together(problem, state.docker, state.old);
+      const { docker } = state;
+      const saves = (state.saves = together(problem, state.old));
+      const detail = together(saves, docker);
       if (state.reported === detail) return;
       state.reported = detail;
       if (detail === null) return yield* Effect.ignore(fs.remove(problemFile(name)));
       yield* Effect.logWarning("Workspace needs attention", { name, detail });
-      yield* Effect.ignore(store(problemFile(name), Problem, { detail }));
+      yield* Effect.ignore(store(problemFile(name), Problem, { ...(saves === null ? {} : { detail: saves }), ...(docker === null ? {} : { docker }) }));
     });
 
     /** For whoever waits for a save, unless one is under way: that one answers. */

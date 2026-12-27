@@ -73,7 +73,8 @@ const roamspace = (...args: string[]) =>
     write("workspaces/demo/lease.json", { id: "c-demo", phase: "running", current: { claim: "demo", workspace, state: "s", from: snapshot, disk: true, docker: true }, pending: [], saved: [snapshot], kept: [], deleting: null });
     write("workspaces/demo/states/s/system/etc/hosts", "");
     write("workspaces/demo/states/s/state/work", "work");
-    for (const one of ["asked", "stopped"]) fs.rmSync(path.join(root, one), { force: true });
+    fs.rmSync(path.join(root, "stopped"), { force: true });
+    fs.writeFileSync(path.join(root, "asked"), "");
     let record = JSON.stringify({ version: 2, workspace, epoch: 1, claim: "demo", machine: "here", state: "active", image: "own:1", snapshot, savedAt: "2026-12-27T12:00:00.000Z" });
     const http = HttpClient.make((asked) =>
       Effect.sync(() => {
@@ -119,6 +120,25 @@ it.live("move shows what the other machine warns of, and nothing else that it sa
       "✓ Saved. Starting on there…\n✓ demo is running on there.\nOn there: It starts without devices. The engine said:\nOn there: no such device { name: 'demo' }\nOn there: Docker does not work in it, and all else does. It needs crun.",
     );
     assert.deepStrictEqual(warningsOf("[12:00:00.000] INFO (#1): one\nWarning: two\nthree"), ["two"]);
+  }),
+);
+
+it.live("list shows a problem of Docker beside one of the saves, and save only that", () =>
+  Effect.gen(function* () {
+    const file = path.join(root, "home/workspaces/demo/problem.json");
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    const late = /\n {2}problem: It is saved every five minutes, but not lately\. [^\n]*/u;
+    const docker = "\n  problem: Docker does not work in it. It needs crun.";
+    fs.writeFileSync(file, JSON.stringify({ docker: "Docker does not work in it. It needs crun." }));
+    const { text } = yield* roamspace("list");
+    assert.match(text, late);
+    assert.include(text, docker);
+    assert.notInclude((yield* roamspace("save", "demo")).text, "crun");
+    fs.writeFileSync(file, JSON.stringify({ detail: "No room.", docker: "Docker does not work in it. It needs crun." }));
+    assert.include((yield* roamspace("list")).text, `\n  problem: No room.${docker}`);
+    assert.include((yield* roamspace("save", "demo")).text, " No room.");
+    fs.rmSync(file);
+    assert.notInclude((yield* roamspace("list")).text, "Docker");
   }),
 );
 

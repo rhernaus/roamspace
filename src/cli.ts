@@ -563,13 +563,14 @@ const isGone = (record: WorkspaceStatus["record"]): record is null =>
   record === null || record?.state === "deleted" || record?.state === "deleting";
 const lastSave = (record: WorkspaceStatus["record"]) =>
   record?.savedAt ? clockTime(Date.parse(record.savedAt)) : "never";
+/** What is wrong with its saves. */
 const problemOf = Effect.fnUntraced(function* (
   machine: WorkspaceMachine.WorkspaceMachine["Service"],
   { name, record, owned, container }: WorkspaceStatus,
 ) {
   const now = yield* Clock.currentTimeMillis;
   return (
-    (yield* machine.problem(name)) ??
+    (yield* machine.problem(name)).saves ??
     // Seen from here, so it also shows when the service is dead or the disk is full.
     (owned && container === "running" && now - Date.parse(record?.savedAt ?? "") > OVERDUE_MS
       ? "It is saved every five minutes, but not lately. See `journalctl --user -u roamspace`."
@@ -853,7 +854,7 @@ const listCommand = Command.make("list", {
         else if (workspaces.length === 0 && rentals.length === 0) yield* Console.log("No workspaces yet.");
         for (const workspace of workspaces) {
           const { name, record, owned, container, kept } = workspace;
-          const problem = yield* problemOf(machine, workspace);
+          const problems = [yield* problemOf(machine, workspace), (yield* machine.problem(name)).docker];
           const where =
             record === undefined
               ? `the storage does not answer. Here: ${container}`
@@ -876,7 +877,7 @@ const listCommand = Command.make("list", {
               record?.state === "deleted"
                 ? []
                 : [`  last save: ${lastSave(record)}`]),
-              ...(problem === undefined ? [] : [`  problem: ${problem}`]),
+              ...problems.flatMap((problem) => (problem === undefined ? [] : [`  problem: ${problem}`])),
               ...kept.map((directory) => `  unsaved work: ${directory}`),
             ].join("\n"),
           );

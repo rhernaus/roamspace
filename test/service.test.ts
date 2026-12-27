@@ -18,6 +18,15 @@ const NOW = Date.parse("2026-12-27T12:00:00Z");
 const HOUR = 3_600_000;
 const id = (name: string, i: number) => `${name === "demo" ? "d" : "e"}${String(i).padStart(63, "0")}`;
 
+/** Files and locks take real time, and all else goes by the clock of the test. So this goes on until it is so, on a busy machine too. */
+const until = Effect.fnUntraced(function* (isSo: () => boolean) {
+  for (const end = performance.now() + 100_000; !isSo(); ) {
+    assert.isBelow(performance.now(), end, `it never came to this: ${isSo}`);
+    yield* TestClock.adjust("5 seconds");
+    yield* Effect.promise(() => new Promise((resolve) => setTimeout(resolve, 5)));
+  }
+});
+
 /** On btrfs, the service closes the folder with the disks. */
 const clean = (home: string) => {
   for (const name of NodeFS.readdirSync(NodePath.join(home, "workspaces"))) NodeFS.chmodSync(NodePath.join(home, "workspaces", name, "states"), 0o700);
@@ -76,8 +85,8 @@ it.effect(
           const where = input.env!.RESTIC_REPOSITORY!;
           if (busy.has(where)) overlaps = `${what} in ${where}`;
           busy.add(where);
-          // A prune takes longer than the time between two saves.
-          return Effect.promise(() => new Promise((resolve) => setTimeout(resolve, what === "prune" ? 800 : 15))).pipe(
+          // A prune takes longer than the time between two saves, by the same clock.
+          return Effect.sleep(what === "prune" ? "12 minutes" : "1 second").pipe(
             Effect.andThen(answerTo(input)),
             Effect.ensuring(Effect.sync(() => busy.delete(where))),
           );
@@ -112,40 +121,32 @@ it.effect(
       yield* Effect.gen(function* () {
         const machine = yield* WorkspaceMachine.WorkspaceMachine;
         yield* Effect.forkScoped(machine.run);
-        /** Files and locks take real time, and all else goes by the clock of the test. */
-        const pass = Effect.fnUntraced(function* (minutes: number, isDone = () => false) {
-          for (let step = 0; step < minutes * 12 && !isDone(); step += 1) {
-            yield* TestClock.adjust("5 seconds");
-            yield* Effect.promise(() => new Promise((resolve) => setTimeout(resolve, 5)));
-          }
-        });
         const old = () => Object.values(workspaceOf).map((one) => saves.get(one)!.filter(({ id }) => !id.startsWith("f")).length);
         // Without a choice, nothing goes.
-        yield* pass(20);
+        yield* until(() => made > 2);
         assert.deepStrictEqual(old(), [10, 10]);
-        assert.isAbove(made, 0, `the one that runs is saved meanwhile: ${yield* machine.problem("demo")}`);
 
         yield* (yield* machine.policy).write({ days: 3, daily: 0, monthly: 0 });
-        yield* pass(60, () => old().every((count) => count === 3));
-        // Only those of the last three days stay, and the one before. What failed is told.
+        // Only those of the last three days stay, and the one before.
+        yield* until(() => old().every((count) => count <= 3));
         assert.deepStrictEqual(old(), [3, 3]);
-        yield* pass(20);
-        assert.include(yield* machine.problem("demo"), "Deleting old saves did not finish");
-        // The workspace itself hears it too, for `workspace-doctor`.
+        // What failed is told, and the workspace itself hears it too, for `workspace-doctor`.
         const heard = () => NodeFS.readFileSync(NodePath.join(home, "asks/demo/out/save"), "utf8");
-        assert.match(heard(), /^\d{10}\nDeleting old saves did not finish.*\n$/u);
+        const problem = () => (NodeFS.existsSync(problemFile) ? NodeFS.readFileSync(problemFile, "utf8") : "");
+        const problemFile = NodePath.join(home, "workspaces/demo/problem.json");
+        yield* until(() => problem().includes("Deleting old saves did not finish") && /^\d{10}\nDeleting old saves did not finish.*\n$/u.test(heard()));
+        assert.include((yield* machine.problem("demo")).saves, "Deleting old saves did not finish");
         isLocked = false;
-        yield* pass(100);
-        assert.isUndefined(yield* machine.problem("demo"));
-        assert.match(heard(), /^\d{10}\n\n$/u);
+        yield* until(() => problem() === "" && /^\d{10}\n\n$/u.test(heard()));
+        assert.deepStrictEqual(yield* machine.problem("demo"), {});
+        // And it is still saved after that.
         const count = made;
-        yield* pass(15);
-        assert.isAbove(made, count, "and it is still saved after that");
+        yield* until(() => made > count);
         assert.strictEqual(overlaps, "");
       }).pipe(Effect.scoped, Effect.provide(WorkspaceMachine.layer({ home }).pipe(Layer.provideMerge(ports))));
       clean(home);
     }),
-  60_000,
+  300_000,
 );
 
 it.effect(
@@ -195,28 +196,27 @@ it.effect(
       yield* Effect.gen(function* () {
         const machine = yield* WorkspaceMachine.WorkspaceMachine;
         yield* Effect.forkScoped(machine.run);
-        const until = Effect.fnUntraced(function* (isSo: Effect.Effect<boolean>) {
-          for (let step = 0; step < 400 && !(yield* isSo); step += 1) {
-            yield* TestClock.adjust("5 seconds");
-            yield* Effect.promise(() => new Promise((resolve) => setTimeout(resolve, 5)));
-          }
-        });
-        yield* until(Effect.map(machine.problem("demo"), (problem) => made > 1 && problem?.includes("sudo apt-get install crun") === true));
-        assert.include(yield* machine.problem("demo"), "sudo apt-get install crun");
-        assert.isAbove(made, 1, "it is saved meanwhile");
-        // Its saves are well, and `workspace-doctor` tells that apart.
-        assert.match(NodeFS.readFileSync(NodePath.join(home, "asks/demo/out/save"), "utf8"), /^\d{10}\n\n$/u);
+        const read = (file: string) => (NodeFS.existsSync(NodePath.join(home, file)) ? NodeFS.readFileSync(NodePath.join(home, file), "utf8") : "");
+        // It is saved meanwhile.
+        yield* until(() => made > 1 && read("workspaces/demo/problem.json").includes("sudo apt-get install crun") && read("asks/demo/out/save") !== "");
+        // Its saves are well, and both `roamspace list` and `workspace-doctor` tell that apart.
+        const known = yield* machine.problem("demo");
+        assert.isUndefined(known.saves);
+        assert.match(known.docker!, /^Docker does not work in it\. .*sudo apt-get install crun/u);
+        assert.match(read("asks/demo/out/save"), /^\d{10}\n\n$/u);
         assert.match(NodeFS.readFileSync(NodePath.join(home, "asks/demo/out/docker"), "utf8"), /^Docker does not work in this workspace\. .*sudo apt-get install crun.*\n$/u);
         assert.isFalse(asked.some((line) => /^(?:build|run|stop|rm) /u.test(line)), "nothing is tried in vain, and the workspace goes on");
         // A save that is under way would make its folders again.
-        const leaseFile = NodePath.join(home, "workspaces/demo/lease.json");
-        yield* until(Effect.sync(() => JSON.parse(NodeFS.readFileSync(leaseFile, "utf8")).saved.join() === `f${String(made).padStart(63, "0")}`));
+        yield* until(() => JSON.parse(read("workspaces/demo/lease.json")).saved.join() === `f${String(made).padStart(63, "0")}`);
         // Once it runs elsewhere, this machine has no problem with it.
         record = JSON.stringify({ ...JSON.parse(record), state: "saved" });
-        yield* until(Effect.map(machine.problem("demo"), (problem) => problem === undefined));
-        assert.isUndefined(yield* machine.problem("demo"));
+        yield* until(() => read("workspaces/demo/problem.json") === "");
+        assert.deepStrictEqual(yield* machine.problem("demo"), {});
+        // As an older version wrote it.
+        write("workspaces/demo/problem.json", { detail: "The storage cannot be reached." });
+        assert.deepStrictEqual(yield* machine.problem("demo"), { saves: "The storage cannot be reached." });
       }).pipe(Effect.scoped, Effect.provide(WorkspaceMachine.layer({ home }).pipe(Layer.provideMerge(ports))));
       clean(home);
     }),
-  60_000,
+  300_000,
 );
