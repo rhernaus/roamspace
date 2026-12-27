@@ -1,0 +1,7 @@
+# The programs that open links find this before the files with the same names from Google, which skip browser.sh.
+[Desktop Entry]
+Type=Application
+Name=Google Chrome
+Exec=/opt/roamspace/bin/google-chrome %U
+Icon=google-chrome
+Categories=Network;WebBrowser;

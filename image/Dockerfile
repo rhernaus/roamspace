@@ -142,6 +142,8 @@ COPY --chmod=755 doctor.sh /opt/roamspace/bin/workspace-doctor
 COPY --chmod=755 apt.sh /opt/roamspace/bin/apt-get
 COPY --chmod=755 systemctl.sh /opt/roamspace/bin/systemctl
 COPY screen.html /opt/roamspace/share/screen.html
+COPY chrome.desktop /opt/roamspace/share/applications/google-chrome.desktop
+COPY mimeapps.list /opt/roamspace/share/applications/
 COPY agents.md hooks profile.sh bash-env.sh /opt/roamspace/lib/
 COPY --chmod=755 missing.sh /opt/roamspace/lib/missing
 COPY --chmod=755 upkeep.sh /opt/roamspace/lib/upkeep
@@ -157,8 +159,8 @@ RUN cd /opt/roamspace && mv lib/bash-env.sh lib/bash-env && cp /usr/bin/tini bin
     && mkdir -p /etc/claude-code && ln -s /opt/roamspace/lib/agents.md /etc/claude-code/CLAUDE.md \
     && ln -s /opt/roamspace/lib/hooks /etc/claude-code/managed-settings.json && ln -s /opt/roamspace/lib/hooks /etc/codex/hooks.json \
     && ln -s /opt/roamspace/lib/profile.sh /etc/profile.d/roamspace.sh \
-    && echo '. /opt/roamspace/lib/bash-env' >> /etc/bash.bashrc \
-    && sed -i '1i [ -n "${CLAUDE_CONFIG_DIR:-}" ] || . /etc/profile.d/roamspace.sh # a command over SSH' /etc/bash.bashrc && visudo -cq \
+    && ln -s google-chrome.desktop share/applications/com.google.Chrome.desktop \
+    && sed -i '1i [ -n "${CLAUDE_CONFIG_DIR:-}" ] || . /etc/profile.d/roamspace.sh # a command over SSH\n. /opt/roamspace/lib/bash-env # also without a prompt, for which the next lines stop' /etc/bash.bashrc && visudo -cq \
     && for part in main universe; do curl -fsS http://archive.ubuntu.com/ubuntu/dists/resolute/$part/cnf/Commands-amd64.xz | xz -dc; done \
        | awk '/^name: / {name = $2} /^commands: / {n = split($2, all, ","); for (i = 1; i <= n; i++) print all[i], name}' > lib/commands \
     && grep -qx 'xxd xxd' lib/commands
