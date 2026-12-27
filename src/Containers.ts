@@ -124,6 +124,12 @@ ${takeAlong(IN_DOCKER, ON_DISK)}
 mount --bind ${ON_DISK} ${IN_DOCKER} || exit 1
 exec dockerd --data-root=/images --exec-root=/tmp/run/docker --pidfile=/tmp/run/docker.pid \\
   --host=unix://${SHARED}/${DOCKER_SOCKET}`;
+/**
+ * Docker makes its socket before all else, and can still fail then. So only an answer counts. In its helper, because an agent can
+ * put anything in place of the socket. Until it has this file, the script above still copies.
+ */
+const ASK = `[ -e /tmp/run/docker.pid ] || { echo copying; exit; }
+timeout 5 docker --host=unix://${SHARED}/${DOCKER_SOCKET} version > /dev/null 2>&1 && echo ready || echo silent`;
 /** How long to wait for Docker, or before looking again at what a machine misses for it. Someone can have installed that. */
 const LOOK_AGAIN_MS = 5 * 60_000;
 /** What getting Docker needs on the disk of Podman: it unpacks all of it, and can make a copy for its users. */
@@ -349,11 +355,11 @@ const make = Effect.fn("WorkspaceContainers.make")(function* (options: Container
       "--filter",
       `label=roamspace=${id}`,
       "--format",
-      "{{.Names}}\t{{.State}}",
+      "{{.Names}}\t{{.State}}\t{{.ID}}",
     ]);
     const found = output.split("\n").flatMap((line) => {
-      const [name, state] = line.trim().split("\t");
-      return state === undefined ? [] : [{ helper: name === helperName(id), state }];
+      const [name, state, run] = line.trim().split("\t");
+      return state === undefined ? [] : [{ helper: name === helperName(id), state, run }];
     });
     const of = (helper: boolean) =>
       parseContainerStatus(found.filter((one) => one.helper === helper).map(({ state }) => state));
@@ -363,7 +369,7 @@ const make = Effect.fn("WorkspaceContainers.make")(function* (options: Container
         operation: "list containers",
         detail: `more than one container belongs to workspace ${id}`,
       });
-    return { workspace, helper };
+    return { workspace, helper, run: found.find((one) => one.helper)?.run };
   });
   const status = (id: string) => Effect.map(both(id), ({ workspace }) => workspace);
 
@@ -451,16 +457,23 @@ const make = Effect.fn("WorkspaceContainers.make")(function* (options: Container
     detail?: string | undefined;
     count: number;
     until: number;
-    /** Since when it runs and is not ready, or is. */
-    startingSince?: number | undefined;
-    readySince?: number | undefined;
+    /** The first time that a socket is gone, Docker only starts again. */
+    isQuiet?: boolean;
+    /** Which container it is. A command can have started another one. */
+    run?: string | undefined;
+    /** What it does, and since when. */
+    how?: string | undefined;
+    since: number;
+    /** The socket where it answered. */
+    answered?: number | undefined;
   }>();
   /** Only a socket counts. An agent can put anything there, and a link would tell it what this machine has. */
-  const isSocket = (file: string) => {
+  const socketAt = (file: string) => {
     try {
-      return NodeFS.lstatSync(file).isSocket();
+      const found = NodeFS.lstatSync(file);
+      return found.isSocket() ? found.ino : undefined;
     } catch {
-      return false;
+      return undefined;
     }
   };
   const attachDocker: WorkspaceContainers["Service"]["attachDocker"] = Effect.fn("WorkspaceContainers.attachDocker")(function* ({ id, claim, directory, tmp }) {
@@ -469,37 +482,46 @@ const make = Effect.fn("WorkspaceContainers.make")(function* (options: Container
     const failed = (detail: string) => new ContainerError({ operation: "start Docker in the workspace", detail });
     const now = yield* Clock.currentTimeMillis;
     const before = helpers.get(id);
-    const known = before?.claim === claim ? before : { claim, count: 0, until: 0 };
+    const known = before?.claim === claim ? before : { claim, count: 0, until: 0, since: now };
     helpers.set(id, known);
-    /** Tried again later and later, because each try costs the machine a few seconds of work. */
-    const note = (detail: string) => {
-      known.count += 1;
-      Object.assign(known, { detail, until: now + Math.min(LOOK_AGAIN_MS, 5_000 * 2 ** known.count) });
-      return failed(detail);
-    };
+    /** Tried again later and later, because each try costs the machine a few seconds of work. That starts when this one is over. */
+    const note = (detail: string) =>
+      Effect.map(Clock.currentTimeMillis, (over) => {
+        known.count += 1;
+        Object.assign(known, { detail, isQuiet: false, until: over + Math.min(LOOK_AGAIN_MS, 5_000 * 2 ** known.count) });
+        return failed(detail);
+      });
+    const logs = Effect.map(logOf(name), (text) => text.split("\n").filter((line) => !line.includes("[rootlesskit:")).join("\n"));
     const work = Effect.gen(function* () {
-      const { workspace, helper } = yield* both(id);
+      const { workspace, helper, run } = yield* both(id);
       // It is starting, or the supervisor starts it again.
       if (workspace !== "running") return "starting";
+      if (known.run !== run) Object.assign(known, { run, how: undefined, answered: undefined });
+      let isLost = false;
       if (helper === "running") {
-        if (isSocket(socket)) {
-          known.readySince ??= now;
+        const there = socketAt(socket);
+        const answer = there !== undefined && there === known.answered ? "ready" : yield* Effect.orElseSucceed(call("look at Docker", ["exec", name, "sh", "-c", ASK]), () => "silent");
+        const how = answer === "ready" && there === undefined ? "silent" : answer;
+        if (known.how !== how) Object.assign(known, { how, since: now });
+        const isLong = now - known.since >= LOOK_AGAIN_MS;
+        if (how === "ready") {
+          known.answered = there;
           // Not at once: one that ends each time after it was ready is a problem too.
-          if (now - known.readySince >= LOOK_AGAIN_MS) Object.assign(known, { detail: undefined, count: 0 });
+          if (isLong) Object.assign(known, { detail: undefined, count: 0 });
           return "ready";
         }
-        // Docker makes the socket when it starts, and never again. Such as after `rm -rf /tmp/*`.
-        const isLost = (yield* Effect.orElseSucceed(call("look at Docker", ["exec", name, "find", "/tmp/run/docker.pid", "-mmin", "+0"]), () => "")) !== "";
-        if (!isLost) {
-          if (known.detail !== undefined) return yield* failed(known.detail);
-          known.startingSince ??= now;
-          if (now - known.startingSince < LOOK_AGAIN_MS) return "starting";
-          return yield* failed(`it is not ready after five minutes. It can still be copying large volumes from before 0.19.0. See the log of container ${name}`);
+        // Docker makes its socket only when it starts. So it is gone, such as after `rm -rf /tmp/*`.
+        isLost = known.answered !== undefined;
+        if (!isLost && !(how === "silent" && isLong)) {
+          if (isLong) return yield* failed(`it has been copying volumes from before 0.19.0 for more than five minutes. That can be right for large ones. See the log of container ${name}`);
+          if (known.detail === undefined || known.isQuiet) return "starting";
+          return yield* failed(how === "copying" ? `it starts again now. Before that, ${known.detail}` : known.detail);
         }
       }
-      Object.assign(known, { startingSince: undefined, readySince: undefined });
       if (now < known.until) return yield* failed(known.detail!);
-      const ended = helper === "stopped" ? `it stopped. ${(yield* logOf(name)).split("\n").filter((line) => !line.includes("[rootlesskit:")).join("\n")}` : undefined;
+      const ended =
+        helper === "stopped" ? `it stopped. ${yield* logs}` : isLost ? "its socket in /tmp was gone" : helper === "running" ? `it did not answer for five minutes. ${yield* logs}` : undefined;
+      const isFirst = isLost && known.count === 0;
       yield* removeOne(id, "helper");
       yield* Effect.gen(function* () {
         // Also a folder, which a container makes that wants to mount the socket too early. `rm` follows no link.
@@ -537,13 +559,20 @@ const make = Effect.fn("WorkspaceContainers.make")(function* (options: Container
           DOCKERD,
         ]);
       }).pipe(
-        // Such as that someone removed its image.
-        Effect.tapError((error) => Effect.sync(() => void (note(error.detail), (dockerHere = undefined)))),
+        Effect.catch((error) => {
+          // Such as that someone removed its image.
+          dockerHere = undefined;
+          return Effect.flip(note(error.detail));
+        }),
       );
-      return ended === undefined ? "starting" : yield* note(ended);
+      if (ended === undefined) return "starting";
+      const problem = yield* note(ended);
+      if (!isFirst) return yield* problem;
+      known.isQuiet = true;
+      return "starting";
     });
     // Saves of the workspace wait for this.
-    return yield* work.pipe(Effect.timeoutOrElse({ duration: "1 minute", orElse: () => Effect.fail(note("the container engine needs more than a minute for it")) }));
+    return yield* work.pipe(Effect.timeoutOrElse({ duration: "1 minute", orElse: () => Effect.flip(note("the container engine needs more than a minute for it")) }));
   });
   const dockerStatus = (id: string) => Effect.map(both(id), ({ helper }) => helper);
 

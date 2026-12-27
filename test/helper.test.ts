@@ -234,7 +234,7 @@ const withMachine = <A, E>(
     readonly another: WorkspaceContainers.WorkspaceContainers["Service"];
     /** What the engine was asked. */
     readonly asked: string[];
-    readonly known: { runtime: string; store: string; image: boolean; workspace: string; helper: string; log: string; age: string; volume: string; during: Effect.Effect<unknown> };
+    readonly known: { runtime: string; store: string; image: boolean; workspace: string; helper: string; log: string; run: number; says: string; volume: string; during: Effect.Effect<unknown> };
     readonly file: (...names: string[]) => string;
     /** Docker in this workspace, for one start of it. */
     readonly attach: (claim?: string) => Effect.Effect<string>;
@@ -248,7 +248,7 @@ const withMachine = <A, E>(
     fs.mkdirSync(file("dev/net"), { recursive: true });
     fs.writeFileSync(file("dev/net/tun"), "");
     const asked: string[] = [];
-    const known = { runtime: "crun", store: "", image: true, workspace: "running", helper: "absent", log: "", age: "", volume: "", during: Effect.void as Effect.Effect<unknown> };
+    const known = { runtime: "crun", store: "", image: true, workspace: "running", helper: "absent", log: "", run: 0, says: "copying", volume: "", during: Effect.void as Effect.Effect<unknown> };
     const runner = Layer.succeed(ProcessRunner.ProcessRunner, {
       run: ({ args }: ProcessRunner.ProcessInput) =>
         Effect.gen(function* () {
@@ -256,9 +256,9 @@ const withMachine = <A, E>(
           asked.push(line);
           const answer = (stdout: string, code = 0) => ({ code, stdout, stderr: code === 0 ? "" : "no such image" });
           if (line.startsWith("info")) return answer(`${known.runtime}\t${known.store}`);
-          if (line.startsWith("ps")) return answer([["roamspace-x", known.workspace], ["roamspace-x-docker", known.helper]].filter(([, state]) => state !== "absent").map((one) => one.join("\t")).join("\n"));
+          if (line.startsWith("ps")) return answer([["roamspace-x", known.workspace, "1"], ["roamspace-x-docker", known.helper, `h${known.run}`]].filter(([, state]) => state !== "absent").map((one) => one.join("\t")).join("\n"));
           if (line.startsWith("logs")) return answer(known.log);
-          if (line.startsWith("exec")) return answer(known.age, known.age === "" ? 1 : 0);
+          if (line.startsWith("exec")) return answer(known.says);
           if (line.startsWith("image inspect")) return answer("", known.image ? 0 : 1);
           if (line.startsWith("volume ls")) return answer(known.volume);
           if (line.startsWith("unshare sh")) return answer(spawnSync("sh", args.slice(2), { encoding: "utf8" }).stdout);
@@ -266,7 +266,7 @@ const withMachine = <A, E>(
           if (line.startsWith("build")) known.image = true;
           if (line.startsWith("rm")) known.helper = "absent";
           if (line.startsWith("run -d") && !known.image) return answer("", 125);
-          if (line.startsWith("run -d")) known.helper = "running";
+          if (line.startsWith("run -d")) Object.assign(known, { helper: "running", says: "copying", run: known.run + 1 });
           return answer("");
         }),
     } as unknown as ProcessRunner.ProcessRunner["Service"]);
@@ -355,8 +355,8 @@ it.effect("two processes get Docker once, and leave alone what containers have a
   ),
 );
 
-it.effect("Docker is ready with a socket of its own, and starts again without one", () =>
-  withMachine("socket", ({ attach, known, asked, file, open, close }) =>
+it.effect("Docker is ready when it answers at a socket of its own", () =>
+  withMachine("socket", ({ attach, known, asked, file, open }) =>
     Effect.gen(function* () {
       const starts = () => asked.filter((line) => line.startsWith("run -d")).length;
       known.workspace = "stopped";
@@ -370,29 +370,81 @@ it.effect("Docker is ready with a socket of its own, and starts again without on
         make();
         assert.strictEqual(yield* attach(), "starting");
         assert.strictEqual(asked.findLast((line) => line.startsWith("unshare")), `unshare rm -rf ${socket}`);
+        known.says = "ready";
         assert.strictEqual(yield* attach(), "starting");
       }
       assert.isTrue(fs.existsSync(file("disk/volumes")));
-      // It can still be copying, so it is not stopped.
-      const count = starts();
-      yield* TestClock.adjust("5 minutes");
-      assert.include(yield* attach(), "not ready after five minutes");
-      assert.strictEqual(starts(), count);
-
       fs.rmSync(socket, { recursive: true });
+      // It makes that before it can do anything, and it can still fail.
       yield* open;
-      assert.strictEqual(yield* attach(), "ready");
-      // An agent emptied `/tmp`. This process does not have to know that it was ready.
-      yield* close;
-      known.age = "/tmp/run/docker.pid";
+      known.says = "silent";
       assert.strictEqual(yield* attach(), "starting");
-      assert.strictEqual(starts(), count + 1);
-      known.age = "";
-      assert.strictEqual(yield* attach(), "starting");
-      assert.strictEqual(starts(), count + 1);
+      known.says = "ready";
+      assert.deepStrictEqual([yield* attach(), yield* attach()], ["ready", "ready"]);
+      const looks = asked.filter((line) => line.startsWith("exec")).length;
+      yield* attach();
+      assert.lengthOf(asked.filter((line) => line.startsWith("exec")), looks, "not each ten seconds");
+      assert.strictEqual(starts(), 3);
       // Never the volume with its images.
       assert.isTrue(asked.filter((line) => line.startsWith("rm")).every((line) => line === "rm -f -v roamspace-x-docker"));
       assert.isFalse(asked.some((line) => line.startsWith("volume rm")));
+    }),
+  ),
+);
+
+it.effect("leaves a Docker alone that is slow, and starts one again that lost its socket or never answers", () =>
+  withMachine("lost", ({ attach, known, asked, open, close }) =>
+    Effect.gen(function* () {
+      const starts = () => asked.filter((line) => line.startsWith("run -d")).length;
+      yield* attach();
+      // Large volumes, and then a machine that is busy. Each can take a while.
+      yield* attach();
+      yield* TestClock.adjust("20 minutes");
+      assert.include(yield* attach(), "copying volumes from before 0.19.0 for more than five minutes");
+      known.says = "silent";
+      assert.strictEqual(yield* attach(), "starting");
+      yield* TestClock.adjust("4 minutes");
+      assert.deepStrictEqual([yield* attach(), starts()], ["starting", 1]);
+      yield* open;
+      known.says = "ready";
+      assert.strictEqual(yield* attach(), "ready");
+
+      // An agent emptied `/tmp`. The first time, `docker` there just waits a moment.
+      yield* close;
+      known.says = "silent";
+      assert.deepStrictEqual([yield* attach(), starts(), yield* attach()], ["starting", 2, "starting"]);
+      // Something does that again and again, so this counts as any other failure.
+      let lost = 0;
+      for (const end = (yield* Clock.currentTimeMillis) + 600_000; (yield* Clock.currentTimeMillis) < end; yield* TestClock.adjust("10 seconds")) {
+        if (known.helper === "running" && known.says === "copying") {
+          yield* open;
+          known.says = "ready";
+          assert.strictEqual(yield* attach(), "ready");
+          yield* close;
+          known.says = "silent";
+          lost += 1;
+        }
+        assert.include(yield* attach(), "its socket in /tmp was gone");
+      }
+      assert.isAtLeast(lost, 3);
+      assert.isAtMost(lost, 8);
+
+      // This process did not see it answer, as after a restart of the service.
+      const before = starts();
+      assert.strictEqual(yield* attach("second"), "starting");
+      known.says = "silent";
+      yield* TestClock.adjust("5 minutes");
+      Object.assign(known, { log: "no kernel module" });
+      assert.match(yield* attach("second"), /did not answer for five minutes\. no kernel module$/u);
+      assert.strictEqual(starts(), before + 1);
+
+      // A command started it again meanwhile. That one is new, and did nothing wrong.
+      yield* open;
+      known.says = "ready";
+      assert.strictEqual(yield* attach("third"), "ready");
+      yield* close;
+      Object.assign(known, { run: known.run + 1, says: "copying" });
+      assert.deepStrictEqual([yield* attach("third"), starts()], ["starting", before + 1]);
     }),
   ),
 );
@@ -401,15 +453,21 @@ it.effect("starts a Docker that ends again and again less and less often, until 
   withMachine("ends", ({ containers, attach, known, asked, open, close }) =>
     Effect.gen(function* () {
       const starts = () => asked.filter((line) => line.startsWith("run -d")).length;
+      const end = { helper: "exited", log: "no room\n[rootlesskit:child ] error: command [sh /tmp/start] exited: exit status 1\n[rootlesskit:parent] error: child exited: exit status 1" };
       const fails = Effect.gen(function* () {
         for (let step = 0; step < 60; step += 1, yield* TestClock.adjust("10 seconds")) {
-          if (known.helper === "running") {
-            // Also one that is ready for a moment each time.
+          if (known.helper === "running" && step > 0) {
+            // It has its socket, and then misses something. The problem stays known meanwhile.
+            assert.match(yield* attach(), /^[^.]*it starts again now\. Before that, it stopped\. no room$/u);
             yield* open;
+            known.says = "silent";
+            assert.match(yield* attach(), /it stopped\. no room$/u);
+            // Also one that is ready for a moment each time.
+            known.says = "ready";
             assert.strictEqual(yield* attach(), "ready");
             yield* close;
           }
-          Object.assign(known, { helper: "exited", log: "no room\n[rootlesskit:child ] error: command [sh /tmp/start] exited: exit status 1\n[rootlesskit:parent] error: child exited: exit status 1" });
+          Object.assign(known, end);
           assert.match(yield* attach(), /it stopped\. no room$/u);
         }
       });
@@ -423,9 +481,14 @@ it.effect("starts a Docker that ends again and again less and less often, until 
       assert.deepStrictEqual([yield* attach("second"), starts()], ["starting", before + 1], "a restart tries at once");
 
       // Once it goes well for a while, a problem is a new one.
+      Object.assign(known, end);
+      yield* attach("second");
       yield* open;
+      known.says = "ready";
       for (const _ of [1, 2]) assert.strictEqual(yield* attach("second"), "ready"), yield* TestClock.adjust("5 minutes");
       yield* close;
+      known.says = "silent";
+      assert.strictEqual(yield* attach("second"), "starting");
 
       // Someone removed its image.
       Object.assign(known, { helper: "absent", image: false });
@@ -440,13 +503,20 @@ it.effect("starts a Docker that ends again and again less and less often, until 
 );
 
 it.effect("an engine that does not answer holds up saves for a minute at most", () =>
-  withMachine("slow", ({ attach, known }) =>
+  withMachine("slow", ({ attach, known, asked }) =>
     Effect.gen(function* () {
       known.during = Effect.never;
       const done = yield* Effect.forkChild(attach());
       yield* step(() => done.pollUnsafe() !== undefined, "1 second");
       assert.include(yield* Fiber.join(done), "more than a minute");
-      assert.isAtMost(yield* Clock.currentTimeMillis, 90_000);
+      const over = yield* Clock.currentTimeMillis;
+      assert.isAtMost(over, 90_000);
+      // The pause comes after it, or most of the time nobody could save.
+      const tries = () => asked.filter((line) => line.startsWith("run -d")).length;
+      known.during = Effect.void;
+      yield* TestClock.adjust("9 seconds");
+      assert.include(yield* attach(), "more than a minute");
+      assert.strictEqual(tries(), 1);
     }),
   ),
 );
