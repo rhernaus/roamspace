@@ -96,6 +96,21 @@ def port(n: int) -> int:
 PAGES = port(FIRST - 1)  # the web page's
 
 
+def erase(path: str) -> None:
+    """The only thing here that removes a file or a folder. It takes what is really below one of this program's own folders, and
+    never such a folder itself. All else is an error, and stays. What is not there is fine."""
+    real = os.path.realpath(path)
+    # At least two deep: with a mistake in the settings, a folder of its own could be / or /state.
+    own = [os.path.realpath(one) for one in (DIR, PROFILES) if one.startswith("/")]
+    if not path.startswith("/") or os.path.islink(path) or not any(one.count("/") > 1 and real.startswith(f"{one}/") for one in own):
+        raise ValueError(f"{path!r} is not in a folder of the screens, so it stays")
+    if os.path.isdir(real):
+        shutil.rmtree(real, ignore_errors=True)
+    else:
+        with contextlib.suppress(FileNotFoundError):
+            os.remove(real)
+
+
 # ---------------------------------------------------------------- the service
 
 
@@ -384,7 +399,7 @@ class Screens:
         for file in glob.glob(f"{SESSIONS}/*"):
             with contextlib.suppress(OSError), open(file) as named:
                 if named.read().strip() == display(n):
-                    os.remove(file)
+                    erase(file)
                     session = os.path.basename(file)
         return session
 
@@ -467,7 +482,7 @@ class Screens:
         folder = f"{DIR}/{n}"
         # An old copy of the browser too: browser.sh would go on with that one, and its old sign-ins.
         for old in (folder, f"{PROFILES}/{n}"):
-            shutil.rmtree(old, ignore_errors=True)
+            erase(old)
         os.makedirs(folder, mode=0o700)
         # VNC uses no more than 8 characters. It is gone with the screen.
         password = "".join(secrets.choice("abcdefghijkmnopqrstuvwxyz23456789") for _ in range(8))
@@ -531,10 +546,7 @@ class Screens:
         # One that is not in the slice still writes in its copy, and then a part of that would stay.
         kill_browser(f"{PROFILES}/{n}")
         for folder in (f"{DIR}/{n}", f"{PROFILES}/{n}"):
-            shutil.rmtree(folder, ignore_errors=True)
-        for file in (f"/tmp/.X11-unix/X{100 + n}", f"/tmp/.X{100 + n}-lock"):
-            with contextlib.suppress(OSError):
-                os.remove(file)
+            erase(folder)
         with self.lock:
             for about in (self.live, self.used, self.sessions, self.given):
                 about.pop(n, None)  # type: ignore[attr-defined]
@@ -719,9 +731,7 @@ def serve() -> None:
     for n in left:
         screens.remove(n)
     screens.last = max(left, default=FIRST - 1)
-    shutil.rmtree(PROFILES, ignore_errors=True)
-    with contextlib.suppress(FileNotFoundError):
-        os.remove(SOCK)
+    erase(SOCK)
     with Server(SOCK, Session) as server:
         server.screens = screens  # type: ignore[attr-defined]
         try:

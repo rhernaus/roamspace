@@ -55,7 +55,7 @@ For the screens of agents only: `test/screens.sh <image>`, with an image that Po
 - A workspace has a disk of its own: `system` is `/` and `state` is `/state`. Every file in it is saved, so never add a list of
   files that are kept or left out. `test/disk.test.ts` moves one, also one from before 0.18.0.
 - Never run `test/screens.test.ts` or a changed `image/screens.py` in a workspace, but with `test/screens.sh`: a mistake once deleted
-  all projects there.
+  all projects there. `erase` in `image/screens.py` is the only thing in it that removes files.
 - `protect` in `src/Contents.ts` keeps workspaces from deleting each other's snapshots on btrfs.
 - What is in `/opt/roamspace` in the image reaches each workspace at its next start. All else in the image only reaches new ones, so
   put programs of roamspace, and settings that have to change with them, in there.

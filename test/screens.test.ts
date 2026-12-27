@@ -164,6 +164,37 @@ afterAll(async () => {
   fs.rmSync(folder, { recursive: true, force: true });
 });
 
+describe.skipIf(!able)("what the screens remove", () => {
+  it("is only what is below their own folders", () => {
+    const [run, copies, outside] = [file("erase/run"), file("erase/cache/screens"), file("erase/outside")];
+    for (const one of [`${run}/70`, `${copies}/70`, outside]) fs.mkdirSync(one, { recursive: true });
+    fs.writeFileSync(`${run}/file`, "");
+    fs.symlinkSync(outside, `${run}/link`);
+    // This only tells what it would remove.
+    const removes = (paths: string[], more: Record<string, string>) =>
+      JSON.parse(python(`import json
+removed = []
+screens.shutil.rmtree = lambda path, **_: removed.append(path)
+screens.os.remove = lambda path: removed.append(path)
+for path in json.loads('${JSON.stringify(paths)}'):
+    try: screens.erase(path)
+    except ValueError: pass
+print(json.dumps(removed))`, more));
+    const own = { SCREENS_DIR: run, SCREENS_CACHE: file("erase/cache") };
+    const wrong = ["/", "", "s", "/s", "..", "run/70", "/state", outside, run, `${run}/`, `${run}/..`, `${run}/70/..`, `${run}-other`, `${run}/link`, `${run}/link/file`, copies];
+    const right = [`${run}/70`, `${run}/file`, `${copies}/70`];
+    assert.deepStrictEqual(removes([...wrong, ...right], own), right);
+    // With a mistake in the settings, such a folder is not theirs either.
+    for (const wide of ["/", "", "/state"]) assert.deepStrictEqual(removes(["/70", "/state/70", "70"], { SCREENS_DIR: wide, SCREENS_CACHE: "" }), []);
+  });
+
+  it("goes through one function", () => {
+    const rest = fs.readFileSync(path.join(IMAGE, "screens.py"), "utf8").replace(/^def erase\(.*?\n\n\n/msu, "");
+    assert.notMatch(rest, /def erase|rmtree|os\.(remove|unlink|rmdir)|\.unlink\(|"rm"/u);
+    assert.notMatch(fs.readFileSync(path.join(IMAGE, "browser.sh"), "utf8"), /\brm -\w*r/u);
+  });
+});
+
 describe.skipIf(!able)("a screen", { timeout: 300_000 }, () => {
   beforeAll(async () => {
     await stop();
