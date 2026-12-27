@@ -293,7 +293,15 @@ const newest = (chat: ReadonlyArray<Said>) => {
   }
   return kept;
 };
-const lastTyped = (chat: ReadonlyArray<Said>) => Math.max(0, ...chat.filter(({ from }) => from === "user").map(({ at }) => at));
+/**
+ * Whether the user said nothing else in the second look. Not by the time of the last message: one in another thread can
+ * have an earlier time and still be new. The second look can begin later, if agents said much meanwhile.
+ */
+const isSameWish = (before: ReadonlyArray<Said>, after: ReadonlyArray<Said>) => {
+  const wishes = (chat: ReadonlyArray<Said>) =>
+    JSON.stringify(chat.filter(({ from, at }) => from === "user" && at >= after[0]!.at).map(({ at, above, text }) => [at, above, text]));
+  return after.length > 0 && wishes(before) === wishes(after);
+};
 
 /** For `RelayPorts.workspace`. Each start of a workspace has a new epoch. */
 export const startOf = ({
@@ -626,7 +634,7 @@ export const makeRelay = ({ root, machine, objects, workspace, check, review, ch
     const { risk, reason, ...judged } = verdict.structured_output;
     // They can have changed their mind there, also just now. So nothing runs by itself if the reviewer did not see their
     // last words, or if they refused the same before.
-    const isHeard = heard.some(({ from }) => from === "user") && lastTyped(yield* listen) === lastTyped(said);
+    const isHeard = heard.some(({ from }) => from === "user") && isSameWish(said, yield* listen);
     const isRefused = refusedIn(session).includes(command.trim());
     const fits = judged.fits === "yes" && (!isHeard || isRefused) ? "unsure" : judged.fits;
     return {
