@@ -51,8 +51,9 @@ start() {
   rm -f "$work/state/t3/userdata/server-runtime.json"
   docker run -d --name "$name" --user "$(id -u):$(id -g)" -v "$work/passwd:/etc/passwd:ro" --cap-add=SYS_PTRACE --cap-drop=MKNOD --security-opt=seccomp=unconfined \
     --env-file "$work/login.env" -v "$work/state:/state" "$tag" > /dev/null
-  for _ in $(seq 240); do
+  for _ in $(seq 600); do
     [ -e "$work/state/t3/userdata/server-runtime.json" ] && return
+    [ "$(docker inspect -f '{{.State.Running}}' "$name")" = true ] || break
     sleep 0.5
   done
   fail "the server reports that it is ready"
@@ -68,7 +69,7 @@ inside sh -c 'mkdir -p /state/workspaces/demo && cd /state/workspaces/demo && gi
 inside t3 project add /state/workspaces/demo --title Demo > /dev/null || fail "t3 project add"
 sleep 3
 inside timeout 60 t3 thread start /state/workspaces/demo "Hello" --provider claudeAgent --model claude-sonnet-5-5 > "$work/thread.log" 2>&1 || true
-for _ in $(seq 60); do probe busy && break; sleep 0.5; done
+for _ in $(seq 600); do probe busy && break; sleep 0.5; done
 probe busy || { cat "$work/thread.log"; fail "a running turn counts as busy"; }
 ok "a running turn counts as busy"
 probe asking || fail "questions for the user can be counted"
@@ -79,7 +80,7 @@ ok "questions for the user can be counted"
 variable=$(probe thread) || fail "a message of an agent is in its thread, and does not count as the user's"
 ok "a message of an agent is in its thread, and does not count as the user's"
 knows() { inside sh -c "cat /proc/[0-9]*/environ 2> /dev/null | tr '\\0' '\\n' | grep -qxF '$variable'"; }
-for _ in $(seq 60); do knows && break; sleep 0.5; done # The agent itself starts a little later.
+for _ in $(seq 600); do knows && break; sleep 0.5; done # The agent itself starts a little later.
 knows || fail "an agent knows its thread"
 ok "an agent knows its thread"
 inside sh -c "grep -qaE '$(probe typed)' /opt/roamspace/t3/t3 || grep -rqaE '$(probe typed)' /opt/roamspace/t3" || fail "T3 Code still marks what the user types"
@@ -103,7 +104,8 @@ head=$(shell "$(token)" | node -pe 'JSON.parse(require("fs").readFileSync(0)).sn
 shell "$(token)" "?resumeFrom=$head" | grep -q '"resumable":true' || fail "a current position resumes"
 ok "a device resumes from the server's own position"
 
-for _ in $(seq 60); do probe delivered && break; sleep 0.5; done
+for _ in $(seq 600); do probe delivered && break; sleep 0.5; done
+probe delivered || fail "the agent gets the message"
 docker stop -t 30 "$name" > /dev/null
 probe continue
 mkdir -p "$work/state/home/.local/share/opencode"
@@ -112,7 +114,7 @@ printf 'An older note\nMy own rule\n' > "$work/state/codex/AGENTS.md"
 start
 { cat image/agents.md; echo "My own rule"; } | cmp -s - "$work/state/codex/AGENTS.md" || fail "Codex gets the new note, above the user's own rules"
 ok "Codex gets the new note, above the user's own rules"
-for _ in $(seq 60); do probe resumed && break; sleep 0.5; done
+for _ in $(seq 600); do probe resumed && break; sleep 0.5; done
 probe resumed || fail "T3 Code continues a turn that a stop cut short"
 ok "T3 Code continues a turn that a stop cut short"
 for agent in "claude @anthropic-ai/claude-code" "codex @openai/codex" "opencode @opencode/cli"; do

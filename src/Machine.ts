@@ -1285,12 +1285,13 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
       .remove(files.lending, { force: true })
       .pipe(Effect.mapError(failed(`Could not remove ${files.lending}.`)));
     // It deletes the containers. Without it, they end by themselves.
-    yield* Effect.ignore(ensureService);
+    const hasService = (yield* Effect.result(ensureService))._tag === "Success";
     const ports = yield* built;
     const containers = Context.get(ports, WorkspaceContainers.WorkspaceContainers);
     yield* poolOf(ports).change(NodeOS.hostname(), () => undefined);
-    for (let attempt = 0; attempt < 20; attempt += 1) {
+    for (let attempt = 0; attempt < 150; attempt += 1) {
       if ((yield* containers.lent).length === 0) return true;
+      if (!hasService) return false;
       yield* Effect.sleep("2 seconds");
     }
     return false;

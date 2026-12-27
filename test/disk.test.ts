@@ -108,15 +108,15 @@ describe.skipIf(IMAGE === undefined || DISK === undefined || RESTIC === undefine
     else execFileSync("podman", ["unshare", "cp", "-a", "--reflink=always", ready, master]);
     const large = "rm -rf usr/lib/llvm* usr/lib/gcc usr/local/go usr/local/bin/bun usr/local/lib/node_modules/@openai usr/local/lib/node_modules/@opencode opt/google usr/share/fonts usr/share/icons usr/share/doc usr/lib/x86_64-linux-gnu/dri";
     execFileSync("podman", ["unshare", "sh", "-c", `cd "$1" && ${large}`, "sh", path.join(master, "system")]);
-  }, 240_000);
+  }, 600_000);
   afterAll(async () => {
     for (const one of [a!, b!])
       for (const name of fs.readdirSync(path.join(one.home, "workspaces")).filter((name) => fs.existsSync(one.lease(name))))
         await one.use((_host, containers) => Effect.andThen(containers.stop(one.read(name).id), containers.forgetDocker(one.read(name).id)));
     await a!.use((_host, containers) => containers.erase(root));
-  }, 120_000);
+  }, 600_000);
 
-  it("moves with every file, and gives one back from any place", { timeout: 300_000 }, async () => {
+  it("moves with every file, and gives one back from any place", { timeout: 900_000 }, async () => {
     await a!.use((host) => host.start({ name: "one", create: { image } }));
     a!.inside("one", `sudo bash -ec '
       useradd -m bob; echo his > /home/bob/note; chown bob /home/bob/note; chmod 600 /home/bob/note
@@ -154,7 +154,7 @@ describe.skipIf(IMAGE === undefined || DISK === undefined || RESTIC === undefine
     assert.deepStrictEqual(versions.map(({ size }) => size), [6, 8]);
   });
 
-  it("is made from a workspace of roamspace 0.15.0, which loses nothing and gets its packages once", { timeout: 300_000 }, async () => {
+  it("is made from a workspace of roamspace 0.15.0, which loses nothing and gets its packages once", { timeout: 900_000 }, async () => {
     await a!.use((host) => host.start({ name: "old", create: { image } }));
     a!.inside("old", "mkdir -p /state/workspaces/site && echo work > /state/workspaces/site/a && ln -s site /state/workspaces/link && echo 'a note' > /state/claude/note");
     await a!.use((host) => host.release("old"));
@@ -176,7 +176,7 @@ describe.skipIf(IMAGE === undefined || DISK === undefined || RESTIC === undefine
     await a!.use((host) => host.start({ name: "old" }));
     assert.strictEqual(objects.get("old")!.record.version, 2);
     assert.strictEqual(a!.inside("old", "cat /state/workspaces/link/a /state/claude/note /state/workspaces/inner/b; ls -d /state/cache /state/system 2> /dev/null; stat -c %U /state/workspaces/site/a"), "work\na note\nin a subvolumet3");
-    assert.strictEqual(a!.inside("old", "for i in $(seq 240); do [ -e /state/.packages-before-0.18.0 ] || break; sleep 0.5; done; ls /usr/games/cowsay /state/packages /state/.packages* 2> /dev/null; cat /state/system-note"), "/usr/games/cowsay\nIt has a new system since roamspace 0.18.0, and that does not have these packages: not-a-package-anymore.");
+    assert.strictEqual(a!.inside("old", "for i in $(seq 600); do [ -e /state/.packages-before-0.18.0 ] || break; sleep 0.5; done; ls /usr/games/cowsay /state/packages /state/.packages* 2> /dev/null; cat /state/system-note"), "/usr/games/cowsay\nIt has a new system since roamspace 0.18.0, and that does not have these packages: not-a-package-anymore.");
     // The old files stay until a save has the new disk.
     assert.isTrue(fs.existsSync(`${directory}/workspaces/site/a`));
     await a!.use((host) => host.save("old"));
@@ -184,7 +184,7 @@ describe.skipIf(IMAGE === undefined || DISK === undefined || RESTIC === undefine
     assert.strictEqual(a!.inside("old", "cat /state/workspaces/site/a"), "work");
   });
 
-  it("works with Docker inside, which reaches the files in /state", { timeout: 300_000 }, async () => {
+  it("works with Docker inside, which reaches the files in /state", { timeout: 900_000 }, async () => {
     await b!.use((host) => host.start({ name: "docker", create: { image, docker: true } }));
     assert.strictEqual(await b!.use((host) => host.supervise("docker")), "running");
     const run = "docker run --rm -v /state/workspaces:/w docker.io/library/busybox:stable sh -c 'echo made > /w/by-docker; id -u' 2> /dev/null";

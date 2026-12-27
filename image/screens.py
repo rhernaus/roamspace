@@ -42,6 +42,7 @@ DIR = os.environ.get("SCREENS_DIR", "/tmp/roamspace-screens")
 SOCK = f"{DIR}/service.sock"
 # Copies of the browser's profile, for who comes second. See browser.sh, also for the lock.
 PROFILES = "/tmp/cache/screens"
+DIVIDED = "/run/roamspace/divided"  # see as-root.sh
 BROWSER_LOCK = "/tmp/cache/roamspace/browser"
 # A file for each agent session, with its display. bash-env.sh reads it for the agent's own shell.
 SESSIONS = f"{DIR}/by-session"
@@ -68,13 +69,16 @@ def port(n: int) -> int:
 # ---------------------------------------------------------------- the service
 
 
-def start_on(n: int, *argv: str, cwd: str = "/state/workspaces", log: str = "/dev/null") -> None:
+def start_on(n: int, *argv: str, cwd: str = "/state/workspaces", log: str = "/dev/null") -> str:
+    """Gives the name that systemd knows it by, as long as it runs."""
+    unit = f"screen-{n}-{secrets.token_hex(6)}.service"
     subprocess.run(
-        ["systemd-run", "--user", "--quiet", "--collect", f"--slice=screen-{n}.slice",
+        ["systemd-run", "--user", "--quiet", "--collect", f"--unit={unit}", f"--slice=screen-{n}.slice",
          f"--setenv=DISPLAY={display(n)}", f"--working-directory={cwd}",
          f"--property=StandardOutput=append:{log}", f"--property=StandardError=append:{log}", "--",
          *(one.replace("$", "$$") for one in argv)],  # systemd would fill in variables itself
-        check=True, capture_output=True, text=True, timeout=20)
+        check=True, capture_output=True, text=True, timeout=300)
+    return unit
 
 
 def answers(n: int) -> bool:
@@ -135,10 +139,11 @@ class Screens:
         self.used: dict[int, float] = {}  # until when it counts as in use by the user
         self.has_page = False
         self.main: dict = {}
+        self.main_lock = threading.Lock()  # of its own, so that the others do not wait for it
 
     def open_main(self) -> dict:
         """Stays until the workspace stops."""
-        with self.lock:
+        with self.main_lock:
             if not self.main or not answers(MAIN):
                 try:
                     self.main = self.start(MAIN)
@@ -182,25 +187,26 @@ class Screens:
         with open(f"{folder}/password", "wb") as file:
             file.write(hidden.stdout)
         gpu = [one for one in sorted(glob.glob("/dev/dri/renderD*")) if os.access(one, os.R_OK | os.W_OK)][:1]
-        def serve_x(*drawn: str) -> None:
-            start_on(n, "Xtigervnc", display(n), "-geometry", SIZE, "-depth", "24", "-localhost", "-rfbport", str(port(n)),
+        def serve_x(seconds: float, *drawn: str) -> None:
+            unit = start_on(n, "Xtigervnc", display(n), "-geometry", SIZE, "-depth", "24", "-localhost", "-rfbport", str(port(n)),
                      "-SecurityTypes", "VncAuth", "-PasswordFile", f"{folder}/password", "-AlwaysShared",
                      # To the server, everyone comes from this machine. Some wrong passwords would keep the user out too.
                      "-UseBlacklist=0",
                      "-desktop", f"{os.uname().nodename}, {'main screen' if n == MAIN else f'screen {n}'}",
                      *drawn, log=f"{folder}/x.log")
-            self.until(lambda: answers(n), f"{folder}/x.log")
+            self.until(lambda: answers(n), unit, f"{folder}/x.log", seconds)
 
         try:
-            serve_x(*(["-rendernode", gpu[0]] if gpu else []))
+            # With a GPU that it cannot use, it can also go on without.
+            serve_x(*([10, "-rendernode", gpu[0]] if gpu else [300]))
         except RuntimeError:
             if not gpu:
                 raise
             subprocess.run(["systemctl", "--user", "stop", f"screen-{n}.slice"], capture_output=True)
-            serve_x()  # a GPU that it cannot use
+            serve_x(300)
         # It would miss the window of a program that starts before it is ready.
-        start_on(n, "openbox", "--startup", f"touch {folder}/ready", log=f"{folder}/openbox.log")
-        self.until(lambda: os.path.exists(f"{folder}/ready"), f"{folder}/openbox.log")
+        unit = start_on(n, "openbox", "--startup", f"touch {folder}/ready", log=f"{folder}/openbox.log")
+        self.until(lambda: os.path.exists(f"{folder}/ready"), unit, f"{folder}/openbox.log")
         threading.Thread(target=keep_awake, args=(n, password), daemon=True).start()
         # For whoever takes over the screen.
         start_on(n, *(["feh", "--no-fehbg", "--bg-fill", WALLPAPER] if os.path.exists(WALLPAPER) else ["xsetroot", "-solid", "#26262c"]))
@@ -209,10 +215,14 @@ class Screens:
         return {"n": n, "display": display(n), "password": password, "has_page": self.has_page}
 
     @staticmethod
-    def until(is_ready, log: str) -> None:
-        for _ in range(200):
+    def until(is_ready, unit: str, log: str, seconds: float = 300) -> None:
+        end = time.monotonic() + seconds
+        while time.monotonic() < end:
+            runs = subprocess.run(["systemctl", "--user", "is-active", "--quiet", unit]).returncode == 0
             if is_ready():
                 return
+            if not runs:
+                break
             time.sleep(0.05)
         with open(log, errors="replace") as file:
             raise RuntimeError(f"The screen did not start. {file.read()[-1500:]}")
@@ -232,7 +242,7 @@ class Screens:
                 # Not SIGTERM: Chrome then thinks that the whole computer stops, hurries, and can lose what it did not write yet.
                 os.kill(int(pid), signal.SIGINT)
                 # One of its helpers writes them, and ends some moments after the browser itself, and after its lock is free.
-                for _ in range(100):
+                for _ in range(1200):
                     if subprocess.run(["pgrep", "-f", "--", "--user-data-dir=/state/browser( |$)"], capture_output=True).returncode != 0:
                         break
                     time.sleep(0.05)
@@ -488,18 +498,28 @@ def screen() -> dict:
         mine["conn"].close()
     mine.clear()
     conn = socket.socket(socket.AF_UNIX)
-    for left in range(50, -1, -1):
+    # It starts by itself, and again if it ended. Not longer, because an agent gives up on a tool after a minute. Without control
+    # groups of its own, this workspace has no screens at all.
+    end = time.monotonic() + 50
+    while True:
         with contextlib.suppress(OSError):
             conn.connect(SOCK)
             break
-        # It is there again soon, if it was there before.
-        time.sleep(0.1 if left and had_one else 0)
-    else:
+        if time.monotonic() < end and (had_one or os.path.exists(DIVIDED)):
+            time.sleep(0.1)
+            continue
         conn.close()
         raise RuntimeError("This workspace has no screens. Just after a start, try again in a minute. If that does not help, see "
                            "/tmp/session.log and /var/log/roamspace.log, and tell the user.")
     mine.update(conn=conn, io=conn.makefile("rw"))
-    mine.update(ask({"op": "create", "label": os.path.basename(os.getcwd()), "session": session}))
+    conn.settimeout(max(5, end - time.monotonic()))
+    try:
+        mine.update(ask({"op": "create", "label": os.path.basename(os.getcwd()), "session": session}))
+    except TimeoutError:
+        mine.clear()
+        conn.close()
+        raise RuntimeError("Your screen is slow to start, such as with a busy disk. Try again in a minute.") from None
+    conn.settimeout(None)
     if had_one:
         had_one = False
         raise RuntimeError("Your screen was gone, with all programs on it. You have a new, empty one now. "
@@ -680,7 +700,13 @@ def open_url(url: str) -> str:
     with lock:
         n = screen()["n"]
     spawn("google-chrome", "--ozone-platform=x11", url)
-    time.sleep(1)
+    # Until browser.sh chose: it makes the folder for a copy, or writes in the lock which screen has the one with the sign-ins.
+    end = time.monotonic() + 50
+    while time.monotonic() < end and not os.path.isdir(f"{PROFILES}/{n}"):
+        with contextlib.suppress(OSError), open(BROWSER_LOCK) as file:
+            if file.read().split()[:1] == [display(n)]:
+                break
+        time.sleep(0.1)
     if os.path.isdir(f"{PROFILES}/{n}"):
         return ("It is opening. Another agent uses the browser that keeps sign-ins, so you have a copy of it. What someone signs in "
                 "to here is gone when your session ends.")
