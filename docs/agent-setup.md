@@ -47,7 +47,7 @@ tailscale status --peers=false
 | `yes`, for `Linger` | **Normal.** Needs `sudo loginctl enable-linger "$(id -un)"`, or all workspaces stop when the user logs out |
 | A line with `libatomic.so.1` | **Normal.** Needs `libatomic1` |
 | The paths of `mkfs.btrfs`, `curl` and `jq` | **Normal.** Needs `btrfs-progs` and `curl`, and `jq` only for a bucket |
-| `btrfs`, with `user_subvol_rm_allowed` | **Normal.** Step 5 makes a disk in a file. Is it btrfs already? Then only that mount option is missing, also in `/etc/fstab` |
+| `btrfs`, with `user_subvol_rm_allowed` and `flushoncommit` | **Normal.** Step 5 makes a disk in a file. Is it btrfs already? Then only add the mount options that are missing, also in `/etc/fstab` |
 | At least 524288 and 1024 | **Normal.** Dev servers can need more [file watchers](https://github.com/rhernaus/roamspace/blob/main/docs/guide.md#other-agents-and-accounts), with one command |
 | 30 GB free, and room for their projects | **Stop** until the user made room |
 | This machine's address on the tailnet | **Fine without,** for one machine with T3 Connect |
@@ -118,7 +118,7 @@ the others by itself. Do they want to keep all?
 
 ## 5. Make the disk
 
-Skip this if step 1 found btrfs with `user_subvol_rm_allowed`. Otherwise follow [A disk with
+Skip this if step 1 found btrfs with `user_subvol_rm_allowed` and `flushoncommit`. Otherwise follow [A disk with
 btrfs](https://github.com/rhernaus/roamspace/blob/main/docs/guide.md#a-disk-with-btrfs), as the user agreed in step 2.
 
 ## 6. Create and connect
