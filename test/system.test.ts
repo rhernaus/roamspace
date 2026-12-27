@@ -22,7 +22,11 @@ const program = (name: string, text: string) => write(`bin/${name}`, `#!/bin/bas
 const scriptOf = (file: string, more = "") => {
   const text = fs
     .readFileSync(`image/${file}`, "utf8")
+    // First of all: upkeep.sh deletes there.
+    .replaceAll("/tmp/cache", `${home}/tmp-cache`)
     .replace(/(?<![\w/])\/state\//gu, `${home}/state/`)
+    .replaceAll("/dev/dri/", `${home}/dri/`)
+    .replaceAll("/dev/nvidiactl", `${home}/nvidiactl`)
     .replaceAll("/etc/apt/", `${home}/etc/`)
     .replaceAll("/var/lib/", `${home}/var/lib/`)
     .replaceAll("/usr/local/bin/", `${home}/image/`)
@@ -97,6 +101,15 @@ case " $* " in *" -s "*) exec /usr/bin/apt-get "$@" ;; esac
   program("mise", "exit 1");
 });
 afterEach(() => fs.rmSync(home, { recursive: true, force: true }));
+
+/** What the service wrote about the last save, and how many GB are free. */
+const health = (save: string | undefined, free: number) => {
+  write("lib/health", scriptOf("health.sh"), 0o755);
+  if (save !== undefined) write("run/away/out/save", save);
+  write("free", `${free}`);
+  program("df", `printf ' Avail\\n  %sG\\n' "$(cat "${home}/free")"`);
+};
+const minutesAgo = (minutes: number) => Math.floor(Date.now() / 1000) - minutes * 60;
 
 /** One round, and which packages it brought. */
 const round = () => {
@@ -335,4 +348,102 @@ it("says how to get a command that is not there, and installs nothing", () => {
   assert.include(missing("nosuchcommand"), "Neither Ubuntu nor mise has a command with this name");
   assert.include(missing("--help"), "Neither Ubuntu nor mise has a command with this name");
   assert.isFalse(fs.existsSync(at("installed")));
+});
+
+it("tells each session what is wrong with the saves and the disk, for as long as it is, and the doctor says the same", () => {
+  const news = () => run("news.sh", "", [], '{"session_id":"00000000-0000-4000-8000-000000000001","source":"startup"}').out;
+  const doctor = () => run("doctor.sh").out;
+  // Not known yet, such as just after a restart.
+  health(undefined, 50);
+  assert.strictEqual(news(), "");
+  assert.include(doctor(), "-     When it was last saved is not known yet");
+  health(`${minutesAgo(4)}\n\n`, 50);
+  assert.strictEqual(news(), "");
+  assert.match(doctor(), /^ok {4}the last save: work until 4 minutes ago\nok {4}disk for \/: 50 GB free\nok {4}disk for \/tmp: 50 GB free$/mu);
+
+  // Also if the user wants no updates.
+  write("state/no-updates", "");
+  health(`${minutesAgo(4)}\nThe storage cannot be reached. Work continues, but nothing is saved.\n`, 50);
+  for (const _ of [1, 2]) assert.match(news(), /^Something is wrong with this workspace\. the last save: work until 4 minutes ago\. The storage cannot be reached\. .*`roamspace doctor`.* tell the user in one line, with what to do\.$/u);
+  assert.match(doctor(), /^WARN {2}the last save: work until 4 minutes ago\n {6}The storage cannot be reached\./mu);
+  health("0\nThe storage cannot be reached.\n", 50);
+  assert.include(news(), "not since the service started. The storage cannot be reached.");
+  // The service does not run anymore, or an upload takes long.
+  health(`${minutesAgo(21)}\n\n`, 50);
+  assert.match(news(), /work until 21 minutes ago\. No newer save is done yet.*`roamspace list`/u);
+  health(`${minutesAgo(4)}\n\n`, 9);
+  assert.match(news(), /disk for \/: 9 GB free\. .*du -xhd2 \/ .*\n.*disk for \/tmp: 9 GB free/u);
+  assert.include(doctor(), "WARN  disk for /tmp: 9 GB free");
+  health(`${minutesAgo(4)}\n\n`, 1);
+  assert.include(doctor(), "FAIL  disk for /: 1 GB free");
+  assert.strictEqual(run("doctor.sh").status, 1);
+  health(`${minutesAgo(4)}\n\n`, 50);
+  assert.strictEqual(news(), "");
+});
+
+it("tells the relay's reviewer nothing, and keeps the news for an agent", () => {
+  health(`${minutesAgo(40)}\n\n`, 50);
+  write("state/system-note", "Something is gone.");
+  assert.strictEqual(run("news.sh", "").out.match(/Something is/gu)?.length, 2);
+  write("state/system-note", "Something is gone.");
+  const { stdout } = spawnSync("bash", ["-c", scriptOf("news.sh")], { env: { ...settings(), ROAMSPACE_REVIEWER: "1" }, encoding: "utf8", input: "" });
+  assert.strictEqual(stdout, "");
+  assert.isTrue(fs.existsSync(at("state/system-note")));
+});
+
+it("says whether there is a GPU", () => {
+  health(undefined, 50);
+  assert.match(run("doctor.sh").out, /^- {5}A GPU is not there\. .*--devices`$/mu);
+  write("dri/renderD128", "");
+  assert.match(run("doctor.sh").out, /^ok {4}GPU$/mu);
+  fs.rmSync(at("dri"), { recursive: true });
+  write("nvidiactl", "");
+  assert.match(run("doctor.sh").out, /^ok {4}GPU$/mu);
+});
+
+it("deletes old caches only while the disk is almost full, and only whole folders that nobody uses", async () => {
+  const cache = (...names: string[]) => at("tmp-cache", ...names);
+  /** A day is two seconds here. Each folder that it deletes makes 4 GB free. */
+  const tidy = () => {
+    program("sync", `echo $(($(cat "${home}/free") + 4)) > "${home}/free"`);
+    const text = scriptOf("upkeep.sh", "tidy").replace("1 day ago", "2 seconds ago");
+    return spawnSync("bash", ["-c", text, "upkeep"], { env: settings(), encoding: "utf8" });
+  };
+  const left = () => fs.readdirSync(cache()).sort();
+  const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+  write("outside/work", "mine");
+  write("tmp-cache/go-mod/module/file", "x");
+  fs.chmodSync(cache("go-mod/module"), 0o500);
+  fs.symlinkSync(at("outside"), cache("go-mod/link"));
+  fs.symlinkSync(at("outside"), cache("a-link"));
+  await pause(20);
+  for (const name of ["open", "runs"]) write(`tmp-cache/${name}/file`, "x");
+  fs.copyFileSync("/bin/bash", cache("runs/engine"));
+  fs.chmodSync(cache("runs/engine"), 0o755);
+  await pause(20);
+  write("tmp-cache/npm one/file", "x");
+  await pause(20);
+  write("tmp-cache/pip/file", "x");
+  const users = [
+    spawn("bash", ["-c", `exec 7< "${cache("open/file")}"; echo here; read -r`], { stdio: ["pipe", "pipe", "ignore"] }),
+    spawn(cache("runs/engine"), ["-c", "echo here; read -r"], { stdio: ["pipe", "pipe", "ignore"] }),
+  ];
+  await Promise.all(users.map((one) => new Promise((resolve) => one.stdout!.once("data", resolve))));
+  await pause(3000);
+  write("tmp-cache/fresh/file", "x");
+  const all = ["a-link", "fresh", "go-mod", "npm one", "open", "pip", "runs"];
+
+  health(undefined, 50);
+  tidy();
+  assert.deepStrictEqual(left(), all);
+  // The oldest ones first, until there is room.
+  health(undefined, 5);
+  const { stdout } = tidy();
+  assert.deepStrictEqual(left(), ["a-link", "fresh", "open", "pip", "runs"], stdout);
+  assert.match(stdout, /this old cache goes: .*go-mod\n.*this old cache goes: .*npm one\n$/u);
+  health(undefined, 0);
+  tidy();
+  assert.deepStrictEqual(left(), ["a-link", "fresh", "open", "runs"]);
+  for (const one of users) one.stdin!.end();
+  assert.strictEqual(fs.readFileSync(at("outside/work"), "utf8"), "mine");
 });
