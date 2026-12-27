@@ -120,6 +120,37 @@ it.live("the status of one workspace asks for that one only, and says until when
   }),
 );
 
+it.live("a workspace with a broken file on this machine is named, and the others are still shown and checked", () =>
+  Effect.gen(function* () {
+    vi.stubGlobal("fetch", () => Promise.reject(new Error("offline")));
+    const { exitCode } = process;
+    yield* Effect.addFinalizer(() => Effect.sync(() => {
+      vi.unstubAllGlobals();
+      process.exitCode = exitCode;
+    }));
+    // It sorts before the good one.
+    const records = { demo: RECORD, broken: { ...RECORD, machine: "there" } };
+    program("bin/podman", `case "$*" in *" ps "*|"ps "*) printf 'roamspace-c\\trunning\\n';; esac`);
+    const lease = "home/workspaces/broken/lease.json";
+    for (const damage of [() => NodeFS.symlinkSync("lease.json", at(lease)), () => put(lease, "")]) {
+      NodeFS.mkdirSync(at("home/workspaces/broken"), { recursive: true });
+      NodeFS.rmSync(at(lease), { force: true });
+      damage();
+      const shown = yield* run(["list"], { records });
+      assert.match(shown, /^demo: here \(running\)/mu);
+      assert.match(shown, /^broken: this machine cannot tell if it is here\. Could not use .+$/mu);
+      assert.lengthOf(shown.match(/^broken/gmu)!, 1);
+      NodeFS.rmSync(at("ran"), { force: true });
+      process.exitCode = 0;
+      const checked = yield* run(["doctor"], { records });
+      assert.match(checked, /^broken\nFAIL {2}This machine cannot tell if it is here\n {6}Could not use .+$/mu);
+      assert.match(checked, /^demo$/mu);
+      assert.isTrue(ran().some((line) => line.includes("workspace-doctor")));
+      assert.strictEqual(process.exitCode, 1);
+    }
+  }).pipe(Effect.scoped),
+);
+
 it.live("an update never waits for an answer that nobody can give", () =>
   Effect.gen(function* () {
     const refusal = "refused: Not a terminal, so nothing changed. Confirm with --yes.";

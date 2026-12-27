@@ -177,6 +177,11 @@ export interface WorkspaceStatus {
   readonly silence?: string;
 }
 
+export interface Unread {
+  readonly name: string;
+  readonly why: string;
+}
+
 /** The newest ones that a search looks at. That is a few days without thinning, and much longer with it. */
 const MOST_SEARCHED = 1000;
 /** Then nobody starts a released workspace just now. */
@@ -258,9 +263,11 @@ export class WorkspaceHost extends Context.Service<
     ) => Effect.Effect<number, WorkspaceHostError>;
     /** Workspaces with anything on this machine. */
     readonly local: Effect.Effect<ReadonlyArray<string>>;
-    /** Those, and all others in the bucket. `missing` says why the others are not there. */
+    /** Those of which this machine cannot read what it has. So it cannot tell either if they are here. */
+    readonly unread: Effect.Effect<ReadonlyArray<Unread>>;
+    /** All of those, and all others in the bucket. `missing` says why the others are not there. */
     readonly all: Effect.Effect<
-      { readonly workspaces: ReadonlyArray<WorkspaceStatus>; readonly missing: string | null },
+      { readonly workspaces: ReadonlyArray<WorkspaceStatus>; readonly unread: ReadonlyArray<Unread>; readonly missing: string | null },
       WorkspaceHostError
     >;
     /** What `all` says of this one, without a look at the others. */
@@ -1250,6 +1257,16 @@ const make = Effect.fn("WorkspaceHost.make")(function* (options: {
     return names;
   }).pipe(Effect.orElseSucceed(() => []));
 
+  const unread = Effect.gen(function* () {
+    const found: Unread[] = [];
+    // Not what is no workspace, such as `lost+found`.
+    for (const name of (yield* fs.readDirectory(options.directory)).filter((entry) => /^[a-z0-9-]+$/u.test(entry))) {
+      const lease = yield* Effect.result(readLease(name));
+      if (lease._tag === "Failure") found.push({ name, why: lease.failure.message.replace(/\s+/gu, " ") });
+    }
+    return found;
+  }).pipe(Effect.orElseSucceed((): Unread[] => []));
+
   /** Not a name that was only used before. */
   const isThere = ({ record }: WorkspaceStatus) => record !== null && record?.state !== "deleted";
   const one: WorkspaceHost["Service"]["one"] = Effect.fn("WorkspaceHost.one")(function* (name) {
@@ -1259,7 +1276,9 @@ const make = Effect.fn("WorkspaceHost.make")(function* (options: {
     return { workspaces: isKnown ? [found] : [], missing: found.silence ?? null };
   });
   const all = Effect.gen(function* () {
-    const here: ReadonlyArray<string> = yield* localNames;
+    const broken = yield* unread;
+    const isRead = (name: string) => !broken.some((one) => one.name === name);
+    const here: ReadonlyArray<string> = (yield* localNames).filter(isRead);
     const look = (names: ReadonlyArray<string>) => Effect.forEach(names, status, { concurrency: 10 });
     const names = Effect.match(records.names, {
       onSuccess: (stored) => ({ stored, missing: null }),
@@ -1267,8 +1286,8 @@ const make = Effect.fn("WorkspaceHost.make")(function* (options: {
     });
     // At the same time, because without an answer each waits a while.
     const [{ stored, missing }, mine] = yield* Effect.all([names, look(here)], { concurrency: 2 });
-    const others = yield* look(stored.filter((name) => !here.includes(name)));
-    return { workspaces: [...mine, ...others.filter(isThere)], missing };
+    const others = yield* look(stored.filter((name) => !here.includes(name) && isRead(name)));
+    return { workspaces: [...mine, ...others.filter(isThere)], unread: broken, missing };
   });
 
   return WorkspaceHost.of({
@@ -1293,6 +1312,7 @@ const make = Effect.fn("WorkspaceHost.make")(function* (options: {
     exec,
     enter,
     local: localNames,
+    unread,
     all,
     one,
   });

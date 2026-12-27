@@ -1160,6 +1160,36 @@ it.effect("one workspace is looked up without the others, and nothing that all o
   ).pipe(provide),
 );
 
+it.effect("a workspace of which this machine cannot read what it has hides no other one", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const world = yield* makeWorld;
+      const a = world.machine("a");
+      const fs = yield* FileSystem.FileSystem;
+      yield* a.start({ create: { image } });
+      const { record } = world.objects.get(NAME)!;
+      world.objects.set("other", { record: { ...record, machine: "b" }, etag: "1" });
+      const lease = `${a.disk}/other/lease.json`;
+      yield* fs.makeDirectory(`${a.disk}/other`);
+      yield* fs.makeDirectory(`${a.disk}/lost+found`);
+      yield* fs.symlink("lease.json", `${a.disk}/lost+found/lease.json`);
+      for (const damage of [fs.symlink("lease.json", lease), fs.writeFileString(lease, "")]) {
+        yield* fs.remove(lease, { force: true });
+        yield* damage;
+        for (const isOffline of [false, true]) {
+          if (isOffline) world.offline.add("a");
+          const { workspaces, unread, missing } = yield* a.all;
+          assert.deepStrictEqual(workspaces.map(({ name }) => name), [NAME]);
+          assert.deepStrictEqual(unread.map(({ name }) => name), ["other"]);
+          assert.match(unread[0]!.why, /^Could not use this machine's workspace files\. .+$/u);
+          assert.strictEqual(missing !== null, isOffline);
+          world.offline.delete("a");
+        }
+      }
+    }),
+  ).pipe(provide),
+);
+
 it.effect("the time of a save says which work is in it, also with a slow upload and a crash at any step", () =>
   atEveryStep((at, when) =>
     Effect.scoped(

@@ -22,7 +22,7 @@ import { CAP_CURRENCY, spentIn } from "./budget.ts";
 import type { Offer } from "./clouds.ts";
 import { judge, show } from "./doctor.ts";
 import { install, isNewer, newest } from "./update.ts";
-import type { WorkspaceHost, WorkspaceStatus } from "./Host.ts";
+import type { Unread, WorkspaceHost, WorkspaceStatus } from "./Host.ts";
 import { describeImage, imageForT3 } from "./image.ts";
 import { OWN } from "./pool.ts";
 import { CLOUDS } from "./providers.ts";
@@ -491,6 +491,7 @@ const moveCommand = Command.make("move", {
 
 const isGone = (record: WorkspaceStatus["record"]): record is null =>
   record === null || record?.state === "deleted" || record?.state === "deleting";
+const unreadLine = ({ name, why }: Unread) => `${name}: this machine cannot tell if it is here. ${why}`;
 const lastSave = (record: WorkspaceStatus["record"]) =>
   record?.savedAt ? `work until ${clockTime(Date.parse(record.savedAt))}` : "never";
 const problemOf = Effect.fnUntraced(function* (
@@ -725,8 +726,9 @@ const thinCommand = Command.make("thin", {
           );
         yield* Console.log(`Each workspace ${given ? "will keep" : "keeps"} ${describeKeep(keep)}, and always the newest one.`);
         const host = yield* machine.host;
-        const { workspaces, missing } = yield* host.all;
+        const { workspaces, unread, missing } = yield* host.all;
         if (missing !== null) return yield* usage(missing);
+        for (const one of unread) yield* Console.log(`  ${unreadLine(one)}`);
         // From the saves themselves, so this also shows when a machine does not do its work.
         yield* Effect.forEach(
           workspaces.filter(({ record }) => record !== undefined && !isGone(record)),
@@ -774,12 +776,12 @@ const listCommand = Command.make("list", {
         const host = yield* machine.host;
         const only = Option.getOrUndefined(flags.name);
         if (only !== undefined) yield* checkName(only);
-        const { workspaces, missing } = only === undefined ? yield* host.all : yield* host.one(only);
+        const { workspaces, unread, missing } = only === undefined ? yield* host.all : { ...(yield* host.one(only)), unread: [] };
         const rentals = (yield* machine.rentals).filter(({ name }) => only === undefined || name === only);
         if (only !== undefined && workspaces.length === 0)
           return yield* usage(`${missing === null ? `There is no workspace named ${only}.` : `This machine cannot tell whether there is a workspace named ${only}. ${missing}`} See all with \`roamspace list\`.`);
         if (missing !== null) yield* Console.log(only === undefined ? `Workspaces of your other machines are not in this list. ${missing}` : missing);
-        else if (workspaces.length === 0 && rentals.length === 0) yield* Console.log("No workspaces yet.");
+        else if (workspaces.length === 0 && unread.length === 0 && rentals.length === 0) yield* Console.log("No workspaces yet.");
         for (const workspace of workspaces) {
           const { name, record, owned, container, kept } = workspace;
           const problem = yield* problemOf(machine, workspace);
@@ -810,6 +812,7 @@ const listCommand = Command.make("list", {
             ].join("\n"),
           );
         }
+        for (const one of unread) yield* Console.log(unreadLine(one));
         const lending = only === undefined ? yield* machine.lending : undefined;
         if (lending !== undefined) {
           const loans = lending === "unknown" ? [] : lending.loans;
@@ -933,7 +936,12 @@ const doctorCommand = Command.make("doctor", homeFlag).pipe(
         yield* Console.log(["This machine", ...findings.map(show)].join("\n"));
         const host = yield* machine.host;
         let failed = findings.some(({ state }) => state === "fail");
-        for (const name of yield* host.local) {
+        const unread = yield* host.unread;
+        for (const { name, why } of unread) {
+          yield* Console.log(`\n${name}\n${show({ state: "fail", about: "This machine cannot tell if it is here", detail: why })}`);
+          failed = true;
+        }
+        for (const name of (yield* host.local).filter((name) => !unread.some((one) => one.name === name))) {
           if ((yield* host.status(name)).container !== "running") continue;
           yield* Console.log(`\n${name}`);
           const code = yield* host.enter(name, ["sh", "-c", "command -v workspace-doctor > /dev/null || { echo 'WARN  It runs on an older image. Restart it once: roamspace restart'; exit 0; }; exec workspace-doctor"], false);
