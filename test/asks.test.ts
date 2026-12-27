@@ -51,14 +51,21 @@ it("takes a command for the owner only if they can see exactly what it is", () =
     [[undefined, undefined], ["it\u2019s\nfull", "df -h"]].sort(),
   );
   // The largest one that is allowed, in the largest form.
-  put(1, { ...good, command: `a\n${"\"".repeat(15_998)}`, why: "\u2019".repeat(500), thread: "mcp:00000000-0000", step: "0123456789abcdef/12" });
+  put(1, { ...good, command: `a\n${"\"".repeat(15_998)}`, why: "\u2019".repeat(500), thread: `thread:delegated-task:command%3Amcp%3A${"%25E2".repeat(990)}`, step: "0123456789abcdef/12" });
   assert.strictEqual(take()[0]!.ask!.command!.length, 16_000);
   for (const change of [
     { command: "" }, { command: " " }, { command: " \n" }, { command: "a\tb" }, { command: "echo \u202e" }, { command: "\u001b[2K" },
-    { command: "x".repeat(16_001) }, { thread: "../x" }, { step: "x/1" }, { command: 1 }, { why: "" }, { why: " \n" }, { why: "x".repeat(501) },
+    { command: "x".repeat(16_001) }, { thread: "a b" }, { thread: "" }, { thread: "a\u001b[2K" }, { thread: "x".repeat(5001) }, { step: "x/1" }, { command: 1 }, { why: "" }, { why: " \n" }, { why: "x".repeat(501) },
   ]) {
     put(1, { ...good, ...change });
     assert.deepStrictEqual(take(), [{ id: `${ID}1`, ask: null }], JSON.stringify(change));
+  }
+});
+
+it("takes the ID of any thread, also of one that an agent delegated", () => {
+  for (const thread of ["mcp:00000000-0000", "thread:delegated-task:command%3Amcp%3Abbc7b6dc-a866-4593-b968-fe0651af7b04%3Adelegate-task%3Aroamspace-63-pr2-build-1", "thread:delegated-task:a!b~c*d'e(f)"]) {
+    put(1, { at: Date.now(), ask: "rent", size: "small", thread });
+    assert.strictEqual(take()[0]!.ask?.thread, thread);
   }
 });
 

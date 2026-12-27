@@ -343,16 +343,27 @@ Agents put `away` in front of heavy commands. You can do the same in a T3 Code t
 
 | Command | What it does |
 | --- | --- |
-| `away pnpm test` | Runs on the machine that this project used last. Without an extra machine, it runs at home |
+| `away pnpm test` | Runs on the machine of yours that this project used last. If the workspace uses none, it runs at home |
 | `away --on my-server pnpm test` | Runs there, and gets that machine first if needed. Several can run at the same time |
-| `away --status` | Shows CPU, load over 1, 5 and 15 minutes, and memory of all machines, and which are free |
+| `away --on rented-large pnpm test` | Runs on a rented machine. Commands only go there by name |
+| `away --status` | Shows CPU, load over 1, 5 and 15 minutes, and memory of all machines, which are free, and what is left to rent for |
 | `away --back dist pnpm build` | Also brings back what changed in `dist` |
 | `away --send data python train.py` | Also sends `data`, which Git ignores |
+| `away --env NPM_TOKEN pnpm publish` | Gives the command this variable from home. Nobody sees its value in a list of processes or a log |
 | `away 'pnpm build && pnpm test'` | Use quotes for more than one command |
 
 Agents can use several machines at the same time, and several workspaces can use the same machine:
 
 ![Two workspaces on your machine. Agents in demo run a part of the tests on my-server, a part on old-pc and a build on a rented machine, all at the same time. Agents in site use my-server too. Each workspace has its own container there.](images/machines.svg)
+
+**The last line of `away` says what came of it**, and whether to run it again. Only a command that ran at home and worked has
+no such line. The exit code alone does not say it:
+
+| Exit code | What the last line says |
+| --- | --- |
+| 0 | It worked |
+| 75 | Nothing ran, or nobody knows how far it got, or it worked and not all files came back as asked |
+| Any, also 75 | The command itself ended with it |
 
 This is what happens with one command:
 
@@ -367,12 +378,16 @@ This is what happens with one command:
   project asks for, in files such as `rust-toolchain.toml` and `.nvmrc`.
 - **A new copy sets itself up, once.** It runs the Setup action from
   [`t3.json`](https://github.com/pingdotgg/t3code/blob/main/docs/user/t3-json.md) (`runOnWorktreeCreate`). If there is
-  none, run the install with `away`. Do that again when packages change.
+  none, `away` says so once: then run the install with `away`. Do that again when packages change.
 - **Each machine has its own copy**, with what was installed there. So a project stays on one machine, unless `--on`
   says otherwise.
 - **Every command starts with your files as they are at home.** Commands in one project can wait for each other if
   files or the branch changed in between, or with `--back` or `--send`.
-- **A file that also changed at home stays as it is**, and nothing at home is ever removed.
+- **A file that also changed at home stays as it is**, and nothing at home is ever removed. With `--back`, the one of
+  the command comes beside it, such as `report.pdf.from-my-server`. That is a new file of the project, so it also goes
+  along with the next command until you remove it. Files that can start programs or hold secrets do not come beside
+  another one.
+- **Variables do not go along**, unless you name them with `--env`.
 - **When a machine ends, its copies are deleted**, with everything that you did not get with `--back`.
 - **`away` looks at names, not at contents.** It keeps new files such as `.env` or `*.pem` at home. A password in any
   other file goes along, and so does what was committed once.
@@ -392,7 +407,8 @@ roamspace machine lend --off   # to stop, also during a command
 ```
 
 Agents in all your workspaces can then use it, for free. If a workspace has no extra machine and its own one is
-overloaded, `away` gets the best free one by itself, for the next commands. It never rents by itself.
+overloaded, `away` gets the best free one by itself, for the next commands. It never rents by itself, and never uses a
+rented machine by itself.
 
 | | |
 | --- | --- |
@@ -433,6 +449,9 @@ roamspace burst demo --size large --hours 2   # or --on my-server instead of --s
 roamspace burst demo --stop                   # or --stop --on rented-large
 ```
 
+Then tell your agent to use it, such as "run the tests on rented-large". It runs `away --on rented-large pnpm test`. Agents
+also see it in `away --status`, and when a command runs at home while it is there.
+
 **Agents can rent only within a budget:**
 
 ```sh
@@ -441,8 +460,9 @@ roamspace cloud budget aws --month 5 --sizes c7i-flex.large,c7i.xlarge --for dem
 roamspace cloud budget --total 8 --for demo   # at most, for all providers together. To end that: --total none
 ```
 
-Agents rent with `away --rent default`, and use it with `away --on rented-default <command>`. Asking again for the same
-size gives the same machine, unless they add `--another`. [How that works](how-it-works.md#how-an-agent-gets-one)
+Agents see sizes and prices with `away --rent`, rent with `away --rent default`, and use it with
+`away --on rented-default <command>`. Asking again for the same size gives the same machine, unless they add `--another`.
+[How that works](how-it-works.md#how-an-agent-gets-one)
 
 | | You, with `burst` | Agents, with `--rent` |
 | --- | --- | --- |
@@ -453,13 +473,15 @@ size gives the same machine, unless they add `--another`. [How that works](how-i
 
 - **If it goes over the budget or the maximum,** the agent asks you with a card in the chat, such as **Approve $0.41 for
   c7i.xlarge at aws, 2 h (K7QF)**. That is for this one machine. If you see no card, type `approve $0.41 K7QF`. A size or number
-  of hours that you did not allow needs another budget. [How that works](how-it-works.md#how-an-agent-gets-one)
+  of hours that you did not allow needs another budget. Did your agent delegate the work to another thread? Then you can
+  answer in both. [How that works](how-it-works.md#how-an-agent-gets-one)
 - **`--for demo,site`** gives each workspace this budget for itself. `roamspace cloud budget` shows all budgets, what
   agents rented and what it cost. Months are in UTC, and a rental that goes past the end of one counts in full in both.
 - **To stop it,** use `roamspace cloud budget --off`, or name a provider, or add `--for demo` for one workspace. What
   agents rented is then deleted, also during a command.
-- **The provider sees the projects that go there**, with their Git history. Agents with a budget send them without
-  asking you. So keep a project that must stay on your machines in a workspace for which nobody rents.
+- **The provider sees the projects that go there**, with their Git history. A project only goes there if a command names
+  the rented machine, with `--on`. But agents can do that without asking you. So keep a project that must stay on your
+  machines in a workspace for which nobody rents.
 - **The budget is no limit on your bill.** It counts the price per hour of what agents rent, not taxes, the plan, or
   your own `burst`. At AWS and Google, data that leaves the machine can cost extra. Check the provider's dashboard
   now and then. Agents only rent at Boat while it cannot charge for extra starts. Boat's own tool turns that off:
@@ -565,9 +587,10 @@ Command:    truncate -s 0 /var/log/shop/debug.log
 
 `roamspace relay demo` shows what was asked, what the second AI said, and what you decided.
 
-- **What you asked for** is what you wrote in the thread until then, and what you gave to `roamspace relay`. The last
-  words count most. "Yes" agrees to what the agent proposed right before it, once, and to no more. Your answer on a
-  question card counts too, and the question on it counts as the agent's words.
+- **What you asked for** is what you wrote until then in the thread, or in the one that delegated the work to it, and
+  what you gave to `roamspace relay`. The last words count most. "Yes" agrees to what the agent proposed right before
+  it, once, and to no more. Your answer on a question card counts too, and the question on it counts as the agent's
+  words.
 - **A command that you asked for also runs by itself if its risk is high.** Is that not what you want? Choose `e`.
 - **The second AI can be wrong**, and it never sees output. It is Claude Code in the workspace, with your sign-in.
   Without a sign-in, everything needs your approval.
