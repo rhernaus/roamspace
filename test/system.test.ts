@@ -430,3 +430,56 @@ it("tells each session what is wrong with the saves and the disk, for as long as
   health(`${minutesAgo(4)}\n\n`, 50);
   assert.strictEqual(news(), "");
 });
+
+it("deletes old caches only while the disk is almost full, and only whole folders that nobody uses", async () => {
+  const cache = (...names: string[]) => at("tmp-cache", ...names);
+  /** A day is two seconds here. Each folder that it deletes makes 4 GB free. */
+  const tidy = () => {
+    program("sync", `echo $(($(cat "${home}/free") + 4)) > "${home}/free"`);
+    const text = scriptOf("upkeep.sh", "tidy").replace("1 day ago", "2 seconds ago");
+    return spawnSync("bash", ["-c", text, "upkeep"], { env: settings(), encoding: "utf8" });
+  };
+  const left = () => fs.readdirSync(cache()).sort();
+  const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+  write("outside/work", "mine");
+  write("tmp-cache/go-mod/module/file", "x");
+  fs.chmodSync(cache("go-mod/module"), 0o500);
+  fs.symlinkSync(at("outside"), cache("go-mod/link"));
+  fs.symlinkSync(at("outside"), cache("a-link"));
+  await pause(20);
+  for (const name of ["open", "runs"]) write(`tmp-cache/${name}/file`, "x");
+  fs.copyFileSync("/bin/bash", cache("runs/engine"));
+  fs.chmodSync(cache("runs/engine"), 0o755);
+  await pause(20);
+  write("tmp-cache/npm one/file", "x");
+  await pause(20);
+  write("tmp-cache/pip/file", "x");
+  const users = [
+    spawn("bash", ["-c", `exec 7< "${cache("open/file")}"; echo here; read -r`], { stdio: ["pipe", "pipe", "ignore"] }),
+    spawn(cache("runs/engine"), ["-c", "echo here; read -r"], { stdio: ["pipe", "pipe", "ignore"] }),
+  ];
+  await Promise.all(users.map((one) => new Promise((resolve) => one.stdout!.once("data", resolve))));
+  await pause(3000);
+  write("tmp-cache/fresh/file", "x");
+  const all = ["a-link", "fresh", "go-mod", "npm one", "open", "pip", "runs"];
+
+  health(undefined, 50);
+  tidy();
+  assert.deepStrictEqual(left(), all);
+  // The oldest ones first, until there is room.
+  health(undefined, 5);
+  const { stdout } = tidy();
+  assert.deepStrictEqual(left(), ["a-link", "fresh", "open", "pip", "runs"], stdout);
+  assert.match(stdout, /this old cache goes: .*go-mod\n.*this old cache goes: .*npm one\n$/u);
+  health(undefined, 0);
+  tidy();
+  assert.deepStrictEqual(left(), ["a-link", "fresh", "open", "runs"]);
+  // If the folder itself is a link, someone keeps other things there.
+  await Promise.all(users.map((one) => new Promise((resolve) => (one.once("exit", resolve), one.stdin!.end()))));
+  fs.renameSync(cache(), at("elsewhere"));
+  fs.symlinkSync(at("elsewhere"), cache());
+  await pause(2500);
+  tidy();
+  assert.deepStrictEqual(left(), ["a-link", "fresh", "open", "runs"]);
+  assert.strictEqual(fs.readFileSync(at("outside/work"), "utf8"), "mine");
+});

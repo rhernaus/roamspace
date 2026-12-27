@@ -35,7 +35,9 @@ Each one is a btrfs subvolume of your user, with two folders:
 
 - **Why two?** The service reads and writes in `state`. If that were a folder in `system`, an agent could replace it with a link to
   files of your machine.
-- **`/tmp`** is a folder of the machine. It is empty at each start, and in no save. Most caches are there.
+- **`/tmp`** is a folder of the machine. It is empty at each start, and in no save. Most caches are there. If the disk
+  has less than 10 GB left, roamspace deletes whole folders in `/tmp/cache` in which nothing was written for a day and that no
+  program uses, the oldest first. The store of pnpm is in the home folder, because what `pnpm add -g` installs are links into it.
 - **The programs of roamspace and T3 Code** are in `/opt/roamspace`. Each machine has them once per version, and a workspace can
   only read them. So a new version arrives with a restart, whatever an agent changed.
 - **The numbers of users** mean the same on each machine. The workspace's user is always 1000 inside, and your own user outside.
