@@ -12,6 +12,7 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeHttpClient from "@effect/platform-node/NodeHttpClient";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { afterEach, assert, beforeEach, it } from "@effect/vitest";
+import { AwsV4Signer } from "aws4fetch";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import { HttpClient, HttpClientResponse } from "effect/http";
@@ -47,18 +48,28 @@ const startUnit = (unit: string) => {
   children.push(spawn(program!, args, { env, stdio: "ignore" }));
 };
 
-type Store = { isOn: boolean; port?: string; readonly objects: Map<string, { text: string; etag: string }> };
+type Store = { isOn: boolean; port?: string; secret?: string; readonly objects: Map<string, { text: string; etag: string }> };
+
+/** Whether a request has the signature that this secret gives. */
+const isSigned = async (url: string, method: string, headers: Readonly<Record<string, string>>, secretAccessKey: string) => {
+  const [, accessKeyId, names] = /Credential=(\w+)\/.*SignedHeaders=([^,]+)/u.exec(headers.authorization ?? "") ?? [];
+  if (accessKeyId === undefined) return false;
+  const signed = Object.fromEntries(names!.split(";").flatMap((name) => (name === "host" ? [] : [[name, headers[name]!]])));
+  const again = await new AwsV4Signer({ url, method, headers: signed, accessKeyId, secretAccessKey, service: "s3", region: "us-east-1", datetime: headers["x-amz-date"]! }).sign();
+  return again.headers.get("authorization") === headers.authorization;
+};
 
 /** All machines of one owner, with one tailnet. The storage behind each address is that of the machine that has it. */
 const world = () => {
   const tailnet = new Map<string, Store>();
   const httpOf = (mine: Store) => HttpClient.make((asked) =>
-    Effect.sync(() => {
+    Effect.promise(async () => {
       const url = new URL(asked.url);
       const reply = (status: number, text = "", etag = "") =>
         HttpClientResponse.fromWeb(asked, new Response([204, 304].includes(status) ? null : text, { status, headers: { etag } }));
       const at = url.hostname === "127.0.0.1" ? (url.port === mine.port ? mine : undefined) : tailnet.get(url.origin);
       if (at?.isOn !== true) return reply(503);
+      if (!(await isSigned(asked.url, asked.method, asked.headers, at.secret!))) return reply(403);
       const store = at.objects;
       const now = store.get(url.pathname);
       if (asked.method === "GET") return now ? reply(200, now.text, now.etag) : reply(404);
@@ -95,6 +106,7 @@ const world = () => {
       }
       if (/^systemctl --user (?:restart|enable --now) roamspace-storage\.service$/u.test(line)) {
         mine.port = /127\.0\.0\.1:(\d+)/u.exec(fs.readFileSync(unit, "utf8"))![1]!;
+        mine.secret = /ROOT_SECRET_KEY=(.*)/u.exec(fs.readFileSync(path.join(home, "storage/server.env"), "utf8"))![1]!;
         mine.isOn = true;
         if (REAL !== undefined && children.length === 0) startUnit(unit);
       }
@@ -345,6 +357,39 @@ it.live.skipIf(REAL !== undefined)("the machine with the storage keeps it when a
     assert.strictEqual((yield* one.setup(back.storage, back.saveKey)).keeps, path.join(one.home, "storage"));
     assert.deepStrictEqual(one.read("storage.json"), before);
     assert.isTrue(one.mine.isOn);
+  }),
+);
+
+it.live.skipIf(REAL !== undefined)("a removed machine has no access anymore, and the others do as soon as they have the new key", () =>
+  Effect.gen(function* () {
+    const { machine } = world();
+    const [one, two, off, gone] = [machine("one"), machine("two"), machine("off"), machine("gone")];
+    yield* one.setup(null);
+    const add = (other: typeof two) =>
+      Effect.flatMap(one.use((it) => it.invite("other", false)), ({ storage, saveKey }) => other.setup(storage, saveKey));
+    for (const other of [two, off, gone]) yield* add(other);
+    yield* one.use((it) => it.addPeer("gone", { target: "gone", command: "roamspace" }));
+    /** Whether it can write in the storage, with what it has. */
+    const canSave = (other: typeof two) =>
+      WorkspaceRecords.pipe(
+        Effect.flatMap(({ objects }) => objects.write("a", "b")),
+        Effect.provide(recordsOf(other.read("storage.json")).pipe(Layer.provide(Layer.mergeAll(NodeCrypto.layer, other.web)))),
+        Effect.match({ onSuccess: () => true, onFailure: (error) => (error.rejected ? false : assert.fail(error.message)) }),
+      );
+    const all = Effect.forEach([one, two, off, gone], canSave);
+    assert.deepStrictEqual(yield* all, [true, true, true, true]);
+    const { address } = one.read("storage.json");
+
+    yield* one.use((it) => it.replaceKey(null));
+    yield* one.use((it) => it.forgetMachine("gone"));
+    assert.deepStrictEqual(yield* all, [true, false, false, false]);
+    assert.deepStrictEqual(one.read("machines.json"), {});
+    assert.strictEqual(one.read("storage.json").address, address);
+    yield* add(two);
+    assert.deepStrictEqual(yield* all, [true, true, false, false]);
+    // It was off, and its owner adds it later.
+    yield* add(off);
+    assert.deepStrictEqual(yield* all, [true, true, true, false]);
   }),
 );
 

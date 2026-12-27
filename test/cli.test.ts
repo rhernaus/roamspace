@@ -1,4 +1,5 @@
 /** What someone sees who types a command, or an agent that runs one. With stand-ins for the engine, SSH and systemd. */
+import { createHash } from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
@@ -31,6 +32,7 @@ vi.mock("../src/Host.ts", async (real) => {
   return { ...actual, layer };
 });
 const { command, version } = await import("../src/cli.ts");
+const { SERVER_VERSION } = await import("../src/ownStorage.ts");
 
 const before = { path: process.env.PATH, home: process.env.HOME, execPath: process.execPath };
 let root = "";
@@ -84,8 +86,26 @@ const RECORD = {
   ...{ version: 2, workspace: "00000000-0000-4000-8000-00000000000d", epoch: 1, claim: "one", machine: "home", image: "own:1" },
   ...{ state: "active", snapshot: "a".repeat(64), savedAt: new Date().toISOString() },
 };
+/** A bucket that keeps what is written, by its path. */
+const bucketOf = (objects: Map<string, string>) =>
+  HttpClient.make((request) =>
+    Effect.sync(() => {
+      const { pathname, searchParams } = new URL(request.url);
+      const reply = (status: number, text: string | null = "") => HttpClientResponse.fromWeb(request, new Response(text, { status, headers: { etag: etagOf(objects.get(pathname)) } }));
+      const etagOf = (text = "") => `"${createHash("md5").update(text).digest("hex")}"`;
+      if (searchParams.has("list-type"))
+        return reply(200, [...objects.keys()].filter((key) => key.includes("/workspaces/")).map((key) => `<Key>${key}</Key>`).join(""));
+      const found = objects.get(pathname);
+      if (request.method === "GET") return found === undefined ? reply(404) : reply(200, found);
+      if (request.method === "DELETE") return objects.delete(pathname), reply(204, null);
+      const { "if-match": match, "if-none-match": none } = request.headers;
+      if ((none === "*" && found !== undefined) || (match !== undefined && match !== etagOf(found))) return reply(412);
+      objects.set(pathname, new TextDecoder().decode(request.body._tag === "Uint8Array" ? request.body.body : undefined));
+      return reply(200);
+    }),
+  );
 /** Runs a command, with a bucket that has these records. Gives what it printed, also if it refused. */
-const run = (args: ReadonlyArray<string>, { records = { demo: RECORD } as Record<string, object>, asked = [] as string[], platform = NodeServices.layer as Layer.Layer<any> } = {}) =>
+const run = (args: ReadonlyArray<string>, { records = { demo: RECORD } as Record<string, object>, asked = [] as string[], bucket = undefined as HttpClient.HttpClient | undefined, platform = NodeServices.layer as Layer.Layer<any> } = {}) =>
   Effect.gen(function* () {
     const http = HttpClient.make((request) =>
       Effect.sync(() => {
@@ -98,7 +118,7 @@ const run = (args: ReadonlyArray<string>, { records = { demo: RECORD } as Record
     const lines: string[] = [];
     const log = vi.spyOn(console, "log").mockImplementation((line) => void lines.push(String(line)));
     const done = yield* Effect.result(Command.runWith(command, { version: "test" })([...args, "--home", at("home")])).pipe(
-      Effect.provide(Layer.mergeAll(platform, NodeCrypto.layer, Layer.succeed(HttpClient.HttpClient, http))),
+      Effect.provide(Layer.mergeAll(platform, NodeCrypto.layer, Layer.succeed(HttpClient.HttpClient, bucket ?? http))),
     );
     log.mockRestore();
     if (done._tag === "Failure") {
@@ -200,6 +220,121 @@ const services = () => {
   program("bin/systemctl", `case "$*" in *is-active*) exit 3;; esac`);
   program("bin/loginctl", "echo yes");
 };
+/**
+ * This machine is home-pc. It added office-pc, my-server, which lends, and old-pc, which is off. Only the storage knows attic-pc.
+ * `prefix` is where the storage has all.
+ */
+const machines = (prefix: string) => {
+  put("home/machine.json", JSON.stringify({ name: "home-pc", engine: ["podman"], dns: [] }));
+  put("home/restic", "#!/bin/sh\n", 0o755);
+  put("home/machines.json", JSON.stringify(Object.fromEntries(["my-server", "office-pc", "old-pc"].map((name) => [name, { target: name, command: at("roamspace") }]))));
+  services();
+  program("bin/ssh", `case "$*" in *" old-pc "*) echo "ssh: connect to host old-pc port 22: Connection timed out" >&2; exit 255;; esac\nexec sh -c "\${@: -1}"`);
+  program("roamspace", `case "$*" in about) echo '{"lacks":[]}';; join) cat >> "${at("invites")}";; esac`);
+  const lender = {
+    ...{ at: Date.now(), version, cpus: 16, memoryGb: 30, memory: { total: 64, used: 4 }, load: [0, 0, 0], overloaded: false },
+    loans: [{
+      ...{ machine: "roamspace-1a2b3c4d", from: "home-pc", name: "demo", image: "own:1", publicKey: "ssh-ed25519 AAAA" },
+      ...{ until: Date.now() + 60_000, idleMinutes: 60, ready: null, problem: null },
+    }],
+  };
+  const objects = new Map([[`${prefix}/lenders.json`, JSON.stringify({ lenders: { "my-server": lender, "office-pc": { ...lender, loans: [] } } })]]);
+  for (const [name, machine] of [["demo", "home-pc"], ["lab", "office-pc"], ["archive", "attic-pc"]])
+    objects.set(`${prefix}/workspaces/${name}.json`, JSON.stringify({ ...RECORD, machine }));
+  return objects;
+};
+const invites = () => (NodeFS.existsSync(at("invites")) ? NodeFS.readFileSync(at("invites"), "utf8") : "");
+const namesIn = (file: string) => Object.keys(JSON.parse(NodeFS.readFileSync(at(file), "utf8")));
+
+it.live("the list of machines says what each can do and has, also if one is off or was not added here", () =>
+  Effect.gen(function* () {
+    const bucket = bucketOf(machines("/b/p"));
+    const shown = (yield* run(["machine", "list"], { bucket })).split("\n");
+    // Whether this machine can run workspaces depends on where the test runs.
+    assert.match(shown[0]!, /^home-pc {5}this machine\. Has demo/u);
+    assert.deepStrictEqual(shown.filter((line) => /^(?!home-pc)\w/u.test(line)), [
+      "my-server   can run workspaces, and lends: 16 CPUs, 64 GB. Used by demo on home-pc",
+      "office-pc   can run workspaces, and lends: 16 CPUs, 64 GB. Has lab",
+      "old-pc      does not answer, or has an older roamspace",
+      "attic-pc    was not added from here. Has archive",
+    ]);
+    // A laptop that is off must not hold up the rest for minutes.
+    assert.isTrue(ran().filter((line) => line.startsWith("ssh ")).every((line) => line.includes("ConnectTimeout=")));
+    program("roamspace", `echo '{"lacks":["Podman"]}'`);
+    assert.include(yield* run(["machine", "list"], { bucket }), "\nmy-server   cannot run workspaces yet, and lends: 16 CPUs, 64 GB. Used by demo on home-pc. To run workspaces, it needs:\n  - Podman\n");
+  }),
+);
+
+it.live("removing a machine gives the storage new keys, and says who still needs them", () =>
+  Effect.gen(function* () {
+    const own = { bucket: "roamspace-0123456789abcdef", port: 7171, accessKeyId: "roamspace", secretAccessKey: "ab".repeat(32) };
+    const objects = machines(`/${own.bucket}/home`);
+    const bucket = bucketOf(objects);
+    const storage = { ...own, endpoint: "http://127.0.0.1:7171", prefix: "home", region: "us-east-1", own: true };
+    put("home/storage.json", JSON.stringify(storage));
+    put("home/storage/keys.json", JSON.stringify(own));
+    put(`home/storage/versitygw-${SERVER_VERSION}`, "");
+    NodeFS.mkdirSync(at("home/storage/data", own.bucket), { recursive: true });
+    program("bin/tailscale", `echo '${JSON.stringify({ TCP: { 8443: { HTTPS: true } }, Web: { "home-pc.example.ts.net:8443": { Handlers: { "/": { Proxy: "http://127.0.0.1:7171" } } } } })}'`);
+    const secret = () => JSON.parse(NodeFS.readFileSync(at("home/storage.json"), "utf8")).secretAccessKey;
+
+    for (const [args, why] of [
+      [["office-pc"], "Not a terminal, so nothing changed. Confirm with --yes."],
+      [["nobody", "--yes"], "There is no machine named nobody. You can remove: my-server, office-pc, old-pc, attic-pc."],
+      [["home-pc", "--yes"], "home-pc is this machine. You can remove: my-server"],
+    ] as const)
+      assert.include(yield* run(["machine", "remove", ...args], { bucket }), `refused: ${why}`);
+    assert.deepStrictEqual([secret(), invites()], [own.secretAccessKey, ""]);
+
+    const shown = yield* run(["machine", "remove", "office-pc", "--yes"], { bucket });
+    for (const line of [
+      "This gives the storage new keys, so that office-pc cannot read or change your saves anymore.",
+      "lab is still there. Do you have that machine? Then first run `roamspace release lab` on it.",
+      "attic-pc was not added from here, so it does not get the new keys, and stops saving until you run here: roamspace machine add <ssh-target>",
+      "✓ The storage has new keys, and office-pc is removed.",
+      "✓ my-server has the new keys.",
+      "✗ old-pc still needs the new keys: old-pc does not answer: ssh: connect to host old-pc port 22: Connection timed out\n  Solve that, and run here: roamspace machine add old-pc",
+      "✗ attic-pc still needs the new keys: run here: roamspace machine add <ssh-target>",
+      "Continue lab from its last save: roamspace start lab --continue-from-last-save",
+    ])
+      assert.include(shown, line);
+    assert.notInclude(shown, "at your provider");
+    assert.match(secret(), /^[0-9a-f]{64}$/u);
+    assert.notStrictEqual(secret(), own.secretAccessKey);
+    const invite = JSON.parse(invites());
+    assert.deepInclude(invite, { removed: "office-pc", login: null });
+    assert.deepInclude(invite.storage, { endpoint: "https://home-pc.example.ts.net:8443", secretAccessKey: secret() });
+    assert.deepStrictEqual(namesIn("home/machines.json"), ["my-server", "old-pc"]);
+    assert.deepStrictEqual(Object.keys(JSON.parse(objects.get(`/${own.bucket}/home/lenders.json`)!).lenders), ["my-server"]);
+
+    // Another machine cannot make keys for it.
+    put("home/storage.json", JSON.stringify({ ...storage, endpoint: "https://attic-pc.example.ts.net:8443" }));
+    NodeFS.renameSync(at("home/storage/keys.json"), at("keys.json"));
+    assert.include(yield* run(["machine", "remove", "my-server", "--yes"], { bucket }), "refused: Only the machine that keeps your storage can make new keys. Run this on attic-pc.");
+  }),
+);
+
+it.live("with a bucket, removing a machine needs a new key, and the owner deletes the old one", () =>
+  Effect.gen(function* () {
+    const bucket = bucketOf(machines("/b/p"));
+    const now = NodeFS.readFileSync(at("home/storage.json"), "utf8");
+    const remove = (...more: string[]) => run(["machine", "remove", "office-pc", "--yes", ...more], { bucket });
+    assert.include(yield* remove(), "refused: Nothing changed, because only your provider can make keys for your bucket.");
+    put("same.json", now);
+    assert.include(yield* remove("--storage", at("same.json")), "refused: Nothing changed, because that file has the key that is in use now.");
+    assert.deepStrictEqual([NodeFS.readFileSync(at("home/storage.json"), "utf8"), invites(), namesIn("home/machines.json").length], [now, "", 3]);
+
+    const next = { ...JSON.parse(now), accessKeyId: "id-2", secretAccessKey: "secret-2" };
+    put("next.json", JSON.stringify(next));
+    const shown = yield* remove("--storage", at("next.json"));
+    assert.include(shown, "✓ my-server has the new key.");
+    assert.include(shown, "✗ attic-pc still needs the new key: run there: roamspace setup --storage <file>");
+    assert.isTrue(shown.endsWith("First give old-pc, attic-pc the new key. Then delete the old key id at your provider. Until then, office-pc can still read and delete everything."), shown);
+    assert.deepStrictEqual(JSON.parse(NodeFS.readFileSync(at("home/storage.json"), "utf8")), next);
+    assert.deepStrictEqual(JSON.parse(invites()).storage, next);
+  }),
+);
+
 it.live("a new workspace says where to sign in, unless this machine has API keys for the agents", () =>
   Effect.gen(function* () {
     services();

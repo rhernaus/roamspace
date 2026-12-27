@@ -24,7 +24,7 @@ import { judge, show } from "./doctor.ts";
 import { install, isNewer, newest } from "./update.ts";
 import type { WorkspaceHost, WorkspaceStatus } from "./Host.ts";
 import { describeImage, imageForT3 } from "./image.ts";
-import { OWN } from "./pool.ts";
+import { OWN, SILENT_MS } from "./pool.ts";
 import { CLOUDS } from "./providers.ts";
 import { labelOf, type Rental } from "./Rentals.ts";
 import { notThere, placeOf, shortId, someOf } from "./saved.ts";
@@ -104,6 +104,9 @@ const readFile = Effect.fn("cli.readFile")(function* (file: string) {
   return yield* fs.readFileString(file);
 });
 
+const readStorage = (file: string) =>
+  Effect.flatMap(readFile(file), Schema.decodeEffect(Schema.fromJsonString(WorkspaceStorage)));
+
 const setupCommand = Command.make("setup", {
   ...homeFlag,
   storage: Flag.String("storage").pipe(
@@ -138,9 +141,7 @@ const setupCommand = Command.make("setup", {
       Effect.fnUntraced(function* (machine) {
         const storage = Option.isNone(flags.storage)
           ? null
-          : yield* readFile(flags.storage.value).pipe(
-              Effect.flatMap(Schema.decodeEffect(Schema.fromJsonString(WorkspaceStorage))),
-            );
+          : yield* readStorage(flags.storage.value);
         const { name, saveKey, first, keeps } = yield* machine.setup({
           storage,
           saveKey: Option.isSome(flags.saveKey)
@@ -432,14 +433,15 @@ const runOn = Effect.fn("cli.runOn")(function* (
   const runner = yield* ProcessRunner.ProcessRunner;
   const result = yield* runner.run({
     command: "ssh",
-    args: ["-o", "BatchMode=yes", "-o", "ServerAliveInterval=15", target, command],
+    args: ["-o", "BatchMode=yes", "-o", "ServerAliveInterval=15", "-o", "ConnectTimeout=15", target, command],
     // Building an image or fetching a large save takes a while.
     timeout: "1 hour",
     ...(stdin === undefined ? {} : { stdin }),
   });
   if (result.code !== 0)
     return yield* usage(
-      `${target} answered: ${(result.stderr.trim() || result.stdout.trim()).slice(-600) || `exit code ${result.code}`}`,
+      // SSH's own code, for all that goes wrong before the command runs.
+      `${target} ${result.code === 255 ? "does not answer" : "answered"}: ${(result.stderr.trim() || result.stdout.trim()).slice(-600) || `exit code ${result.code}`}`,
     );
   return result.stdout.trim();
 });
@@ -1561,9 +1563,161 @@ const machineLendCommand = Command.make("lend", {
   ),
 );
 
+/** What a machine tells the others about itself. */
+const About = Schema.fromJsonString(Schema.Struct({ lacks: Schema.Array(Schema.String) }));
+
+const machineListCommand = Command.make("list", homeFlag).pipe(
+  Command.withDescription("Show your machines, what they can do, and what they have."),
+  Command.withHandler((flags) =>
+    withMachine(
+      flags,
+      Effect.fnUntraced(function* (machine) {
+        const { here, keeper, machines, missing } = yield* machine.known;
+        const now = yield* Clock.currentTimeMillis;
+        const width = Math.max(...machines.map(({ name }) => name.length)) + 3;
+        const lines = yield* Effect.forEach(
+          machines,
+          Effect.fnUntraced(function* ({ name, peer, lender, has }) {
+            const lacks =
+              name === here
+                ? yield* machine.lacks
+                : peer === undefined
+                  ? []
+                  : yield* runOn(peer.target, `${peer.command} about`).pipe(
+                      Effect.flatMap((reply) => Schema.decodeEffect(About)(reply.split("\n").at(-1) ?? "")),
+                      Effect.map((about) => about.lacks),
+                      Effect.orElseSucceed(() => undefined),
+                    );
+            const state =
+              name === here
+                ? "this machine"
+                : peer === undefined
+                  ? "was not added from here"
+                  : lacks === undefined
+                    ? "does not answer, or has an older roamspace"
+                    : lacks.length > 0
+                      ? "cannot run workspaces yet"
+                      : "can run workspaces";
+            const lends = lender !== undefined && now - lender.at < SILENT_MS ? lender : undefined;
+            const users = new Set(lends?.loans.map((loan) => `${loan.name} on ${loan.from}`));
+            const facts = [
+              `${state}${lends === undefined ? "" : `, and lends: ${lends.cpus} CPUs, ${lends.memory.total} GB`}`,
+              ...(name.toLowerCase() === keeper?.toLowerCase() ? ["Keeps the storage"] : []),
+              ...(users.size === 0 ? [] : [`Used by ${[...users].join(", ")}`]),
+              ...(has.length === 0 ? [] : [`Has ${has.join(", ")}`]),
+              ...(lacks === undefined || lacks.length === 0 ? [] : ["To run workspaces, it needs:"]),
+            ];
+            return [`${name.padEnd(width)}${facts.join(". ")}`, ...(lacks ?? []).map((one) => `  - ${one}`)].join("\n");
+          }),
+          { concurrency: "unbounded" },
+        );
+        yield* Console.log(lines.join("\n"));
+        if (missing !== null) yield* Console.log(`\nMachines and workspaces can be missing here. ${missing}`);
+      }),
+    ),
+  ),
+);
+
+const machineRemoveCommand = Command.make("remove", {
+  ...homeFlag,
+  name: Argument.String("machine").pipe(Argument.withDescription("Its name in `roamspace machine list`.")),
+  storage: Flag.String("storage").pipe(
+    Flag.withDescription("Only with a bucket of your own: a file as for `setup`, with a new key for the same bucket."),
+    Flag.optional,
+  ),
+  yes: Flag.Boolean("yes").pipe(Flag.withDescription("Without asking first. Required from a script."), Flag.withDefault(false)),
+}).pipe(
+  Command.withDescription("Take the access to your saves away from a machine that you lost or do not use anymore. Your others get new keys."),
+  Command.withHandler((flags) =>
+    withMachine(
+      flags,
+      Effect.fnUntraced(function* (machine) {
+        const { name } = flags;
+        const { here, keeper, accessKeyId, machines, missing } = yield* machine.known;
+        if (keeper !== null && keeper !== here)
+          return yield* usage(`Only the machine that keeps your storage can make new keys. Run this on ${keeper}.`);
+        const others = machines.filter((one) => one.name !== here);
+        const gone = others.find((one) => one.name === name);
+        if (gone === undefined)
+          return yield* usage(
+            `${name === here ? `${name} is this machine` : `There is no machine named ${name}`}. You can remove: ${others.map((one) => one.name).join(", ") || "none"}.${missing === null ? "" : ` ${missing}`}`,
+          );
+        const isBucket = keeper === null;
+        if (isBucket && Option.isNone(flags.storage))
+          return yield* usage(
+            `Nothing changed, because only your provider can make keys for your bucket. Make a second key for this bucket there, put it in a file as for \`roamspace setup --storage\`, and run:\n  roamspace machine remove ${name} --storage <file>`,
+          );
+        const storage = isBucket && Option.isSome(flags.storage) ? yield* readStorage(flags.storage.value) : null;
+        if (storage?.accessKeyId === accessKeyId)
+          return yield* usage("Nothing changed, because that file has the key that is in use now. Put the new one in it.");
+
+        const rest = others.filter((one) => one !== gone);
+        const theirs = isBucket ? "the new key" : "the new keys";
+        const fix = (target: string) => `run here: roamspace machine add ${target}`;
+        const byHand = isBucket ? "run there: roamspace setup --storage <file>" : fix("<ssh-target>");
+        const [only, ...more] = gone.has;
+        yield* Console.log(
+          [
+            isBucket
+              ? `This gives your other machines the new key, so that you can delete the old one, which ${name} has.`
+              : `This gives the storage new keys, so that ${name} cannot read or change your saves anymore.`,
+            ...(missing === null ? [] : [`It is not known which workspaces ${name} has. ${missing}`]),
+            ...(only === undefined
+              ? []
+              : [
+                  `${gone.has.join(", ")} ${more.length === 0 ? "is" : "are"} still there. Do you have that machine? Then first run \`roamspace release ${more.length === 0 ? only : "<name>"}\` on it${more.length === 0 ? "" : " for each"}. If not, what came after the last save is lost.`,
+                ]),
+            ...rest.flatMap((one) =>
+              one.peer === undefined
+                ? [`${one.name} was not added from here, so it does not get ${theirs}, and ${isBucket ? "cannot save once the old one is deleted" : "stops saving"} until you ${byHand}`]
+                : [],
+            ),
+          ].join("\n"),
+        );
+        if (!flags.yes) {
+          if (!isTerminal()) return yield* usage("Not a terminal, so nothing changed. Confirm with --yes.");
+          const confirmed = yield* Prompt.run(Prompt.Confirm({ message: `Remove ${name}?`, initial: false })).pipe(
+            Effect.catchTags({ QuitError: () => Effect.succeed(false) }),
+          );
+          if (!confirmed) return yield* Console.log("Left as is.");
+        }
+
+        yield* machine.replaceKey(storage);
+        yield* machine.forgetMachine(name);
+        yield* Console.log(`✓ ${isBucket ? "This machine has the new key" : "The storage has new keys"}, and ${name} is removed.`);
+        const left: string[] = [];
+        for (const { name: other, peer } of rest)
+          yield* (
+            peer === undefined
+              ? Effect.fail(byHand)
+              : Effect.gen(function* () {
+                  const invite = yield* encodeInvite({ ...(yield* machine.invite(peer.target, false)), removed: name });
+                  yield* runOn(peer.target, `${peer.command} join`, invite);
+                }).pipe(Effect.mapError((error) => `${reasonOf(error).slice(-300)}\n  Solve that, and ${fix(peer.target)}`))
+          ).pipe(
+            Effect.andThen(Console.log(`✓ ${other} has ${theirs}.`)),
+            Effect.catch((how) => {
+              left.push(other);
+              return Console.log(`✗ ${other} still needs ${theirs}: ${how}`);
+            }),
+          );
+        for (const one of gone.has)
+          yield* Console.log(`Continue ${one} from its last save: roamspace start ${one} --${CONTINUE_FLAG}`);
+        yield* Console.log(
+          `${name} still has what was on it: the save key, your agents' API keys, and the files and sign-ins of workspaces that ran there.\nIs it stolen? This says what to replace: https://github.com/rhernaus/roamspace/blob/main/docs/guide.md#when-a-machine-is-lost`,
+        );
+        if (isBucket)
+          yield* Console.log(
+            `\n${left.length === 0 ? "Now" : `First give ${left.join(", ")} the new key. Then`} delete the old key ${accessKeyId} at your provider. Until then, ${name} can still read and delete everything.`,
+          );
+      }),
+    ),
+  ),
+);
+
 const machineCommand = Command.make("machine").pipe(
   Command.withDescription("Manage the machines that run your workspaces."),
-  Command.withSubcommands([machineAddCommand, machineLendCommand]),
+  Command.withSubcommands([machineListCommand, machineAddCommand, machineRemoveCommand, machineLendCommand]),
 );
 
 const joinCommand = Command.make("join", homeFlag).pipe(
@@ -1587,9 +1741,22 @@ const joinCommand = Command.make("join", homeFlag).pipe(
           ),
         );
         const { name } = yield* machine.setup(invite);
+        if (invite.removed !== undefined) yield* machine.forgetMachine(invite.removed);
         if (invite.rented !== true) yield* machine.ensureService;
         yield* Console.log(yield* encodeJoinReply({ name, command: machine.command, ...(invite.rented === true ? {} : { lacks: yield* machine.lacks }) }));
       }),
+    ),
+  ),
+);
+
+const aboutCommand = Command.make("about", homeFlag).pipe(
+  Command.unlisted,
+  Command.withHandler((flags) =>
+    withMachine(flags, (machine) =>
+      machine.lacks.pipe(
+        Effect.flatMap((lacks) => Schema.encodeEffect(About)({ lacks })),
+        Effect.flatMap((text) => Console.log(text)),
+      ),
     ),
   ),
 );
@@ -1643,6 +1810,7 @@ export const command = Command.make("roamspace").pipe(
     machineCommand,
     cloudCommand,
     joinCommand,
+    aboutCommand,
     prepareCommand,
     refreshCommand,
     runCommand,
