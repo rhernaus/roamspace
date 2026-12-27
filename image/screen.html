@@ -199,7 +199,8 @@
     write(keys.value);
     keys.value = "";
   };
-  keys.addEventListener("input", (event) => { if (!event.isComposing) typed(); });
+  // The keyboard of an Android phone keeps a letter until the word is ready. Not with a key of the bar, such as Ctrl.
+  keys.addEventListener("input", (event) => { if (!event.isComposing || held().length > 0) typed(); });
   // On a phone, this is all that says so, because the field is always empty.
   keys.addEventListener("beforeinput", (event) => {
     if (event.isComposing || event.inputType !== "deleteContentBackward" || keys.value !== "") return;

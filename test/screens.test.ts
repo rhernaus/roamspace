@@ -584,6 +584,10 @@ describe.skipIf(!able)("the pages for a person", { timeout: 300_000 }, () => {
       await one.sees(`Heard Ctrl+${letter}.`);
       assert.strictEqual(await user.run(`document.querySelector("${control}").ariaPressed`), "false");
     }
+    // As the keyboard of an Android phone does it.
+    await user.tap(control);
+    await user.ask("Input.imeSetComposition", { text: "b", selectionStart: 1, selectionEnd: 1 });
+    await one.sees("Heard Ctrl+b.");
     await user.shows(`!document.getElementById("copied").hidden`);
     await user.run(`addEventListener("copy", () => { window.took = document.activeElement.value }, true)`);
     await user.tap("#copied");
