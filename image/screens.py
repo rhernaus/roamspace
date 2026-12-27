@@ -89,7 +89,9 @@ def start_on(n: int, *argv: str, cwd: str = "/state/workspaces", log: str = "/de
 def end_browser(profile: str, signal: str) -> None:
     """Sends it to all processes of the browser with this profile until there are none, for at most a minute."""
     end = time.monotonic() + 60
-    while time.monotonic() < end and subprocess.run(["pkill", signal, "-f", "--", f"--user-data-dir={profile}( |$)"]).returncode == 0:
+    # Not every process that names it: that can also be a script of an agent.
+    command = f"^[^ ]*/chrome .*--user-data-dir={profile}( |$)"
+    while time.monotonic() < end and subprocess.run(["pkill", signal, "-f", "--", command]).returncode == 0:
         time.sleep(0.05)
 
 
@@ -250,13 +252,13 @@ class Screens:
         with contextlib.suppress(OSError, ValueError):
             with open(BROWSER_LOCK) as file:
                 shown, pid = file.read().split()
-            with open(f"/proc/{pid}/cmdline") as file:
-                # Chrome can write its own command again, with spaces.
-                is_browser = re.search(r"--user-data-dir=/state/browser[\0 ]", file.read())
-            if shown == display(n) and is_browser:
-                # Not SIGTERM: Chrome then thinks that the whole computer stops, hurries, and can lose what it did not write yet.
-                os.kill(int(pid), signal.SIGINT)
-                # One of its helpers writes them, and ends some moments after the browser itself, and after its lock is free.
+            if shown == display(n):
+                with contextlib.suppress(OSError), open(f"/proc/{pid}/cmdline") as file:
+                    # Chrome can write its own command again, with spaces.
+                    if re.search(r"--user-data-dir=/state/browser[\0 ]", file.read()):
+                        # Not SIGTERM: Chrome then thinks that the whole computer stops, hurries, and can lose what it did not write yet.
+                        os.kill(int(pid), signal.SIGINT)
+                # One of its helpers writes them, and ends some moments after the browser itself, also if the user closed that.
                 end_browser("/state/browser", "-0")  # only waits
         subprocess.run(["systemctl", "--user", "stop", f"screen-{n}.slice"], capture_output=True)
         # One from an agent's own shell still writes in its copy, and then a part of that would stay.
