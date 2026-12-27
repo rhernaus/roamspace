@@ -43,6 +43,7 @@ if [ -n "${WORKSPACE_DISK:-}" ]; then
       const suite = testResults.find(one => one.name === require("node:path").resolve(file));
       if (!suite?.assertionResults.some(test => test.status === "passed")) throw Error("No tests passed in " + file);
     }' "$work/results.json" "${suites[@]}"
+  test/screens.sh "localhost/$tag"
   [ "${2:-}" != podman ] || exit 0
 fi
 

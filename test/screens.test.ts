@@ -1,7 +1,7 @@
 /**
- * The screens of agents, with a real X server, window manager and browser, but without a container. It needs a systemd for
- * the user and the programs of a workspace, so it runs in a workspace and not at GitHub: there, workspace.test.ts does the most
- * important parts in the real image. It starts a second service, with displays, ports and a browser profile of its own.
+ * The screens of agents, with a real X server, window manager and browser. Only test/screens.sh runs this, in a container of its
+ * own. Never in a workspace: a mistake in screens.py could delete what is there. It starts a second service, with displays, ports
+ * and a browser profile of its own.
  */
 import { type ChildProcess, spawn, spawnSync } from "node:child_process";
 import * as fs from "node:fs";
@@ -11,23 +11,25 @@ import * as readline from "node:readline";
 
 import { afterAll, assert, beforeAll, describe, it } from "@effect/vitest";
 
-/** Of an older version, to see that a test fails with it. */
-const IMAGE = path.resolve(process.env.SCREENS_IMAGE ?? "image");
-const RUN = process.env.XDG_RUNTIME_DIR ?? `/run/user/${process.getuid!()}`;
-const able =
-  fs.existsSync("/opt/roamspace/lib/openbox.xml") && fs.existsSync(`${RUN}/systemd/private`) &&
-  ["Xtigervnc", "openbox", "xdotool", "xmodmap", "import", "google-chrome-stable", "ss", "gio"].every((name) => spawnSync("which", [name]).status === 0);
+/** Only test/screens.sh sets this. */
+const able = process.env.ROAMSPACE_SCREENS_TEST === "alone";
+for (const one of able ? ["/state/t3/userdata", "/state/workspaces"] : [])
+  if (fs.existsSync(one) && fs.readdirSync(one).length > 0) throw new Error(`This is a real workspace: ${one} has something in it. Nothing is tested here. Use test/screens.sh`);
+const IMAGE = path.resolve("image");
+const RUN = `/run/user/${process.getuid!()}`;
 
 const folder = fs.mkdtempSync(path.join(os.tmpdir(), "screens-test-"));
 const file = (name: string) => path.join(folder, name);
 const read = (name: string) => (name !== "" && fs.existsSync(file(name)) ? fs.readFileSync(file(name), "utf8") : "");
-/** Of twelve displays. Two runs on one machine do not get in each other's way. */
-const FIRST = [70, 84].find((n) => able && spawnSync("ss", ["-ltnH", `sport >= ${5909 + n} and sport < ${5922 + n}`], { encoding: "utf8" }).stdout === "") ?? 70;
+/** Not those of the first service. */
+const FIRST = 70;
 const PAGES = 5910 + FIRST - 1;
+/** In seconds. A busy machine needs some between a click and what has to see it. */
+const BUSY = 15;
 const env = {
   ...process.env, XDG_RUNTIME_DIR: RUN, PATH: `${file("bin")}:${process.env.PATH}`, BASH_ENV: file("bash-env"),
   SCREENS_DIR: file("run"), SCREENS_CACHE: file("cache"), SCREENS_BROWSER: file("browser"), SCREENS_FIRST: `${FIRST}`,
-  SCREENS_BUSY: "4", SCREENS_SHARE: file("share"), SCREENS_PAGE: path.join(IMAGE, "screen.html"),
+  SCREENS_BUSY: `${BUSY}`, SCREENS_SHARE: file("share"), SCREENS_PAGE: path.join(IMAGE, "screen.html"),
 } as Record<string, string | undefined>;
 for (const name of ["DISPLAY", "ROAMSPACE_DISPLAY", "ROAMSPACE_SESSION", "ROAMSPACE_SESSIONS", "CLAUDE_CODE_SESSION_ID", "CODEX_THREAD_ID", "XDG_DATA_DIRS"]) delete env[name];
 
@@ -80,6 +82,14 @@ type Agent = ReturnType<typeof agent>;
 
 const list = () => sh("screens list");
 const runs = (pid: string) => fs.existsSync(`/proc/${pid}`) && !/^State:\s+Z/mu.test(fs.readFileSync(`/proc/${pid}/status`, "utf8"));
+/** Something of the program itself. */
+const python = (script: string, more: Record<string, string> = {}) =>
+  sh(`python3 - <<'E'
+import importlib.util, sys
+sys.dont_write_bytecode = True
+spec = importlib.util.spec_from_file_location("screens", "${path.join(IMAGE, "screens.py")}"); screens = importlib.util.module_from_spec(spec); spec.loader.exec_module(screens)
+${script}
+E`, more);
 /** Whoever looks at the page and clicks there. */
 const click = async (info: string) => {
   const [, page, password] = /with the path (\/\d+)#(\w{8}) /u.exec(info)!;
@@ -105,17 +115,20 @@ from.ondragstart = (event) => event.dataTransfer.setData("text", "it");
 to.ondragover = (event) => event.preventDefault();
 to.ondrop = (event) => { event.preventDefault(); document.title = "Dropped " + event.dataTransfer.getData("text") }</script>`;
 
-let service: ChildProcess | undefined;
+/** As in a workspace: systemd starts it, without the rights that this shell has, and with the settings that session.sh wrote. */
 const serve = async (more: Record<string, string> = {}) => {
-  service = spawn(file("bin/screens"), ["serve"], { env: { ...env, ...more }, stdio: "inherit" });
-  await until(() => fs.existsSync(file("run/service.sock")) && list() === "");
+  const given = Object.entries({ ...env, ...more }).filter(([name]) => /^(SCREENS_.*|PATH|BASH_ENV)$/u.test(name));
+  sh(`systemd-run --user --quiet --collect --unit=screens-test $(sed -n 's/^Amb/--property=&/p' ${RUN}/systemd/user/screens.service.d/rights.conf) --property=StandardError=append:${file("service.log")} \
+    ${given.map(([name, value]) => `'--setenv=${name}=${value}'`).join(" ")} -- ${file("bin/screens")} serve`);
+  await until(() => fs.existsSync(file("run/service.sock")) && list() === "", () => read("service.log"));
 };
 const stop = async () => {
   for (const one of agents) one.kill("SIGKILL");
   agents.clear();
-  if (service?.exitCode === null) await new Promise((resolve) => { service!.on("close", resolve); service!.kill("SIGKILL"); });
+  sh("systemctl --user kill --signal=KILL screens-test");
+  await until(() => sh("systemctl --user is-active screens-test") !== "active");
   // Only this test has these numbers.
-  for (let n = FIRST; n < FIRST + 12; n += 1) sh(`systemctl --user stop screen-${n}.slice; rm -f /tmp/.X11-unix/X${100 + n} /tmp/.X${100 + n}-lock`);
+  for (let n = FIRST; n < FIRST + 12; n += 1) sh(`systemctl --user stop screen-${n}.slice`);
   fs.rmSync(file("run"), { recursive: true, force: true });
 };
 const keys = async (one: Agent, name: string, at = "600x300+100+100") => {
@@ -252,8 +265,7 @@ describe.skipIf(!able)("a screen", { timeout: 300_000 }, () => {
     const info = await one.use("screen_info");
     const [, n, password] = /with the path \/(\d+)#(\w{8}) /u.exec(info)!;
     const ask = `
-import importlib.util, socket, struct, sys, time
-spec = importlib.util.spec_from_file_location("screens", "${path.join(IMAGE, "screens.py")}"); screens = importlib.util.module_from_spec(spec); sys.dont_write_bytecode = True; spec.loader.exec_module(screens)
+import socket, struct
 conn = socket.create_connection(("127.0.0.1", ${5910 + Number(n)})); server = conn.makefile("rb")
 server.read(12); conn.sendall(b"RFB 003.008\\n"); server.read(server.read(1)[0]); conn.sendall(b"\\x02")
 conn.sendall(screens.des(b"${password}", server.read(16))); assert server.read(4) == bytes(4)
@@ -263,7 +275,7 @@ update = struct.pack(">BBHHHH", 3, 0, 0, 0, 1, 1)
 conn.sendall(update); server.read(4 + 12 + 4 + 16)  # the size of now
 conn.sendall(struct.pack(">BxHHBxIHHHHI", 251, 800, 600, 1, 0, 0, 0, 800, 600, 0) + update)
 print("answered" if server.read(4) else "")`;
-    assert.strictEqual(sh(`python3 - <<'E'\n${ask}\nE`), "answered");
+    assert.strictEqual(python(ask), "answered");
     const wide = async () => sh(`DISPLAY=${await one.display()} xdpyinfo | awk '/dimensions/ {print $2}'`);
     assert.strictEqual(await wide(), "1440x900");
     await one.end();
@@ -346,7 +358,7 @@ describe.skipIf(!able)("a screen whose agent is away", { timeout: 300_000 }, () 
       assert.include(await two.use("open_url", { url }), "you have a copy");
       await two.sees("Knows");
       await two.end();
-      await new Promise((resolve) => setTimeout(resolve, 4500)); // now they are not busy there anymore
+      await new Promise((resolve) => setTimeout(resolve, BUSY * 1000 + 500)); // now they are not busy there anymore
       const three = agent("comes-third");
       assert.notInclude(await three.use("open_url", { url }), "copy");
       await three.sees("Knows who=user");
@@ -388,13 +400,8 @@ describe.skipIf(!able)("a screen whose agent is away", { timeout: 300_000 }, () 
     const pid = (name: string) => read(name).trim();
     assert.strictEqual(sh(`tr '\\0' '\\n' < /proc/${pid("server")}/environ | grep ^DISPLAY`), `DISPLAY=${shown}`);
     // It ends these three, and leaves the others alone. Those lose their screen, and end by that if they have a window.
-    const ask = `
-import importlib.util, sys
-sys.dont_write_bytecode = True
-spec = importlib.util.spec_from_file_location("screens", "${path.join(IMAGE, "screens.py")}"); screens = importlib.util.module_from_spec(spec); spec.loader.exec_module(screens)
-print(*sorted(screens.shown_from_shell(${Number(shown.slice(2))}, "sweep")))`;
     const [again] = sh(`pgrep -P ${pid("loop")}`).split("\n");
-    assert.strictEqual(sh(`python3 - <<'E'\n${ask}\nE`), [pid("window"), pid("loop"), again].map(Number).sort((x, y) => x - y).join(" "));
+    assert.strictEqual(python(`print(*sorted(screens.shown_from_shell(${Number(shown.slice(2))}, "sweep")))`), [pid("window"), pid("loop"), again].map(Number).sort((x, y) => x - y).join(" "));
     await one.end();
     const began = Date.now();
     await until(() => !list().split("\n").some((line) => line.includes(shown)), list);
