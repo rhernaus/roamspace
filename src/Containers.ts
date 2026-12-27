@@ -429,8 +429,8 @@ const make = Effect.fn("WorkspaceContainers.make")(function* (options: Container
   const own = (directory: string) => runAsRoot("give files to you", ["chown", "-hR", podman ? "0:0" : options.user, directory]);
   const adopt = (from: string, state: string) =>
     runAsRoot("copy the workspace's files", [
-      // No save ever had the cache. All caches are in /tmp now.
-      "sh", "-c", 'mkdir -m 700 "$2" && cd "$1" && find . -mindepth 1 -maxdepth 1 ! -name cache -exec cp -a --reflink=auto -t "$2" {} + && { [ ! -f "$2/packages" ] || mv -n "$2/packages" "$2/.packages-before-0.18.0"; }', "sh", from, state,
+      // With the old cache, which no save had: agents also did their work in there.
+      "sh", "-c", 'mkdir -m 700 "$2" && cd "$1" && find . -mindepth 1 -maxdepth 1 -exec cp -a --reflink=auto -t "$2" {} + && { [ ! -f "$2/packages" ] || mv -n "$2/packages" "$2/.packages-before-0.18.0"; }', "sh", from, state,
     ]);
 
   const canRun = Effect.suspend(() =>
