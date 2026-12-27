@@ -102,7 +102,8 @@ case " $* " in *" -s "*) exec /usr/bin/apt-get "$@" ;; esac
   program("curl", `exit "$(cat "${home}/offline" 2> /dev/null || echo 0)"`);
   program("mise", "exit 1");
 });
-afterEach(() => fs.rmSync(home, { recursive: true, force: true }));
+// A program that a test just ended can still write its last file there.
+afterEach(() => fs.rmSync(home, { recursive: true, force: true, maxRetries: 50, retryDelay: 20 }));
 
 /** What the service wrote about the last save, and how many GB are free. */
 const health = (save: string | undefined, free: number) => {
@@ -492,7 +493,7 @@ it("starts Tailscale again if it stopped, and leaves it alone while it runs", as
     await until(() => starts() === 1 && looks() >= 5);
     assert.strictEqual(starts(), 1);
     fs.rmSync(at("tailscaled.sock"));
-    await until(() => starts() === 2);
+    await until(() => starts() === 2 && fs.existsSync(at("tailscaled.sock")));
   } finally {
     keeps.kill();
     await ended;
