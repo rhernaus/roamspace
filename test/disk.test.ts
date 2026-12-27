@@ -254,39 +254,84 @@ describe.skipIf(IMAGE === undefined || DISK === undefined || RESTIC === undefine
     assert.strictEqual(fs.readFileSync(path.join(mine, "PG_VERSION"), "utf8"), "17\n");
   });
 
-  it("takes the volumes along that Docker had before 0.19.0, and leaves nothing behind at a stop", { timeout: 900_000 }, async () => {
+  it("takes the volumes along that Docker had before 0.19.0, moves with them, and leaves nothing behind at a stop", { timeout: 900_000 }, async () => {
+    const BUSYBOX = "docker.io/library/busybox:stable";
     const podman = (...args: string[]) => execFileSync("podman", args, { encoding: "utf8" }).trim();
+    const asRoot = (script: string, ...args: string[]) => execFileSync("podman", ["unshare", "sh", "-ec", script, "sh", ...args], { encoding: "utf8" }).trim();
+    const compose = `cd /state/workspaces/shop && docker compose up 2>&1 | grep -E 'was here|already exists' | sed 's/.*| //'`;
     await a!.use((host) => host.start({ name: "volumes", create: { image } }));
     assert.strictEqual(await a!.docker("volumes"), "ready");
-    a!.inside("volumes", `docker volume create --label kept=yes old && docker run --rm -v old:/v ${POSTGRES} sh -c 'echo mine > /v/file; chown 999:70 /v/file; chmod 600 /v/file' 2> /dev/null`);
-    const helper = `roamspace-${a!.read("volumes").id}-docker`;
+    a!.inside("volumes", `mkdir /state/workspaces/shop && cat > /state/workspaces/shop/compose.yaml <<'EOF'
+services:
+  one:
+    image: ${BUSYBOX}
+    command: sh -c 'echo "$$HOSTNAME was here" | sed s/^[0-9a-f]*/someone/ >> /data/log; cat /data/log'
+    volumes: [db:/data]
+volumes:
+  db:
+EOF
+      docker volume create --label kept=yes old && docker run --rm -v old:/v ${BUSYBOX} sh -c 'echo mine > /v/file; chown 999:70 /v/file; chmod 600 /v/file' 2> /dev/null`);
+    assert.strictEqual(a!.inside("volumes", compose), "someone was here");
+    const { id } = a!.read("volumes");
+    const helper = `roamspace-${id}-docker`;
     const unnamed = podman("inspect", "-f", '{{range .Mounts}}{{if eq .Type "volume"}}{{println .Name}}{{end}}{{end}}', helper).split("\n").filter((name) => name !== "" && name !== helper);
     assert.isNotEmpty(unnamed);
-    await a!.use((_host, containers) => containers.stop(a!.read("volumes").id));
+    await a!.use((_host, containers) => containers.stop(id));
     for (const name of [...unnamed, helper]) assert.strictEqual(spawnSync("podman", ["volume", "exists", name]).status, name === helper ? 0 : 1, name);
 
     // As that version left it, also with commands of its own.
     const directory = a!.directory("volumes");
-    const older = 'cd "$1/system/usr/local" && rm -rf bin/docker lib/docker && mkdir -p libexec/docker/cli-plugins && for one in bin/docker libexec/docker/cli-plugins/docker-compose; do printf "#!/bin/sh\\necho older\\n" > $one; chmod 755 $one; done';
-    execFileSync("podman", ["unshare", "sh", "-c", older, "sh", directory]);
-    execFileSync("podman", ["unshare", "sh", "-c", 'rm -rf "$2/volumes" && cp -a "$1/volumes" "$2/volumes" && rm -rf "$1/volumes"', "sh", directory, podman("volume", "inspect", "-f", "{{.Mountpoint}}", helper)]);
-    await a!.use((host) => host.start({ name: "volumes" }));
+    const beside = podman("volume", "inspect", "-f", "{{.Mountpoint}}", helper);
+    asRoot('cd "$1/system/usr/local" && rm -rf bin/docker lib/docker && mkdir -p libexec/docker/cli-plugins && for one in bin/docker libexec/docker/cli-plugins/docker-compose; do printf "#!/bin/sh\\necho older\\n" > $one; chmod 755 $one; done', directory);
+    asRoot('rm -rf "$2/volumes"; cp -a "$1/volumes" "$2/volumes"; rm -rf "$1/volumes"', directory, beside);
+    const lease = a!.read("volumes");
+    delete lease.current.docker;
+    fs.writeFileSync(a!.lease("volumes"), JSON.stringify(lease));
+    const { record } = objects.get("volumes")!;
+    objects.set("volumes", { record: { ...record, docker: true }, etag: JSON.stringify({ ...record, docker: true }) });
+    // It cannot leave without them, and that needs no Docker. This also starts it again.
+    const refused = await a!.use((host) => Effect.flip(host.release("volumes")));
+    assert.include(refused.message, "would stay on this machine: old, shop_db. Docker takes them along when the workspace starts: run `roamspace start volumes`");
+    const left = () => a!.use((_host, containers) => containers.leftVolumes(id));
     assert.strictEqual(await a!.docker("volumes"), "ready");
-    assert.strictEqual(a!.inside("volumes", `docker volume inspect -f '{{json .Labels}}' old; docker run --rm -v old:/v ${POSTGRES} sh -c 'cat /v/file; stat -c "%u:%g %a" /v/file'`), '{"kept":"yes"}\nmine\n999:70 600');
-    assert.isTrue(fs.existsSync(path.join(directory, "volumes/metadata.db")));
+    assert.deepStrictEqual(await left(), []);
+    const see = `docker volume inspect -f '{{json .Labels}}' old; docker run --rm -v old:/v ${BUSYBOX} sh -c 'cat /v/file; stat -c "%u:%g %a" /v/file'`;
+    assert.strictEqual(a!.inside("volumes", see), '{"kept":"yes"}\nmine\n999:70 600');
+    assert.strictEqual(a!.inside("volumes", compose), "someone was here\nsomeone was here", "and Compose knows it as its own");
     assert.match(a!.inside("volumes", "docker compose version; docker buildx version; /usr/local/bin/docker"), /^Docker Compose version v\S+\n\S+\/buildx v.*\nolder$/u);
 
+    // Another machine has some with the same names, and a list of its own.
+    await a!.use((_host, containers) => containers.stop(id));
+    asRoot('rm -rf "$2/volumes"; cp -a "$1/volumes" "$2/volumes"; echo theirs > "$2/volumes/old/_data/file"', directory, beside);
+    await a!.use((host) => host.start({ name: "volumes" }));
+    assert.strictEqual(await a!.docker("volumes"), "ready");
+    assert.strictEqual(a!.inside("volumes", `docker volume ls -q; ${see}; docker volume inspect -f '{{json .Labels}}' old.old-1; docker run --rm -v old.old-1:/v ${BUSYBOX} cat /v/file`), 'old\nold.old-1\nshop_db\nshop_db.old-1\n{"kept":"yes"}\nmine\n999:70 600\nnull\ntheirs');
+    assert.strictEqual(asRoot('ls "$1/volumes"; ls -A "$2/volumes/old" "$2/volumes/old.old-1"', beside, directory), `metadata.db\n${["old", "old.old-1"].map((one) => `${directory}/volumes/${one}:\n_data`).join("\n\n")}`);
+
+    // A save has all of them, and nothing of one that Docker is still copying.
+    asRoot('mkdir -p "$1/volumes/.next/_data"', directory);
+    await a!.use((host) => host.save("volumes"));
+    const mine = path.join(root, "all-volumes");
+    fs.mkdirSync(mine);
+    await a!.use((host) => host.bring({ name: "volumes", file: "/images/volumes", directory: mine, for: "owner" }));
+    assert.deepStrictEqual(fs.readdirSync(path.join(mine, "volumes")).filter((one) => !one.startsWith("backing")).toSorted(), ["metadata.db", "old", "old.old-1", "shop_db", "shop_db.old-1"]);
+    await a!.use((host) => host.release("volumes"));
+    await b!.use((host) => host.start({ name: "volumes" }));
+    assert.strictEqual(await b!.docker("volumes"), "ready");
+    assert.strictEqual(b!.inside("volumes", `${see}; ${compose}`), '{"kept":"yes"}\nmine\n999:70 600\nsomeone was here\nsomeone was here\nsomeone was here');
+
     // It ends by itself. Then the next look says why, and starts it again.
-    podman("kill", helper);
-    const problem = await a!.use((host) => Effect.flip(host.docker("volumes")));
+    const there = `roamspace-${b!.read("volumes").id}-docker`;
+    podman("kill", there);
+    const problem = await b!.use((host) => Effect.flip(host.docker("volumes")));
     assert.include(problem.message, "it stopped");
-    assert.strictEqual(a!.inside("volumes", "cat /run/away/out/docker"), "starting");
+    assert.strictEqual(b!.inside("volumes", "cat /run/away/out/docker"), "starting");
 
     // Without it, the workspace goes on, and the volumes stay.
-    await a!.use((host) => host.start({ name: "volumes", docker: false }));
-    assert.strictEqual(await a!.docker("volumes"), "off");
-    assert.strictEqual(spawnSync("podman", ["container", "exists", helper]).status, 1);
-    assert.include(a!.inside("volumes", "docker ps 2>&1 || true"), "Docker is off in this workspace");
-    assert.isTrue(fs.existsSync(path.join(directory, "volumes/old")));
+    await b!.use((host) => host.start({ name: "volumes", docker: false }));
+    assert.strictEqual(await b!.docker("volumes"), "off");
+    assert.strictEqual(spawnSync("podman", ["container", "exists", there]).status, 1);
+    assert.include(b!.inside("volumes", "docker ps 2>&1 || true"), "Docker is off in this workspace");
+    assert.isTrue(fs.existsSync(path.join(b!.directory("volumes"), "volumes/old")));
   });
 });
