@@ -23,7 +23,8 @@ process.env.PATH = `${path.join(root, "bin")}:${PATH}`;
 afterAll(() => {
   process.env.PATH = PATH;
   // On btrfs, that is closed.
-  fs.chmodSync(path.join(root, "home/workspaces/demo/states"), 0o700);
+  const states = path.join(root, "home/workspaces/demo/states");
+  if (fs.existsSync(states)) fs.chmodSync(states, 0o700);
   fs.rmSync(root, { recursive: true, force: true });
 });
 const program = (file: string, text: string) => {
@@ -140,6 +141,8 @@ it.effect("a command waits five minutes for Docker at most, and only fails if so
     }
     assert.match(yield* tell(broken, false), /^\nWarning: Docker does not work in it, and all else does\. .*needs crun$/u);
     assert.match(yield* tell(broken, true), /^error: demo runs, but not as you asked\. Docker does not work in it/u);
-    for (const how of ["off", "ready"] as const) assert.strictEqual(yield* tell(Effect.succeed(how), true), "");
+    for (const how of ["off", "ready"] as const) assert.strictEqual(yield* tell(Effect.succeed(how), false), "");
+    assert.strictEqual(yield* tell(Effect.succeed("ready"), true), "");
+    assert.match(yield* tell(Effect.succeed("off"), true), /^error: demo runs, but not as you asked\. Docker in it is off/u);
   }),
 );

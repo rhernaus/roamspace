@@ -219,6 +219,7 @@ export const tellDocker = Effect.fn("cli.tellDocker")(function* (
     while (true) {
       const found = yield* Effect.result(host.docker(name));
       if (found._tag === "Failure") return `Docker does not work in it, and all else does. ${found.failure.message}`;
+      if (found.success === "off" && mustWork) return "Docker in it is off.";
       if (found.success !== "starting") return undefined;
       yield* Effect.sleep("1 second");
     }

@@ -50,6 +50,7 @@ const makeWorld = Effect.gen(function* () {
   const told: string[] = [];
   /** What happens while Docker is being fetched. */
   let whileFetching: Effect.Effect<unknown, unknown> = Effect.void;
+  let whileStopping: () => unknown = () => {};
   // Writes that left this machine without an answer and may still arrive.
   let holdWrites = false;
   const held: Array<() => boolean> = [];
@@ -212,7 +213,16 @@ const makeWorld = Effect.gen(function* () {
             external(Effect.orDie(fs.makeDirectory(state))),
             external(Effect.orDie(fs.copy(from, state, { overwrite: true }))),
           ),
-        stop: (id) => engine(Effect.sync(() => void (docker.delete(id), containers.delete(id)))),
+        stop: (id) =>
+          engine(
+            Effect.sync(() => {
+              const what = whileStopping;
+              whileStopping = () => {};
+              what();
+              docker.delete(id);
+              containers.delete(id);
+            }),
+          ),
         exec: () => Effect.succeed(""),
         enter: (id) =>
           Effect.sync(() => {
@@ -411,6 +421,13 @@ const makeWorld = Effect.gen(function* () {
       all: use((host) => host.all),
       disk: path.join(directory, label),
       running,
+      /** Its lease says nothing of Docker, as before 0.19.0. */
+      forgetDocker: Effect.gen(function* () {
+        const file = path.join(directory, label, NAME, "lease.json");
+        const lease = JSON.parse(yield* fs.readFileString(file));
+        delete lease.current.docker;
+        yield* fs.writeFileString(file, JSON.stringify(lease));
+      }),
       /** Turns the workspace that runs here into one that roamspace 0.15.0 made and started. */
       age: Effect.gen(function* () {
         const [container] = yield* running;
@@ -461,6 +478,9 @@ const makeWorld = Effect.gen(function* () {
     volumes,
     left,
     told,
+    onStop: (what: () => unknown) => {
+      whileStopping = what;
+    },
     onFetch: (what: typeof whileFetching) => {
       whileFetching = what;
     },
@@ -1886,15 +1906,50 @@ it.effect("one of before 0.19.0 that runs without Docker keeps the choice for th
     const world = yield* makeWorld;
     const a = world.machine("a");
     yield* a.start({ create: { image, docker: false } });
-    // It wrote nothing for a workspace without.
+    // It wrote nothing for a workspace without, not in the record and not in the lease.
     const { docker: _docker, ...record } = world.objects.get(NAME)!.record;
     world.objects.set(NAME, { record, etag: JSON.stringify(record) });
+    yield* a.forgetDocker;
     const { epoch, claim } = record;
     yield* a.start({ docker: false });
     assert.deepInclude(world.objects.get(NAME)!.record, { docker: false, epoch, claim }, "it did not restart");
     yield* a.save;
     yield* a.start({ restart: true });
     assert.strictEqual(yield* a.docker, "off");
+  }).pipe(Effect.scoped, provide),
+);
+
+it.effect("who asks for Docker gets it, also if an older version lost the one it had", () =>
+  Effect.gen(function* () {
+    const world = yield* makeWorld;
+    const a = world.machine("a");
+    yield* a.start({ create: { image } });
+    const record = { ...world.objects.get(NAME)!.record, docker: true };
+    world.objects.set(NAME, { record, etag: JSON.stringify(record) });
+    yield* a.forgetDocker;
+    assert.strictEqual(yield* a.docker, "off");
+    yield* a.start();
+    assert.strictEqual(world.objects.get(NAME)!.record.epoch, record.epoch, "nobody asked for a restart");
+    yield* a.start({ docker: true });
+    assert.deepStrictEqual([yield* a.docker, yield* a.docker], ["starting", "ready"]);
+  }).pipe(Effect.scoped, provide),
+);
+
+it.effect("one of before 0.18.0 keeps its own folder with the name of a half volume, in a save and at a release", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const world = yield* makeWorld;
+    const a = world.machine("a");
+    yield* a.start({ create: { image } });
+    // This folder is `/state` itself.
+    const directory = yield* a.age;
+    const mine = path.join(directory, "volumes/.next");
+    yield* fs.makeDirectory(mine, { recursive: true });
+    yield* a.save;
+    yield* a.release;
+    assert.deepStrictEqual(world.uploads.map(({ volumes }) => volumes), [[".next"], [".next"]]);
+    assert.isTrue(yield* fs.exists(mine));
   }).pipe(Effect.scoped, provide),
 );
 
@@ -1914,16 +1969,27 @@ it.effect("a workspace does not leave without its volumes from before 0.19.0, un
     assert.include(yield* refused, 'in no save yet, so they would stay on this machine: db, "a\\nb". Docker is taking them along');
     assert.deepStrictEqual([world.docker.size, world.uploads.length, yield* a.running], [0, 0, running]);
 
-    const older = yield* lease;
-    delete older.current.docker;
-    yield* fs.writeFileString(path.join(a.disk, NAME, "lease.json"), JSON.stringify(older));
+    yield* a.forgetDocker;
     assert.include(yield* refused, `run \`roamspace restart ${NAME}\``);
+    // The old Docker can make one until it stops. The workspace then starts again, and has the new one.
+    world.left.clear();
+    world.onStop(() => world.left.set(id, ["late"]));
+    assert.include(yield* refused, "machine: late. Docker takes them along when the workspace starts, which it does again now");
+    assert.lengthOf(yield* a.running, 1);
+    assert.isTrue((yield* lease).current.docker);
+    assert.lengthOf(world.uploads, 0);
+    yield* a.forgetDocker;
+    // Its Docker engine keeps them, and it cannot restart there.
+    world.makeUnable("run");
+    assert.match(yield* refused, /cannot take them along from the Docker engine of this machine.* do not come along later\.$/u);
+    world.makeUnable(undefined);
     yield* a.start({ restart: true, docker: false });
     assert.include(yield* refused, `it is off. Turn it on with \`roamspace start ${NAME} --docker\``);
     yield* a.start({ docker: true });
     world.makeUnable("run Docker");
     world.containers.clear();
-    assert.include(yield* refused, `run \`roamspace start ${NAME}\``);
+    assert.include(yield* refused, "which it does again now");
+    assert.lengthOf(yield* a.running, 1);
 
     // Its owner can go on, also where Docker never works. They stay there for the next time.
     yield* a.start();
@@ -1933,7 +1999,7 @@ it.effect("a workspace does not leave without its volumes from before 0.19.0, un
     yield* b.release;
     world.makeUnable(undefined);
     yield* a.start();
-    assert.include(yield* refused, "db");
+    assert.include(yield* refused, "late");
     assert.deepStrictEqual([yield* a.docker, yield* a.docker], ["starting", "ready"]);
     yield* a.release;
   }).pipe(Effect.scoped, provide),
