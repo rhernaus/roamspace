@@ -21,7 +21,11 @@ minutes. A machine that only [lends](#run-commands-on-other-machines) needs no b
 
 ```sh
 roamspace setup --login agents.env
-# Now make the disk with btrfs, as described below
+```
+
+Now make [the disk with btrfs](#a-disk-with-btrfs), unless you have one. Then:
+
+```sh
 roamspace create demo
 ```
 
@@ -85,9 +89,11 @@ systemctl --user disable --now roamspace-storage &&
 
 ```sh
 mkdir -p -m 700 ~/.roamspace && mv -T ~/roamspace-storage-copy ~/.roamspace/storage &&
-  roamspace setup                   # a new machine also needs --save-key <file>
-roamspace machine add <machine>     # for each of your others
+  roamspace setup
+roamspace machine add <machine>
 ```
+
+A new machine also needs `--save-key <file>` for `setup`. Run `machine add` for each of your others.
 
 **After a breakdown, the copy is older than your work.** A workspace on another machine goes on and saves again. One that
 you created, moved or restarted after the copy cannot: it stops, or says that its record is gone. Its files stay on its
@@ -156,7 +162,8 @@ need another one to keep projects, sign-ins or budgets apart.
 ## Add a machine, move a workspace
 
 ```sh
-roamspace machine add my-server   # once, over SSH
+# Once, over SSH
+roamspace machine add my-server
 roamspace move demo my-server
 ```
 
@@ -209,7 +216,7 @@ Work goes on during a save: roamspace takes a snapshot of the workspace's disk, 
 later. Old saves stay there, so you can [get a file back](#get-a-file-or-folder-back). To limit how many, [delete old
 ones](#delete-old-saves).
 
-**Every file is saved and moves,** wherever it is in the workspace, also sign-ins. Only `/tmp` is not. All caches are there, so
+**Every file is saved and moves,** wherever it is in the workspace, also sign-ins. Only `/tmp` is not. Most caches are there, so
 downloads and builds can take longer after a restart.
 
 **After a large copy,** `roamspace save demo --now` saves the workspace at once, and waits until a save that has all of it
@@ -266,8 +273,9 @@ that you have.
 2. **Set it up,** after `roamspace setup`. Choose a size that fits all workspaces, here 100 GB. It is taken from your disk at once.
 
    ```bash
-   (
-     set -e # Stops at the first error.
+   bash -ec ' # It stops at the first error.
+     PATH=$PATH:/usr/sbin:/sbin # For mkfs.btrfs on Debian.
+     sudo true # Asks for your password before anything changes.
      cd ~/.roamspace
      fallocate -l 100G workspaces.btrfs
      mkfs.btrfs workspaces.btrfs
@@ -286,7 +294,7 @@ that you have.
        cp "$lease" "workspaces/$name/"
      done
      systemctl --user start roamspace 2> /dev/null || true
-   )
+   '
    ```
 
 3. **Start** the workspaces that you released: `roamspace start demo`. Each comes back from its last save, as after a move.
@@ -447,7 +455,7 @@ size gives the same machine, unless they add `--another`. [How that works](how-i
   c7i.xlarge at aws, 2 h (K7QF)**. That is for this one machine. If you see no card, type `approve $0.41 K7QF`. A size or number
   of hours that you did not allow needs another budget. [How that works](how-it-works.md#how-an-agent-gets-one)
 - **`--for demo,site`** gives each workspace this budget for itself. `roamspace cloud budget` shows all budgets, what
-  agents rented and what it cost.
+  agents rented and what it cost. Months are in UTC, and a rental that goes past the end of one counts in full in both.
 - **To stop it,** use `roamspace cloud budget --off`, or name a provider, or add `--for demo` for one workspace. What
   agents rented is then deleted, also during a command.
 - **The provider sees the projects that go there**, with their Git history. Agents with a budget send them without
@@ -591,10 +599,10 @@ Agents install languages and tools with [mise](https://mise.jdx.dev), `uv`, `npm
 [short note](../image/agents.md) tells them how a workspace works. Your own rules for Claude Code go in
 `/state/claude/CLAUDE.md`. For Codex, put them below the note in `/state/codex/AGENTS.md`.
 
-**Very large projects** can need more file watchers on each machine:
+**Very large projects**, and several dev servers at once, can need more file watchers on each machine:
 
 ```sh
-echo fs.inotify.max_user_watches=524288 | sudo tee /etc/sysctl.d/60-watches.conf && sudo sysctl --system
+printf 'fs.inotify.max_user_watches=524288\nfs.inotify.max_user_instances=1024\n' | sudo tee /etc/sysctl.d/60-watches.conf && sudo sysctl --system
 ```
 
 ## Screens for agents
@@ -640,7 +648,7 @@ packages, change files in `/etc` and start services, as on a computer of their o
 | | After a restart or a move |
 | --- | --- |
 | **Every file**, wherever it is: packages, settings, databases, users | As it was |
-| **`/tmp`**, with all caches | Empty |
+| **`/tmp`**, with most caches | Empty |
 | **An agent's own services**, with `systemctl --user enable` | Run again |
 | **`/state/startup.sh`**, for all else | Runs as root at each start |
 | **Other running programs** | Gone. An agent hears that when you go on with its thread |
@@ -710,6 +718,9 @@ roamspace doctor
 
 `doctor` checks this machine and the workspaces on it, changes nothing, and says what to do about each problem. Agents can run
 `workspace-doctor`. See also the [known problems](known-problems.md).
+
+The service `roamspace` on each machine runs `roamspace run`, which keeps the workspaces running and saves them. Its log is in
+`journalctl --user -u roamspace`.
 
 ## Time zone
 

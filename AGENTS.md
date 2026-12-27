@@ -1,27 +1,63 @@
 # Working on roamspace
 
+Run `pnpm install`, and for each change `pnpm check` and `pnpm test`. Those pass **without the tests that need real
+containers or disks**, and only count them as skipped. GitHub runs all but D for each pull request.
+
+| Change in | What it does | Also run |
+| --- | --- | --- |
+| `src/cli.ts` | The commands. `test/docs.test.ts` compares them with the docs | |
+| `src/Machine.ts` | Setup, and the service: `test/service.test.ts` | A |
+| `src/Host.ts` | Who owns a workspace. Start, save, move, delete: `test/Host.test.ts` | A |
+| `src/Containers.ts`, `image/` | Containers, and what is in them: `test/workspace.test.ts` | A |
+| `src/Contents.ts` | Files, snapshots on btrfs, the threads: `test/Contents.test.ts`, `test/snapshot.test.ts` | A, B |
+| `src/Saves.ts`, `src/saved.ts`, `image/saves.mjs` | Saves with restic, and getting files back | A, C |
+| `src/Records.ts`, `src/shared.ts`, `src/ownStorage.ts` | The objects in the bucket, and roamspace's own storage | A |
+| `src/pool.ts`, `src/lending.ts`, `image/lent.sh` | Machines that lend: `test/lent.test.ts` | A |
+| `src/clouds.ts` and a file for each provider, `src/Rentals.ts`, `src/rented.ts`, `src/budget.ts`, `src/agents.ts` | Renting, and what agents may rent. Only `test/first-start.sh` really starts a rented machine for the first time, and only at GitHub | A for `src/rented.ts` |
+| `image/away.mjs`, `src/asks.ts` | `away`, and how a workspace asks the service | A |
+| `src/image.ts` | Which files make the image. A new one in `image/` goes in its list | A |
+| `src/doctor.ts`, `image/doctor.sh` | `roamspace doctor`, and `workspace-doctor` | A |
+| `src/relay.ts`, `relay.sh` | Commands where only the user can log in | D |
+| `src/t3.ts` | What roamspace knows of T3 Code's insides | A |
+| `README.md`, `docs/`, `image/agents.md` | `test/docs.test.ts` checks commands, options and links | |
+| `scripts/diagrams.py` | Draws `docs/images/`. Never change those by hand | |
+
+| | Command | Needs |
+| --- | --- | --- |
+| **A** | `RESTIC=/tmp/restic test/disk.sh test/compat.sh` | Docker, Podman with `crun`, `sudo` for a btrfs disk, and restic. Without `test/disk.sh`: only Docker, and no real workspaces |
+| **B** | `test/snapshot.sh` | `btrfs-progs`, and `sudo` for its disks |
+| **C** | `RESTIC=/tmp/restic pnpm test test/restic.test.ts` | restic |
+| **D** | `node scripts/check-reviewer.ts` | Claude Code, signed in. Only after a change to the reviewer's instructions |
+
+`test/compat.sh` takes the tested T3 Code, or another one: `test/compat.sh <version>`. For the restic that roamspace runs, 0.18.1:
+
+```sh
+id=$(docker create "$(grep -o 'docker.io/restic/restic@sha256:[0-9a-f]*' src/Saves.ts)")
+docker cp "$id:/usr/bin/restic" /tmp/restic && docker rm "$id"
+```
+
+## Rules
+
+- **All texts are in plain, short English:** docs, messages, comments and commits. A message says what happened and what to do.
 - `src/t3.ts` holds every assumption about T3 Code's insides. Add new ones only there, with a check in
   `test/compat.sh` that fails without it.
-- `src/Host.ts` decides ownership. A change there needs a test in `test/Host.test.ts`, which repeats
-  scenarios with a crash at every step.
+- A change in who owns a workspace needs a test in `test/Host.test.ts`, which repeats scenarios with a crash at every step.
 - `src/Containers.ts` (`lend`) and `image/lent.sh` keep others out of a machine that lends. A change there needs a
-  check in `test/lent.test.ts`, which `test/compat.sh` runs with a real container.
+  check in `test/lent.test.ts`.
 - Agents are root in their container. `rights` in `src/Containers.ts` is what keeps them off the machine. Never add
   SYS_ADMIN or `--privileged` there, and never let the service run something from a container with more rights than that.
-  A change there, or in `image/as-root.sh`, needs a check in `test/workspace.test.ts`, which `test/compat.sh` runs too.
+  A change there, or in `image/as-root.sh`, needs a check in `test/workspace.test.ts`.
+- A workspace asks the service with files in two folders (`src/asks.ts`). It writes in `in`, and can only read `out`. So never let
+  something from `in` decide where the service writes.
 - A workspace has a disk of its own: `system` is `/` and `state` is `/state`. Every file in it is saved, so never add a list of
-  files that are kept or left out. `test/disk.test.ts` moves one with real Podman, btrfs and restic, also one from before 0.18.0.
-- Snapshots on btrfs (`src/Contents.ts`) have their tests in `test/snapshot.test.ts`. `test/snapshot.sh` runs them on a
-  real disk, which needs root. GitHub does that for each pull request. `protect` keeps workspaces from deleting each
-  other's files there.
+  files that are kept or left out. `test/disk.test.ts` moves one, also one from before 0.18.0.
+- `protect` in `src/Contents.ts` keeps workspaces from deleting each other's snapshots on btrfs.
 - What is in `/opt/roamspace` in the image reaches each workspace at its next start. All else in the image only reaches new ones, so
   put programs of roamspace, and settings that have to change with them, in there.
-- Run `pnpm check`, `pnpm test`, and `RESTIC=<restic 0.18.1> test/disk.sh test/compat.sh <T3 Code version>` (needs Docker, Podman, and
-  root for a btrfs disk).
 - `test/relay.test.ts` and `test/away.test.ts` run in parts at the same time (`test/part.ts`). So a test there uses
   nothing outside its own folder, or it is `alone`. Only relay has a run for that, in `vitest.config.ts`.
 - roamspace is unofficial. Use the names T3 Code and T3 Connect only to say what it works with, and never
   their logos.
 - When a T3 Code update breaks the check: find what changed in pingdotgg/t3code, support the old and the
-  new version where possible, bump `TESTED_T3` and its hash in `src/image.ts`, and open a pull request.
+  new version where possible, bump `TESTED_T3` in `src/t3.ts` and its hash in `src/image.ts`, and open a pull request.
   Never publish a release or merge without the owner.

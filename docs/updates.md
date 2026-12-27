@@ -11,10 +11,11 @@ From 0.17.0 on, `roamspace update --all` does step 3 on all of them, after you r
 3. Install the new version. Your workspaces keep running.
 
    ```sh
-   cd "$(mktemp -d)"
-   curl -fLO https://github.com/rhernaus/roamspace/releases/latest/download/roamspace-linux-x64
-   install -m 755 roamspace-linux-x64 ~/.local/bin/roamspace
-   systemctl --user restart roamspace
+   base=https://github.com/rhernaus/roamspace/releases/latest/download
+   mkdir -p ~/.local/bin && new=$(mktemp -d) && cd "$new" &&
+     curl -fsSL --fail-early -O $base/roamspace-linux-x64 -O $base/SHA256SUMS &&
+     sha256sum --check SHA256SUMS && install -m 755 roamspace-linux-x64 ~/.local/bin/roamspace &&
+     systemctl --user restart roamspace
    ```
 
 4. Restart each workspace once: `roamspace restart demo`. That gives it the new image, with the newest `away`. Is an agent
@@ -52,7 +53,7 @@ T3 Code then continues the turn by itself, and tells the agent that it was cut s
 - **What you have to resume yourself:** messages that wait in a queue, and threads that you snoozed or settled. Also a turn
   that asked for approval in the last moment before the stop: tell the agent to continue.
 - **Keep the setting on** in T3 Code, also for each project: **Settings → Maintenance → Continue threads after restarts**.
-- **Not for a move:** `roamspace release` waits until no agent is busy.
+- **Not for a move:** `roamspace move` and `roamspace release` refuse while an agent is busy.
 
 ## To 0.18.0
 
