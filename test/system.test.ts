@@ -19,7 +19,7 @@ const write = (file: string, text: string, mode = 0o644) => {
 };
 const program = (name: string, text: string) => write(`bin/${name}`, `#!/bin/bash\n${text}\n`, 0o755);
 /** One of the image's scripts, with this folder in place of the workspace's. */
-const script = (file: string, more = "") => {
+const scriptOf = (file: string, more = "") => {
   const text = fs
     .readFileSync(`image/${file}`, "utf8")
     .replace(/(?<![\w/])\/state\//gu, `${home}/state/`)
@@ -27,6 +27,8 @@ const script = (file: string, more = "") => {
     .replaceAll("/var/lib/", `${home}/var/lib/`)
     .replaceAll("/usr/local/bin/", `${home}/image/`)
     .replaceAll("/usr/share/", `${home}/share/`)
+    .replaceAll("/etc/init.d", `${home}/init`)
+    .replaceAll("/usr/sbin/policy-rc.d", `${home}/policy`)
     .replaceAll("/opt/google", `${home}/google`)
     .replaceAll("/opt/roamspace/lib", `${home}/lib`)
     .replaceAll("/run/", `${home}/run/`);
@@ -35,7 +37,7 @@ const script = (file: string, more = "") => {
 // Bash takes the socket of Node for an SSH session. In a workspace, it then gets the real settings, unless this is there.
 const settings = () => ({ CLAUDE_CONFIG_DIR: at("claude"), HOME: at("state/home"), PATH: `${at("bin")}:${at("image")}:${process.env.PATH}`, APT_CONFIG: at("apt.conf"), PLAYWRIGHT_BROWSERS_PATH: at("playwright") });
 const run = (file: string, more = "", args: string[] = [], input = "") => {
-  const { stdout, stderr, status } = spawnSync("bash", ["-c", script(file, more), file, ...args], { env: settings(), encoding: "utf8", input });
+  const { stdout, stderr, status } = spawnSync("bash", ["-c", scriptOf(file, more), file, ...args], { env: settings(), encoding: "utf8", input });
   return { out: stdout.trim(), errors: stderr.trim(), status };
 };
 
@@ -91,7 +93,7 @@ case " $* " in *" -s "*) exec /usr/bin/apt-get "$@" ;; esac
 [ ! -e "${home}/interrupted" ] || { echo "E: dpkg was interrupted" >&2; exit 100; }
 /usr/bin/apt-get "$@" > "${home}/out"; code=$?; [ $code != 0 ] || "${process.execPath}" "${home}/bin/install.mjs" < "${home}/out"; exit $code`);
   program("apt-mark", `echo "$*" >> "${home}/asked"; [ "$1" != showhold ] || cat "${home}/held" 2> /dev/null; true`);
-  program("dpkg", `echo "dpkg $*" >> "${home}/asked"; [ "$LC_ALL" = C ] || exit 3; if [ -e "${home}/locked" ]; then cat "${home}/locked" >&2; rm "${home}/locked"; exit 2; fi; rm -f "${home}/interrupted"`);
+  program("dpkg", `echo "dpkg $*" >> "${home}/asked"; [[ \${LC_ALL:-} = C* ]] || exit 3; if [ -e "${home}/locked" ]; then cat "${home}/locked" >&2; rm "${home}/locked"; exit 2; fi; rm -f "${home}/interrupted"`);
   program("curl", `exit "$(cat "${home}/offline" 2> /dev/null || echo 0)"`);
   program("mise", "exit 1");
 });
@@ -259,7 +261,7 @@ it("looks what waits in each round, and a mise that hangs does not stop the rest
   for (const name of ["npx", "npm"]) program(name, "exit 1");
   program("mise", "sleep 100");
   write("held", "google-chrome-stable\n");
-  write("fast.sh", script("upkeep.sh").replace("timeout -k 1 20", "timeout -k 1 0.2"), 0o755);
+  write("fast.sh", scriptOf("upkeep.sh").replace("timeout -k 1 20", "timeout -k 1 0.2"), 0o755);
   const { status } = spawnSync("bash", [at("fast.sh")], { env: settings(), input: "", timeout: 100_000 });
   assert.strictEqual(status, 0);
   assert.isTrue(fs.existsSync(at(here, "looked")));
@@ -267,7 +269,7 @@ it("looks what waits in each round, and a mise that hangs does not stop the rest
   assert.include(fs.readFileSync(at(here, "waiting"), "utf8"), "Google Chrome, which is held");
   fs.rmSync(at("held"));
   program("mise", "exit 1");
-  write("whole.sh", script("upkeep.sh"), 0o755);
+  write("whole.sh", scriptOf("upkeep.sh"), 0o755);
   spawnSync("bash", [at("whole.sh")], { env: settings(), input: "" });
   assert.notInclude(fs.readFileSync(at(here, "waiting"), "utf8"), "Chrome");
 });
@@ -281,7 +283,7 @@ it("tells one agent of those that start at the same moment, and nothing if the u
   fs.utimesSync(at(here, "waiting"), later, later);
   const news = () =>
     new Promise<string>((resolve) => {
-      const child = spawn("bash", ["-c", script("news.sh")], { env: settings(), stdio: ["ignore", "pipe", "ignore"] });
+      const child = spawn("bash", ["-c", scriptOf("news.sh")], { env: settings(), stdio: ["ignore", "pipe", "ignore"] });
       let out = "";
       child.stdout.on("data", (data) => (out += data));
       child.on("close", () => resolve(out));
@@ -299,25 +301,38 @@ it("tells one agent of those that start at the same moment, and nothing if the u
 
 it("tells the agents of a workspace from before 0.18.0 which software its new system does not have", () => {
   const start = () => {
-    const text = script("as-root.sh");
+    const text = scriptOf("as-root.sh");
     return spawnSync("bash", ["-c", `${text.slice(0, text.indexOf("\n# A systemd of the user's own"))}\nexport PATH="${at("bin")}:$PATH"; install_once`], { env: settings(), encoding: "utf8" });
   };
   program("runuser", "true");
-  program("apt-get", `[ -e "${home}/online" ] || exit 100; [[ $* != *gone* ]]`);
+  program("apt-cache", `printf '%s\\n' cowsay old git`);
+  program("apt-get", `[[ $* = *update* ]] || echo "$*" >> "${home}/asked"
+[ -e "${home}/online" ] || exit 100
+case "$*" in *" -s "*old* | *old*) exit 100 ;; *" -s "*) exit 0 ;; *cowsay*) [ ! -e "${home}/interrupted" ] && [ ! -e "${home}/full" ] ;; esac`);
+  const note = () => fs.readFileSync(at("state/system-note"), "utf8");
   write("state/system-note", "Something else.\n");
-  write("state/.packages-before-0.18.0", "cowsay\ngone\n");
-  // Without a network, the next start does it again.
+  // Apt would take the third for "remove git".
+  write("state/.packages-before-0.18.0", "cowsay\nold\ngit-\n");
+  // Without a network, or if the disk is full just then, the next start does it again.
   start();
-  assert.strictEqual(fs.readFileSync(at("state/system-note"), "utf8"), "Something else.\n");
   write("online", "");
+  write("full", "");
+  start();
+  assert.strictEqual(note(), "Something else.\n");
+  fs.rmSync(at("full"));
+  // And first ends what a stop left halfway.
+  write("interrupted", "");
   for (const _ of [1, 2]) start();
-  const note = fs.readFileSync(at("state/system-note"), "utf8");
-  assert.match(note, /^Something else\.\nIt has a new system, .*Gone are Go, .*`apt-get install -y <package>`.* before: gone\.\n$/u);
+  assert.match(note(), /^Something else\.\nIt has a new system, .*Gone are Go, .*`apt-get install -y <package>`.* before: git- old\.\n$/u);
+  // It is in the image.
+  assert.notInclude(note(), "cloudflared");
+  const asked = fs.readFileSync(at("asked"), "utf8").split("\n").filter((one) => one.includes(" install "));
+  assert.isTrue(asked.every((one) => one.includes(" --no-remove ") && !one.includes("git-")), asked.join("\n"));
   // Also if nobody had installed something.
   fs.rmSync(at("state/system-note"));
   write("state/.packages-before-0.18.0", "");
   start();
-  assert.match(fs.readFileSync(at("state/system-note"), "utf8"), /Gone are Go, .*cloudflared\.\n$/u);
+  assert.match(note(), /Gone are Go, .*hyperfine\.\n$/u);
 });
 
 it("says how to get a command that is not there, and installs nothing", () => {
