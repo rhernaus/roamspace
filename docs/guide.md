@@ -363,8 +363,10 @@ This is what happens with one command:
 ![Tracked files, new files and the Git history go along by themselves. What Git ignores, and new files with names such as .env, go only if you name them with --send. Nothing outside the project goes. The output comes back, and files that you name with --back.](images/files.svg)
 
 - **The first command** in a project sends its whole Git history. After that, only changes go.
-- **A copy gets the same tools:** those that you installed in the workspace with `mise use -g`, and those that the
-  project asks for, in files such as `rust-toolchain.toml` and `.nvmrc`.
+- **The machine gets the same software:** what was installed in the workspace with `apt-get` and `mise use -g`, before the
+  first command there. A copy also gets the tools that the project asks for, in files such as `rust-toolchain.toml` and `.nvmrc`.
+- **`away` names what it could not install,** such as a package from another source than Ubuntu. A workspace that was made
+  with an older version has more software than other machines: `away` names that when a command fails.
 - **A new copy sets itself up, once.** It runs the Setup action from
   [`t3.json`](https://github.com/pingdotgg/t3code/blob/main/docs/user/t3-json.md) (`runOnWorktreeCreate`). If there is
   none, run the install with `away`. Do that again when packages change.
@@ -654,12 +656,12 @@ packages, change files in `/etc` and start services, as on a computer of their o
 | **Other running programs** | Gone. An agent hears that when you go on with its thread |
 | **Long jobs** with `systemd-run --user` | Gone too, but what they printed is in `/state/logs` |
 
-- **A command that is not there** says how to get it. About 45 well-known tools, such as `kubectl` and `terraform`, are
-  installed at their first use.
-- **It has a system of its own,** which updates itself with `apt`. A new roamspace version brings new versions of roamspace's own
+- **The image has only the basics.** Agents install what your project needs, such as Go, `cmake` or Postgres, and it stays. A
+  command that is not there says how to get it.
+- **It has a system of its own,** which gets [security fixes by itself](#automatic-updates). A new roamspace version brings new versions of roamspace's own
   programs and T3 Code, and changes nothing else in it.
 - **Did an agent break the system?** Then [get the files back](#get-a-file-or-folder-back) from a save of before that.
-- **Other machines do not have these changes.** There, use `away sudo apt-get install -y <package>`.
+- **Other machines get the packages too,** when [a command goes there](#what-goes-along), but not other changes.
 
 ## Docker in a workspace
 
@@ -702,9 +704,10 @@ A workspace updates itself while it runs, so that you do not have to:
 
 | What | When |
 | --- | --- |
-| **The system**, also Chrome while it is not open | Each day |
+| **Security fixes of Ubuntu**, and Google Chrome while it is not open | Each day |
 | **Claude Code, Codex and OpenCode** | Each hour, but not while that agent runs |
 | **roamspace** | Never by itself. An agent tells you about a new version, and you run `roamspace update` on the machine |
+| **All other packages and tools** | Never by themselves. An agent hears once a day what waits, and can install it or tell you |
 | **T3 Code** | [When you choose](updates.md#t3-code-in-a-workspace) |
 
 To turn this off for a workspace, run `touch /state/no-updates` in it.
@@ -737,7 +740,7 @@ after the change is still at the old moment, because T3 Code planned that one al
 
 ## Your own image
 
-For what is not in Ubuntu, or if commands on other machines need it too, start from the image that roamspace built (`podman images localhost/roamspace`):
+For what is not in Ubuntu, or takes long to install on each other machine, start from the image that roamspace built (`podman images localhost/roamspace`):
 
 ```dockerfile
 FROM localhost/roamspace:<tag>

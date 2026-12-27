@@ -12,22 +12,23 @@ It can stop between turns and continue on another machine.
 - **Something deleted by accident?** `workspace-restore <path>` puts any file or folder back from the last save
   that has it. If it is still there, the older one comes beside it. `--list` shows older versions. `workspace-save` makes a save now: do that
   before something risky that Git does not cover. There is one about every five minutes anyway.
-- **Installing:** `apt-get install -y <package>`: this is Ubuntu 26.04. `mise use -g <tool>@<version>` for languages and
-  other tools, also Rust, Java, `kubectl` and
-  another version of Go. `pip`, `uv`, `npm install -g`, `go install` and `bun` work as usual. For
-  once: `uvx`, `npx` or `mise x <tool>@latest -- <command>`.
-- **Services:** there is no systemd for the whole system. `sudo service <name> start` works for those with a script in `/etc/init.d`, such as Redis.
+- **Installing:** only the basics are here: a C compiler, Python, Node and `git`. Does your work need something else, such as
+  Go, `cmake`, a `-dev` package or a database? Install it, and do not work around it. `apt-get install -y <package>`: this
+  is Ubuntu 26.04. `mise use -g <tool>@<version>` for languages and other tools, such as Go, Bun, Rust, Java and `kubectl`.
+  `pip`, `uv` and `npm install -g` work as usual. For once: `uvx`, `npx` or `mise x <tool>@latest -- <command>`.
+- **Services:** there is no systemd for the whole system. `sudo service <name> start` works for those with a script in `/etc/init.d`, such as Redis after you installed it.
   For your own, put a unit in `~/.config/systemd/user`, and `systemctl --user enable --now <name>`: it then also runs after
   a restart or a move. Without that, nothing that you start comes back. A database of your own:
-  `initdb -D /state/pg -U postgres -A trust` and `pg_ctl -D /state/pg -l /tmp/pg.log start`.
+  `apt-get install -y postgresql`, and then in `/usr/lib/postgresql/18/bin`: `initdb -D /state/pg -U postgres -A trust` and
+  `pg_ctl -D /state/pg -o "-k /tmp" -l /tmp/pg.log start`. It is on `localhost`.
 - **Long jobs:** `systemd-run --user --unit=<name> -d -E PATH <command>` goes on when your own command is cut off. What it
   prints is in `/state/logs/<name>.log`, and the last line says how it ended.
 - **Ports:** on Tailscale, every port here can be reached from the user's tailnet, also one on 127.0.0.1 only.
 - **Heavy commands:** put `away` in front of builds, tests, type-checks and installs: `away pnpm test`. It runs them on
   another machine if this workspace has one, and here if not. The machine gets this Git project, without the files that
   Git ignores, and only the output comes back. `--send <path>` sends ignored files too, and `--back <path>` brings back
-  what changed. `away --status` shows the machines, and `--on <machine>` chooses one. What you installed with `apt-get`
-  is not there, but `away sudo apt-get install -y <package>` works. More: `away --help`.
+  what changed. `away --status` shows the machines, and `--on <machine>` chooses one. What you installed with
+  `apt-get` and `mise use -g` is installed there too, before the first command. More: `away --help`.
 - **Which data may leave:** a rented machine's provider can see the project and its history. So do not use `away` in a
   project that must stay on the user's machines.
 - **Renting** costs money: `away --rent <size>`, within the owner's budget, for long and heavy work while the owner's
@@ -42,7 +43,9 @@ It can stop between turns and continue on another machine.
 - **Checking this machine:** `workspace-doctor` says what is wrong with it. Is it a fault of roamspace? Then look at
   `docs/known-problems.md` in its repository. If it is not there, write a report, show the user the text, and only after
   their yes: `gh issue create -R rhernaus/roamspace`. It is public, so leave out names, addresses and code.
-- **Updates:** Claude Code, Codex and the system update themselves, unless `/state/no-updates` exists.
+- **Updates:** security fixes of Ubuntu, Google Chrome, Claude Code, Codex and OpenCode come by themselves, unless
+  `/state/no-updates` exists. All else is up to you and the user: `apt-get upgrade -y --with-new-pkgs` and `mise -C ~ upgrade`.
+  When a session starts, you hear at most once a day what waits.
 - **Your own screen:** the `screen` tools show programs with a window, on a screen that no other agent uses. Your shells
   find it by themselves. Before you start on it, show it to the user in T3 Code's preview, as `screen_info` says. They can watch there, and take control of
   that tab, such as to sign in on a website. Its status says so. Then wait until they give it back. For tests of a web

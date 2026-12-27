@@ -106,6 +106,8 @@ describe.skipIf(IMAGE === undefined || DISK === undefined)("a workspace", () => 
     fs.chmodSync(tmp, 0o1777);
     await use((containers) => containers.launch({ id: ID, name: "demo", image: IMAGE!, directory: disk, tmp, docker: false }));
     assert.strictEqual(sh("touch /tmp/cache/mine /tmp/cache/roamspace/mine && echo yes"), "yes");
+    // An agent would hear about updates that wait, in between what is tested here.
+    sh("touch /state/no-updates");
     assert.isTrue(await until(() => sh("[ -e /run/roamspace/installed ] && echo yes") === "yes"), sh("cat /var/log/roamspace.log"));
   };
 
@@ -131,12 +133,15 @@ describe.skipIf(IMAGE === undefined || DISK === undefined)("a workspace", () => 
     // With and without sudo, from nothing, and with a user of its own.
     assert.include(works("apt-cache search '^graphviz$'"), "graphviz");
     works("apt-get install -y sl && ls /usr/games/sl && sudo apt-get install -y cowsay && ls /usr/games/cowsay");
-    works("sudo apt-get install -y redis-tools dnsmasq-base && id -u dnsmasq 2> /dev/null || id -u messagebus");
-    works("pip install --quiet pyfiglet && python3 -c 'import pyfiglet, yaml, PIL, websockets, pyatspi'");
+    works("sudo apt-get install -y dnsmasq-base && id -u dnsmasq 2> /dev/null || id -u messagebus");
+    works("pip install --quiet pyfiglet && python3 -c 'import pyfiglet'");
     works("ping -c1 127.0.0.1 && sudo timeout 2 python3 -c 'import socket; socket.create_server((\"\", 80))'");
+    // What a project can need is not in the image, and is one command away.
+    for (const gone of ["psql", "redis-server", "go", "bun", "cmake", "clang", "ffmpeg", "strace"]) assert.strictEqual(sh(`command -v ${gone}`), "", gone);
+    works("apt-get install -y strace redis-server postgresql");
     works("sleep 20 & timeout 2 sudo strace -p $! ; [ $? = 124 ]");
-    // The usual ways to start a database.
-    works("d=$(mktemp -d) && initdb -D $d/pg -U postgres -A trust > /dev/null && pg_ctl -w -D $d/pg -l $d/log start && psql -U postgres -h /var/run/postgresql -c 'select 1' && pg_ctl -D $d/pg stop");
+    // The usual ways to start a database, the first one as agents.md says.
+    works("PATH=$PATH:/usr/lib/postgresql/18/bin && initdb -D /state/pg -U postgres -A trust > /dev/null && pg_ctl -w -D /state/pg -o '-k /tmp' -l /tmp/pg.log start && psql -h localhost -U postgres -c 'select 1' && pg_ctl -D /state/pg stop");
     works("sudo service redis-server start && timeout 10 bash -c 'until redis-cli ping 2> /dev/null; do sleep 0.1; done' && systemctl is-active redis-server && sudo systemctl stop redis-server");
     works("systemctl --user is-active screens.service && systemd-run --user --quiet --wait --collect true");
     // The browser has its own sandbox, also under the name that Playwright looks for.
@@ -144,23 +149,23 @@ describe.skipIf(IMAGE === undefined || DISK === undefined)("a workspace", () => 
       assert.include(works(`${browser} --headless --user-data-dir=$(mktemp -d) --dump-dom 'data:text/html,<h1>hi</h1>' 2> /dev/null`), "<h1>hi</h1>");
     works("unshare -Ur chroot / true");
     // What people type on Ubuntu, and what a large file needs.
-    works("magick -size 9x9 xc:red /tmp/red.png && identify /tmp/red.png && stat --version | grep -q GNU && [ $(stat -f -c %T /tmp) != tmpfs ]");
-    works("d=$(mktemp -d) && cd $d && npm init -y > /dev/null && pnpm add -g cowsay && cowsay hi && go version && bun --version");
+    works("magick -size 9x9 xc:red /tmp/red.png && identify /tmp/red.png && [ $(stat -f -c %T /tmp) != tmpfs ]");
+    works("d=$(mktemp -d) && cd $d && npm init -y > /dev/null && pnpm add -g cowsay && cowsay hi");
+    // A machine of `away` gets what this list does not have.
+    works("grep -qx ripgrep /var/lib/roamspace/packages && ! grep -qx redis-server /var/lib/roamspace/packages && apt-mark showmanual | grep -qx redis-server");
     // A command over SSH starts with nothing of the workspace. This is how Tailscale starts one.
     assert.strictEqual(works("env -i HOME=/state/home USER=t3 SSH_CLIENT='100.1.1.1 1 22' SHELL=/bin/bash bash -c 'echo $CLAUDE_CONFIG_DIR; command -v away; echo $PATH | cut -d: -f1'"), "/state/claude\n/opt/roamspace/bin/away\n/state/home/.local/bin");
     works("workspace-doctor");
   });
 
-  it("says what to do about a command that is not there, and installs well-known ones", { timeout: 600_000 }, () => {
+  it("says what to do about a command that is not there, and installs nothing by itself", { timeout: 600_000 }, () => {
     const none = inside("bash", "-c", "nosuchcommand; echo $?; dot -V; echo $?");
     assert.strictEqual(none.out, "127\n127");
-    assert.include(none.errors, "Ubuntu has no such command");
+    assert.include(none.errors, "Neither Ubuntu nor mise has a command with this name");
     assert.include(none.errors, "apt-get install -y graphviz");
-    const known = inside("bash", "-c", "kubectl version --client; echo $?; sh -c 'kubectl version --client'");
-    assert.match(known.out, /^Client Version: .*\n(?:.*\n)*0\nClient Version/u, known.errors);
-    assert.include(known.errors, "mise use -g kubectl@latest");
-    // Many scripts only look what is there.
-    assert.strictEqual(sh("echo 'restic version 2> /dev/null; echo $?' > /tmp/look.sh; bash /tmp/look.sh; ls /state/mise/shims | grep -c restic"), "127\n0");
+    const known = inside("bash", "-c", "kubectl version --client; echo $?; ls /state/mise/shims | grep -c kubectl");
+    assert.strictEqual(known.out, "127\n0");
+    assert.include(known.errors, "Install it with: mise use -g kubectl");
   });
 
   it("lets an agent save, and get back what it deleted", { timeout: 600_000 }, async () => {
@@ -231,14 +236,14 @@ describe.skipIf(IMAGE === undefined || DISK === undefined)("a workspace", () => 
     const change = `
       echo setting > /etc/my-setting; echo '127.0.0.1 my.test' >> /etc/hosts; mkdir /data && echo mine > /data/file
       useradd -m bob && echo his > /home/bob/note && chown bob /home/bob/note && chmod 600 /home/bob/note
-      rm /usr/bin/bc; echo '# mine' >> /usr/local/lib/node_modules/npm/README.md; apt-get install -y figlet
+      rm /usr/bin/tree; echo '# mine' >> /usr/local/lib/node_modules/npm/README.md; apt-get install -y figlet
       echo secret > /state/of-root; chmod 600 /state/of-root; echo gone > /tmp/gone; echo gone > /run/lost`;
     const changed = inside("sudo", "bash", "-ec", change);
     assert.strictEqual(changed.status, 0, `${changed.out.slice(-500)}\n${changed.errors.slice(-500)}`);
     sh("echo 'touch /run/started' > /state/startup.sh");
     await launch();
     assert.strictEqual(sh("cat /etc/my-setting /data/file; getent hosts my.test | wc -l; sudo stat -c '%U %a' /home/bob/note /state/of-root; ls /run/started"), "setting\nmine\n1\nbob 600\nroot 600\n/run/started");
-    assert.strictEqual(sh("ls /tmp/gone /run/lost /usr/bin/bc 2> /dev/null; tail -1 /usr/local/lib/node_modules/npm/README.md; command -v figlet"), "# mine\n/usr/bin/figlet");
+    assert.strictEqual(sh("ls /tmp/gone /run/lost /usr/bin/tree 2> /dev/null; tail -1 /usr/local/lib/node_modules/npm/README.md; command -v figlet"), "# mine\n/usr/bin/figlet");
     // The programs of roamspace come from this machine, whatever someone puts in their place.
     assert.notStrictEqual(inside("sudo", "sh", "-c", "echo x > /opt/roamspace/bin/away").status, 0);
     assert.strictEqual(sh("sudo rm -r /usr/local/bin/away; away --help | head -1 | cut -c1-6"), "Usage:");
