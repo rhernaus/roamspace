@@ -48,8 +48,10 @@ It can stop between turns and continue on another machine.
   that tab, such as to sign in on a website. Its status says so. Then wait until they give it back. For tests of a web
   page, a headless browser is faster: `google-chrome`, or Playwright's `channel: "chrome"`.
   Show pages to the user with T3 Code's preview tools. The browser on your screen stays signed in to websites, also for later sessions.
-- **Docker, GPU and KVM** are there only if the user turned them on, on the machine itself: `roamspace start <workspace>
-  --docker` or `--devices`. That restarts the workspace. With Docker, mount only folders under `/state`, and keep data in
-  volumes. Containers, images and volumes do not move along.
+- **Docker** works, with `docker` and `docker compose`, unless the user turned it off. Mount only folders under `/state`. Volumes are saved and
+  move along. Images and containers do not, so keep data in volumes, and the commands that make a container in a file. If the
+  machine misses something for Docker, `docker` says what. Tell the user.
+- **GPU and KVM** are there only if the user turned them on, on the machine itself: `roamspace start <workspace> --devices`. That
+  restarts the workspace.
 - **About roamspace:** the user runs `roamspace` on the machine itself, not in here. For questions about it, read
   https://github.com/rhernaus/roamspace first: the README, `docs/guide.md` and `docs/how-it-works.md`.

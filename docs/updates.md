@@ -55,6 +55,21 @@ T3 Code then continues the turn by itself, and tells the agent that it was cut s
 - **Keep the setting on** in T3 Code, also for each project: **Settings → Maintenance → Continue threads after restarts**.
 - **Not for a move:** `roamspace move` and `roamspace release` refuse while an agent is busy.
 
+## To 0.19.0
+
+Each workspace gets [a Docker of its own](guide.md#docker-in-a-workspace) at its next restart, and Docker's volumes are now saved and move
+along.
+
+- **Did you turn it off before, with `--no-docker`?** An older version did not write that down, so it comes on once. Turn it off
+  again with `roamspace start demo --no-docker`. From now on, that stays, also after a move.
+- **Volumes that Docker already has** are taken along at that restart. Docker is ready once they are copied, which can take minutes for
+  large ones. The workspace works meanwhile. The first save after it is larger, once.
+- **Were there volumes on several machines?** Each machine takes its own along when the workspace starts there. If two have the same
+  name, the older one becomes `<name>.old-1`.
+- **Update all machines at the same time.** An older version starts the workspace without Docker, and forgets `--no-docker`. The volumes
+  stay on its disk.
+- **A machine that misses something for Docker** starts the workspace without it, and `roamspace list` says what to do.
+
 ## To 0.18.0
 
 Workspaces now need Podman and [a disk with btrfs](guide.md#a-disk-with-btrfs), with 5 GB of room for each. A machine that only lends
@@ -85,6 +100,7 @@ can keep Docker, and needs no btrfs. So first look what each machine with worksp
 
 | From | What changes |
 | --- | --- |
+| **0.19.0** | **Each workspace has [Docker](guide.md#docker-in-a-workspace) by default, and its volumes are saved and move along.** [What that changes for yours](#to-0190). It works after a restart of the workspace, which also brings the version of `docker` that fits. Each start of Docker left two empty volumes without a name on your machine. New ones no longer stay |
 | **0.18.1** | The first start of an older workspace takes `/state/cache` along. 0.18.0 left it behind. On [the screens of agents](guide.md#screens-for-agents), you can now paste from a Mac and type characters with Option, and Command+D no longer hides all windows. The memory limit of a screen now counts for its browser too |
 | **0.18.0** | **A workspace is now like a computer: every file stays, wherever it is, except in `/tmp`.** It needs [some steps on each machine](#to-0180). [Files and folders come back from old saves](guide.md#get-a-file-or-folder-back): agents do it with `workspace-restore`, and you with `roamspace restore`. Agents can also make a save with `workspace-save`. [`roamspace thin`](guide.md#delete-old-saves) deletes old saves in all workspaces, if you choose that. The sign-in of Claude Code and Codex moves along too, and [the browser on the screens of agents stays signed in](guide.md#screens-for-agents). After a restart, an agent's own services run again, and it hears that all else has stopped. You need no S3 bucket anymore: the first machine that you set up can keep [the storage of all workspaces](guide.md#your-own-storage) itself. That is now the default of `roamspace setup` on a new machine. Nothing changes if you have a bucket, and you cannot change from one to the other |
 | **0.17.0** | The image is Ubuntu 26.04 instead of Debian 12, with Google Chrome instead of Chromium. Some things need a step from you. **Postgres** is version 18: write out a database in `/state` with `pg_dumpall` before the restart, and read it into a new one after. **Python** is 3.14: make virtual environments again that were made with the system's Python, and install `pip` packages again. The same goes for tools that `uv` installed with it: `uv tool upgrade --all --reinstall`. **The MySQL client** is that of MySQL, and not of MariaDB. **Your own image** must be made again. New: a workspace [updates itself](guide.md#automatic-updates), `roamspace update`, `roamspace doctor`, `roamspace status`, `roamspace screens` with a main screen, and `roamspace connect --ssh`. The screens of agents have a bar with a menu. `/tmp` is on the disk instead of in memory |
