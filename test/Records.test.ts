@@ -39,7 +39,8 @@ it.effect("reads the names of all workspaces from the bucket's list, or says why
     const url = new URL(asked[0]!);
     assert.strictEqual(url.pathname, "/mine");
     assert.strictEqual(url.searchParams.get("prefix"), "team/t3/workspaces/");
-    assert.include((yield* Effect.flip(names)).message, "refused this machine's credentials");
+    // Such as one that was off when `roamspace machine remove` gave the storage new keys.
+    assert.include((yield* Effect.flip(names)).message, "run `roamspace machine add <this machine>` there");
   }),
 );
 
