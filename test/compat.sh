@@ -1,42 +1,49 @@
 #!/bin/bash
-# Checks everything src/t3.ts assumes against a real T3 Code release, in a container like the ones
-# roamspace runs. Needs Docker, Node and `pnpm install`. Usage: test/compat.sh <version>
-# With WORKSPACE_DISK, a folder on btrfs, it also runs whole workspaces there. That needs Podman and RESTIC. See test/disk.sh.
+# test/compat.sh <version> checks T3 Code, lending and storage with Docker. With test/disk.sh and RESTIC it
+# also checks real workspaces on btrfs. GitHub runs that part on its own with test/compat.sh <version> podman.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 [ -x node_modules/.bin/vitest ] || { echo "FAIL  roamspace's own packages are missing: run pnpm install first"; exit 1; }
 version=$1
-work=$(mktemp -d)
-name=roamspace-compat-$$
 tag=roamspace-compat:$version
 ok() { echo "ok    $1"; }
-fail() { echo "FAIL  $1"; docker logs "$name" 2>&1 | grep -E 'WARN|ERROR' | tail -n 20 || true; exit 1; }
-lent= agents= disks= storage=
-# These containers are removed by the tests that made them, so those have to end first.
-trap '[ -z "$lent" ] || wait "$lent" || cat "$work/lent.log"; [ -z "$agents" ] || wait "$agents" || cat "$work/agents.log"; [ -z "$disks" ] || wait "$disks" || cat "$work/disks.log"; [ -z "$storage" ] || wait "$storage" || cat "$work/storage.log"; docker rm -f "$name" > /dev/null 2>&1 || true; rm -rf "$work"' EXIT
 
 # The tested release has a known hash, which every new workspace depends on.
 hash=
 [ "$version" != "$(sed -n 's/.*TESTED_T3 = "\(.*\)".*/\1/p' src/t3.ts)" ] ||
   hash=$(sed -n 's/.*TESTED_T3_SHA256 = "\(.*\)".*/\1/p' src/image.ts)
-docker build -q --build-arg T3_VERSION="$version" --build-arg T3_SHA256="$hash" -t "$tag" image > /dev/null || fail "the image builds"
-ok "the image builds with T3 Code $version"
-# First, because it keeps the disk busy for minutes, and some of the tests watch the time.
+build() {
+  "$1" build -q -f "${CI_DOCKERFILE:-image/Dockerfile}" --build-arg T3_VERSION="$version" --build-arg T3_SHA256="$hash" -t "$2" image > /dev/null ||
+    { echo "FAIL  $1 builds the image"; exit 1; }
+  ok "$1 built the image with T3 Code $version"
+}
+
+case ${2:-} in
+  podman) : "${WORKSPACE_DISK:?run with test/disk.sh}" ;;
+  '') ;;
+  *) echo "Usage: test/compat.sh <version> [podman]" >&2; exit 1 ;;
+esac
 if [ -n "${WORKSPACE_DISK:-}" ]; then
-  loaded=$(docker save "$tag" | podman load -q | sed -n 's/^Loaded image[^:]*: //p')
-  [ -n "$loaded" ] || fail "Podman gets the image"
+  [ -x "${RESTIC:?set RESTIC to the restic executable}" ] || { echo "FAIL  cannot run $RESTIC"; exit 1; }
+  build podman "localhost/$tag"
   # Podman copies it once for the workspace's user. Not twice at the same time.
-  podman rm "$(podman create --userns=keep-id:uid=1000,gid=1000 "$loaded")" > /dev/null
+  id=$(podman create --pull=never --userns=keep-id:uid=1000,gid=1000 "localhost/$tag")
+  podman rm "$id" > /dev/null
+  ok "Podman prepared the image for the workspace's user"
+  LENT_IMAGE=localhost/$tag npx vitest run test/workspace.test.ts test/disk.test.ts
+  [ "${2:-}" != podman ] || exit 0
 fi
+
+build docker "$tag"
+work=$(mktemp -d)
+name=roamspace-compat-$$
+fail() { echo "FAIL  $1"; docker logs "$name" 2>&1 | grep -E 'WARN|ERROR' | tail -n 20 || true; exit 1; }
+lent='' storage=''
+# These containers are removed by the tests that made them, so those have to end first.
+trap '[ -z "$lent" ] || wait "$lent" || cat "$work/lent.log"; [ -z "$storage" ] || wait "$storage" || cat "$work/storage.log"; docker rm -f "$name" > /dev/null 2>&1 || true; rm -rf "$work"' EXIT
 # Mostly waiting, so these run beside the other checks. Their results come last.
 LENT_IMAGE=$tag npx vitest run test/lent.test.ts > "$work/lent.log" 2>&1 &
 lent=$!
-if [ -n "${WORKSPACE_DISK:-}" ]; then
-  LENT_IMAGE=$loaded npx vitest run test/workspace.test.ts > "$work/agents.log" 2>&1 &
-  agents=$!
-  LENT_IMAGE=$loaded npx vitest run test/disk.test.ts > "$work/disks.log" 2>&1 &
-  disks=$!
-fi
 OWN_STORAGE_REAL=docker npx vitest run test/ownStorage.test.ts > "$work/storage.log" 2>&1 &
 storage=$!
 
@@ -120,6 +127,7 @@ ok "T3 Code continues a turn that a stop cut short"
 for agent in "claude @anthropic-ai/claude-code" "codex @openai/codex" "opencode @opencode/cli"; do
   read -r command package <<< "$agent"
   # What T3 Code runs: npm, in the folder where it finds the agent.
+  # shellcheck disable=SC2016 # The shell in the container expands these.
   inside sh -c 'own() { [ "$(command -v "$1")" = "$HOME/.local/bin/$1" ] && "$1" --version; }
     own "$1" && at=$(readlink -f "$(command -v "$1")") &&
     npm install -g --prefix "${at%%/lib/node_modules/*}" "--allow-scripts=$2" "$2@latest" && own "$1"' \
@@ -142,18 +150,12 @@ for secret in $(probe secrets); do
 done
 ok "T3 Code still stores its T3 Connect link under the same names"
 
-wait "$lent" && grep -E 'Tests .*passed' "$work/lent.log" ||
-  { cat "$work/lent.log"; fail "a lent container keeps others out of the machine"; }
-ok "a lent container keeps others out of the machine, and ends by itself"
-if [ -n "$agents" ]; then
-  wait "$agents" && grep -E 'Tests .*passed' "$work/agents.log" ||
-    { cat "$work/agents.log"; fail "agents are root in a workspace, and have screens"; }
-  ok "agents are root in a workspace, and have screens"
-  wait "$disks" && grep -E 'Tests .*passed' "$work/disks.log" ||
-    { cat "$work/disks.log"; fail "a workspace keeps every file, also when it moves and when it is from before 0.18.0"; }
-  ok "a workspace keeps every file, also when it moves and when it is from before 0.18.0"
+if ! wait "$lent" || ! grep -E 'Tests .*passed' "$work/lent.log"; then
+  cat "$work/lent.log"; fail "a lent container keeps others out of the machine"
 fi
-wait "$storage" && grep -E 'Tests .*passed' "$work/storage.log" ||
-  { cat "$work/storage.log"; fail "roamspace can keep the storage itself"; }
+ok "a lent container keeps others out of the machine, and ends by itself"
+if ! wait "$storage" || ! grep -E 'Tests .*passed' "$work/storage.log"; then
+  cat "$work/storage.log"; fail "roamspace can keep the storage itself"
+fi
 ok "roamspace can keep the storage itself"
 echo "T3 Code $version works."

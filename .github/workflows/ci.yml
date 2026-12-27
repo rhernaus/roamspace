@@ -43,6 +43,9 @@ jobs:
         with: { name: roamspace, path: "dist/roamspace-linux-x64\ndist/SHA256SUMS" }
   compat:
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: read
     steps:
       - uses: actions/checkout@v7
       - uses: pnpm/action-setup@v6
@@ -51,10 +54,42 @@ jobs:
       - run: pnpm install --frozen-lockfile
       # Docker's new way to store images compresses this one first, which takes longer than the checks.
       - run: echo '{"features":{"containerd-snapshotter":false}}' | sudo tee /etc/docker/daemon.json && sudo systemctl restart docker
+      - run: test/ci-base.sh docker
+        if: github.ref_type != 'tag'
+        env: { GH_TOKEN: "${{ github.token }}" }
+      - run: test/compat.sh "$(sed -n 's/.*TESTED_T3 = "\(.*\)".*/\1/p' src/t3.ts)"
+  # Building here too costs less time than copying the whole image from Docker.
+  workspace:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: read
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with: { node-version: 26, cache: pnpm }
+      - run: pnpm install --frozen-lockfile
       - run: |
-          id=$(docker create "$(grep -o 'docker.io/restic/restic@sha256:[0-9a-f]*' src/Saves.ts)")
-          docker cp "$id:/usr/bin/restic" "$RUNNER_TEMP/restic" && docker rm "$id"
-      - run: RESTIC=$RUNNER_TEMP/restic test/disk.sh test/compat.sh "$(sed -n 's/.*TESTED_T3 = "\(.*\)".*/\1/p' src/t3.ts)"
+          id=$(podman create "$(grep -o 'docker.io/restic/restic@sha256:[0-9a-f]*' src/Saves.ts)")
+          podman cp "$id:/usr/bin/restic" "$RUNNER_TEMP/restic" && podman rm "$id"
+      - run: test/ci-base.sh podman
+        if: github.ref_type != 'tag'
+        env: { GH_TOKEN: "${{ github.token }}" }
+      - run: RESTIC=$RUNNER_TEMP/restic test/disk.sh test/compat.sh "$(sed -n 's/.*TESTED_T3 = "\(.*\)".*/\1/p' src/t3.ts)" podman
+  # Only main can fill the cache. Neither test waits for it.
+  cache:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v7
+        with: { persist-credentials: false }
+      - run: test/ci-base.sh publish
+        continue-on-error: true
+        env: { GH_TOKEN: "${{ github.token }}" }
   # A rented Ubuntu machine sets itself up with this. It changes the machine, so it has one for itself.
   first-start:
     runs-on: ubuntu-24.04
@@ -67,7 +102,7 @@ jobs:
       - run: test/first-start.sh
   release:
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: [test, relay, compat, first-start]
+    needs: [test, relay, compat, workspace, first-start]
     runs-on: ubuntu-latest
     permissions:
       contents: write
