@@ -9,7 +9,7 @@ import * as os from "node:os";
 import * as path from "node:path";
 import * as readline from "node:readline";
 
-import { afterAll, assert, beforeAll, describe, it } from "@effect/vitest";
+import { afterAll, assert, beforeAll, beforeEach, describe, it } from "@effect/vitest";
 
 /** Only test/screens.sh sets this. */
 const able = process.env.ROAMSPACE_SCREENS_TEST === "alone";
@@ -540,7 +540,8 @@ describe.skipIf(!able)("a screen whose agent is away", { timeout: 300_000 }, () 
 });
 
 describe.skipIf(!able)("the pages for a person", { timeout: 300_000 }, () => {
-  beforeAll(async () => {
+  // Otherwise the screen of the test before waits for its agent, and keeps the browser: someone was just busy there.
+  beforeEach(async () => {
     await stop();
     await serve();
   });
@@ -608,7 +609,7 @@ describe.skipIf(!able)("the pages for a person", { timeout: 300_000 }, () => {
 
   it("say when a sign-in is temporary, and give someone with a mouse no bar", async () => {
     const [one, two] = [agent("keeps"), agent("copies")];
-    await one.use("open_url", { url: `file://${file("heard.html")}` });
+    assert.notInclude(await one.use("open_url", { url: `file://${file("heard.html")}` }), "copy");
     await one.sees("Empty");
     assert.include(await two.use("open_url", { url: `file://${file("heard.html")}` }), "you have a copy");
     const [keeps, copies] = await Promise.all([one, two].map(async (each) => person(await addressOf(each), false)));
