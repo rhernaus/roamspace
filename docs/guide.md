@@ -14,7 +14,7 @@
 ![Three steps: roamspace setup, roamspace create, and roamspace connect.](images/setup.svg)
 
 **You need** Linux x64 with Podman and `crun`, a systemd user session, `libatomic1`, 30 GB of free disk, and [a disk with
-btrfs](#a-disk-with-btrfs), which can be a file. The first start builds the workspace image of about 6 GB, which takes several
+btrfs](#a-disk-with-btrfs), which can be a file. The first start builds the workspace image of about 4.5 GB, which takes several
 minutes. A machine that only [lends](#run-commands-on-other-machines) needs no btrfs, and can have Docker instead.
 
 **1 and 2. Set up and create:**
@@ -264,7 +264,7 @@ every hour. `roamspace thin --off` keeps all saves again.
 
 ### A disk with btrfs
 
-Each workspace has a disk of its own, with a system of about 5 GB. For that, `~/.roamspace/workspaces` has to be on btrfs. You set
+Each workspace has a disk of its own, with a system of about 4.5 GB. For that, `~/.roamspace/workspaces` has to be on btrfs. You set
 this up once per machine, with `sudo` and the package `btrfs-progs`. An extra disk is not needed: btrfs can be in a file on the disk
 that you have.
 
@@ -365,8 +365,9 @@ This is what happens with one command:
 - **The first command** in a project sends its whole Git history. After that, only changes go.
 - **The machine gets the same software:** what was installed in the workspace with `apt-get` and `mise use -g`, before the
   first command there. A copy also gets the tools that the project asks for, in files such as `rust-toolchain.toml` and `.nvmrc`.
-- **`away` names what it could not install,** such as a package from another source than Ubuntu. A workspace that was made
-  with an older version has more software than other machines: `away` names that when a command fails.
+- **`away` names what it could not install,** such as a package that Ubuntu does not have. What npm, pip or uv installed in the
+  system does not go along. A workspace that was made with an older version has more software than other machines: `away` names
+  that when a command fails.
 - **A new copy sets itself up, once.** It runs the Setup action from
   [`t3.json`](https://github.com/pingdotgg/t3code/blob/main/docs/user/t3-json.md) (`runOnWorktreeCreate`). If there is
   none, run the install with `away`. Do that again when packages change.

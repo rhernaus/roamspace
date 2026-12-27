@@ -19,8 +19,8 @@ It can stop between turns and continue on another machine.
 - **Services:** there is no systemd for the whole system. `sudo service <name> start` works for those with a script in `/etc/init.d`, such as Redis after you installed it.
   For your own, put a unit in `~/.config/systemd/user`, and `systemctl --user enable --now <name>`: it then also runs after
   a restart or a move. Without that, nothing that you start comes back. A database of your own:
-  `apt-get install -y postgresql`, and then in `/usr/lib/postgresql/18/bin`: `initdb -D /state/pg -U postgres -A trust` and
-  `pg_ctl -D /state/pg -o "-k /tmp" -l /tmp/pg.log start`. It is on `localhost`.
+  `apt-get install -y postgresql`, `export PATH=$PATH:/usr/lib/postgresql/18/bin`, `initdb -D /state/pg -U postgres -A trust`
+  and `pg_ctl -D /state/pg -o "-k /tmp" -l /tmp/pg.log start`. Then: `psql -h localhost -U postgres`.
 - **Long jobs:** `systemd-run --user --unit=<name> -d -E PATH <command>` goes on when your own command is cut off. What it
   prints is in `/state/logs/<name>.log`, and the last line says how it ended.
 - **Ports:** on Tailscale, every port here can be reached from the user's tailnet, also one on 127.0.0.1 only.
@@ -28,7 +28,7 @@ It can stop between turns and continue on another machine.
   another machine if this workspace has one, and here if not. The machine gets this Git project, without the files that
   Git ignores, and only the output comes back. `--send <path>` sends ignored files too, and `--back <path>` brings back
   what changed. `away --status` shows the machines, and `--on <machine>` chooses one. What you installed with
-  `apt-get` and `mise use -g` is installed there too, before the first command. More: `away --help`.
+  `apt-get` and `mise use -g` is installed there too, before the first command, but not what is from npm, pip or uv. More: `away --help`.
 - **Which data may leave:** a rented machine's provider can see the project and its history. So do not use `away` in a
   project that must stay on the user's machines.
 - **Renting** costs money: `away --rent <size>`, within the owner's budget, for long and heavy work while the owner's

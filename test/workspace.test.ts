@@ -138,10 +138,13 @@ describe.skipIf(IMAGE === undefined || DISK === undefined)("a workspace", () => 
     works("ping -c1 127.0.0.1 && sudo timeout 2 python3 -c 'import socket; socket.create_server((\"\", 80))'");
     // What a project can need is not in the image, and is one command away.
     for (const gone of ["psql", "redis-server", "go", "bun", "cmake", "clang", "ffmpeg", "strace"]) assert.strictEqual(sh(`command -v ${gone}`), "", gone);
-    works("apt-get install -y strace redis-server postgresql");
+    works("apt-get install -y strace redis-server");
     works("sleep 20 & timeout 2 sudo strace -p $! ; [ $? = 124 ]");
-    // The usual ways to start a database, the first one as agents.md says.
-    works("PATH=$PATH:/usr/lib/postgresql/18/bin && initdb -D /state/pg -U postgres -A trust > /dev/null && pg_ctl -w -D /state/pg -o '-k /tmp' -l /tmp/pg.log start && psql -h localhost -U postgres -c 'select 1' && pg_ctl -D /state/pg stop");
+    // The usual ways to start a database, the first one with the very commands of agents.md.
+    const [steps] = /A database of your own:[^]*?`psql [^`]*`/u.exec(sh("cat /etc/claude-code/CLAUDE.md"))!;
+    const commands = [...steps.matchAll(/`([^`]+)`/gu)].map(([, command]) => command);
+    assert.strictEqual(commands.length, 5);
+    assert.include(works(`${commands.join(" && ")} -c 'select 41 + 1' && pg_ctl -D /state/pg stop`), "42");
     works("sudo service redis-server start && timeout 10 bash -c 'until redis-cli ping 2> /dev/null; do sleep 0.1; done' && systemctl is-active redis-server && sudo systemctl stop redis-server");
     works("systemctl --user is-active screens.service && systemd-run --user --quiet --wait --collect true");
     // The browser has its own sandbox, also under the name that Playwright looks for.
@@ -162,7 +165,7 @@ describe.skipIf(IMAGE === undefined || DISK === undefined)("a workspace", () => 
     const none = inside("bash", "-c", "nosuchcommand; echo $?; dot -V; echo $?");
     assert.strictEqual(none.out, "127\n127");
     assert.include(none.errors, "Neither Ubuntu nor mise has a command with this name");
-    assert.include(none.errors, "apt-get install -y graphviz");
+    assert.include(none.errors, "apt-get install -y graphviz (rich set of graph drawing tools)");
     const known = inside("bash", "-c", "kubectl version --client; echo $?; ls /state/mise/shims | grep -c kubectl");
     assert.strictEqual(known.out, "127\n0");
     assert.include(known.errors, "Install it with: mise use -g kubectl");
