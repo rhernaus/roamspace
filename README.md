@@ -142,11 +142,12 @@ can have Docker instead. The first machine keeps the saves of all your workspace
 machines. You can also [use an S3 bucket](docs/guide.md#your-own-storage).
 
 ```sh
-mkdir -p ~/.local/bin
-curl -fLo ~/.local/bin/roamspace https://github.com/rhernaus/roamspace/releases/latest/download/roamspace-linux-x64
-chmod +x ~/.local/bin/roamspace
+mkdir -p ~/.local/bin && cd "$(mktemp -d)"
+base=https://github.com/rhernaus/roamspace/releases/latest/download
+curl -fsSLO $base/roamspace-linux-x64 -O $base/SHA256SUMS
+sha256sum --check SHA256SUMS && install -m 755 roamspace-linux-x64 ~/.local/bin/roamspace
 
-roamspace setup --login agents.env   # your API keys. With a subscription, leave out --login
+roamspace setup --login ~/agents.env   # your API keys. With a subscription, leave out --login
 # Then make the disk with btrfs
 roamspace create demo
 roamspace connect demo --for you@example.com   # or --tailscale

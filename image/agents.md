@@ -4,7 +4,7 @@ You have this machine for yourself, and you are root with `sudo`. Change, instal
 It can stop between turns and continue on another machine.
 
 - **What stays:** every file, wherever it is, as on any computer. Only `/tmp` is empty after a restart or a move, and running
-  programs stop. All caches are in `/tmp/cache`. Put there what you can make again and is large, such as build output: all
+  programs stop. Most caches are in `/tmp/cache`. Put there what you can make again and is large, such as build output: all
   else is saved every few minutes. What must run after each start: put it in `/state/startup.sh`, which runs as root.
 - **Where things are:** your home folder is `/state/home`, and projects go in `/state/workspaces`.
 - **Do not break the workspace:** T3 Code itself runs here, on port 3773. Never kill programs by name, such as
