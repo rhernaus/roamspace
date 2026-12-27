@@ -663,7 +663,7 @@ with a fourth, the oldest one goes.
 
 **The browser stays signed in,** for all agents of the workspace, and also after a move. While one agent uses it, a second
 one gets a copy, with the sign-ins of that moment. What you sign in to in a copy is gone with that screen, and the
-agent tells you so first. A screen that waits gives the browser up if another agent needs it, but not in the five minutes after
+page says so above the screen. A screen that waits gives the browser up if another agent needs it, but not in the five minutes after
 your last click or key there.
 
 **Ask for it in your own words:**
@@ -676,6 +676,13 @@ your last click or key there.
 
 **To take control:** press **Take control** above it, as for any page in the preview, and use the screen. The agent waits.
 The bar at the bottom shows all windows, and has a menu with a browser and a terminal. Give control back when you are done. If the agent stopped meanwhile, tell it to go on.
+
+**On a phone or a tablet,** a bar below the screen opens the keyboard, and has a right click and the keys that a phone does not
+have. **Zoom** makes text large enough to read. Swipe to move over the screen, and to scroll at its edge. In the browser of
+the phone itself, you can also pinch to zoom, hold for a right click, and hold and move to drag.
+
+**To copy from the screen:** copy there as usual, or select text in a terminal. Then press the message that appears, and you have
+it on your own device. In T3 Code, press Ctrl+C once more instead. That needs a real keyboard, so on a phone, open the address in its browser.
 
 **To watch several agents:** `roamspace screens demo` shows the address of the main screen, a page with all screens of the
 workspace, live. New ones appear by themselves. Press one to open it. It also shows the address of each screen.

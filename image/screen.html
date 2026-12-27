@@ -4,22 +4,60 @@
 <title>Agent's screen</title>
 <!-- An agent's screen, live. screens.py serves it as /<number>#<password>. A browser never sends what is after the #. -->
 <style>
-  body { margin: 0; height: 100dvh; background: #18181b; color: #fff; font: 14px system-ui, sans-serif }
-  #screen { height: 100%; position: relative }
-  #status { position: fixed; bottom: 12px; left: 50%; transform: translateX(-50%); max-width: 80%; padding: 6px 14px; border-radius: 16px; background: #2563eb; pointer-events: none }
+  [hidden] { display: none !important }
+  body { margin: 0; height: 100dvh; display: flex; flex-direction: column; background: #18181b; color: #fff; font: 14px system-ui, sans-serif }
+  #temporary { padding: 4px 10px; background: #92400e; font-size: 12px; text-align: center }
+  #view { flex: 1; min-height: 0; position: relative; overflow: hidden }
+  #screen { width: 100%; height: 100%; transform-origin: 0 0 }
+  #status, #copied { position: absolute; bottom: 12px; left: 50%; transform: translateX(-50%); box-sizing: border-box; width: max-content; max-width: 90%; padding: 6px 14px; border: 0; border-radius: 16px; background: #2563eb; color: #fff; font: inherit }
+  #status { pointer-events: none }
   #status:empty { display: none }
-  /* It always has the focus. A paste, and the keyboard of a phone, need a field. */
-  #keys { position: absolute; left: 0; bottom: 0; width: 1px; height: 1px; padding: 0; border: 0; opacity: 0; resize: none }
+  #copied { cursor: pointer }
+  /* With a mouse, it always has the focus. A paste, and the keyboard of a phone, need a field. */
+  #keys { position: absolute; left: 0; bottom: 0; width: 1px; height: 1px; padding: 0; border: 0; opacity: 0; resize: none; font-size: 16px }
+  #bar { position: absolute; bottom: 0; font-size: 0; line-height: 0 }
+  #bar button { display: none }
+  /* What a phone or a tablet does not have. T3 Code's preview does not say that it is on a phone, only how narrow it is. */
+  @media (pointer: coarse), (max-width: 500px) {
+    #bar { position: static; line-height: normal; display: grid; grid-template-columns: repeat(6, 1fr); gap: 4px; padding: 4px; touch-action: none; user-select: none; -webkit-user-select: none }
+    #bar button, #bar span { display: grid; place-items: center; position: relative; height: 40px; padding: 0; border: 0; border-radius: 6px; background: #3f3f46; color: #fff; font: 12px system-ui, sans-serif }
+    #bar button[aria-pressed=true] { background: #2563eb }
+    /* The field is the button: T3 Code's preview only opens the keyboard for a press on a field. */
+    #keys { width: 100%; height: 100% }
+  }
+  @media (pointer: coarse) { #bar span:focus-within { background: #2563eb } }
+  @media (pointer: coarse) and (min-width: 700px) { #bar { grid-template-columns: repeat(12, 1fr) } }
 </style>
-<div id="screen"><textarea id="keys" aria-label="Keys for the screen" autocapitalize="off" autocomplete="off" spellcheck="false" autofocus></textarea></div>
-<div id="status" role="status">Connecting…</div>
+<div id="temporary" role="status" hidden>What you sign in to here is gone when this screen ends.</div>
+<div id="view">
+  <div id="screen"></div>
+  <div id="status" role="status">Connecting…</div>
+  <button id="copied" hidden>Copied on the screen. To have it on your own device, press here, or Ctrl+C in T3 Code.</button>
+</div>
+<div id="bar">
+  <span>Keyboard<textarea id="keys" aria-label="Keys for the screen" autocapitalize="off" autocomplete="off" spellcheck="false"></textarea></span>
+  <button data-key="ff1b Escape">Esc</button>
+  <button data-key="ff09 Tab">Tab</button>
+  <button data-key="ffe3 ControlLeft" aria-pressed="false">Ctrl</button>
+  <button data-key="ffe9 AltLeft" aria-pressed="false">Alt</button>
+  <button data-key="ffe1 ShiftLeft" aria-pressed="false">Shift</button>
+  <button id="zoom">Zoom</button>
+  <button id="right" aria-pressed="false">Right click</button>
+  <button data-key="ff51 ArrowLeft" aria-label="Left">←</button>
+  <button data-key="ff52 ArrowUp" aria-label="Up">↑</button>
+  <button data-key="ff54 ArrowDown" aria-label="Down">↓</button>
+  <button data-key="ff53 ArrowRight" aria-label="Right">→</button>
+</div>
 <script type="module">
   import RFB from "/novnc/core/rfb.js";
 
-  const [status, keys, view] = ["status", "keys", "screen"].map((id) => document.getElementById(id));
+  const [status, keys, view, screen, bar, copied, temporary] =
+    ["status", "keys", "view", "screen", "bar", "copied", "temporary"].map((id) => document.getElementById(id));
+  const touch = matchMedia("(pointer: coarse)").matches;
+  const hasBar = matchMedia("(pointer: coarse), (max-width: 500px)");
   const password = location.hash.slice(1);
   const socket = new WebSocket(`${location.protocol === "https:" ? "wss" : "ws"}://${location.host}${location.pathname}`);
-  const rfb = new RFB(view, socket, { credentials: { password } });
+  const rfb = new RFB(screen, socket, { credentials: { password } });
   rfb.scaleViewport = true;
   rfb.focusOnClick = false;
 
@@ -43,9 +81,14 @@
   }, { capture: true });
 
   let refused = false;
-  rfb.addEventListener("connect", () => { status.textContent = ""; });
+  rfb.addEventListener("connect", () => {
+    status.textContent = touch ? "Pinch: zoom. Hold and let go: right click. Hold and move: drag." : "";
+    if (touch) addEventListener("pointerdown", () => { status.textContent = ""; }, { once: true });
+  });
   rfb.addEventListener("securityfailure", () => { refused = true; });
   rfb.addEventListener("disconnect", () => {
+    // A phone ends the connection when someone looks for a code in another app.
+    if (!refused) document.addEventListener("visibilitychange", () => { if (!document.hidden) location.reload(); });
     status.textContent = refused
       ? "This address is not right anymore. Ask the agent for the new one."
       : "The connection ended. Reload the page. If that does not help, the agent's session is over, and its screen is gone.";
@@ -58,8 +101,9 @@
     }
   };
   // noVNC listens on its canvas. What it does not take as a key arrives as text.
+  const canvas = () => view.querySelector("canvas");
   const pass = (name, { key, code, location, ctrlKey, altKey, shiftKey, metaKey, repeat }, locks = {}) =>
-    view.querySelector("canvas")?.dispatchEvent(
+    canvas()?.dispatchEvent(
       new KeyboardEvent(name, { key, code, location, ctrlKey, altKey, shiftKey, metaKey, repeat, cancelable: true, ...locks }),
     );
   const down = new Map(); // Control, Alt, Shift and Command
@@ -73,6 +117,7 @@
       lifted.push(one);
     }
     type(text);
+    letGo();
   };
   const locksOf = (event) => ({ modifierCapsLock: event.getModifierState("CapsLock"), modifierNumLock: event.getModifierState("NumLock") });
   const bringBack = (event) => {
@@ -95,24 +140,57 @@
     const pressed = (shiftKey ? "Shift " : "") + code;
     return altKey && !ctrlKey && !metaKey && (/^[^ -~]$/u.test(key) || only[key] === pressed || (key in own && own[key] !== pressed));
   };
-  addEventListener("blur", () => { down.clear(); lifted = []; });
+  addEventListener("blur", () => { down.clear(); lifted = []; letGo(); });
+
+  // What someone copies on the screen comes here at once. Without https, a page can only pass it on when someone presses something.
+  // T3 Code's preview in a browser passes on nothing but what a real Ctrl+C copies.
+  let offered = "";
+  const offer = (text) => {
+    offered = text;
+    copied.hidden = text === "";
+  };
+  rfb.addEventListener("clipboard", ({ detail }) => offer(detail.text));
+  const select = () => {
+    keys.value = offered;
+    keys.select();
+    setTimeout(() => { keys.value = ""; });
+  };
+  copied.addEventListener("mousedown", (event) => event.preventDefault()); // the keyboard stays open
+  copied.addEventListener("click", () => {
+    const open = document.activeElement === keys;
+    keys.readOnly = touch && !open; // or its keyboard opens
+    keys.focus({ preventScroll: true });
+    select();
+    if (document.execCommand("copy")) offer("");
+    keys.readOnly = false;
+    if (touch && !open) keys.blur();
+  });
+
   for (const name of ["keydown", "keyup"]) {
     keys.addEventListener(name, (event) => {
       active();
       // Not when a key goes up: Shift can do that while a letter with an accent is not ready yet.
       if (name === "keydown" && (event.isComposing || ["Unidentified", "Process", "Dead"].includes(event.key))) return;
       if (name === "keydown" && (event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "v") return; // the text comes as input
+      const modifier = /^(Control|Meta|Alt|Shift)/.test(event.code);
+      if (name === "keydown" && !modifier && offered !== "") {
+        const again = (event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "c";
+        if (again) select(); // and the browser copies that
+        offer("");
+        if (again) return;
+      }
       if (name === "keydown" && isOption(event)) {
         event.preventDefault();
         write(event.key);
         return;
       }
       if (name === "keydown") bringBack(event);
-      if (/^(Control|Meta|Alt|Shift)/.test(event.code)) {
+      if (modifier) {
         if (name === "keydown") down.set(event.code, { key: event.key, code: event.code, location: event.location });
         else down.delete(event.code);
       }
       if (pass(name, event, locksOf(event)) === false) event.preventDefault();
+      if (name === "keydown" && !modifier) letGo();
     });
   }
   const typed = () => {
@@ -126,12 +204,173 @@
     if (event.isComposing || event.inputType !== "deleteContentBackward" || keys.value !== "") return;
     active();
     rfb.sendKey(0xff08);
+    letGo();
   });
   keys.addEventListener("compositionupdate", active);
   keys.addEventListener("compositionend", typed);
-  // noVNC puts something above the whole page while a button is down.
-  document.addEventListener("pointerup", () => keys.focus({ preventScroll: true }));
-  addEventListener("focus", () => keys.focus({ preventScroll: true }));
+  if (!touch) {
+    keys.focus({ preventScroll: true });
+    // noVNC puts something above the whole page while a button is down.
+    document.addEventListener("pointerup", () => keys.focus({ preventScroll: true }));
+    addEventListener("focus", () => keys.focus({ preventScroll: true }));
+  }
+
+  // The bar. Ctrl, Alt, Shift and the right button are for the next key or tap.
+  const held = () => [...bar.querySelectorAll("[aria-pressed=true]")];
+  const send = ({ dataset }, ...isDown) => {
+    const [name, code] = (dataset.key ?? "0").split(" ");
+    rfb.sendKey(parseInt(name, 16), code, ...isDown);
+  };
+  const hold = (button, on) => {
+    button.setAttribute("aria-pressed", on);
+    send(button, on);
+  };
+  function letGo() {
+    for (const one of held()) hold(one, false);
+  }
+  bar.addEventListener("mousedown", (event) => { if (event.target !== keys) event.preventDefault(); });
+  bar.addEventListener("click", ({ target }) => {
+    if (target.id === "zoom") {
+      const { scale } = zoomed ?? whole();
+      if (zoomed) show(0, 0, 0);
+      else zoom(Math.max(0.75 / scale, 1.5), pressed.x, pressed.y);
+    } else if (target.hasAttribute("aria-pressed")) hold(target, !held().includes(target));
+    else if (target.dataset.key) {
+      send(target);
+      letGo();
+    }
+  });
+  let wasOpen = false;
+  keys.addEventListener("pointerdown", () => { wasOpen = document.activeElement === keys; });
+  keys.addEventListener("click", () => { if (touch && wasOpen) keys.blur(); });
+
+  // How large a pixel of the screen is here, and where its corner is. Without it, all of the screen fits.
+  let zoomed = null;
+  let pressed = { x: 720, y: 450 }; // there on the screen, the last time
+  const whole = () => {
+    const { width, height } = canvas();
+    const scale = Math.min(view.clientWidth / width, view.clientHeight / height);
+    return { scale, x: (view.clientWidth - width * scale) / 2, y: (view.clientHeight - height * scale) / 2 };
+  };
+  const show = (scale, x, y) => {
+    const [width, height] = [canvas().width * scale, canvas().height * scale];
+    // Nothing beside it, unless it is smaller than the page.
+    const keep = (at, room) => (room > 0 ? room / 2 : Math.min(0, Math.max(room, at)));
+    zoomed = scale > whole().scale * 1.01 ? { scale, x: keep(x, view.clientWidth - width), y: keep(y, view.clientHeight - height) } : null;
+    screen.style.cssText = zoomed ? `width: ${width}px; height: ${height}px; transform: translate(${zoomed.x}px, ${zoomed.y}px)` : "";
+    // On a touchscreen, noVNC draws the pointer over the page, and it would stay behind. The next tap shows it again.
+    const pointer = document.querySelector("body > canvas");
+    if (pointer) pointer.style.visibility = "hidden";
+  };
+  /** This point of the screen stays where it is. */
+  const zoom = (times, x, y) => {
+    const old = zoomed ?? whole();
+    const scale = Math.min(3, old.scale * times);
+    show(scale, old.x + x * (old.scale - scale), old.y + y * (old.scale - scale));
+  };
+  const there = (x, y) => {
+    const [box, now] = [view.getBoundingClientRect(), zoomed ?? whole()];
+    return { x: (x - box.left - now.x) / now.scale, y: (y - box.top - now.y) / now.scale };
+  };
+  screen.addEventListener("pointerdown", ({ clientX, clientY }) => {
+    offer("");
+    if (canvas().width > 0) pressed = there(clientX, clientY);
+  }, { capture: true });
+  // When the keyboard opens, the field that someone tapped stays in sight.
+  new ResizeObserver(() => {
+    if (!zoomed) return;
+    const top = -pressed.y * zoomed.scale;
+    show(zoomed.scale, zoomed.x, Math.min(Math.max(zoomed.y, top), top + view.clientHeight / 2));
+  }).observe(view);
+
+  // A swipe moves the page over the screen, and at the edge it scrolls what is there.
+  const swipe = (x, y, clientX, clientY) => {
+    if (zoomed) {
+      const old = zoomed;
+      show(old.scale, old.x - x, old.y - y);
+      if (zoomed) [x, y] = [x - (old.x - zoomed.x), y - (old.y - zoomed.y)];
+    }
+    const { scale } = zoomed ?? whole();
+    // noVNC turns the wheel once for each event, from 50 pixels on.
+    const steps = Math.ceil(Math.max(Math.abs(x), Math.abs(y)) / scale / 50);
+    for (let i = 0; i < steps; i += 1)
+      canvas().dispatchEvent(new WheelEvent("wheel", { clientX, clientY, deltaX: x / scale / steps, deltaY: y / scale / steps, cancelable: true }));
+  };
+  // noVNC knows gestures too. But it takes a swipe of less than 50 pixels for a click, and a pinch zooms the page that the agent sees.
+  const gesture = (name, type, { x, y }) => canvas().dispatchEvent(new CustomEvent(name, { detail: { type, clientX: x, clientY: y } }));
+  const tap = (at, right = document.getElementById("right").ariaPressed === "true") => {
+    gesture("gesturestart", right ? "twotap" : "onetap", at);
+    letGo();
+  };
+  let doing = "";
+  let first, last, timer;
+  const onTouch = (event) => {
+    event.preventDefault();
+    event.stopPropagation();
+    active();
+    const [a, b = a] = event.touches;
+    const at = a ? { x: (a.clientX + b.clientX) / 2, y: (a.clientY + b.clientY) / 2, wide: Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY) } : last;
+    if (event.type === "touchstart" && a === b) {
+      first = at;
+      doing = event.target === canvas() ? "tap" : "swipe";
+      if (doing === "tap") timer = setTimeout(() => { doing = "hold"; }, 500);
+    } else if (event.type === "touchstart" && doing !== "drag") doing = "swipe";
+    else if (event.type === "touchmove") {
+      if (Math.hypot(at.x - first.x, at.y - first.y) > 10) {
+        if (doing === "tap") doing = "swipe";
+        if (doing === "hold") {
+          doing = "drag";
+          gesture("gesturestart", "drag", first);
+        }
+      }
+      if (doing === "drag") gesture("gesturemove", "drag", at);
+      if (doing === "swipe") {
+        const { x, y } = there(at.x, at.y);
+        if (at.wide && last.wide) zoom(at.wide / last.wide, x, y);
+        swipe(last.x - at.x, last.y - at.y, at.x, at.y);
+      }
+    } else if (!a) {
+      if (doing === "drag") gesture("gestureend", "drag", at);
+      else if (event.type === "touchend" && doing === "tap") tap(first);
+      else if (event.type === "touchend" && doing === "hold") tap(first, true);
+      doing = "";
+    }
+    if (doing !== "tap") clearTimeout(timer);
+    last = at;
+  };
+  for (const name of ["touchstart", "touchmove", "touchend", "touchcancel"]) screen.addEventListener(name, onTouch, { capture: true, passive: false });
+  // T3 Code's preview sends a swipe as a wheel, and a tap as a click.
+  view.addEventListener("wheel", (event) => {
+    if (!event.isTrusted || !hasBar.matches) return;
+    event.preventDefault();
+    event.stopPropagation();
+    swipe(event.deltaX, event.deltaY, event.clientX, event.clientY);
+  }, { capture: true, passive: false });
+  view.addEventListener("mousedown", (event) => {
+    if (event.target !== canvas() || held().length === 0) return;
+    event.stopPropagation();
+    tap({ x: event.clientX, y: event.clientY });
+  }, { capture: true });
+  // The keyboard of a phone lies over the page, and would hide the bar.
+  if (touch) {
+    let before = visualViewport.height;
+    const fit = () => {
+      const { height, offsetTop } = visualViewport;
+      if (height > before + 100) keys.blur(); // Android's own button closed it
+      before = height;
+      document.body.style.cssText = `position: fixed; inset: ${offsetTop}px 0 auto; height: ${height}px`;
+    };
+    for (const name of ["resize", "scroll"]) visualViewport.addEventListener(name, fit);
+  }
+
+  // Does this screen have a copy of the browser with the sign-ins? See browser.sh.
+  const look = async () => {
+    const answer = await fetch(`${location.pathname}/about`, { headers: { authorization: password } }).catch(() => null);
+    if (answer?.ok) temporary.hidden = !(await answer.json()).copy;
+  };
+  look();
+  setInterval(look, 3000);
+
   // A new password in the same tab.
   addEventListener("hashchange", () => location.reload());
 </script>

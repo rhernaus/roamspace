@@ -116,6 +116,12 @@ from.ondragstart = (event) => event.dataTransfer.setData("text", "it");
 to.ondragover = (event) => event.preventDefault();
 to.ondrop = (event) => { event.preventDefault(); document.title = "Dropped " + event.dataTransfer.getData("text") }</script>`;
 
+const HEARD = `<title>Empty</title><body style="height:5000px">Words to copy<script>
+const heard = (what) => { document.title = "Heard " + what + "." };
+onclick = () => heard("a click"); onscroll = () => heard("a scroll");
+oncontextmenu = (event) => { event.preventDefault(); heard("a right click") };
+onkeydown = (event) => heard((event.ctrlKey ? "Ctrl+" : "") + event.key)</script>`;
+
 /** Someone who opens a page of the service in a browser of their own, over plain http, on a phone or with a mouse. */
 const person = async (page: string, phone: boolean) => {
   const profile = fs.mkdtempSync(file("person-"));
@@ -203,6 +209,7 @@ beforeAll(() => {
   if (fs.existsSync(path.join(IMAGE, "mimeapps.list"))) fs.copyFileSync(path.join(IMAGE, "mimeapps.list"), file("share/applications/mimeapps.list"));
   for (const name of ["screen.html", "main.html"]) fs.copyFileSync(path.join(IMAGE, name), file(`share/${name}`));
   fs.writeFileSync(file("keys.py"), KEYS);
+  fs.writeFileSync(file("heard.html"), HEARD);
   fs.writeFileSync(file("page.html"), PAGE);
 });
 afterAll(async () => {
@@ -538,6 +545,74 @@ describe.skipIf(!able)("the pages for a person", { timeout: 300_000 }, () => {
     await serve();
   });
 
+  it("give a phone what a desktop needs, and what someone copies there", async () => {
+    const one = agent("phone");
+    await one.use("open_url", { url: `file://${file("heard.html")}` });
+    await one.sees("Empty");
+    const user = await person(await addressOf(one), true);
+    await user.shows(`document.querySelector("#screen canvas")?.width === 1440 && document.getElementById("status").textContent.startsWith("Pinch")`);
+    assert.strictEqual(await user.run("isSecureContext"), false);
+    const focused = () => user.run(`document.activeElement.id === "keys"`);
+    await user.tap("#screen canvas");
+    await one.sees("Heard a click.");
+    assert.isFalse(await focused(), "a tap leaves the keyboard closed");
+    await user.tap("#screen canvas", 700);
+    await one.sees("Heard a right click.");
+    // Less than what noVNC takes for a swipe.
+    const from = await user.middle("#screen canvas");
+    await user.touch("touchStart", from);
+    for (let y = 8; y <= 40; y += 8) await user.touch("touchMove", { x: from.x, y: from.y - y });
+    await user.touch("touchEnd");
+    await one.sees("Heard a scroll.");
+    await user.tap("#right");
+    await user.tap("#screen canvas");
+    await one.sees("Heard a right click.");
+
+    await user.tap("#keys");
+    assert.isTrue(await focused());
+    await user.tap("[data-key$=ArrowLeft]");
+    await one.sees("Heard ArrowLeft.");
+    await user.ask("Input.insertText", { text: "z" });
+    await one.sees("Heard z.");
+    const control = "[data-key$=ControlLeft]";
+    for (const letter of ["a", "c"]) {
+      await user.tap(control);
+      await user.ask("Input.insertText", { text: letter });
+      await one.sees(`Heard Ctrl+${letter}.`);
+      assert.strictEqual(await user.run(`document.querySelector("${control}").ariaPressed`), "false");
+    }
+    await user.shows(`!document.getElementById("copied").hidden`);
+    await user.run(`addEventListener("copy", () => { window.took = document.activeElement.value }, true)`);
+    await user.tap("#copied");
+    await user.shows(`window.took?.trim() === "Words to copy"`);
+    assert.isTrue(await user.run(`document.getElementById("copied").hidden`));
+    assert.isTrue(await focused());
+    await user.tap("#keys");
+    assert.isFalse(await focused());
+
+    const wide = () => user.run(`document.querySelector("#screen canvas").getBoundingClientRect().width`);
+    assert.approximately(await wide(), 390, 1);
+    await user.tap("#zoom");
+    await user.shows(`document.querySelector("#screen canvas").getBoundingClientRect().width > 1000`);
+    await user.tap("#zoom");
+    await user.shows(`document.querySelector("#screen canvas").getBoundingClientRect().width < 400`);
+    await Promise.all([user.end(), one.end()]);
+  });
+
+  it("say when a sign-in is temporary, and give someone with a mouse no bar", async () => {
+    const [one, two] = [agent("keeps"), agent("copies")];
+    await one.use("open_url", { url: `file://${file("heard.html")}` });
+    await one.sees("Empty");
+    assert.include(await two.use("open_url", { url: `file://${file("heard.html")}` }), "you have a copy");
+    const [keeps, copies] = await Promise.all([one, two].map(async (each) => person(await addressOf(each), false)));
+    await copies!.shows(`!document.getElementById("temporary").hidden && document.getElementById("temporary").offsetHeight > 0`);
+    await keeps!.shows(`document.getElementById("status").textContent === ""`);
+    assert.isTrue(await keeps!.run(`document.getElementById("temporary").hidden`));
+    assert.isFalse(await keeps!.run(`[...document.querySelectorAll("#bar button")].some((each) => each.offsetParent !== null)`));
+    assert.strictEqual(await keeps!.run(`document.getElementById("view").clientHeight`), 760);
+    await Promise.all([keeps!.end(), copies!.end(), one.end(), two.end()]);
+  });
+
   it("show all screens on the main one, which opens them", async () => {
     await stop();
     await serve({ SCREENS_KEEP: "0" });
@@ -553,7 +628,7 @@ describe.skipIf(!able)("the pages for a person", { timeout: 300_000 }, () => {
     await one.end();
     await user.shows(`${shown} === "${second}"`);
     await user.tap("main a div");
-    await user.shows(`location.pathname + location.hash === "${second}" && document.getElementById("status")?.textContent === ""`);
+    await user.shows(`location.pathname + location.hash === "${second}" && document.getElementById("status")?.textContent.startsWith("Pinch")`);
     // Only its own password opens each.
     const about = async (page: string, authorization: string) => (await fetch(`http://127.0.0.1:${PAGES}${page.split("#")[0]}/about`, { headers: { authorization } })).status;
     assert.deepStrictEqual(await Promise.all([about(main!, main!.split("#")[1]!), about(main!, second.split("#")[1]!), about(second, main!.split("#")[1]!), about(second, "")]), [200, 403, 403, 403]);

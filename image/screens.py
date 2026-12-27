@@ -59,6 +59,7 @@ NOVNC = os.environ.get("SCREENS_NOVNC", "/opt/roamspace/share/novnc")
 SHARE = os.environ.get("SCREENS_SHARE", "/opt/roamspace/share")
 # Of the window manager. Who has settings of their own there keeps them.
 OPENBOX = "/opt/roamspace/lib/openbox.xml"
+XTERM = "/opt/roamspace/lib/xterm"
 OWN_OPENBOX = (os.environ.get("XDG_CONFIG_HOME") or os.path.expanduser("~/.config")) + "/openbox/rc.xml"
 MOST = 40
 MAIN = FIRST + MOST  # the page with all screens has a number too, but no screen
@@ -493,6 +494,8 @@ class Screens:
                      "-UseBlacklist=0",
                      # The agent works with the pixels of this size.
                      "-AcceptSetDesktopSize=0",
+                     # Only what someone copies. Not each text that they select.
+                     "-SendPrimary=0",
                      "-desktop", f"{os.uname().nodename}, screen {n}",
                      *drawn, log=f"{folder}/x.log")
             self.until(lambda: answers(n), unit, f"{folder}/x.log", seconds)
@@ -506,6 +509,7 @@ class Screens:
             subprocess.run(["systemctl", "--user", "stop", f"screen-{n}.slice"], capture_output=True)
             serve_x(300)
         add_keys(n)
+        subprocess.run(["xrdb", "-nocpp", "-merge", XTERM], env={**os.environ, "DISPLAY": display(n)}, capture_output=True, timeout=300)
         # It would miss the window of a program that starts before it is ready.
         settings = OWN_OPENBOX if os.path.exists(OWN_OPENBOX) else OPENBOX
         unit = start_on(n, "openbox", "--config-file", settings, "--startup", f"touch {folder}/ready", log=f"{folder}/openbox.log")
@@ -562,7 +566,8 @@ class Screens:
         known = self.main if n == MAIN else self.passwords.get(n)
         if not known or not secrets.compare_digest(password.encode(), known.encode()):
             return None
-        return {"screens": self.all()} if n == MAIN else {}
+        # See browser.sh for the copy.
+        return {"screens": self.all()} if n == MAIN else {"copy": os.path.isdir(f"{PROFILES}/{n}")}
 
 
 class Session(socketserver.StreamRequestHandler):

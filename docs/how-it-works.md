@@ -259,6 +259,8 @@ Agents are root in the container, and nothing on your machine:
   everything on to the X server, which checks the password. While you click or type there, and for 10 seconds after, the
   agent's tools refuse to do so. For longer pauses, agents are told to look at who has control in T3 Code. This is not a
   lock: an agent can still start programs from its shell.
+- **What someone copies on a screen** goes to the page at once. Without HTTPS, a browser only lets a page pass that on when you press
+  something.
 - **An agent's session holds a connection** to the service that made its screen. When that closes, the screen waits for the same
   session for 30 minutes, because T3 Code ends an agent that does nothing for two minutes. Meanwhile, new shells do not get
   it. Then the browser gets time to write down its sign-ins, and what the agent's shell showed on the screen ends too. Other
