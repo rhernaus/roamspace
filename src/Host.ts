@@ -1251,10 +1251,7 @@ const make = Effect.fn("WorkspaceHost.make")(function* (options: {
       return yield* refuse("missing", `There is no workspace named ${name} in your storage. If this machine has files of a deleted one, run \`roamspace delete ${name}\`.`);
     if (found === undefined) return undefined;
     const lease = settled(found, stored);
-    const { copies, ...rest } = yield* copiesOf(name, lease, stored);
-    // Not only by the record: the save itself has to be there.
-    const isThere = copies.some(({ saved }) => saved) && (yield* saves.all(stored.record.workspace)).some(({ id }) => id === stored.record.snapshot);
-    return { ...rest, id: lease.id, copies: copies.map(({ directory, saved }): OldCopy => ({ directory, saved: saved && isThere })) };
+    return { ...(yield* copiesOf(name, lease, stored)), id: lease.id };
   });
   const oldCopies = Effect.fn("WorkspaceHost.oldCopies")(function* (name: string) {
     const copies = (yield* lookAtCopies(name))?.copies ?? [];

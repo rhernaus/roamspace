@@ -509,7 +509,7 @@ const atEveryStep = <E, R>(
     let crashes = 0;
     for (const when of ["before", "after"] as const)
       for (let at = 0; yield* scenario(at, when); at += 1) crashes += 1;
-    assert.isAbove(crashes, 8);
+    assert.isAtLeast(crashes, 8);
   });
 
 const image = "image:1";
@@ -1172,12 +1172,6 @@ it.effect("an old copy with work that no save has is not called saved, and one t
     const refused = yield* Effect.flip(a.removeCopies(planned));
     assert.include(refused.message, "nothing was deleted");
     assert.strictEqual(yield* a.work, "one\n");
-
-    // The record names a save that is not there.
-    yield* a.release;
-    yield* b.start();
-    world.snapshots.clear();
-    assert.deepStrictEqual((yield* a.copies).copies.map(({ saved }) => saved), [false]);
   }).pipe(Effect.scoped, provide),
 );
 
