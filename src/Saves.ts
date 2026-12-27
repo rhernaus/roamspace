@@ -152,6 +152,8 @@ const escape = (file: string) => file.replace(/[\\*?[]/gu, "\\$&");
 /** Where a save has a file of the workspace. Undefined if it cannot have it. */
 export const placeIn = (save: Pick<Save, "whole">, file: string): string | undefined => {
   const isState = file.startsWith("/state/");
+  // As `docker volume inspect` names it. The workspace itself does not have that folder.
+  if (save.whole && /^\/images\/volumes(?:\/|$)/u.test(file)) return file.slice("/images".length);
   if (save.whole) return isState ? file : `/system${file}`;
   return isState ? file.slice("/state".length) : undefined;
 };

@@ -68,6 +68,8 @@ afterEach(() => {
   process.execPath = before.execPath;
   for (const name of ["FAKE_CODE", "FAKE_VERSION"]) delete process.env[name];
   for (const one of [process.stdin, process.stdout]) delete (one as { isTTY?: boolean }).isTTY;
+  // On btrfs, a start closes that.
+  if (NodeFS.existsSync(at("home/workspaces/demo/states"))) NodeFS.chmodSync(at("home/workspaces/demo/states"), 0o700);
   NodeFS.rmSync(root, { recursive: true, force: true });
 });
 
@@ -210,5 +212,30 @@ it.live("connecting on Tailscale shows no link to whoever is not in a terminal",
     terminal(true);
     assert.strictEqual(yield* connect(), "");
     assert.isTrue(ran().some((line) => line.endsWith("t3 pair --tailscale")));
+  }),
+);
+
+it.live("a machine without crun says so, and only who asks for Docker by name is refused", () =>
+  Effect.gen(function* () {
+    put("home/workspaces/demo/lease.json", JSON.stringify({
+      ...{ id: "c", phase: "running", pending: [], saved: [RECORD.snapshot], kept: [], deleting: null },
+      current: { claim: RECORD.claim, workspace: RECORD.workspace, state: "s", from: RECORD.snapshot, disk: true, docker: true },
+    }));
+    put("home/workspaces/demo/states/s/system/etc/hosts", "");
+    put("home/workspaces/demo/states/s/state/work", "work");
+    program("bin/podman", `case "$*" in ps*) printf 'roamspace-c\\trunning\\n' ;; info*) echo runc ;; esac`);
+    for (const one of ["systemctl", "loginctl"]) program(`bin/${one}`, "");
+    assert.match(yield* run(["start", "demo", "--docker"]), /^refused: .*sudo apt-get install crun/u);
+    const shown = yield* run(["start", "demo", "--no-devices"]);
+    assert.match(shown, /✓ demo is running here[^]*\nWarning: Docker does not work in it, and all else does\. .*sudo apt-get install crun/u);
+    assert.isFalse(ran().some((line) => /^podman (?:run|rm|stop|build)/u.test(line)), "it goes on");
+  }),
+);
+
+it.live("list shows a problem of Docker beside one of the saves", () =>
+  Effect.gen(function* () {
+    const docker = "Docker does not work in it. It needs crun.";
+    put("home/workspaces/demo/problem.json", JSON.stringify({ detail: "No room.", docker }));
+    assert.include(yield* run(["list"]), `\n  problem: No room.\n  problem: ${docker}`);
   }),
 );
