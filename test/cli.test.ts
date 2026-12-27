@@ -56,7 +56,7 @@ beforeEach(() => {
   program("bin/ssh", `HOME="${at("there")}" exec sh -c "\${@: -1}"`);
   program("bin/uname", "echo Linux x86_64");
   // What `process.execPath` is in the packaged program.
-  program("roamspace", `case "$*" in *--version) echo "roamspace v\${FAKE_VERSION:-99.0.0}";; join) cat > /dev/null; cat "${at("reply")}";; esac; exit "\${FAKE_CODE:-0}"`);
+  program("roamspace", `case "$*" in *--version) echo "roamspace v99.0.0";; join) cat > /dev/null; cat "${at("reply")}";; refresh) echo "$FAKE_REFRESH"; [ "$FAKE_BROKEN" != "$HOME" ] || exit 1;; esac`);
   process.env.PATH = `${at("bin")}:${before.path}`;
   process.env.HOME = at("user");
   process.execPath = at("roamspace");
@@ -66,7 +66,7 @@ afterEach(() => {
   process.env.PATH = before.path;
   process.env.HOME = before.home;
   process.execPath = before.execPath;
-  for (const name of ["FAKE_CODE", "FAKE_VERSION"]) delete process.env[name];
+  for (const name of ["FAKE_BROKEN", "FAKE_REFRESH"]) delete process.env[name];
   for (const one of [process.stdin, process.stdout]) delete (one as { isTTY?: boolean }).isTTY;
   NodeFS.rmSync(root, { recursive: true, force: true });
 });
@@ -118,8 +118,16 @@ it.live("the status of one workspace asks for that one only, and says until when
 
 it.live("an update never waits for an answer that nobody can give", () =>
   Effect.gen(function* () {
-    assert.include(yield* run(["update"]), "refused: Not a terminal, so nothing was updated. Confirm with --yes.");
+    const refusal = "refused: Not a terminal, so nothing changed. Confirm with --yes.";
+    assert.include(yield* run(["update"]), `roamspace 99.0.0 is out. Here is ${version}.`);
+    // Also with the newest one, and for the other machines.
+    for (const newest of ["99.0.0", version])
+      for (const all of [[], ["--all"]]) {
+        release.newest = newest;
+        assert.include(yield* run(["update", ...all]), refusal);
+      }
     assert.deepStrictEqual([release.installed, ran()], [[], []]);
+    release.newest = "99.0.0";
     // Someone who presses Ctrl-C.
     terminal(true);
     const gone = Layer.succeed(
@@ -153,13 +161,17 @@ it.live("an update lets the new program restart what runs, here and on the other
     assert.deepStrictEqual([release.installed, refreshes()], [["99.0.0"], 1]);
     assert.include(yield* run(["update", "--yes", "--all"]), "✓ server too.");
     assert.strictEqual(refreshes(), 3);
-    // This one is the newest, and the question is about the others.
-    release.newest = version;
-    process.env.FAKE_VERSION = version;
-    assert.include(yield* run(["update", "--all"]), "refused: Not a terminal, so your other machines did not change. Confirm with --yes.");
-    assert.strictEqual(refreshes(), 4);
-    process.env.FAKE_CODE = "1";
-    assert.include(yield* run(["update"]), `refused: This machine has ${version}, but does not use it yet.`);
+    // What it says is told, for each machine.
+    process.env.FAKE_REFRESH = "roamspace.service is switched off here, so it stays off.";
+    const said = `\n  ${process.env.FAKE_REFRESH}`;
+    const told = yield* run(["update", "--yes", "--all"]);
+    for (const line of ["✓ This machine has 99.0.0.", "✓ server too."]) assert.include(told, line + said);
+    delete process.env.FAKE_REFRESH;
+    // The version is there, and something did not restart. Here, or only there.
+    process.env.FAKE_BROKEN = at("there");
+    assert.include(yield* run(["update", "--yes", "--all"]), "refused: 1 of your machines are not done with the update to 99.0.0.");
+    process.env.FAKE_BROKEN = at("user");
+    assert.include(yield* run(["update", "--yes"]), "refused: This machine has 99.0.0, but the update is not finished.");
   }),
 );
 
