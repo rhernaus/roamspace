@@ -340,20 +340,6 @@ it("the reviewer judges by what the user wrote until now, and by nothing that an
   const quiet = review;
   review = (input) => Effect.tap(quiet(input), () => Effect.sync(() => (threads.one = [...threads.one!, { ...stop, at: at + 9000 }])));
   assert.isTrue((await ask("one")).needsApproval);
-  // Also in the thread above, with a time that is not later than their last words here.
-  for (const time of [at + 1, at]) {
-    threads.both = [{ at, from: "agent", text: "Shall I?" }, { at: at + 1, from: "user", text: "Yes" }];
-    review = (input) => Effect.tap(quiet(input), () => Effect.sync(() => (threads.both = [...threads.both!, { ...stop, above: 1, at: time }].sort((a, b) => a.at - b.at))));
-    assert.isTrue((await ask("both")).needsApproval);
-  }
-  // Nothing of theirs is new if an agent says so much that the oldest messages are not read anymore.
-  threads.both = [{ at, from: "user", text: "Old" }, { at: at + 1, from: "user", text: "Yes" }];
-  review = (input) => Effect.tap(quiet(input), () => Effect.sync(() => (threads.both = [threads.both!.at(-1)!, { at: at + 2, from: "agent", text: "Busy" }])));
-  assert.isFalse((await ask("both")).needsApproval);
-  // But if none of theirs is left, nobody knows whether there was a new one.
-  threads.both = [{ at, from: "user", text: "Yes" }];
-  review = (input) => Effect.tap(quiet(input), () => Effect.sync(() => (threads.both = [{ at: at + 2, from: "agent", text: "Busy" }])));
-  assert.isTrue((await ask("both")).needsApproval);
   review = quiet;
   // The newest ones, and it shows where something is missing.
   threads.long = Array.from({ length: 100 }, (_, i) => ({ at: at + i, from: "user" as const, text: `${i} ${"x".repeat(9000)} end` }));

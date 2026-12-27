@@ -17,7 +17,7 @@ import { type Rental, type RentalPorts, rent, stop, tend } from "../src/Rentals.
 const MINUTE = 60_000;
 const HOUR = 60 * MINUTE;
 const START = Date.UTC(2026, 11, 10, 12);
-const RENT: Ask = { at: 0, byName: true, ask: "rent", size: "big" };
+const RENT: Ask = { at: 0, ask: "rent", size: "big" };
 const STOP: Ask = { at: 0, ask: "stop" };
 const offline = new StorageUnavailableError({ detail: "no answer", rejected: false });
 const failed = (detail: string) => new CloudError({ detail });
@@ -185,7 +185,6 @@ const makeWorld = (crash?: { readonly side: Side; readonly at: number; readonly 
           call(Effect.map(Clock.currentTimeMillis, (now) => void (world.door ??= { usedAt: now, hostKey }))),
         close: () => call(Effect.sync(() => void (world.door = null))),
         clear: () => call(Effect.sync(() => void (world.door = null))),
-        closeOld: () => Effect.void,
         isOpen: () => Effect.sync(() => world.door !== null),
         usedAt: () => Effect.sync(() => world.door?.usedAt),
       },

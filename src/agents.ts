@@ -244,11 +244,6 @@ export const answerAsk = Effect.fn("agents.answerAsk")(function* (
       .filter((one) => !used.includes(one.size) && restOf(one) > (question.above ?? 0))
       .sort((a, b) => restOf(b) - restOf(a))[0];
   }
-  // An older `away` would send every project there without a word.
-  if (question.byName !== true && ((ask === "rent" && mine === undefined) || (ask === "borrow" && question.size?.startsWith(RENTED) === true)))
-    return yield* refuse(
-      `This workspace still has an older \`away\`, which would go to a rented machine without being asked. So the user first has to restart it once: \`roamspace restart ${name}\`.`,
-    );
   // Someone rented it already, and it is not there yet. This waits for it, and rents nothing.
   if (ask === "borrow" && question.size?.startsWith(RENTED) === true) {
     const wanted = question.size;
