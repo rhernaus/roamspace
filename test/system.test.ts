@@ -36,6 +36,7 @@ const scriptOf = (file: string, more = "") => {
     .replaceAll("/etc/init.d", `${home}/init`)
     .replaceAll("/opt/google", `${home}/google`)
     .replaceAll("/opt/roamspace/lib", `${home}/lib`)
+    .replaceAll("/sys/fs/cgroup/", `${home}/cgroup/`)
     .replaceAll("/run/", `${home}/run/`);
   return more === "" ? text : `${text.slice(0, text.indexOf('\nmkdir -p "$here"'))}\nmkdir -p "$here"; ${more}`;
 };
@@ -404,6 +405,39 @@ it("says whether there is a GPU", () => {
   assert.match(run("doctor.sh").out, /^ok {4}GPU$/mu);
 });
 
+it("tells two weeks before that Tailscale wants a new sign-in, and the doctor which updates wait and what was ended", () => {
+  const news = () => run("news.sh", "", [], '{"session_id":"00000000-0000-4000-8000-000000000001","source":"startup"}').out;
+  const doctor = () => run("doctor.sh").out;
+  /** A sign-in that ends after this many days. The user can also turn its end off. */
+  const signedIn = (days?: number) => {
+    const ends = days === undefined ? {} : { KeyExpiry: new Date(Date.now() + days * 86_400_000).toISOString().replace(/\.\d+/u, "") };
+    program("tailscale", `[ "$*" = "status --json" ] && echo '${JSON.stringify({ Self: { Online: true, ...ends } })}'`);
+    return ends.KeyExpiry?.slice(0, 10);
+  };
+  program("google-chrome", "echo '<p>opened</p>'");
+  health(`${minutesAgo(4)}\n\n`, 50);
+  write("cgroup/memory.events", "oom 0\noom_kill 0\n");
+  signedIn(3);
+  assert.strictEqual(news(), "", "it is not on Tailscale");
+  write("state/tailscale/tailscaled.state", "");
+  let ends = signedIn(15);
+  assert.strictEqual(news(), "");
+  assert.include(doctor(), `ok    Tailscale's sign-in: until ${ends}\n`);
+  assert.match(doctor(), /^ok {4}Chrome opens a page$/mu);
+  assert.notMatch(doctor(), /Updates wait|memory was full/u);
+  ends = signedIn(13);
+  assert.match(news(), new RegExp(`Tailscale's sign-in: until ${ends}\\. After that, .*Disable key expiry.*\`roamspace connect <workspace> --tailscale\`.* tell the user in one line`, "u"));
+  signedIn();
+  assert.strictEqual(news(), "");
+  assert.notInclude(doctor(), "Tailscale's sign-in");
+
+  write(`${here}/waiting`, "3 packages (`apt-get upgrade -y --with-new-pkgs`)");
+  write("cgroup/memory.events", "oom 9\noom_kill 2\n");
+  program("google-chrome", "echo 'no display' >&2; exit 1");
+  assert.include(doctor(), "-     Updates wait: 3 packages (`apt-get upgrade -y --with-new-pkgs`)\n-     The memory was full: the system ended 2 programs");
+  assert.match(doctor(), /^WARN {2}Chrome opens a page\n {6}Run `google-chrome /mu);
+});
+
 it("deletes old caches only while the disk is almost full, and only whole folders that nobody uses", async () => {
   const cache = (...names: string[]) => at("tmp-cache", ...names);
   /** A day is two seconds here. Each folder that it deletes makes 4 GB free. */
@@ -504,12 +538,12 @@ it("tells an agent after a command that the memory was full or that the machine 
   const cpus = os.availableParallelism();
   /** How many programs were ended, GB free, how much of a minute work waited, and how much work there is. */
   const machine = (ended: number, free: number, waiting: number, load: number) => {
-    write("proc/events", `oom 9\noom_kill ${ended}\noom_group_kill 0\n`);
+    write("cgroup/memory.events", `oom 9\noom_kill ${ended}\noom_group_kill 0\n`);
     write("proc/meminfo", `MemTotal: 33554432 kB\nMemFree: 1 kB\nMemAvailable: ${free * 1048576} kB\n`);
     write("proc/pressure/cpu", `some avg10=99.00 avg60=${waiting.toFixed(2)} avg300=99.00 total=1\nfull avg10=0.00 avg60=0.00 avg300=0.00 total=0\n`);
     write("proc/loadavg", `${load.toFixed(2)} 1.00 1.00 1/2 3\n`);
   };
-  const script = scriptOf("load.sh").replaceAll("/sys/fs/cgroup/memory.events", at("proc/events")).replaceAll("/proc/", `${at("proc")}/`).replaceAll(`${home}${home}`, home);
+  const script = scriptOf("load.sh").replaceAll("/proc/", `${at("proc")}/`).replaceAll(`${home}${home}`, home);
   const here = `run/user/${os.userInfo().uid}`;
   fs.mkdirSync(at(here), { recursive: true });
   const hears = (event = "PostToolUse") => {
