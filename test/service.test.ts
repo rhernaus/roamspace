@@ -107,12 +107,20 @@ it.effect(
           }
           return answer("");
         });
+      /** The service looked at a workspace that it had marked as taken over. So the step that marked it is done. */
+      let isSeen = false;
       /** What happens just before the problem of a workspace is removed, which is after a save. */
       let beforeAllIsWell: Effect.Effect<void> = Effect.void;
       const files = Layer.effect(
         FileSystem.FileSystem,
         Effect.map(FileSystem.FileSystem, (real) => ({
           ...real,
+          readFileString: (file, encoding) =>
+            Effect.tap(real.readFileString(file, encoding), (text) =>
+              Effect.sync(() => {
+                if (file.endsWith("/demo/lease.json") && text.includes("fenced")) isSeen = true;
+              }),
+            ),
           remove: (file, options) =>
             Effect.andThen(Effect.suspend(() => (file.endsWith("/demo/problem.json") ? beforeAllIsWell : Effect.void)), real.remove(file, options)),
         }) satisfies FileSystem.FileSystem),
@@ -176,12 +184,9 @@ it.effect(
         isBroken = true;
         yield* pass(60, () => NodeFS.existsSync(NodePath.join(home, "workspaces/demo/problem.json")));
         assert.include(yield* machine.problem("demo"), "no bucket");
-        const lease = () => NodeFS.readFileSync(NodePath.join(home, "workspaces/demo/lease.json"), "utf8");
         beforeAllIsWell = Effect.promise(async () => {
           put("workspaces/demo", { ...JSON.parse(bucket.get("workspaces/demo")!.text), claim: "other", machine: "there" });
-          for (let i = 0; i < 1000 && !lease().includes("fenced"); i += 1) await new Promise((resolve) => setTimeout(resolve, 5));
-          // The rest of that step.
-          await new Promise((resolve) => setTimeout(resolve, 100));
+          for (let i = 0; i < 10_000 && !isSeen; i += 1) await new Promise((resolve) => setTimeout(resolve, 5));
         });
         const late = yield* machine.saveNow("demo");
         isBroken = false;
@@ -190,7 +195,7 @@ it.effect(
           yield* pass(1);
           answer = yield* late.hear;
         }
-        assert.include(lease(), "fenced");
+        assert.isTrue(isSeen);
         const one = saves.get(workspaceOf.demo)!.at(-1)!;
         assert.deepStrictEqual(answer, { until: Date.parse(one.time), problem: null, save: one.id });
       }).pipe(Effect.scoped, Effect.provide(WorkspaceMachine.layer({ home }).pipe(Layer.provideMerge(ports))));
