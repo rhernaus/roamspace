@@ -64,7 +64,7 @@ RUN curl -fsSLo /tmp/t3.tgz "https://github.com/pingdotgg/t3code/releases/downlo
     && { [ -z "$T3_SHA256" ] || echo "$T3_SHA256  /tmp/t3.tgz" | sha256sum -c -; } \
     && tar xzf /tmp/t3.tgz -C /tmp && rm /tmp/t3.tgz && mkdir -p /opt/roamspace/bin && mv /tmp/t3-* /opt/roamspace/t3 && ln -s ../t3/t3 /opt/roamspace/bin/t3
 # Only the commands. What they talk to runs beside the workspace, in the same version: see HELPER_RECIPE. A workspace from before
-# 0.19.0 has older ones in /usr/local. Those come later in PATH, and as-root.sh puts these plugins before the older ones.
+# 0.20.0 has older ones in /usr/local. Those come later in PATH, and as-root.sh puts these plugins before the older ones.
 COPY --from=docker.io/library/docker:29.10.2-cli@sha256:cc8dfc3346c62e18fef4a763004e6a4a09edbe23c2796b5a531bc416fea27439 \
     /usr/local/bin/docker /opt/roamspace/docker/docker
 COPY --from=docker.io/library/docker:29.10.2-cli@sha256:cc8dfc3346c62e18fef4a763004e6a4a09edbe23c2796b5a531bc416fea27439 \

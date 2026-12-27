@@ -69,13 +69,13 @@ printf %s "$1" > /tmp/start && ${ROOTLESSKIT} --port-driver=builtin sh /tmp/star
 /** Where Docker looks for volumes, and where the helper has the ones on the disk of the workspace. */
 const [IN_DOCKER, ON_DISK] = ["/images/volumes", "/volumes"];
 /**
- * Before 0.19.0, volumes were beside the images, where no save had them. This takes them along to the disk, one by one, before
+ * Before 0.20.0, volumes were beside the images, where no save had them. This takes them along to the disk, one by one, before
  * Docker starts. An old one only goes once the disk has its copy, so a stop at any moment loses nothing. If the disk has one with
  * that name already, such as from another machine, the old one stays where it is. Docker's own list has the labels, which Compose
  * looks at. It goes first, because nobody would miss it once the volumes are there.
  */
 export const takeAlong = (from: string, to: string) => `at=${from} new=${to}
-fail() { rm -rf $new/.next; echo "$1 from before 0.19.0 cannot be copied to the disk of the workspace. Is that full?"; exit 1; }
+fail() { rm -rf $new/.next; echo "$1 from before 0.20.0 cannot be copied to the disk of the workspace. Is that full?"; exit 1; }
 mkdir -p $at && cd $at && rm -rf $new/.next || exit 1
 take() { cp -a "$1" $new/.next && sync -f $new/.next && mv -T $new/.next "$2"; }
 [ ! -f metadata.db ] || [ -e $new/metadata.db ] || take metadata.db $new/metadata.db || fail "Docker's list of volumes"

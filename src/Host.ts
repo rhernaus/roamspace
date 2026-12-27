@@ -29,7 +29,7 @@ const Claim = Schema.Struct({
   disk: Schema.optionalKey(Schema.Boolean),
   /** The directory from before 0.18.0 that all its files come from. */
   made: Schema.optionalKey(Schema.String),
-  /** It was started with Docker, or without. Missing in one of before 0.19.0. */
+  /** It was started with Docker, or without. Missing in one of before 0.20.0. */
   docker: Schema.optionalKey(Schema.Boolean),
 });
 
@@ -796,7 +796,7 @@ const make = Effect.fn("WorkspaceHost.make")(function* (options: {
   );
 
   const docker = Effect.fn("WorkspaceHost.docker")(function* (name: string) {
-    // One from before 0.19.0 gets it at its first restart.
+    // One from before 0.20.0 gets it at its first restart.
     const running = Effect.map(readLease(name), (lease) => (lease?.phase === "running" && lease.current?.docker === true ? lease : undefined));
     if ((yield* running) === undefined) return "off" as const;
     // Not under the lock: getting Docker can take minutes, and saves go on.

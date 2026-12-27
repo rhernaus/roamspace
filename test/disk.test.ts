@@ -260,7 +260,7 @@ describe.skipIf(IMAGE === undefined || DISK === undefined || RESTIC === undefine
     assert.strictEqual(fs.readFileSync(path.join(mine, "PG_VERSION"), "utf8"), "17\n");
   });
 
-  it("takes the volumes along that Docker had before 0.19.0, and can go without Docker", { timeout: 900_000 }, async () => {
+  it("takes the volumes along that Docker had before 0.20.0, and can go without Docker", { timeout: 900_000 }, async () => {
     const BUSYBOX = "docker.io/library/busybox:stable";
     const asRoot = (script: string, ...args: string[]) => execFileSync("podman", ["unshare", "sh", "-ec", script, "sh", ...args], { encoding: "utf8" }).trim();
     const compose = `cd /state/workspaces/shop && docker compose up 2>&1 | grep -E 'was here|already exists' | sed 's/.*| //'`;

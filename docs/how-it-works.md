@@ -62,7 +62,7 @@ Docker runs in a second container, the helper, with the network and `/state` of 
   runs as the root of your containers.
 - **Docker's list of volumes is in that folder too**, with their labels. So a new Docker on another machine knows them all, and
   Compose does as well.
-- **Volumes from before 0.19.0** were in the Podman volume. The helper takes them along before Docker starts, one by one. Each is
+- **Volumes from before 0.20.0** were in the Podman volume. The helper takes them along before Docker starts, one by one. Each is
   copied, written to the disk and given its name, and only then is the old one deleted. So a stop at any moment loses nothing.
 - **T3 Code does not wait for the helper.** The service looks at it every ten seconds. If it ends again and again, the service tries less
   often, up to every five minutes.

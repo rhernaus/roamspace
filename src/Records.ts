@@ -38,7 +38,7 @@ export const WorkspaceRecord = Schema.Struct({
   machine: Schema.NonEmptyString,
   image: plain(IMAGE),
   /**
-   * Whether containers work inside, with a helper beside it. Only `false` means no. It was `true` or nothing before 0.19.0. A
+   * Whether containers work inside, with a helper beside it. Only `false` means no. It was `true` or nothing before 0.20.0. A
    * roamspace from before that starts it without Docker if there is nothing, and forgets a `false`. The volumes stay on the disk.
    */
   docker: Schema.optionalKey(Schema.Boolean),

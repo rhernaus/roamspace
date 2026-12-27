@@ -21,7 +21,7 @@ import dockerfile from "../image/Dockerfile" with { type: "text" };
 const root = fs.mkdtempSync(path.join(os.tmpdir(), "helper-"));
 afterAll(() => fs.rmSync(root, { recursive: true, force: true }));
 
-it("takes the volumes from before 0.19.0 along to the disk, and deletes none that has no copy there", () => {
+it("takes the volumes from before 0.20.0 along to the disk, and deletes none that has no copy there", () => {
   const [from, to] = [path.join(root, "images/volumes"), path.join(root, "disk")];
   const add = (where: string, volume: string, text: string) => {
     fs.mkdirSync(path.join(where, volume, "_data"), { recursive: true });
@@ -37,7 +37,7 @@ it("takes the volumes from before 0.19.0 along to the disk, and deletes none tha
   // Of a copy that stopped halfway.
   add(to, ".next", "half");
   fs.writeFileSync(path.join(from, "metadata.db"), "labels");
-  assert.strictEqual(run('cp() { case "$*" in *db/*|*./db*) command cp "$@"; return 1 ;; esac; command cp "$@"; }'), "1 The volume db from before 0.19.0 cannot be copied to the disk of the workspace. Is that full?");
+  assert.strictEqual(run('cp() { case "$*" in *db/*|*./db*) command cp "$@"; return 1 ;; esac; command cp "$@"; }'), "1 The volume db from before 0.20.0 cannot be copied to the disk of the workspace. Is that full?");
   assert.deepStrictEqual([fs.readdirSync(from), fs.readdirSync(to)], [["db", "metadata.db", "same"], ["metadata.db", "same"]]);
   assert.strictEqual(run(), "0");
   assert.deepStrictEqual([fs.readdirSync(from), fs.readdirSync(to)], [["metadata.db", "same"], ["db", "metadata.db", "same"]]);

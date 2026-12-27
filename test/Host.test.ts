@@ -1871,7 +1871,7 @@ it.effect("Docker is on unless someone turned it off, which moves along and rest
   }).pipe(Effect.scoped, provide),
 );
 
-it.effect("a workspace of before 0.19.0 gets Docker at its next start", () =>
+it.effect("a workspace of before 0.20.0 gets Docker at its next start", () =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
