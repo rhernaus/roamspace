@@ -44,7 +44,7 @@ export const judge = (facts: Facts): ReadonlyArray<Finding> => {
       : [
           facts.engine === "Podman"
             ? ok("Podman, for workspaces")
-            : bad("fail", "no Podman", "Workspaces cannot start here. Run `roamspace release` for each, install Podman, run `roamspace setup`, and start them."),
+            : bad("fail", "no Podman", "Workspaces cannot start here. Run `roamspace release` for each, install `podman` and `crun`, run `roamspace setup`, and start them."),
           facts.btrfs
             ? ok("btrfs")
             : bad("fail", "no btrfs", "Workspaces cannot start here. See \"A disk with btrfs\" in the guide."),

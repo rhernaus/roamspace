@@ -137,7 +137,7 @@ Set up roamspace on this machine by following https://raw.githubusercontent.com/
 
 It follows [these instructions](docs/agent-setup.md). Your existing T3 Code and its threads stay as they are.
 
-**By hand:** you need Podman, and [a disk with btrfs](docs/guide.md#a-disk-with-btrfs), which can be a file. A machine that only lends
+**By hand:** you need Podman with `crun`, and [a disk with btrfs](docs/guide.md#a-disk-with-btrfs), which can be a file. A machine that only lends
 can have Docker instead. The first machine keeps the saves of all your workspaces, so nothing leaves your
 machines. You can also [use an S3 bucket](docs/guide.md#your-own-storage).
 

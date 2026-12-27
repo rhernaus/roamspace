@@ -13,7 +13,7 @@
 
 ![Three steps: roamspace setup, roamspace create, and roamspace connect.](images/setup.svg)
 
-**You need** Linux x64 with Podman, a systemd user session, `libatomic1`, 30 GB of free disk, and [a disk with
+**You need** Linux x64 with Podman and `crun`, a systemd user session, `libatomic1`, 30 GB of free disk, and [a disk with
 btrfs](#a-disk-with-btrfs), which can be a file. The first start builds the workspace image of about 6 GB, which takes several
 minutes. A machine that only [lends](#run-commands-on-other-machines) needs no btrfs, and can have Docker instead.
 
@@ -665,7 +665,7 @@ of your machine. Published ports are on the workspace's `localhost`.
 **Images, containers and volumes do not move, and are not saved.** So do not keep a database in one that you care about.
 A Postgres in the workspace itself does move along. Mount only folders in `/state`.
 
-It needs `/dev/net/tun` and unprivileged user namespaces, which roamspace checks. The second container is [less locked
+It needs `/dev/net/tun`, unprivileged user namespaces and the package `crun`, which roamspace checks. The second container is [less locked
 down](how-it-works.md#security) than the workspace, so turn it on only where you need it.
 
 ## GPU and virtual machines

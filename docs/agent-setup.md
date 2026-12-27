@@ -20,6 +20,7 @@ workspaces can move between them. It is unofficial.
 ```sh
 uname -sm                                   # must be: Linux x86_64
 podman info                                 # must work for this user, without sudo
+command -v crun                             # must be there. Docker's runc is not enough for Podman
 stat -f -c %T ~/.roamspace/workspaces ~     # btrfs? Then only its mount option can be missing
 systemctl --user show-environment >/dev/null # must work. Its output can have secrets
 ldconfig -p | grep libatomic                # must print a line

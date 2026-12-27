@@ -433,7 +433,7 @@ const make = Effect.fn("WorkspaceContainers.make")(function* (options: Container
       : Effect.fail(
           new ContainerError({
             operation: "run a workspace",
-            detail: "since 0.18.0, workspaces need Podman, for a user who is not root. This machine can still lend. Does it have a workspace? Then run `roamspace release <workspace>`, install Podman, run `roamspace setup`, and start it again",
+            detail: "since 0.18.0, workspaces need Podman, for a user who is not root. This machine can still lend. Does it have a workspace? Then run `roamspace release <workspace>`, install podman and crun, run `roamspace setup`, and start it again",
           }),
         ),
   );
@@ -711,6 +711,13 @@ const make = Effect.fn("WorkspaceContainers.make")(function* (options: Container
 
   /** Finds out before a workspace moves here whether this machine allows the helper. */
   const prepareDocker = Effect.gen(function* () {
+    // With the runc that Docker brings along, Podman cannot start the helper in the network of a workspace.
+    const runtime = yield* call("tell its runtime", ["info", "--format", "{{.Host.OCIRuntime.Name}}"]);
+    if (runtime !== "crun")
+      return yield* new ContainerError({
+        operation: "run containers in a workspace on this machine",
+        detail: `Podman uses ${runtime} here, and needs crun for that. Install it with \`sudo apt-get install crun\`, and try again`,
+      });
     yield* prepareHelper;
     const flags = yield* helperFlags;
     yield* call("run containers in a workspace on this machine", [
