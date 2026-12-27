@@ -86,9 +86,8 @@ COPY xterm /opt/roamspace/lib/xterm
 # changed, such as for a character that is on no key. Then such a letter still got through.
 RUN rc=/opt/roamspace/lib/openbox.xml && cp /etc/xdg/openbox/rc.xml $rc \
     && sed -i 's|<number>4</number>|<number>1</number>|; s|<keyboard>|&<rebindOnMappingNotify>no</rebindOnMappingNotify>|; /<keybind key="W-[de]">/,/<\/keybind>/d' $rc && grep -q '<number>1</number>' $rc && grep -q '<keyboard><rebind' $rc && ! grep -qE 'ToggleShowDesktop|kfmclient' $rc \
-    && cat /opt/roamspace/lib/xterm >> /etc/X11/app-defaults/XTerm \
-    && printf '<?xml version="1.0" encoding="UTF-8"?>\n<openbox_menu xmlns="http://openbox.org/3.4/menu"><menu id="root-menu" label="Menu" execute="/opt/roamspace/bin/screens menu"/></openbox_menu>\n' > /etc/xdg/openbox/menu.xml \
-    && sed -i 's|</keyboard>|<keybind key="W-a"><action name="ShowMenu"><menu>root-menu</menu><position><x>0</x><y>-28</y></position></action></keybind><keybind key="W-d"><action name="If"/></keybind><keybind key="W-e"><action name="If"/></keybind></keyboard>|' $rc && grep -q W-a $rc
+    && printf '<?xml version="1.0" encoding="UTF-8"?>\n<openbox_menu xmlns="http://openbox.org/3.4/menu"><menu id="root-menu" label="Menu"><item label="Browser"><action name="Execute"><command>chromium</command></action></item><item label="Terminal"><action name="Execute"><command>xterm</command></action></item></menu></openbox_menu>\n' > /opt/roamspace/lib/menu.xml \
+    && sed -i 's|<file>menu.xml</file>|<file>/opt/roamspace/lib/menu.xml</file>|; s|</keyboard>|<keybind key="W-a"><action name="ShowMenu"><menu>root-menu</menu><position><x>0</x><y>-28</y></position></action></keybind><keybind key="W-d"><action name="If"/></keybind><keybind key="W-e"><action name="If"/></keybind></keyboard>|' $rc && grep -q W-a $rc && grep -q roamspace/lib/menu.xml $rc
 COPY gitconfig /etc/gitconfig
 COPY known_hosts /etc/ssh/ssh_known_hosts
 # For lent.sh, which writes the user of a machine that lends. In a workspace, its user always has this number.
@@ -119,7 +118,7 @@ COPY --chmod=755 doctor.sh /opt/roamspace/bin/workspace-doctor
 COPY --chmod=755 docker.sh /opt/roamspace/bin/docker
 COPY --chmod=755 apt.sh /opt/roamspace/bin/apt-get
 COPY --chmod=755 systemctl.sh /opt/roamspace/bin/systemctl
-COPY screen.html /opt/roamspace/share/screen.html
+COPY screen.html main.html /opt/roamspace/share/
 COPY chrome.desktop /opt/roamspace/share/applications/google-chrome.desktop
 COPY mimeapps.list /opt/roamspace/share/applications/
 COPY agents.md hooks opencode.js profile.sh bash-env.sh /opt/roamspace/lib/

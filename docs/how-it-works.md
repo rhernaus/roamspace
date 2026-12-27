@@ -259,11 +259,14 @@ Agents are root in the container, and nothing on your machine:
 - **OpenCode has one server with tools for all its sessions** in a folder. It says with each call which session asks, so each still
   gets a screen of its own. [A plugin](../image/opencode.js), linked in `/etc/opencode/plugins`, gives OpenCode these tools, the note
   for agents and the news. It also says when a session stops, so that its screen begins to wait.
-- **The main screen** has the passwords of all others, so its own password opens all of them.
+- **The main screen** is a page of the same service, with a password of its own. It gets the passwords of all others, so whoever has its
+  address can open all of them.
 - **The page to watch it** has [noVNC](https://novnc.com), and comes from the same service, on port 5910. It passes
   everything on to the X server, which checks the password. While you click or type there, and for 10 seconds after, the
   agent's tools refuse to do so. For longer pauses, agents are told to look at who has control in T3 Code. This is not a
   lock: an agent can still start programs from its shell.
+- **What someone copies on a screen** goes to the page at once. Without HTTPS, a browser only lets a page pass that on when you press
+  something.
 - **An agent's session holds a connection** to the service that made its screen. When that closes, the screen waits for the same
   session for 30 minutes, because T3 Code ends an agent that does nothing for two minutes. Meanwhile, new shells do not get
   it. Then the browser gets time to write down its sign-ins, and what the agent's shell showed on the screen ends too. Other
@@ -273,7 +276,8 @@ Agents are root in the container, and nothing on your machine:
 
 - **One limit for all.** The containers of roamspace on a machine are in one group of `systemd`, `roamspace.slice`, with 90% of the memory.
   With a limit for each workspace, two of them could still fill the machine.
-- **At the limit, one program ends, and not its container.** T3 Code gives its agents, and all that they start, a higher score for that
+- **At the limit, a program ends, and not its container.** Sometimes a second one goes with it, because it takes a moment until the memory
+  of the first is free. T3 Code gives its agents, and all that they start, a higher score for that
   than it has itself. The Docker of a workspace gets the same one, and a container that the machine lends a higher one. So those go first.
 - **Another limit?** `systemctl --user edit roamspace.slice`, with `MemoryMax=` under `[Slice]`. roamspace leaves that alone.
 
