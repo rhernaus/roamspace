@@ -8,10 +8,12 @@
   screens main    the main screen for a person, which shows the others. Prints its address and password
   screens view N  shows screen N there, on its own page
   screens menu    what the menu of the bar has
+  screens browser asks for the browser with the sign-ins, for browser.sh. Fails if someone still uses it
 
 A session holds one connection to the service, from its first use of a tool. When that closes, because the session
-ended or was killed, the service removes the screen and all that runs on it. Everything on screen N is in screen-N.slice,
-which also limits its memory.
+ended or was killed, its screen waits for it for half an hour. T3 Code ends an agent that does nothing for two minutes, and
+starts it again with the next message, while the user may still be busy on the screen. After that, the service removes the
+screen and all that runs on it. Everything on screen N is in screen-N.slice, which also limits its memory.
 
 From t3os-space and desktop_mcp.py of t3os (https://github.com/pingdotgg/t3os), Copyright (c) 2026 T3 Tools Inc., MIT.
 """
@@ -24,13 +26,16 @@ import hashlib
 import http.server
 import inspect
 import json
+import math
 import os
 import re
 import secrets
+import select
 import shutil
 import signal
 import socket
 import socketserver
+import struct
 import subprocess
 import sys
 import threading
@@ -38,26 +43,45 @@ import time
 import uuid
 from xml.sax.saxutils import quoteattr
 
+# These variables are for a second service, such as in a test. It must not touch the screens of the first one.
 DIR = os.environ.get("SCREENS_DIR", "/tmp/roamspace-screens")
+CACHE = os.environ.get("SCREENS_CACHE", "/tmp/cache")
+BROWSER = os.environ.get("SCREENS_BROWSER", "/state/browser")
+FIRST = int(os.environ.get("SCREENS_FIRST", "1"))
 SOCK = f"{DIR}/service.sock"
 # Copies of the browser's profile, for who comes second. See browser.sh, also for the lock.
-PROFILES = "/tmp/cache/screens"
+PROFILES = f"{CACHE}/screens"
 DIVIDED = "/run/roamspace/divided"  # see as-root.sh
-BROWSER_LOCK = "/tmp/cache/roamspace/browser"
+BROWSER_LOCK = f"{CACHE}/roamspace/browser"
 # A file for each agent session, with its display. bash-env.sh reads it for the agent's own shell.
 SESSIONS = f"{DIR}/by-session"
 # The page to watch a screen on, and noVNC, which it uses.
 PAGE = os.environ.get("SCREENS_PAGE", "/opt/roamspace/share/screen.html")
 NOVNC = os.environ.get("SCREENS_NOVNC", "/opt/roamspace/share/novnc")
+# How programs find what opens a link: browser.sh, see chrome.desktop. bash-env.sh does the same for an agent's own shell.
+SHARE = os.environ.get("SCREENS_SHARE", "/opt/roamspace/share")
 # Of the window manager. Who has settings of their own there keeps them.
 OPENBOX = "/opt/roamspace/lib/openbox.xml"
 OWN_OPENBOX = (os.environ.get("XDG_CONFIG_HOME") or os.path.expanduser("~/.config")) + "/openbox/rc.xml"
 MOST = 40
-MAIN = MOST + 1  # for a person, who sees the others from there
+MAIN = FIRST + MOST  # for a person, who sees the others from there
 WALLPAPER = os.path.expanduser("~/.config/roamspace/wallpaper.png")
 SIZE = "1440x900"
 # How long the agent's own input waits after the user's last click or key, in seconds.
 PAUSE = 10
+# How long a screen waits for its session to come back, and how many can wait at once. Each can hold a browser.
+KEEP = float(os.environ.get("SCREENS_KEEP", 30 * 60))
+KEEP_MOST = 3
+# Someone who signs in also looks for a password or a code. So for this long after their last click or key, nothing ends their
+# screen or its browser.
+BUSY = float(os.environ.get("SCREENS_BUSY", 5 * 60))
+AGENTS = ("claude", "codex", "opencode")
+SHELLS = ("bash", "sh", "dash", "zsh", "fish")
+# What the screen's keyboard gets besides that of a US one, see add_keys. Characters in pairs: without and with Shift.
+KEYPAD = [f"KP_{n}" for n in range(10)]
+LETTERS = "àáâãäåæçèéêëìíîïðñòóôõöøùúûüýþ"
+OTHERS = "ß¡¿«»§°·€£¢¥¤©®±×÷¹²³µ¶¼½¾¬¦¨¯´¸ªº–—‘’“”„‚…•‹›™←→↑↓≤≥≠"
+PAIRS = [*zip(LETTERS, LETTERS.upper()), *["ÿŸ", "œŒ", "šŠ", "žŽ", "łŁ"], *zip(OTHERS[::2], OTHERS[1::2])]
 
 
 def display(n: int) -> str:
@@ -65,8 +89,11 @@ def display(n: int) -> str:
 
 
 def port(n: int) -> int:
-    """Of its VNC server. Number 0 is the web page's."""
+    """Of its VNC server."""
     return 5910 + n
+
+
+PAGES = port(FIRST - 1)  # the web page's
 
 
 # ---------------------------------------------------------------- the service
@@ -75,9 +102,13 @@ def port(n: int) -> int:
 def start_on(n: int, *argv: str, cwd: str = "/state/workspaces", log: str = "/dev/null") -> str:
     """Gives the name that systemd knows it by, as long as it runs."""
     unit = f"screen-{n}-{secrets.token_hex(6)}.service"
+    # systemd would look in a path of its own.
+    argv = (shutil.which(argv[0]) or argv[0], *argv[1:])
     subprocess.run(
         ["systemd-run", "--user", "--quiet", "--collect", f"--unit={unit}", f"--slice=screen-{n}.slice",
-         f"--setenv=DISPLAY={display(n)}", f"--working-directory={cwd}",
+         f"--setenv=DISPLAY={display(n)}", f"--setenv=XDG_DATA_DIRS={SHARE}:/usr/local/share:/usr/share",
+         f"--property=WorkingDirectory={cwd}",  # its own option takes / for the home folder
+         *(f"--setenv={name}={value}" for name, value in os.environ.items() if name.startswith("SCREENS_")),
          # The browser's helpers still write new sign-ins after it ended, and one tab that uses too much memory ends alone.
          "--property=ExitType=cgroup", "--property=OOMPolicy=continue",
          f"--property=StandardOutput=append:{log}", f"--property=StandardError=append:{log}", "--",
@@ -86,13 +117,31 @@ def start_on(n: int, *argv: str, cwd: str = "/state/workspaces", log: str = "/de
     return unit
 
 
-def end_browser(profile: str, signal: str) -> None:
-    """Sends it to all processes of the browser with this profile until there are none, for at most a minute."""
+def browser_with(profile: str) -> str:
+    """For pgrep and pkill. Not every process that names it: that can also be a script of an agent."""
+    return f"^[^ ]*/chrome .*--user-data-dir={profile}( |$)"
+
+
+def kill_browser(profile: str) -> None:
+    """All processes of the browser with this profile, until there are none, for at most a minute."""
     end = time.monotonic() + 60
-    # Not every process that names it: that can also be a script of an agent.
-    command = f"^[^ ]*/chrome .*--user-data-dir={profile}( |$)"
-    while time.monotonic() < end and subprocess.run(["pkill", signal, "-f", "--", command]).returncode == 0:
+    while time.monotonic() < end and subprocess.run(["pkill", "-KILL", "-f", "--", browser_with(profile)]).returncode == 0:
         time.sleep(0.05)
+
+
+def wait_for_browser(profile: str) -> None:
+    """Until all of its processes ended. Chrome sometimes hangs then. After a minute it wrote what it had to, and is ended. Not
+    those of a browser that another screen starts meanwhile."""
+    end = time.monotonic() + 60
+    for pid in subprocess.run(["pgrep", "-f", "--", browser_with(profile)], capture_output=True, text=True).stdout.split():
+        with contextlib.suppress(OSError):
+            held = os.pidfd_open(int(pid))
+            try:
+                # It has something to read when that one ended.
+                if not select.select([held], [], [], max(0, end - time.monotonic()))[0]:
+                    signal.pidfd_send_signal(held, signal.SIGKILL)
+            finally:
+                os.close(held)
 
 
 def answers(n: int) -> bool:
@@ -108,6 +157,151 @@ def listens(n: int) -> bool:
     with socket.socket() as probe:
         probe.settimeout(2)
         return probe.connect_ex(("127.0.0.1", port(n))) == 0
+
+
+def add_keys(n: int) -> None:
+    """Common letters and signs, on keys that only a real keyboard has, such as for the brightness. To type a character without
+    a key, the keyboard has to change, and a program that is slow to notice loses it. So this comes before any program."""
+    shown = {**os.environ, "DISPLAY": display(n)}
+    keyboard = subprocess.run(["xmodmap", "-pke"], env=shown, capture_output=True, text=True, check=True, timeout=300).stdout
+    # Not the empty ones: for what the user types, the X server itself needs those.
+    unused = re.findall(r"^keycode +(\d+) = XF86(?!Back|Forward|Reload|HomePage|Audio)", keyboard, re.M)
+    names = [*((one, one) for one in KEYPAD), *(tuple(f"U{ord(each):04X}" for each in pair) for pair in PAIRS)]
+    lines = "".join(f"keycode {code} = {plain} {shifted}\n" for code, (plain, shifted) in zip(unused, names))
+    subprocess.run(["xmodmap", "-"], input=lines, env=shown, capture_output=True, text=True, check=True, timeout=300)
+
+
+def browser_in_use() -> tuple[int, int] | None:
+    """The screen and the process of the browser with the sign-ins."""
+    with contextlib.suppress(OSError, ValueError), open(BROWSER_LOCK) as file:
+        shown, pid = file.read().split()
+        with open(f"/proc/{pid}/cmdline") as command:
+            # Chrome can write its own command again, with spaces.
+            if re.search(rf"--user-data-dir={re.escape(BROWSER)}[\0 ]", command.read()):
+                return int(shown.removeprefix(":")) - 100, int(pid)
+    return None
+
+
+ending: set[int] = set()  # browsers that write down their sign-ins now
+
+
+def end_kept_browser(n: int) -> None:
+    """The browser writes down new sign-ins when it ends, and cannot do that anymore without its screen."""
+    used = browser_in_use()
+    pid = used[1] if used and used[0] == n else 0
+    # Only once, also if its screen goes while another agent asks for it: at the second signal, Chrome ends at once.
+    first = pid not in ending
+    if pid and first:
+        ending.add(pid)
+        with contextlib.suppress(OSError):
+            # Not SIGTERM: Chrome then thinks that the whole computer stops, hurries, and can lose what it did not write yet.
+            os.kill(pid, signal.SIGINT)
+    with contextlib.suppress(OSError), open(BROWSER_LOCK) as file:
+        if file.read().split()[:1] == [display(n)]:
+            # One of its helpers writes them, and ends some moments after the browser itself, also if the user closed that.
+            wait_for_browser(BROWSER)
+    if first:
+        ending.discard(pid)
+
+
+# ---- What an agent's own shell started on its screen. It is not in the slice.
+
+
+def environment(pid: int) -> dict[str, str]:
+    """As it was at the start of the process. Empty for a process of someone else."""
+    with contextlib.suppress(OSError), open(f"/proc/{pid}/environ", errors="replace") as file:
+        return dict(one.partition("=")[::2] for one in file.read().split("\0"))
+    return {}
+
+
+def session_of(pid: int) -> str:
+    """Of the agent whose shell started it. bash-env.sh says which one that is, for as long as no other agent came in between."""
+    env = environment(pid)
+    known = [env.get("CLAUDE_CODE_SESSION_ID", ""), env.get("CODEX_THREAD_ID", "")]
+    if env.get("ROAMSPACE_SESSIONS") == "/".join(known):
+        return env.get("ROAMSPACE_SESSION", "")
+    return "" if all(known) else "".join(known)
+
+
+def parent(pid: int) -> int:
+    with contextlib.suppress(OSError), open(f"/proc/{pid}/stat", errors="replace") as file:
+        return int(file.read().rsplit(")", 1)[1].split()[1])
+    return 0
+
+
+def names_of(pid: int) -> list[str]:
+    """Of its program, and of the script that this runs."""
+    with contextlib.suppress(OSError), open(f"/proc/{pid}/comm", errors="replace") as name, \
+            open(f"/proc/{pid}/cmdline", errors="replace") as command:
+        return [name.read().strip(), *map(os.path.basename, command.read().split("\0")[:2])]
+    return [""]
+
+
+def is_agent(pid: int) -> bool:
+    return any(name.partition(".")[0] in AGENTS for name in names_of(pid))
+
+
+def above(pid: int) -> list[int]:
+    found: list[int] = []
+    while (pid := parent(pid)) > 1 and pid not in found:
+        found.append(pid)
+    return found
+
+
+def shown_from_shell(n: int, session: str) -> list[int]:
+    """The programs that show something on screen n now, and that a shell of this session started outside of the slice."""
+    out = subprocess.run(["ss", "-xnpH"], capture_output=True, text=True, errors="replace", timeout=60).stdout
+    # For each connection to the X server: the number of the program's end, and then who has that.
+    ends = set(re.findall(rf"@?/tmp/\.X11-unix/X{100 + n} \d+ +\S+ (\d+)", out))
+    clients = {int(pid) for line in out.splitlines() if (at := re.search(r" \* (\d+) +\S+ \d+ ", line)) and at[1] in ends
+               for pid in re.findall(r"pid=(\d+)", line)}
+    found = []
+    for pid in clients:
+        # Someone else can be in there too: all sessions share one tmux, and an agent can have started another agent.
+        others = above(pid)
+        if session_of(pid) != session or is_agent(pid) or any(names_of(one)[0].startswith("tmux") for one in others) \
+                or any(is_agent(one) and session_of(one) for one in others):
+            continue
+        with contextlib.suppress(OSError), open(f"/proc/{pid}/cgroup") as file:
+            if f"/screen-{n}.slice/" in file.read():
+                continue
+        found.append(pid)
+        # A shell could start it again and again.
+        for one in others:
+            if names_of(one)[0] not in SHELLS or session_of(one) != session:
+                break
+            found.append(one)
+    if found:
+        everyone = [int(one) for one in os.listdir("/proc") if one.isdigit()]
+        needed = {one for pid in everyone if is_agent(pid) for one in above(pid)}
+        found = [pid for pid in found if pid not in needed]
+    return found
+
+
+def end_from_shell(n: int, session: str) -> None:
+    """Asks them to end until there are none, and after ten seconds no longer asks."""
+    end = time.monotonic() + 10
+    asked: set[int] = set()
+    while session:
+        # The kernel uses the number of a process again. This holds on to the process itself, and only then is it looked at.
+        held: dict[int, int] = {}
+        try:
+            for pid in shown_from_shell(n, session):
+                with contextlib.suppress(OSError):
+                    held[pid] = os.pidfd_open(pid)
+            sure = set(shown_from_shell(n, session)) & set(held) if held else set()
+            late = time.monotonic() > end
+            for pid in sure:
+                if late or pid not in asked:
+                    with contextlib.suppress(OSError):
+                        signal.pidfd_send_signal(held[pid], signal.SIGKILL if late else signal.SIGTERM)
+            asked = sure
+        finally:
+            for one in held.values():
+                os.close(one)
+        if not sure or time.monotonic() > end + 10:
+            return
+        time.sleep(0.05)
 
 
 def des(key: bytes, data: bytes) -> bytes:
@@ -147,10 +341,15 @@ def keep_awake(n: int, password: str) -> None:
 class Screens:
     def __init__(self) -> None:
         self.live: dict[int, str] = {}
-        self.last = 0
+        self.last = FIRST - 1
         self.lock = threading.Lock()
         self.passwords: dict[int, str] = {}
-        self.used: dict[int, float] = {}  # until when it counts as in use by the user
+        self.used: dict[int, float] = {}  # when the user last clicked or typed there
+        self.sessions: dict[int, str] = {}
+        self.given: dict[int, dict] = {}  # what a session gets to know about its screen
+        self.waiting: dict[int, threading.Event] = {}  # for its session, the oldest first. The event ends that
+        self.leaving: set[int] = set()  # what runs there ends now
+        self.news: dict[str, str] = {}  # for a session that comes back: what happened meanwhile
         self.has_page = False
         self.main: dict = {}
         self.main_lock = threading.Lock()  # of its own, so that the others do not wait for it
@@ -167,19 +366,90 @@ class Screens:
                     raise
             return self.main
 
-    @staticmethod
-    def name(n: int, session: str) -> None:
+    def name(self, n: int, session: str) -> None:
         """Tells the shells of an agent session which screen is theirs."""
         if re.fullmatch(r"[A-Za-z0-9-]{1,64}", session):
+            self.sessions[n] = session
             os.makedirs(SESSIONS, mode=0o700, exist_ok=True)
             with open(f"{SESSIONS}/.{session}", "w") as file:
                 file.write(display(n) + "\n")
             os.replace(f"{SESSIONS}/.{session}", f"{SESSIONS}/{session}")
 
+    @staticmethod
+    def forget(n: int) -> str:
+        """From now on, no new shell gets this screen. Gives the session that had it, also if an earlier service made it."""
+        session = ""
+        for file in glob.glob(f"{SESSIONS}/*"):
+            with contextlib.suppress(OSError), open(file) as named:
+                if named.read().strip() == display(n):
+                    os.remove(file)
+                    session = os.path.basename(file)
+        return session
+
+    def in_use(self, n: int, seconds: float) -> bool:
+        return time.monotonic() - self.used.get(n, -math.inf) < seconds
+
+    def open(self, label: str, session: str) -> dict:
+        """The screen that waits for this session, or a new one."""
+        with self.lock:
+            n = next((n for n in reversed(self.waiting) if self.sessions[n] == session), None)
+            if n is not None:
+                self.waiting.pop(n).set()
+                if answers(n):
+                    self.name(n, session)
+                    return {**self.given[n], "news": self.news.pop(session, "")}
+        if n is not None:
+            self.remove(n)
+            self.news[session] = "gone"
+        made = self.create(label)
+        self.name(made["n"], session)
+        self.given[made["n"]] = made
+        return {**made, "news": self.news.pop(session, "")}
+
+    def release(self, n: int) -> None:
+        """Its session is not there anymore. Takes until the screen is gone, or has its session back."""
+        over, end = threading.Event(), time.monotonic() + KEEP
+        with self.lock:
+            session = self.sessions.get(n, "")
+            waits = bool(session) and KEEP > 0 and answers(n)
+            if waits:
+                self.forget(n)
+                self.waiting[n] = over
+                left = [one for one, its in self.waiting.items() if not its.is_set()]
+                for one in [one for one in left if not self.in_use(one, BUSY)][:max(0, len(left) - KEEP_MOST)]:
+                    self.waiting[one].set()
+        while waits and not over.wait(max(0, end - time.monotonic())) and self.in_use(n, BUSY):
+            end = time.monotonic() + 1  # until the user is done
+        with self.lock:
+            if waits:
+                if self.waiting.get(n) is not over:
+                    return
+                del self.waiting[n]
+                self.leaving.add(n)
+                self.news[session] = "gone"
+        self.remove(n)
+
+    def give_up_browser(self) -> bool:
+        """For a screen with an agent, if one that waits has the browser with the sign-ins, or one that goes now."""
+        with self.lock:
+            used = browser_in_use()
+            if not used:
+                # It ended just now, or browser.sh is about to become one.
+                with contextlib.suppress(OSError, ValueError, IndexError), open(BROWSER_LOCK) as file:
+                    return not os.path.exists(f"/proc/{int(file.read().split()[1])}")
+                return True
+            n = used[0]
+            if n not in self.leaving:
+                if n not in self.waiting or self.in_use(n, BUSY):
+                    return False
+                self.news[self.sessions[n]] = "browser"
+        end_kept_browser(n)
+        return True
+
     def create(self, label: str) -> dict:
         with self.lock:
             # Not the number that was free last: a program from an agent's own shell may still look for its old screen.
-            order = [(self.last + i) % MOST + 1 for i in range(MOST)]
+            order = [(self.last - FIRST + 1 + i) % MOST + FIRST for i in range(MOST)]
             n = next((n for n in order if n not in self.live and not answers(n) and not listens(n)), None)
             if n is None:
                 raise RuntimeError(f"All {MOST} screens are in use.")
@@ -208,6 +478,8 @@ class Screens:
                      "-SecurityTypes", "VncAuth", "-PasswordFile", f"{folder}/password", "-AlwaysShared",
                      # To the server, everyone comes from this machine. Some wrong passwords would keep the user out too.
                      "-UseBlacklist=0",
+                     # The agent works with the pixels of this size.
+                     "-AcceptSetDesktopSize=0",
                      "-desktop", f"{os.uname().nodename}, {'main screen' if n == MAIN else f'screen {n}'}",
                      *drawn, log=f"{folder}/x.log")
             self.until(lambda: answers(n), unit, f"{folder}/x.log", seconds)
@@ -220,6 +492,7 @@ class Screens:
                 raise
             subprocess.run(["systemctl", "--user", "stop", f"screen-{n}.slice"], capture_output=True)
             serve_x(300)
+        add_keys(n)
         # It would miss the window of a program that starts before it is ready.
         settings = OWN_OPENBOX if os.path.exists(OWN_OPENBOX) else OPENBOX
         unit = start_on(n, "openbox", "--config-file", settings, "--startup", f"touch {folder}/ready", log=f"{folder}/openbox.log")
@@ -245,35 +518,29 @@ class Screens:
             raise RuntimeError(f"The screen did not start. {file.read()[-1500:]}")
 
     def remove(self, n: int) -> None:
-        """Programs from an agent's own shell are not in the slice. They lose their screen, and end by that."""
+        with self.lock:
+            self.leaving.add(n)
+        session = self.forget(n) or self.sessions.get(n, "")
         self.passwords.pop(n, None)
-        self.used.pop(n, None)
-        # The browser writes down new sign-ins when it ends, and cannot do that anymore without its screen.
-        with contextlib.suppress(OSError, ValueError):
-            with open(BROWSER_LOCK) as file:
-                shown, pid = file.read().split()
-            if shown == display(n):
-                with contextlib.suppress(OSError), open(f"/proc/{pid}/cmdline") as file:
-                    # Chrome can write its own command again, with spaces.
-                    if re.search(r"--user-data-dir=/state/browser[\0 ]", file.read()):
-                        # Not SIGTERM: Chrome then thinks that the whole computer stops, hurries, and can lose what it did not write yet.
-                        os.kill(int(pid), signal.SIGINT)
-                # One of its helpers writes them, and ends some moments after the browser itself, also if the user closed that.
-                end_browser("/state/browser", "-0")  # only waits
+        end_kept_browser(n)
+        # Before the X server goes, because that knows who they are. Whoever is not found loses its screen, and ends by that.
+        end_from_shell(n, session)
         subprocess.run(["systemctl", "--user", "stop", f"screen-{n}.slice"], capture_output=True)
-        # One from an agent's own shell still writes in its copy, and then a part of that would stay.
-        end_browser(f"{PROFILES}/{n}", "-KILL")
-        for file in glob.glob(f"{SESSIONS}/*"):
-            with contextlib.suppress(OSError), open(file) as named:
-                if named.read().strip() == display(n):
-                    os.remove(file)
+        # One that is not in the slice still writes in its copy, and then a part of that would stay.
+        kill_browser(f"{PROFILES}/{n}")
         for folder in (f"{DIR}/{n}", f"{PROFILES}/{n}"):
             shutil.rmtree(folder, ignore_errors=True)
         for file in (f"/tmp/.X11-unix/X{100 + n}", f"/tmp/.X{100 + n}-lock"):
             with contextlib.suppress(OSError):
                 os.remove(file)
         with self.lock:
-            self.live.pop(n, None)
+            for about in (self.live, self.used, self.sessions, self.given):
+                about.pop(n, None)  # type: ignore[attr-defined]
+            self.leaving.discard(n)
+
+    def names(self) -> dict[int, str]:
+        with self.lock:
+            return {n: f"{label}, waits for its agent" if n in self.waiting else label for n, label in self.live.items()}
 
 
 class Session(socketserver.StreamRequestHandler):
@@ -285,9 +552,8 @@ class Session(socketserver.StreamRequestHandler):
                 try:
                     asked = json.loads(line)
                     if asked["op"] == "create" and n is None:
-                        reply = screens.create(str(asked.get("label", "")))
+                        reply = screens.open(str(asked.get("label", "")), str(asked.get("session", "")))
                         n = reply["n"]
-                        screens.name(n, str(asked.get("session", "")))
                     elif asked["op"] == "main":
                         reply = screens.open_main()
                     elif asked["op"] == "run" and n is not None:
@@ -295,13 +561,14 @@ class Session(socketserver.StreamRequestHandler):
                         start_on(n, *asked["argv"], cwd=asked["cwd"], log=log)
                         reply = {"log": log}
                     elif asked["op"] == "control":
-                        reply = {"user": screens.used.get(n, 0) > time.monotonic()}
+                        reply = {"user": n is not None and screens.in_use(n, PAUSE)}
+                    elif asked["op"] == "browser":
+                        reply = {"free": screens.give_up_browser()}
                     elif asked["op"] == "addresses":
-                        with screens.lock:
-                            names, passwords = {MAIN: "", **screens.live}, dict(screens.passwords)
+                        names, passwords = {MAIN: "", **screens.names()}, dict(screens.passwords)
                         reply = {"screens": [(k, names[k], passwords[k]) for k in sorted(names, reverse=True) if k in passwords]}
                     elif asked["op"] == "list":
-                        reply = {"screens": sorted(screens.live.items())}
+                        reply = {"screens": sorted(screens.names().items())}
                     else:
                         reply = {"error": "The service does not understand that."}
                 except subprocess.CalledProcessError as error:
@@ -313,7 +580,7 @@ class Session(socketserver.StreamRequestHandler):
             pass  # the session is gone
         finally:
             if n is not None:
-                screens.remove(n)
+                screens.release(n)
 
 
 class Server(socketserver.ThreadingMixIn, socketserver.UnixStreamServer):
@@ -331,7 +598,7 @@ class Page(http.server.BaseHTTPRequestHandler):
 
     def do_GET(self) -> None:
         path = self.path.partition("?")[0]
-        screen_page = re.fullmatch(r"/([1-9][0-9]?)", path)
+        screen_page = re.fullmatch(r"/([1-9][0-9]{0,2})", path)
         if screen_page and self.headers.get("Upgrade", "").lower() == "websocket":
             return self.connect(int(screen_page[1]))
         file = PAGE if screen_page else None
@@ -424,7 +691,7 @@ class Page(http.server.BaseHTTPRequestHandler):
                 known = screens.passwords.get(n)
                 if word == "active" and known and secrets.compare_digest(password.encode(), known.encode()):
                     # The page repeats this. So one that sleeps or loses its connection cannot hold the agent back.
-                    screens.used[n] = time.monotonic() + PAUSE
+                    screens.used[n] = time.monotonic()
             elif kind == 9:
                 self.frame(10, data)
             elif kind == 8:
@@ -449,14 +716,14 @@ def serve() -> None:
     left = [int(one) for one in os.listdir(DIR) if one.isdigit()]
     for n in left:
         screens.remove(n)
-    screens.last = max(left, default=0)
+    screens.last = max(left, default=FIRST - 1)
     shutil.rmtree(PROFILES, ignore_errors=True)
     with contextlib.suppress(FileNotFoundError):
         os.remove(SOCK)
     with Server(SOCK, Session) as server:
         server.screens = screens  # type: ignore[attr-defined]
         try:
-            pages = Pages(("127.0.0.1", port(0)), Page)
+            pages = Pages(("127.0.0.1", PAGES), Page)
             pages.screens = screens  # type: ignore[attr-defined]
             screens.has_page = True
             threading.Thread(target=pages.serve_forever, daemon=True).start()
@@ -814,16 +1081,16 @@ def main_screen() -> None:
     once("main")
     name = tailnet()
     if not name:
-        print(f"This workspace is not on Tailscale, so its screens have no address. In T3 Code, open its port {port(0)} in the preview.\n")
+        print(f"This workspace is not on Tailscale, so its screens have no address. In T3 Code, open its port {PAGES} in the preview.\n")
     for n, label, password in once("addresses")["screens"]:
-        print(f"{'Main screen' if n == MAIN else f'Screen {n}, {label}'}: http://{name or 'localhost'}:{port(0)}/{n}#{password}")
+        print(f"{'Main screen' if n == MAIN else f'Screen {n}, {label}'}: http://{name or 'localhost'}:{PAGES}/{n}#{password}")
 
 
 def view() -> None:
     # On the page, and not in a VNC viewer: the page tells the agent to wait while someone clicks or types.
     for n, _, password in once("addresses")["screens"]:
         if n == int(sys.argv[2]):
-            os.execvp("google-chrome", ["google-chrome", f"--user-data-dir={DIR}/{MAIN}/view", f"--app=http://127.0.0.1:{port(0)}/{n}#{password}"])
+            os.execvp("google-chrome", ["google-chrome", f"--user-data-dir={DIR}/{MAIN}/view", f"--app=http://127.0.0.1:{PAGES}/{n}#{password}"])
 
 
 def menu() -> None:
@@ -836,4 +1103,9 @@ def menu() -> None:
 
 
 if __name__ == "__main__":
-    {"serve": serve, "tools": tools, "list": show, "main": main_screen, "view": view, "menu": menu}.get(sys.argv[1] if len(sys.argv) > 1 else "", lambda: sys.exit(__doc__))()
+    {"serve": serve, "tools": tools, "list": show, "main": main_screen, "view": view, "menu": menu,
+     "browser": ask_for_browser}.get(sys.argv[1] if len(sys.argv) > 1 else "", lambda: sys.exit(__doc__))()
+def ask_for_browser() -> None:
+    sys.exit(0 if once("browser")["free"] else 1)
+
+
