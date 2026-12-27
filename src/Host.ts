@@ -706,7 +706,8 @@ const make = Effect.fn("WorkspaceHost.make")(function* (options: {
           // Something of ours may still run here after a takeover.
           yield* containers.stop(lease.id);
           let from: Pick<typeof Claim.Type, "state" | "disk"> = lease.current!;
-          if (!(owned && lease.phase === "released")) {
+          // Its own files are the ones of the last save, also if the release was interrupted before the lease said so.
+          if (!owned) {
             yield* removeUnused(name, lease);
             const state = yield* uuid;
             const target = stateDir(name, state);

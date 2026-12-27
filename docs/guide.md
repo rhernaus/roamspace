@@ -290,8 +290,9 @@ that you have.
    ```
 
 3. **Start** the workspaces that you released: `roamspace start demo`. Each comes back from its last save, as after a move.
-4. **Delete** `workspaces.old` when all works. It still has what no save holds, such as files that `roamspace release` could not read,
-   and old copies that `roamspace list` showed. So first look if you need any of that.
+4. **Delete** `workspaces.old` when all works. It still has what no save holds: `/state/cache` of workspaces from before 0.18, in which
+   agents can have work (it is in `workspaces.old/<name>/states/*/cache`), files that `roamspace release` could not read, and old copies that `roamspace list` showed. So first look if you
+   need any of that.
 
 **What is slower than on other disks:** programs that wait for the disk at each change, such as Postgres. In a test, that took 12 to
 14 ms instead of 2. T3 Code itself was as fast as before. With a disk or partition of its own, btrfs should lose less. Then leave

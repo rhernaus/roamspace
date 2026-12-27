@@ -69,16 +69,22 @@ can keep Docker, and needs no btrfs. So first look what each machine with worksp
   them? Then give them to you with `sudo chown`, start the workspace, and release it again. Did you update already? Then only release it again.
 - **Update all machines at the same time.** After its first start, an older version cannot read a workspace anymore, and there is no
   way back.
-- **The first start** takes a minute longer. It makes a disk with a new system, and copies `/state` to it, without `/state/cache`.
+- **The first start** takes a minute longer. It makes a disk with a new system, and copies all of `/state` to it.
   Packages that agents installed with `apt-get` are installed once more, and an agent hears which ones do not exist anymore.
 - **The old files stay** until the first save has the new disk. That save is some GB larger, once.
 - **[Your own image](guide.md#your-own-image)** has to be made again from the new one, before the first start.
-- **Caches are in `/tmp` now,** and empty after each restart. `/state/cache` is an ordinary folder.
+- **Caches are in `/tmp` now,** and empty after each restart. `/state/cache` stays as an ordinary folder, which is saved from now on.
+  Nothing uses the old caches in it anymore, so an agent can delete those. If you move a workspace to another machine or make a
+  new disk for it **before** its first start with 0.18, that folder stays behind, because no save has it. So first look what is in it.
+- **Does the first start stop at a file that it cannot copy,** with "Permission denied" or "Invalid argument"? A container in the workspace made it. Nothing is lost: give it to you with
+  `sudo chown`, and start again.
+- **Not to 0.18.0 itself:** it left `/state/cache` behind, and agents can have work in there. Use 0.18.1.
 
 ## Notes for each version
 
 | From | What changes |
 | --- | --- |
+| **0.18.1** | The first start of an older workspace takes `/state/cache` along. 0.18.0 left it behind |
 | **0.18.0** | **A workspace is now like a computer: every file stays, wherever it is, except in `/tmp`.** It needs [some steps on each machine](#to-0180). [Files and folders come back from old saves](guide.md#get-a-file-or-folder-back): agents do it with `workspace-restore`, and you with `roamspace restore`. Agents can also make a save with `workspace-save`. [`roamspace thin`](guide.md#delete-old-saves) deletes old saves in all workspaces, if you choose that. The sign-in of Claude Code and Codex moves along too, and [the browser on the screens of agents stays signed in](guide.md#screens-for-agents). After a restart, an agent's own services run again, and it hears that all else has stopped. You need no S3 bucket anymore: the first machine that you set up can keep [the storage of all workspaces](guide.md#your-own-storage) itself. That is now the default of `roamspace setup` on a new machine. Nothing changes if you have a bucket, and you cannot change from one to the other |
 | **0.17.0** | The image is Ubuntu 26.04 instead of Debian 12, with Google Chrome instead of Chromium. Some things need a step from you. **Postgres** is version 18: write out a database in `/state` with `pg_dumpall` before the restart, and read it into a new one after. **Python** is 3.14: make virtual environments again that were made with the system's Python, and install `pip` packages again. The same goes for tools that `uv` installed with it: `uv tool upgrade --all --reinstall`. **The MySQL client** is that of MySQL, and not of MariaDB. **Your own image** must be made again. New: a workspace [updates itself](guide.md#automatic-updates), `roamspace update`, `roamspace doctor`, `roamspace status`, `roamspace screens` with a main screen, and `roamspace connect --ssh`. The screens of agents have a bar with a menu. `/tmp` is on the disk instead of in memory |
 | **0.16.0** | [Agents are root in their workspace](guide.md#what-agents-can-change), with `sudo`, and what they change in the system stays. Before, they could only install Debian packages. Read [what that means for your machine](how-it-works.md#root-and-screens) first. New: `--devices` for [the GPU and KVM](guide.md#gpu-and-virtual-machines). A machine with an older version drops that setting. Go, Bun and OpenCode are in the image, and a missing command says how to get it. Browsers use their own sandbox. All of this works after a restart of the workspace. [Your own image](guide.md#your-own-image) must be made again from the new one. `away --install` is gone: use `apt-get install`. |
