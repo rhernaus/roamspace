@@ -185,13 +185,11 @@ const parseRelay = ([flag, ...rest]) => {
 
 /** The options that run no command. */
 const parseQuestion = (args) => {
-  const [flag, ...rest] = args.flatMap((arg) => (/^--(rent|hours|stop|stop-renting)=/u.test(arg) ? arg.split(/=(.*)/su, 2) : [arg]));
+  const [flag, ...rest] = args.flatMap((arg) => (/^--(rent|hours|stop)=/u.test(arg) ? arg.split(/=(.*)/su, 2) : [arg]));
   if (flag === "--status" && rest.length === 0) return { flag };
-  // Until 0.10.0 it was only `--stop-renting`.
-  const isStop = flag === "--stop" || flag === "--stop-renting";
-  if (isStop && rest.length <= 1 && (rest.length === 0 || NAME.test(rest[0]))) return { flag, size: rest[0] };
+  if (flag === "--stop" && rest.length <= 1 && (rest.length === 0 || NAME.test(rest[0]))) return { flag, size: rest[0] };
   if (flag !== "--rent") {
-    if (flag === "--status" || isStop) throw new Failure(USAGE);
+    if (flag === "--status" || flag === "--stop") throw new Failure(USAGE);
     return {};
   }
   const asked = { flag, size: rest.shift() };

@@ -1311,7 +1311,7 @@ it("rents, and tells why not", async () => {
   assert.notProperty(service.asked[1], "hours");
   assert.notProperty(service.asked[1], "thread");
   assert.include((await later(["--rent", "small"])).said, "It did not get ready.");
-  assert.include((await later(["--stop-renting"])).said, "It is over.");
+  assert.include((await later(["--stop"])).said, "It is over.");
   service.stop();
   // A service that restarts knows nothing about the question. Then only the overview is right.
   const slow = serve([{ state: "working" }, { state: "done", status: { ...MAY, used: [{ label: "small", isOwn: false, text: "is getting ready." }] } }, { state: "working" }, { state: "done", status: MAY }]);
@@ -1343,6 +1343,8 @@ it("rents, and tells why not", async () => {
   assert.deepInclude(more.asked[1], { ask: "stop", size: "small-2" });
   // `away` is also a word that a command can start with.
   assert.strictEqual(away(["echo", "--status"]).out, "--status");
+  // The old name of --stop.
+  assert.strictEqual(away(["--stop-renting"]).code, 64);
 });
 
 it("runs in the container of the owner's own machine, where no Docker is", () => {
@@ -1637,7 +1639,7 @@ it("asks for a free machine of the owner when this one is overloaded, and waits 
   service.stop();
   // What the user did not want does not come back by itself.
   const ending = serve([[{ state: "working" }, { state: "done", text: "It is over." }]]);
-  await later(["--stop-renting"]);
+  await later(["--stop"]);
   assert.notInclude((await later(["true"])).said, "overloaded");
   ending.stop();
   assert.deepStrictEqual(ending.asked.map((one) => one.ask), ["stop"]);
