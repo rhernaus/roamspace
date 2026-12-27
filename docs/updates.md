@@ -14,7 +14,7 @@ From 0.17.0 on, `roamspace update --all` does step 3 on all of them, after you r
    cd "$(mktemp -d)"
    curl -fLO https://github.com/rhernaus/roamspace/releases/latest/download/roamspace-linux-x64
    install -m 755 roamspace-linux-x64 ~/.local/bin/roamspace
-   systemctl --user restart roamspace
+   ~/.local/bin/roamspace refresh
    ```
 
 4. Restart each workspace once: `roamspace restart demo`. That gives it the new image, with the newest `away`. Is an agent
