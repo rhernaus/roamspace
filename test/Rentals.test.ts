@@ -108,13 +108,13 @@ const makeWorld = Effect.gen(function* () {
     return (yield* Fiber.join(renting))._tag;
   });
   /** What `away` would do: here or there. */
-  const goesThere = () => Effect.orDie(fs.exists(`${out}/doors/rented/ssh_config`));
+  const goesThere = () => Effect.orDie(fs.exists(`${out}/rented/rented/ssh_config`));
   /** The clock of the files is the real one, so a use is a time that the test sets. */
   const use = Effect.gen(function* () {
     const now = new Date(yield* Clock.currentTimeMillis);
     yield* Effect.orDie(fs.makeDirectory(`${into}/used`, { recursive: true }));
     yield* Effect.orDie(fs.writeFileString(`${into}/used/rented`, ""));
-    for (const file of [`${into}/used/rented`, `${out}/doors/rented/known_hosts`])
+    for (const file of [`${into}/used/rented`, `${out}/rented/rented/known_hosts`])
       yield* Effect.orDie(fs.utimes(file, now, now));
   });
   return Object.assign(world, { folder: `${root}/rentals`, into, out, ports, files, door, file, tend, rent, goesThere, use });
@@ -274,10 +274,10 @@ it.effect("the service writes only where the workspace cannot, whatever that put
       assert.strictEqual(yield* fs.readFileString(`${into}/../mine`), "mine");
       assert.deepStrictEqual((yield* fs.readDirectory(into)).sort(), ["doors", "ssh_config", "used"]);
       // Only this user may read the key.
-      assert.strictEqual((yield* fs.stat(`${out}/doors/rented/id`)).mode & 0o077, 0);
+      assert.strictEqual((yield* fs.stat(`${out}/rented/rented/id`)).mode & 0o077, 0);
 
       // Closed by accident, or after a restore: the next look opens it again.
-      assert.strictEqual(yield* fs.readFileString(`${out}/doors/rented/label`), "large");
+      assert.strictEqual(yield* fs.readFileString(`${out}/rented/rented/label`), "large");
       yield* world.door.clear((yield* world.file)!);
       // Until 0.7.1, there was one door. An `away` from then must not try that anymore.
       yield* fs.makeDirectory(`${out}/door`);
@@ -288,6 +288,20 @@ it.effect("the service writes only where the workspace cannot, whatever that put
       assert.isTrue(yield* goesThere());
       assert.isFalse(yield* fs.exists(`${out}/door`));
 
+      // Until 0.18.1, a rented machine was beside the owner's own, and an `away` from then would go there by itself.
+      const old = `${out}/doors/rented`;
+      yield* fs.makeDirectory(old, { recursive: true });
+      for (const file of ["ssh_config", "id"]) yield* fs.writeFileString(`${old}/${file}`, "old");
+      yield* tend;
+      assert.isTrue(yield* goesThere());
+      assert.isFalse(yield* fs.exists(`${old}/ssh_config`));
+      // For the commands that run there now.
+      assert.isTrue(yield* fs.exists(`${old}/id`));
+      yield* world.door.clear((yield* world.file)!);
+      assert.isFalse(yield* fs.exists(old));
+      const own = { name: "demo", machine: "mine", cloud: "own" };
+      yield* world.door.open(own, "big", { address: { host: "h", port: 22, user: "u" }, key: "k", hostKey: "ssh-ed25519 A", own: "big" });
+      assert.isTrue(yield* fs.exists(`${out}/doors/mine/ssh_config`));
     }),
   ),
 );

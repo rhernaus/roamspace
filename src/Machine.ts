@@ -31,7 +31,7 @@ import * as Rentals from "./Rentals.ts";
 import { PREPARED_WITHIN_MS, type Rental } from "./Rentals.ts";
 import { type AgentPorts, answerAsk, endUnready, forbid, FREE, makeBudgetPort } from "./agents.ts";
 import { makeApprovals } from "./approvals.ts";
-import { type Answer, ASKS, makeAsks } from "./asks.ts";
+import { type Answer, ASKS, BY_NAME, makeAsks } from "./asks.ts";
 import { type Budget, type BudgetError, type Cap, type Limits, makeBudgets, type Policy } from "./budget.ts";
 import { localImage } from "./image.ts";
 import { type Lending, makeLender } from "./lending.ts";
@@ -1162,7 +1162,7 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
             : `${name} does not run here. Start it first with \`roamspace start ${name}\`.`,
         );
       // An older `away` looks elsewhere, and would run everything at home.
-      yield* checkAway(workspaces, name, "--on <machine>");
+      yield* checkAway(workspaces, name, cloudName === OWN ? "--on <machine>" : BY_NAME);
 
       const now = yield* Clock.currentTimeMillis;
       const seconds = input.hours * 3600;

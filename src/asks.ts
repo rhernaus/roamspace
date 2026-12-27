@@ -14,6 +14,8 @@ import { THREAD_ID } from "./t3.ts";
 
 /** Where the container finds the folders. */
 export const ASKS = "/run/away";
+/** In the help of an `away` that goes to a rented machine only by name. Older ones do not say this. */
+export const BY_NAME = "never goes to a rented one by itself";
 /** `away` touches a file in here, named after the machine, while a command runs there. */
 export const USED = "used";
 /** Beside the answers: files and folders from a save, each in a folder with the name of the question. */
@@ -34,6 +36,8 @@ const Ask = Schema.Struct({
   hours: Schema.optionalKey(
     Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 72 })),
   ),
+  /** This `away` goes to a rented machine only by name. One of before that must not hear of a rented machine. */
+  byName: Schema.optionalKey(Schema.Boolean),
   /** Only one that has more CPUs left than this. */
   above: Schema.optionalKey(Schema.Int),
   /** For `relay`. Without `command`, it waits on for the answer to the last one. */

@@ -17,7 +17,7 @@ import { type Rental, type RentalPorts, rent, stop, tend } from "../src/Rentals.
 const MINUTE = 60_000;
 const HOUR = 60 * MINUTE;
 const START = Date.UTC(2026, 11, 10, 12);
-const RENT: Ask = { at: 0, ask: "rent", size: "big" };
+const RENT: Ask = { at: 0, byName: true, ask: "rent", size: "big" };
 const STOP: Ask = { at: 0, ask: "stop" };
 const offline = new StorageUnavailableError({ detail: "no answer", rejected: false });
 const failed = (detail: string) => new CloudError({ detail });

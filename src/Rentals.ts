@@ -202,17 +202,25 @@ export const makeFiles = (fs: FileSystem.FileSystem, directory: string) => {
 };
 
 /** Where a door is. */
-type Place = Pick<Rental, "name" | "machine">;
+type Place = Pick<Rental, "name" | "machine" | "cloud">;
+/** Until 0.18.1, `away` went to a rented machine without its name. That one looks only in the first folder. */
+const sideOf = ({ cloud }: Place) => (cloud === OWN ? "doors" : "rented");
 /**
  * What `away` in a workspace finds: a folder for each machine. With an SSH configuration in it, commands
  * can go there. A workspace can only read this: what it could change, could also lead the service elsewhere.
  */
 export const makeDoor = (fs: FileSystem.FileSystem, folders: Asks["folders"]) => {
-  const at = ({ name, machine }: Place, file = "") => NodePath.join(folders(name).out, "doors", machine, file);
+  const at = (place: Place, file = "") => NodePath.join(folders(place.name).out, sideOf(place), place.machine, file);
   const run = <A>(effect: Effect.Effect<A, unknown>) => Effect.mapError(effect, trouble);
-  /** Until 0.7.1, there was one. A workspace that was not restarted yet would still try to use it. */
-  const removeOld = (name: string) =>
-    fs.remove(NodePath.join(folders(name).out, "door"), { recursive: true, force: true });
+  /**
+   * What a workspace that was not restarted yet would still try to use: the only door until 0.7.1, and that of a rented
+   * machine from before an update of the service. Commands under way still need its other files, until `clear`.
+   */
+  const removeOld = (place: Place, file = "ssh_config") => {
+    const { out } = folders(place.name);
+    const all = [NodePath.join(out, "door"), ...(place.cloud === OWN ? [] : [NodePath.join(out, "doors", place.machine, file)])];
+    return Effect.forEach(all, (one) => fs.remove(one, { recursive: true, force: true }), { discard: true });
+  };
   const timeOf = (file: string) =>
     Effect.sync(() => {
       try {
@@ -226,9 +234,9 @@ export const makeDoor = (fs: FileSystem.FileSystem, folders: Asks["folders"]) =>
     open: (place: Place, label: string, access: Access) =>
       run(
         Effect.gen(function* () {
-          const { ssh_config, ...files } = sshFiles(access, `${ASKS}/out/doors/${place.machine}`);
+          const { ssh_config, ...files } = sshFiles(access, `${ASKS}/out/${sideOf(place)}/${place.machine}`);
           const now = yield* Effect.orElseSucceed(fs.readFileString(at(place, "ssh_config")), () => "");
-          yield* removeOld(place.name);
+          yield* removeOld(place);
           if (now === ssh_config) return;
           yield* fs.remove(at(place), { recursive: true, force: true });
           yield* fs.makeDirectory(at(place), { recursive: true, mode: 0o700 });
@@ -240,14 +248,14 @@ export const makeDoor = (fs: FileSystem.FileSystem, folders: Asks["folders"]) =>
         }),
       ),
     /** New commands go elsewhere. Those under way go on. */
-    close: (place: Place) => run(fs.remove(at(place, "ssh_config"), { force: true })),
+    close: (place: Place) => run(Effect.andThen(removeOld(place), fs.remove(at(place, "ssh_config"), { force: true }))),
     isOpen: (place: Place) => run(fs.exists(at(place, "ssh_config"))),
     clear: (place: Place) =>
       run(
         Effect.all([
           fs.remove(at(place, "ssh_config"), { force: true }),
           fs.remove(at(place), { recursive: true, force: true }),
-          removeOld(place.name),
+          removeOld(place, ""),
         ], { discard: true }),
       ),
     /**
