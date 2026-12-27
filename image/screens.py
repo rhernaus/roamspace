@@ -1,13 +1,11 @@
 #!/usr/bin/python3
 """A private screen for each agent session, with its own mouse, keyboard, window manager and browser.
 
-  screens serve   the service that makes and removes screens, and shows them on a web page (screen.html). The user's own
-                  systemd runs it, see session.sh
+  screens serve   the service that makes and removes screens, and shows them on web pages: one for each (screen.html), and the
+                  main screen, with all of them (main.html). The user's own systemd runs it, see session.sh
   screens tools   the MCP server that gives one agent session, or each session of OpenCode, the tools for its screen
   screens list    the open screens
-  screens main    the main screen for a person, which shows the others. Prints its address and password
-  screens view N  shows screen N there, on its own page
-  screens menu    what the menu of the bar has
+  screens main    the addresses of the main screen and of all others, with their passwords
   screens browser asks for the browser with the sign-ins, for browser.sh. Fails if someone still uses it
   screens away ID says that this session of OpenCode stopped, for opencode.js
 
@@ -42,7 +40,6 @@ import sys
 import threading
 import time
 import uuid
-from xml.sax.saxutils import quoteattr
 
 # These variables are for a second service, such as in a test. It must not touch the screens of the first one.
 DIR = os.environ.get("SCREENS_DIR", "/tmp/roamspace-screens")
@@ -56,16 +53,16 @@ DIVIDED = "/run/roamspace/divided"  # see as-root.sh
 BROWSER_LOCK = f"{CACHE}/roamspace/browser"
 # A file for each agent session, with its display. bash-env.sh reads it for the agent's own shell.
 SESSIONS = f"{DIR}/by-session"
-# The page to watch a screen on, and noVNC, which it uses.
-PAGE = os.environ.get("SCREENS_PAGE", "/opt/roamspace/share/screen.html")
+# What the pages use.
 NOVNC = os.environ.get("SCREENS_NOVNC", "/opt/roamspace/share/novnc")
-# How programs find what opens a link: browser.sh, see chrome.desktop. bash-env.sh does the same for an agent's own shell.
+# The pages, and how programs find what opens a link: browser.sh, see chrome.desktop. bash-env.sh does that for an agent's own shell.
 SHARE = os.environ.get("SCREENS_SHARE", "/opt/roamspace/share")
 # Of the window manager. Who has settings of their own there keeps them.
 OPENBOX = "/opt/roamspace/lib/openbox.xml"
+XTERM = "/opt/roamspace/lib/xterm"
 OWN_OPENBOX = (os.environ.get("XDG_CONFIG_HOME") or os.path.expanduser("~/.config")) + "/openbox/rc.xml"
 MOST = 40
-MAIN = FIRST + MOST  # for a person, who sees the others from there
+MAIN = FIRST + MOST  # the page with all screens has a number too, but no screen
 WALLPAPER = os.path.expanduser("~/.config/roamspace/wallpaper.png")
 SIZE = "1440x900"
 # How long the agent's own input waits after the user's last click or key, in seconds.
@@ -95,6 +92,11 @@ def port(n: int) -> int:
 
 
 PAGES = port(FIRST - 1)  # the web page's
+
+
+def new_password() -> str:
+    """VNC uses no more than 8 characters."""
+    return "".join(secrets.choice("abcdefghijkmnopqrstuvwxyz23456789") for _ in range(8))
 
 
 def erase(path: str) -> None:
@@ -370,20 +372,7 @@ class Screens:
         self.leaving: set[int] = set()  # what runs there ends now
         self.news: dict[str, str] = {}  # for a session that comes back: what happened meanwhile
         self.has_page = False
-        self.main: dict = {}
-        self.main_lock = threading.Lock()  # of its own, so that the others do not wait for it
-
-    def open_main(self) -> dict:
-        """Stays until the workspace stops."""
-        with self.main_lock:
-            if not self.main or not answers(MAIN):
-                try:
-                    self.main = self.start(MAIN)
-                except Exception:
-                    self.main = {}
-                    subprocess.run(["systemctl", "--user", "stop", f"screen-{MAIN}.slice"], capture_output=True)
-                    raise
-            return self.main
+        self.main = new_password()  # opens the page with all screens
 
     def name(self, n: int, session: str) -> None:
         """Tells the shells of an agent session which screen is theirs."""
@@ -493,8 +482,7 @@ class Screens:
         for old in (folder, f"{PROFILES}/{n}"):
             erase(old)
         os.makedirs(folder, mode=0o700)
-        # VNC uses no more than 8 characters. It is gone with the screen.
-        password = "".join(secrets.choice("abcdefghijkmnopqrstuvwxyz23456789") for _ in range(8))
+        password = new_password()  # gone with the screen
         hidden = subprocess.run(["tigervncpasswd", "-f"], input=password.encode(), capture_output=True, check=True)
         with open(f"{folder}/password", "wb") as file:
             file.write(hidden.stdout)
@@ -506,7 +494,9 @@ class Screens:
                      "-UseBlacklist=0",
                      # The agent works with the pixels of this size.
                      "-AcceptSetDesktopSize=0",
-                     "-desktop", f"{os.uname().nodename}, {'main screen' if n == MAIN else f'screen {n}'}",
+                     # Only what someone copies. Not each text that they select.
+                     "-SendPrimary=0",
+                     "-desktop", f"{os.uname().nodename}, screen {n}",
                      *drawn, log=f"{folder}/x.log")
             self.until(lambda: answers(n), unit, f"{folder}/x.log", seconds)
 
@@ -519,6 +509,7 @@ class Screens:
             subprocess.run(["systemctl", "--user", "stop", f"screen-{n}.slice"], capture_output=True)
             serve_x(300)
         add_keys(n)
+        subprocess.run(["xrdb", "-nocpp", "-merge", XTERM], env={**os.environ, "DISPLAY": display(n)}, capture_output=True, timeout=300)
         # It would miss the window of a program that starts before it is ready.
         settings = OWN_OPENBOX if os.path.exists(OWN_OPENBOX) else OPENBOX
         unit = start_on(n, "openbox", "--config-file", settings, "--startup", f"touch {folder}/ready", log=f"{folder}/openbox.log")
@@ -565,6 +556,19 @@ class Screens:
         with self.lock:
             return {n: f"{label}, waits for its agent" if n in self.waiting else label for n, label in self.live.items()}
 
+    def all(self) -> list[tuple[int, str, str]]:
+        """With their names and passwords."""
+        passwords = dict(self.passwords)
+        return [(n, name, passwords[n]) for n, name in sorted(self.names().items()) if n in passwords]
+
+    def about(self, n: int, password: str) -> dict | None:
+        """What its page shows besides the screen itself."""
+        known = self.main if n == MAIN else self.passwords.get(n)
+        if not known or not secrets.compare_digest(password.encode(), known.encode()):
+            return None
+        # See browser.sh for the copy.
+        return {"screens": self.all()} if n == MAIN else {"copy": os.path.isdir(f"{PROFILES}/{n}")}
+
 
 class Session(socketserver.StreamRequestHandler):
     def handle(self) -> None:
@@ -581,8 +585,6 @@ class Session(socketserver.StreamRequestHandler):
                     elif asked["op"] == "away":
                         screens.away(asked["session"])
                         reply = {}
-                    elif asked["op"] == "main":
-                        reply = screens.open_main()
                     elif asked["op"] == "run" and n is not None:
                         log = f"{DIR}/{n}/{uuid.uuid4().hex[:8]}.log"
                         start_on(n, *asked["argv"], cwd=asked["cwd"], log=log)
@@ -592,8 +594,7 @@ class Session(socketserver.StreamRequestHandler):
                     elif asked["op"] == "browser":
                         reply = {"free": screens.give_up_browser()}
                     elif asked["op"] == "addresses":
-                        names, passwords = {MAIN: "", **screens.names()}, dict(screens.passwords)
-                        reply = {"screens": [(k, names[k], passwords[k]) for k in sorted(names, reverse=True) if k in passwords]}
+                        reply = {"main": screens.main, "screens": screens.all()}
                     elif asked["op"] == "list":
                         reply = {"screens": sorted(screens.names().items())}
                     else:
@@ -615,7 +616,8 @@ class Server(socketserver.ThreadingMixIn, socketserver.UnixStreamServer):
 
 
 class Page(http.server.BaseHTTPRequestHandler):
-    """The web page of a screen, and the connection from it to the screen's VNC server, which asks for the password."""
+    """The web page of a screen, and the connection from it to the screen's VNC server, which asks for the password. And the page
+    with all screens."""
 
     protocol_version = "HTTP/1.1"
     timeout = 60  # for a request
@@ -625,10 +627,13 @@ class Page(http.server.BaseHTTPRequestHandler):
 
     def do_GET(self) -> None:
         path = self.path.partition("?")[0]
-        screen_page = re.fullmatch(r"/([1-9][0-9]{0,2})", path)
-        if screen_page and self.headers.get("Upgrade", "").lower() == "websocket":
-            return self.connect(int(screen_page[1]))
-        file = PAGE if screen_page else None
+        page = re.fullmatch(r"/([1-9][0-9]{0,2})(/about)?", path)
+        if page and self.headers.get("Upgrade", "").lower() == "websocket":
+            return self.connect(int(page[1]))
+        if page and page[2]:
+            about = self.server.screens.about(int(page[1]), self.headers.get("Authorization", ""))  # type: ignore[attr-defined]
+            return self.send_error(403) if about is None else self.give("application/json", json.dumps(about).encode())
+        file = f"{SHARE}/{'main' if int(page[1]) == MAIN else 'screen'}.html" if page else None
         if path.startswith("/novnc/") and path.endswith(".js"):
             file = os.path.realpath(NOVNC + path.removeprefix("/novnc"))
             if not file.startswith(os.path.realpath(NOVNC) + "/"):
@@ -638,8 +643,11 @@ class Page(http.server.BaseHTTPRequestHandler):
                 body = opened.read()
         except OSError:
             return self.send_error(404)
+        self.give("text/html; charset=utf-8" if page else "text/javascript", body)
+
+    def give(self, kind: str, body: bytes) -> None:
         self.send_response(200)
-        self.send_header("Content-Type", "text/html; charset=utf-8" if screen_page else "text/javascript")
+        self.send_header("Content-Type", kind)
         self.send_header("Content-Length", str(len(body)))
         self.send_header("Cache-Control", "no-cache")
         self.end_headers()
@@ -1253,29 +1261,13 @@ def show() -> None:
         print(f"{n}\t{display(n)}\t{label}")
 
 
-def main_screen() -> None:
-    once("main")
+def addresses() -> None:
     name = tailnet()
     if not name:
         print(f"This workspace is not on Tailscale, so its screens have no address. In T3 Code, open its port {PAGES} in the preview.\n")
-    for n, label, password in once("addresses")["screens"]:
-        print(f"{'Main screen' if n == MAIN else f'Screen {n}, {label}'}: http://{name or 'localhost'}:{PAGES}/{n}#{password}")
-
-
-def view() -> None:
-    # On the page, and not in a VNC viewer: the page tells the agent to wait while someone clicks or types.
-    for n, _, password in once("addresses")["screens"]:
-        if n == int(sys.argv[2]):
-            os.execvp("google-chrome", ["google-chrome", f"--user-data-dir={DIR}/{MAIN}/view", f"--app=http://127.0.0.1:{PAGES}/{n}#{password}"])
-
-
-def menu() -> None:
-    items = [("Browser", "chromium"), ("Terminal", "xterm")]
-    if os.environ.get("DISPLAY") == display(MAIN):
-        items += [(f"Screen {n}: {label}", f"screens view {n}") for n, label in once("list")["screens"]]
-    rows = (f'<item label={quoteattr(label)}><action name="Execute"><command>{command}</command></action></item>'
-            for label, command in items)
-    print(f'<openbox_pipe_menu xmlns="http://openbox.org/3.4/menu">{"".join(rows)}</openbox_pipe_menu>')
+    known = once("addresses")
+    for n, title, password in [(MAIN, "Main screen", known["main"]), *((n, f"Screen {n}, {label}", its) for n, label, its in known["screens"])]:
+        print(f"{title}: http://{name or 'localhost'}:{PAGES}/{n}#{password}")
 
 
 def away() -> None:
@@ -1287,5 +1279,4 @@ def ask_for_browser() -> None:
 
 
 if __name__ == "__main__":
-    {"serve": serve, "tools": tools, "list": show, "main": main_screen, "view": view, "menu": menu, "away": away,
-     "browser": ask_for_browser}.get(sys.argv[1] if len(sys.argv) > 1 else "", lambda: sys.exit(__doc__))()
+    {"serve": serve, "tools": tools, "list": show, "main": addresses, "away": away, "browser": ask_for_browser}.get(sys.argv[1] if len(sys.argv) > 1 else "", lambda: sys.exit(__doc__))()

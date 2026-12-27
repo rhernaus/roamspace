@@ -130,13 +130,17 @@ describe.skipIf(IMAGE === undefined || DISK === undefined)("a workspace", () => 
     assert.strictEqual(parent === WorkspaceContainers.SLICE, manager === "systemd");
     const server = sh("pgrep -of 't3 serve'");
     assert.match(server, /^\d+$/u);
-    // As T3 Code starts its agents.
+    // The memory of a program is only free some milliseconds after its end. Who needs some meanwhile makes the system end a second
+    // one. So an agent has small programs beside it here, as in real use. They go before T3 Code, which has a lower score at home.
+    // GitHub gives everything the same one, so here they get the highest.
     const { status, out } = inside("bash", "-c", `
       at=/sys/fs/cgroup/main; [ -d $at ] || exit 1
       echo $(($(cat $at/memory.current) + 1000000000)) | sudo tee $at/memory.max > /dev/null
       echo 0 | sudo tee $at/memory.swap.max > /dev/null # GitHub has 4 GB of it.
-      { echo 300 > /proc/self/oom_score_adj; } 2> /dev/null # GitHub gives everything a higher one.
-      python3 -c 'a = [bytearray(b"x") * 1000000 for _ in range(4000)]'; echo $?
+      agent() { echo 1000 > /proc/self/oom_score_adj; exec "$@"; }
+      for _ in 1 2 3 4 5; do agent sleep 300 > /dev/null 2>&1 & done
+      (agent python3 -c 'a = [bytearray(b"x") * 1000000 for _ in range(4000)]'); echo $?
+      kill $(jobs -p) 2> /dev/null
       echo max | sudo tee $at/memory.swap.max $at/memory.max`);
     assert.deepStrictEqual([status, out], [0, "137\nmax"]);
     assert.strictEqual(sh("pgrep -of 't3 serve'"), server);
@@ -357,10 +361,11 @@ describe.skipIf(IMAGE === undefined || DISK === undefined)("a workspace", () => 
     assert.isTrue(await until(() => sh("ss -Htn state established '( sport = :5911 or sport = :5912 )' | wc -l") === "2"));
     // A person can look at all of them from one place.
     const main = sh("screens main");
-    assert.match(main, /^Main screen: http:\/\/localhost:5910\/41#[a-z2-9]{8}$/mu);
+    const [, all] = /^Main screen: http:\/\/localhost:5910\/41#([a-z2-9]{8})$/mu.exec(main)!;
     assert.match(main, /^Screen 2, \S*: http:\/\/localhost:5910\/2#[a-z2-9]{8}$/mu);
-    assert.include(sh("DISPLAY=:141 screens menu"), 'command>screens view 2<');
-    assert.notInclude(sh("DISPLAY=:101 screens menu"), "screens view");
+    assert.include(sh(`curl -s -H 'Authorization: ${all}' http://127.0.0.1:5910/41/about`), '[2, "');
+    // It is a page, and no screen of its own.
+    assert.strictEqual(sh("ls /tmp/.X11-unix | grep -c X141"), "0");
     // One who takes over finds a window back after minimizing it, and cannot scroll to an empty desktop.
     const see = (what: string) => sh(`DISPLAY=${screens[0]} ${what}`);
     assert.include(see("xprop -root _NET_NUMBER_OF_DESKTOPS"), "= 1");
@@ -370,6 +375,10 @@ describe.skipIf(IMAGE === undefined || DISK === undefined)("a workspace", () => 
     assert.isTrue(await until(() => state() === "1"), "the bar minimizes it");
     await one.use("click", { x: 100, y: 886 });
     assert.isTrue(await until(() => state() === "0"), "the bar brings it back");
+    await one.use("click", { x: 25, y: 886 });
+    await one.use("wait", { seconds: 1 });
+    await one.use("key", { keys: "Down Return" });
+    await shows(one, "xterm");
     // Each has a browser of its own, also from a shell.
     sh(`for d in ${screens.join(" ")}; do DISPLAY=$d setsid google-chrome 'data:text/html,<title>Page'$d'</title>' > /dev/null 2>&1 & done`);
     await shows(one, `Page${screens[0]}`);

@@ -9,7 +9,7 @@ import * as os from "node:os";
 import * as path from "node:path";
 import * as readline from "node:readline";
 
-import { afterAll, assert, beforeAll, describe, it } from "@effect/vitest";
+import { afterAll, assert, beforeAll, beforeEach, describe, it } from "@effect/vitest";
 
 /** Only test/screens.sh sets this. */
 const able = process.env.ROAMSPACE_SCREENS_TEST === "alone";
@@ -29,7 +29,7 @@ const BUSY = 15;
 const env = {
   ...process.env, XDG_RUNTIME_DIR: RUN, PATH: `${file("bin")}:${process.env.PATH}`, BASH_ENV: file("bash-env"),
   SCREENS_DIR: file("run"), SCREENS_CACHE: file("cache"), SCREENS_BROWSER: file("browser"), SCREENS_FIRST: `${FIRST}`,
-  SCREENS_BUSY: `${BUSY}`, SCREENS_SHARE: file("share"), SCREENS_PAGE: path.join(IMAGE, "screen.html"),
+  SCREENS_BUSY: `${BUSY}`, SCREENS_SHARE: file("share"),
 } as Record<string, string | undefined>;
 for (const name of ["DISPLAY", "ROAMSPACE_DISPLAY", "ROAMSPACE_SESSION", "ROAMSPACE_SESSIONS", "CLAUDE_CODE_SESSION_ID", "CODEX_THREAD_ID", "OPENCODE_SESSION_ID", "XDG_DATA_DIRS"]) delete env[name];
 
@@ -45,6 +45,7 @@ const until = async (done: () => boolean | Promise<boolean>, why = () => "") => 
   assert.fail(`It did not happen. ${why()}`);
 };
 
+/** And the browsers of a person. */
 const agents = new Set<ChildProcess>();
 /** The tools, as Claude Code starts them. */
 const agent = (session: string, cwd = folder, more: Record<string, string> = {}) => {
@@ -115,6 +116,56 @@ from.ondragstart = (event) => event.dataTransfer.setData("text", "it");
 to.ondragover = (event) => event.preventDefault();
 to.ondrop = (event) => { event.preventDefault(); document.title = "Dropped " + event.dataTransfer.getData("text") }</script>`;
 
+const HEARD = `<title>Empty</title><body style="height:5000px">Words to copy<script>
+const heard = (what) => { document.title = "Heard " + what + "." };
+onclick = () => heard("a click"); onscroll = () => heard("a scroll");
+oncontextmenu = (event) => { event.preventDefault(); heard("a right click") };
+onkeydown = (event) => heard((event.ctrlKey ? "Ctrl+" : "") + event.key)</script>`;
+
+/** Someone who opens a page of the service in a browser of their own, over plain http, on a phone or with a mouse. */
+const person = async (page: string, phone: boolean) => {
+  const profile = fs.mkdtempSync(file("person-"));
+  const browser = spawn("/usr/bin/google-chrome-stable", ["--headless=new", "--no-sandbox", `--user-data-dir=${profile}`, "--remote-debugging-port=0", "--host-resolver-rules=MAP workspace.test 127.0.0.1", "about:blank"], { stdio: "ignore" });
+  agents.add(browser);
+  const port = () => read(path.join(path.basename(profile), "DevToolsActivePort")).split("\n")[0]!;
+  await until(() => port() !== "");
+  type Tab = { type: string; webSocketDebuggerUrl: string };
+  let tab: Tab | undefined;
+  await until(async () => (tab = ((await (await fetch(`http://127.0.0.1:${port()}/json`)).json()) as Tab[]).find((one) => one.type === "page")) !== undefined);
+  const socket = new WebSocket(tab!.webSocketDebuggerUrl);
+  await new Promise((resolve) => { socket.onopen = resolve; });
+  const waiting = new Map<number, (answer: any) => void>();
+  socket.onmessage = ({ data }) => { const answer = JSON.parse(String(data)); waiting.get(answer.id)?.(answer); };
+  let last = 0;
+  const ask = async (method: string, params: object = {}) => {
+    const { error, result } = await new Promise<any>((resolve) => { waiting.set((last += 1), resolve); socket.send(JSON.stringify({ id: last, method, params })); });
+    assert.isUndefined(error, `${method}: ${JSON.stringify(error)}`);
+    return result;
+  };
+  const run = async (expression: string) => {
+    const { result, exceptionDetails } = await ask("Runtime.evaluate", { expression, returnByValue: true });
+    assert.isUndefined(exceptionDetails, `${expression}: ${JSON.stringify(exceptionDetails)}`);
+    return result.value;
+  };
+  const shows = (expression: string) => until(async () => Boolean(await run(expression)), () => expression);
+  await ask("Emulation.setDeviceMetricsOverride", { width: phone ? 390 : 1300, height: 760, deviceScaleFactor: 1, mobile: phone });
+  if (phone) await ask("Emulation.setTouchEmulationEnabled", { enabled: true, maxTouchPoints: 2 });
+  await ask("Page.navigate", { url: `http://workspace.test:${PAGES}${page}` });
+  const middle = async (selector: string): Promise<{ x: number; y: number }> =>
+    run(`(() => { const at = document.querySelector(${JSON.stringify(selector)}).getBoundingClientRect(); return { x: at.x + at.width / 2, y: at.y + at.height / 2 } })()`);
+  const touch = (type: string, ...touchPoints: { x: number; y: number }[]) => ask("Input.dispatchTouchEvent", { type, touchPoints });
+  return {
+    ask, run, shows, middle, touch,
+    tap: async (selector: string, ms = 30) => {
+      await touch("touchStart", await middle(selector));
+      await new Promise((resolve) => setTimeout(resolve, ms));
+      await touch("touchEnd");
+    },
+    end: () => new Promise<void>((resolve) => { browser.on("close", () => resolve()); browser.kill("SIGKILL"); }),
+  };
+};
+const addressOf = async (one: Agent) => /with the path (\/\d+#\w{8}) /u.exec(await one.use("screen_info"))![1]!;
+
 /** As in a workspace: systemd starts it, without the rights that this shell has, and with the settings that session.sh wrote. */
 const serve = async (more: Record<string, string> = {}) => {
   const given = Object.entries({ ...env, ...more }).filter(([name]) => /^(SCREENS_.*|PATH|BASH_ENV)$/u.test(name));
@@ -156,7 +207,9 @@ beforeAll(() => {
     for (const name of ["google-chrome", "com.google.Chrome"])
       fs.writeFileSync(file(`share/applications/${name}.desktop`), fs.readFileSync(path.join(IMAGE, "chrome.desktop"), "utf8").replace("/opt/roamspace/bin", file("bin")));
   if (fs.existsSync(path.join(IMAGE, "mimeapps.list"))) fs.copyFileSync(path.join(IMAGE, "mimeapps.list"), file("share/applications/mimeapps.list"));
+  for (const name of ["screen.html", "main.html"]) fs.copyFileSync(path.join(IMAGE, name), file(`share/${name}`));
   fs.writeFileSync(file("keys.py"), KEYS);
+  fs.writeFileSync(file("heard.html"), HEARD);
   fs.writeFileSync(file("page.html"), PAGE);
 });
 afterAll(async () => {
@@ -483,5 +536,110 @@ describe.skipIf(!able)("a screen whose agent is away", { timeout: 300_000 }, () 
     await nobody.use("screen_info");
     await nobody.end();
     await until(() => list().split("\n").length === 3);
+  });
+});
+
+describe.skipIf(!able)("the pages for a person", { timeout: 300_000 }, () => {
+  // Otherwise the screen of the test before waits for its agent, and keeps the browser: someone was just busy there.
+  beforeEach(async () => {
+    await stop();
+    await serve();
+  });
+
+  it("give a phone what a desktop needs, and what someone copies there", async () => {
+    const one = agent("phone");
+    await one.use("open_url", { url: `file://${file("heard.html")}` });
+    await one.sees("Empty");
+    const user = await person(await addressOf(one), true);
+    await user.shows(`document.querySelector("#screen canvas")?.width === 1440 && document.getElementById("status").textContent.startsWith("Pinch")`);
+    assert.strictEqual(await user.run("isSecureContext"), false);
+    const focused = () => user.run(`document.activeElement.id === "keys"`);
+    await user.tap("#screen canvas");
+    await one.sees("Heard a click.");
+    assert.isFalse(await focused(), "a tap leaves the keyboard closed");
+    await user.tap("#screen canvas", 700);
+    await one.sees("Heard a right click.");
+    // Less than what noVNC takes for a swipe.
+    const from = await user.middle("#screen canvas");
+    await user.touch("touchStart", from);
+    for (let y = 8; y <= 40; y += 8) await user.touch("touchMove", { x: from.x, y: from.y - y });
+    await user.touch("touchEnd");
+    await one.sees("Heard a scroll.");
+    await user.tap("#right");
+    await user.tap("#screen canvas");
+    await one.sees("Heard a right click.");
+
+    await user.tap("#keys");
+    assert.isTrue(await focused());
+    await user.tap("[data-key$=ArrowLeft]");
+    await one.sees("Heard ArrowLeft.");
+    await user.ask("Input.insertText", { text: "z" });
+    await one.sees("Heard z.");
+    await user.tap("[data-key$=ShiftLeft]");
+    await user.ask("Input.insertText", { text: "z" });
+    await one.sees("Heard Z.");
+    const control = "[data-key$=ControlLeft]";
+    for (const letter of ["a", "c"]) {
+      await user.tap(control);
+      await user.ask("Input.insertText", { text: letter });
+      await one.sees(`Heard Ctrl+${letter}.`);
+      assert.strictEqual(await user.run(`document.querySelector("${control}").ariaPressed`), "false");
+    }
+    // As the keyboard of an Android phone does it.
+    await user.tap(control);
+    await user.ask("Input.imeSetComposition", { text: "b", selectionStart: 1, selectionEnd: 1 });
+    await one.sees("Heard Ctrl+b.");
+    await user.shows(`!document.getElementById("copied").hidden`);
+    await user.run(`addEventListener("copy", () => { window.took = document.activeElement.value }, true)`);
+    await user.tap("#copied");
+    await user.shows(`window.took?.trim() === "Words to copy"`);
+    assert.isTrue(await user.run(`document.getElementById("copied").hidden`));
+    assert.isTrue(await focused());
+    await user.tap("#keys");
+    assert.isFalse(await focused());
+
+    const wide = () => user.run(`document.querySelector("#screen canvas").getBoundingClientRect().width`);
+    assert.approximately(await wide(), 390, 1);
+    await user.tap("#zoom");
+    await user.shows(`document.querySelector("#screen canvas").getBoundingClientRect().width > 1000`);
+    await user.tap("#zoom");
+    await user.shows(`document.querySelector("#screen canvas").getBoundingClientRect().width < 400`);
+    await Promise.all([user.end(), one.end()]);
+  });
+
+  it("say when a sign-in is temporary, and give someone with a mouse no bar", async () => {
+    const [one, two] = [agent("keeps"), agent("copies")];
+    assert.notInclude(await one.use("open_url", { url: `file://${file("heard.html")}` }), "copy");
+    await one.sees("Empty");
+    assert.include(await two.use("open_url", { url: `file://${file("heard.html")}` }), "you have a copy");
+    const [keeps, copies] = await Promise.all([one, two].map(async (each) => person(await addressOf(each), false)));
+    await copies!.shows(`!document.getElementById("temporary").hidden && document.getElementById("temporary").offsetHeight > 0`);
+    await keeps!.shows(`document.getElementById("status").textContent === ""`);
+    assert.isTrue(await keeps!.run(`document.getElementById("temporary").hidden`));
+    assert.isFalse(await keeps!.run(`[...document.querySelectorAll("#bar button")].some((each) => each.offsetParent !== null)`));
+    assert.strictEqual(await keeps!.run(`document.getElementById("view").clientHeight`), 760);
+    await Promise.all([keeps!.end(), copies!.end(), one.end(), two.end()]);
+  });
+
+  it("show all screens on the main one, which opens them", async () => {
+    await stop();
+    await serve({ SCREENS_KEEP: "0" });
+    const one = agent("first");
+    const first = await addressOf(one);
+    const [, main] = /^Main screen: http:\/\/[^/]+(\/\d+#\w{8})$/mu.exec(sh("screens main"))!;
+    const user = await person(main!, true);
+    const shown = `[...document.querySelectorAll("main a")].map((link) => link.getAttribute("href")).sort().join(" ")`;
+    await user.shows(`${shown} === "${first}" && document.querySelector("main canvas")?.width === 1440`);
+    const two = agent("second");
+    const second = await addressOf(two);
+    await user.shows(`${shown} === "${[first, second].sort().join(" ")}"`);
+    await one.end();
+    await user.shows(`${shown} === "${second}"`);
+    await user.tap("main a div");
+    await user.shows(`location.pathname + location.hash === "${second}" && document.getElementById("status")?.textContent.startsWith("Pinch")`);
+    // Only its own password opens each.
+    const about = async (page: string, authorization: string) => (await fetch(`http://127.0.0.1:${PAGES}${page.split("#")[0]}/about`, { headers: { authorization } })).status;
+    assert.deepStrictEqual(await Promise.all([about(main!, main!.split("#")[1]!), about(main!, second.split("#")[1]!), about(second, main!.split("#")[1]!), about(second, "")]), [200, 403, 403, 403]);
+    await Promise.all([user.end(), two.end()]);
   });
 });

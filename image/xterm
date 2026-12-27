@@ -4,3 +4,5 @@ XTerm*foreground: #ececf1
 XTerm*faceName: Liberation Mono
 XTerm*faceSize: 11
 XTerm*saveLines: 10000
+! What someone selects is copied, because it has no key for that.
+XTerm*selectToClipboard: true
