@@ -42,9 +42,9 @@ machine](docs/guide.md#what-goes-along)
 
 ![An agent in the workspace demo asks roamspace for a machine. If it fits in the budget that you gave the agents, such as $5 per month, roamspace rents one from a cloud provider, by the hour. The agent runs a build there, and the machine ends by itself.](docs/images/feature-rent.svg)
 
-This works in the same way. Agents can rent only after you give them a budget, and the provider sees the projects that
-go there. Agents can rent from [Boat](https://boat.dev), AWS and Google Cloud. You can also rent from Hetzner and
-DigitalOcean yourself.
+This works in the same way: `away --on rented-large pnpm test`. Agents can rent only after you give them a budget. The
+provider sees the projects that go there, and nothing goes there without that name. Agents can rent from
+[Boat](https://boat.dev), AWS and Google Cloud. You can also rent from Hetzner and DigitalOcean yourself.
 
 ```sh
 # Once
@@ -184,8 +184,9 @@ step in the guide](docs/guide.md#set-up-the-first-machine)
 ## Good to know
 
 - **Every machine you add can read and change all your workspaces**, also if it only lends.
-- **A provider can see the projects that agents send there**, with their Git history. Agents that may rent do that
-  without asking. Keep a project that must stay on your machines in a workspace for which nobody rents.
+- **A provider can see the projects that agents send there**, with their Git history. That only happens with a command
+  that names the rented machine, but agents that may rent can do that without asking. Keep a project that must stay on
+  your machines in a workspace for which nobody rents.
 - **An agent in a workspace** can use what is in it, your sign-ins there, and the network.
 - **It is made for one person.** There are no users or permissions.
 

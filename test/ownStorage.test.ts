@@ -235,6 +235,31 @@ it.live("without a bucket, the first machine keeps the storage itself, and only 
   }),
 );
 
+it.live.skipIf(REAL !== undefined)("after an update, the storage goes on with the server of the new version", () =>
+  Effect.gen(function* () {
+    const one = world().machine("one");
+    yield* one.setup(null);
+    const now = fs.readFileSync(one.unit, "utf8");
+    const old = now.replace(/versitygw-[\d.]+/u, "versitygw-0.0.1");
+    assert.notStrictEqual(old, now);
+    fs.writeFileSync(one.unit, old);
+    one.ran.length = 0;
+    // This machine has no workspaces, and so no other service.
+    yield* one.use((it) => it.refresh);
+    assert.strictEqual(fs.readFileSync(one.unit, "utf8"), now);
+    const restarts = () => one.ran.filter((line) => line.includes(" restart "));
+    assert.deepStrictEqual(restarts(), ["systemctl --user restart roamspace-storage.service"]);
+    // Nothing changes, so saves do not wait for it again.
+    yield* one.use((it) => it.refresh);
+    assert.lengthOf(restarts(), 1);
+    fs.writeFileSync(path.join(path.dirname(one.unit), "roamspace.service"), "");
+    yield* one.use((it) => it.refresh);
+    assert.strictEqual(restarts().at(-1), "systemctl --user restart roamspace.service");
+    // A machine that is not set up has nothing to change.
+    yield* world().machine("new").use((it) => it.refresh);
+  }),
+);
+
 it.live.skipIf(REAL !== undefined)("other machines get an address on the tailnet, which takes nobody's place", () =>
   Effect.gen(function* () {
     const { machine } = world();

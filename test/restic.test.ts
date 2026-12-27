@@ -33,8 +33,8 @@ describe.skipIf(RESTIC === undefined)("restic", () => {
   /** The time that the next saves get. */
   let time: string | undefined;
   let saves: WorkspaceSaves.WorkspaceSaves["Service"];
-  const input = { name: "demo", workspace: "w1", directory: state, parent: null, whole: false } as const;
-  const save = async (whole = false): Promise<WorkspaceSaves.Save> => ({ id: await Effect.runPromise(saves.backup({ ...input, whole })), at: 0, whole });
+  const input = { name: "demo", workspace: "w1", directory: state, parent: null, whole: false, at: Date.now() } as const;
+  const save = async (whole = false): Promise<WorkspaceSaves.Save> => ({ id: await Effect.runPromise(saves.backup({ ...input, whole, at: Date.now() })), at: 0, whole });
   const ids = async () => (await Effect.runPromise(saves.all("w1"))).map(({ id }) => id);
 
   beforeAll(async () => {
@@ -135,9 +135,11 @@ describe.skipIf(RESTIC === undefined)("restic", () => {
     assert.isTrue(await Effect.runPromise(saves.restore("w1", disk.id, target)));
   });
 
-  it("a save without changes is no new save", async () => {
-    const one = { ...input, workspace: "w2" };
+  it("a save has the time of its snapshot, and one without changes is no new save", async () => {
+    // Long before this upload, and in no time zone of this machine.
+    const one = { ...input, workspace: "w2", at: Date.parse("2026-01-02T03:04:05.678Z") };
     const first = await Effect.runPromise(saves.backup(one));
+    assert.deepStrictEqual((await Effect.runPromise(saves.all("w2"))).map(({ at }) => at), [one.at]);
     assert.strictEqual(await Effect.runPromise(saves.backup({ ...one, parent: first })), first);
     assert.deepStrictEqual((await Effect.runPromise(saves.all("w2"))).map(({ id }) => id), [first]);
   });

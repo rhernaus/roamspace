@@ -11,7 +11,7 @@ import { install, isNewer, newest } from "../src/update.ts";
 const GB = 1024 ** 3;
 const good: Facts = {
   ...{ engine: "Podman", answers: true, runs: true, service: true, watches: 524_288, instances: 1024, controllers: "cpu memory pids" },
-  ...{ freeDisk: 100 * GB, freeMemory: 20 * GB, memory: 30 * GB, clock: 0.4, btrfs: true },
+  ...{ disks: [{ at: "/", free: 100 * GB, has: ["workspaces", "images", "settings"] }], freeMemory: 20 * GB, memory: 30 * GB, clock: 0.4, noDisk: null },
 };
 const bad = (facts: Partial<Facts>) => judge({ ...good, ...facts }).filter(({ state }) => state !== "ok");
 
@@ -19,7 +19,7 @@ it("finds nothing on a good machine, and each problem on another", () => {
   assert.deepStrictEqual(bad({}), []);
   assert.deepStrictEqual(bad({ storage: true }), []);
   // It only lends.
-  assert.deepStrictEqual(bad({ engine: "Docker", btrfs: false, runs: false }), []);
+  assert.deepStrictEqual(bad({ engine: "Docker", runs: false }), []);
   const cases: ReadonlyArray<readonly [Partial<Facts>, string, string]> = [
     [{ engine: "Docker" }, "fail", "roamspace setup"],
     [{ answers: false }, "fail", "No workspace can start"],
@@ -27,12 +27,15 @@ it("finds nothing on a good machine, and each problem on another", () => {
     [{ storage: false }, "fail", "start roamspace-storage"],
     [{ controllers: "cpu" }, "warn", "screens"],
     [{ instances: 128 }, "warn", "max_user_instances=1024"],
-    [{ freeDisk: 2 * GB }, "fail", "Make room"],
-    [{ freeDisk: 12 * GB }, "warn", "15 GB"],
+    [{ disks: [{ at: "/", free: 2 * GB, has: ["images"] }] }, "fail", "Make room"],
+    [{ disks: [{ at: "/", free: 12 * GB, has: ["workspaces", "images"] }] }, "warn", "15 GB"],
+    // Only the full one of two, by its name.
+    [{ disks: [{ at: "/btrfs", free: 2 * GB, has: ["workspaces"] }, { at: "/", free: 90 * GB, has: ["images", "settings"] }] }, "fail", "disk at /btrfs, with workspaces: 2 GB free"],
+    [{ disks: [{ at: "/btrfs", free: 12 * GB, has: ["workspaces"] }] }, "warn", "about 5 GB"],
     [{ freeMemory: 1 * GB }, "warn", "burst"],
     [{ clock: -400 }, "fail", "set-ntp"],
     [{ clock: undefined }, "warn", "online"],
-    [{ btrfs: false }, "fail", "A disk with btrfs"],
+    [{ noDisk: "Its mount option is missing." }, "fail", "Workspaces cannot start here. Its mount option is missing."],
   ];
   for (const [facts, state, says] of cases) {
     const [one, ...more] = bad(facts);

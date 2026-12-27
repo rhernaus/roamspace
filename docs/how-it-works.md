@@ -43,6 +43,7 @@ Each one is a btrfs subvolume of your user, with three folders:
 - **A save** is a snapshot, which restic then uploads while the workspace goes on. It is as if the machine had lost power at that
   moment, and databases are made for that. restic runs as the root of your containers, who can read the files of all users in them,
   and has no rights on your machine.
+- **The time of a save** is that of its snapshot. So work from during the upload, which can take long, is not in it.
 - **A workspace from before 0.18.0** gets such a disk at its first start. roamspace makes it beside the old files, and deletes those
   only when a save has the new disk. So a stop at any moment loses nothing. Restored old saves take the same way.
 - **An older roamspace refuses such a workspace,** because it cannot read its record. It never starts it empty. But if you continue
@@ -95,7 +96,8 @@ After [a lost machine](guide.md#when-a-machine-is-lost), two more rules hold for
 - **An agent never reads the storage.** `workspace-restore` asks the service with a small file, as `away` does. The
   service puts the file or folder where the workspace can only read, and the command copies it from there. So nothing in
   a workspace decides where the service writes. The service deletes its copy after that, or after an hour.
-- **It needs room twice** for a moment, and refuses if the disk does not have that.
+- **It needs room twice** for a moment: with the files of roamspace, and on the disk of the workspace. It refuses if one of them does not
+  have that, and says which.
 - **A search looks at the last 1,000 saves.**
 - **Your choice is one object in the storage.** Each machine looks at it every five minutes. If it cannot be read, nothing
   is deleted.
@@ -129,7 +131,8 @@ again.
   all are added up. Of two at the same time, at least one sees both, and gives up before a machine is made.
 - **Only you can approve more.** The service at home makes the text for the card, and looks in T3 Code's database for the
   option that you saw and chose. So the agent can say anything around it, but price, size, provider and hours are what you
-  agree to. It works for one machine, once, for 12 hours, or until the service restarts. As with `relay`, [an agent that
+  agree to. It works for one machine, once, for 12 hours, or until the service restarts. If your agent delegated the work to
+  another thread, your answer counts in both, and the answer of an agent in neither. As with `relay`, [an agent that
   attacks its own workspace](#commands-where-only-you-can-log-in) could fake your answer there.
 - **A machine that lends reads its list every ten seconds**, and makes its containers match. So it does not matter where
   either side stopped.
@@ -172,7 +175,10 @@ there, it also says why. [`src/hetzner.ts`](../src/hetzner.ts) is a short exampl
 - **For what Git ignores, `--send` uses `rsync`**, because Git would compress large files for minutes and keep them
   twice. The files wait next to the copy until no other command uses it.
 - **`--back` replaces a file at home** only with what the command wrote, and only if the command started with that same
-  file, or without one. `away` names the files that it left where they are.
+  file, or without one. Otherwise the one of the command comes beside it. `away` names those, and the files that it left
+  where they are.
+- **The values of `--env` go over the SSH connection itself**, and not in the arguments of a program, which everyone on a
+  machine can see. The Setup action of a new copy does not get them.
 
 ## Commands where only you can log in
 
@@ -205,8 +211,9 @@ machine: `relay.sh` looks in the bucket every two seconds.
 **What runs by itself**, if you chose that:
 
 - **Only what follows from your own words.** The service at home reads the thread from T3 Code's database, and gives the
-  reviewer the last messages. Only what you typed in the browser or on your phone counts as yours. What agents write
-  counts as a claim, also if they send it to the thread themselves.
+  reviewer the last messages, also those of the thread that delegated the work to this one. Only what you typed in the
+  browser or on your phone counts as yours. What agents write counts as a claim, also if they send it to the thread
+  themselves.
 - **Anything else needs your approval**: if it does not fit, if that is not clear, and if the reviewer does not answer.
   Also if you refused the same command before, if you wrote something while the reviewer was busy, if the command is older
   than two minutes, and if there is no thread with words of yours, such as for an agent that you started in a terminal.

@@ -18,12 +18,14 @@ export interface Facts {
   readonly watches: number;
   readonly instances: number;
   readonly controllers: string;
-  readonly freeDisk: number;
+  /** Each once, also if more of this is on the same one. */
+  readonly disks: ReadonlyArray<{ readonly at: string; readonly free: number; readonly has: ReadonlyArray<"workspaces" | "images" | "settings"> }>;
   readonly freeMemory: number;
   readonly memory: number;
   /** In seconds, compared with a server on the internet. */
   readonly clock: number | undefined;
-  readonly btrfs: boolean;
+  /** Why a start could not make the disk of a workspace here, in the words of that start. */
+  readonly noDisk: string | null;
   /** It has workspaces, and does not only lend. */
   readonly runs: boolean;
 }
@@ -45,9 +47,7 @@ export const judge = (facts: Facts): ReadonlyArray<Finding> => {
           facts.engine === "Podman"
             ? ok("Podman, for workspaces")
             : bad("fail", "no Podman", "Workspaces cannot start here. Run `roamspace release` for each, install `podman` and `crun`, run `roamspace setup`, and start them."),
-          facts.btrfs
-            ? ok("btrfs")
-            : bad("fail", "no btrfs", "Workspaces cannot start here. See \"A disk with btrfs\" in the guide."),
+          facts.noDisk === null ? ok("btrfs") : bad("fail", "btrfs", `Workspaces cannot start here. ${facts.noDisk}`),
         ]),
     facts.service
       ? ok("the service runs")
@@ -67,11 +67,13 @@ export const judge = (facts: Facts): ReadonlyArray<Finding> => {
           `file watchers: ${facts.watches} files in ${facts.instances} programs`,
           "Dev servers can stop with \"too many open files\". Run `printf 'fs.inotify.max_user_watches=524288\\nfs.inotify.max_user_instances=1024\\n' | sudo tee /etc/sysctl.d/60-watches.conf && sudo sysctl --system`.",
         ),
-    facts.freeDisk < 5 * GB
-      ? bad("fail", `disk: ${gb(facts.freeDisk)} free`, "Saves and new images can fail. Make room.")
-      : facts.freeDisk < 20 * GB
-        ? bad("warn", `disk: ${gb(facts.freeDisk)} free`, "A new image needs about 15 GB for a moment.")
-        : ok(`disk: ${gb(facts.freeDisk)} free`),
+    ...facts.disks.map(({ at, free, has }) => {
+      const about = `disk at ${at}, with ${has.join(" and ")}: ${gb(free)} free`;
+      if (free < 5 * GB) return bad("fail", about, has.includes("workspaces") ? "Work in the workspaces, and saves, can fail. Make room." : "Saves and new images can fail. Make room.");
+      if (free >= 20 * GB) return ok(about);
+      if (has.includes("images")) return bad("warn", about, "A new image needs about 15 GB for a moment.");
+      return has.includes("workspaces") ? bad("warn", about, "Each workspace has a system of about 5 GB, and grows with its work.") : ok(about);
+    }),
     facts.freeMemory < facts.memory / 10
       ? bad("warn", `memory: ${gb(facts.freeMemory)} of ${gb(facts.memory)} free`, "Programs can be ended. Run less, or use `roamspace burst`.")
       : ok(`memory: ${gb(facts.freeMemory)} of ${gb(facts.memory)} free`),

@@ -10,6 +10,7 @@ import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 
 import type { Offer } from "./clouds.ts";
+import { THREAD_ID } from "./t3.ts";
 
 /** Where the container finds the folders. */
 export const ASKS = "/run/away";
@@ -39,7 +40,7 @@ const Ask = Schema.Struct({
   why: Schema.optionalKey(Schema.String.check(Schema.isPattern(/^(?=.*\S).{1,500}$/su))),
   command: Schema.optionalKey(Command),
   /** The thread of T3 Code that it is for. What the user wrote there says what they want, and what they approved. */
-  thread: Schema.optionalKey(Schema.String.check(Schema.isPattern(/^[\w:.-]{1,200}$/u))),
+  thread: Schema.optionalKey(Schema.String.check(Schema.isPattern(THREAD_ID))),
   /** Waits on for this command, as an earlier answer named it. */
   step: Schema.optionalKey(Schema.String.check(Schema.isPattern(/^[0-9a-f]{16}\/[1-9]\d{0,5}$/u))),
   /** For `saves` and `restore`: a file or folder. */
@@ -100,6 +101,8 @@ export interface Answer {
       readonly cloud: string;
       /** Without this, it does not answer now. */
       readonly currency?: string;
+      /** Why it does not. */
+      readonly problem?: string;
       /** In millionths of the currency. */
       readonly left?: number;
       readonly month?: number;

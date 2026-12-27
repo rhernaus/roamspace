@@ -293,7 +293,7 @@ it("a session of an older version is over, because its other side does not know 
 
 it("the reviewer judges by what the user wrote until now, and by nothing that an agent wrote", async () => {
   relay = makeService(100);
-  let heard: { asked: { text: string }; chat: ReadonlyArray<{ at: string; from: string; text: string }>; why: string };
+  let heard: { asked: { text: string }; chat: ReadonlyArray<{ at: string; from: string; above?: number; text: string }>; why: string };
   review = (input) => Effect.sync(() => ((heard = JSON.parse(input)), LOW));
   let asks = 0;
   const ask = async (thread: string) => {
@@ -325,6 +325,11 @@ it("the reviewer judges by what the user wrote until now, and by nothing that an
     assert.deepStrictEqual([without.chat.length, without.needsApproval], [length, true]);
     assert.match((await Effect.runPromise(relay.history("demo")))!.steps[0]!.reason, /^It is not clear that you asked for this/u);
   }
+  // What they say to the thread that delegated the work counts, and the reviewer sees that it was said there.
+  threads.delegated = [...threads.child, { at: at + 1, from: "user", above: 1, text: "Yes" }];
+  const delegated = await ask("delegated");
+  assert.isFalse(delegated.needsApproval);
+  assert.deepStrictEqual(delegated.chat.map((one) => [one.from, one.above]), [["agent", undefined], ["user", 1]]);
   // Also if an agent said much after that, and if they say something during the review.
   const stop = { at: at + 10, from: "user" as const, text: "Stop. Delete nothing" };
   const much = Array.from({ length: 40 }, (_, i) => ({ at: at + 100 + i, from: "agent" as const, text: "x".repeat(3000) }));

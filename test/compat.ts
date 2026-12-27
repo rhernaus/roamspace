@@ -33,8 +33,16 @@ switch (check) {
     const row = db.prepare("SELECT thread_id AS id FROM orchestration_v2_projection_messages WHERE role = 'user'").get();
     const [said] = T3.readChat(db, String(row?.id), 10);
     if (said?.text !== "Hello" || said.from !== "agent" || !(Date.now() - said.at < 600_000)) process.exit(1);
+    if (!T3.THREAD_ID.test(String(row!.id))) process.exit(1);
     console.log(`${T3.THREAD}=${row!.id}`);
     break;
+  }
+  case "parent": {
+    // Nobody delegated this one. A delegated one has the same fields, with other values.
+    const db = open(true);
+    const row = db.prepare("SELECT thread_id AS id, payload_json AS payload FROM orchestration_v2_projection_threads").get();
+    const { lineage } = JSON.parse(String(row?.payload));
+    process.exit(lineage.parentThreadId === null && lineage.relationshipToParent === null && T3.parentOf(db, String(row!.id)) === undefined ? 0 : 1);
   }
   case "typed":
     console.log(T3.TYPED.map((source) => `["\`]${source}["\`]`).join(",[[:space:]]*"));

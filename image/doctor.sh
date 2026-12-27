@@ -15,9 +15,9 @@ check "its own systemd" WARN "See /tmp/session.log." systemctl --user is-active 
 [ -e /run/roamspace/installed ] || echo "-     Packages are still being installed again, or /state/startup.sh is not done. See /var/log/roamspace.log"
 if { read -r at && read -r problem; } 2> /dev/null < /run/away/out/save; then
   ago=$((($(date +%s) - at) / 60))
-  if [ "$at" = 0 ]; then ago="not since the service started"; else ago="$ago minutes ago"; fi
+  if [ "$at" = 0 ]; then ago="not since the service started"; else ago="work until $ago minutes ago"; fi
   if [ -n "$problem" ]; then bad WARN "the last save: $ago" "$problem"
-  elif [ $((($(date +%s) - at) / 60)) -ge 20 ]; then bad WARN "the last save: $ago" "It should be saved every five minutes. Tell the user: \`roamspace list\` on the machine says more."
+  elif [ $((($(date +%s) - at) / 60)) -ge 20 ]; then bad WARN "the last save: $ago" "No newer save is done yet: it takes long, or it fails. Tell the user: \`roamspace list\` on the machine says more."
   else ok "the last save: $ago"; fi
 else echo "-     When it was last saved is not known yet"; fi
 looked=/state/home/.local/state/roamspace/looked

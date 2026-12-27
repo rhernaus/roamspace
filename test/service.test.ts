@@ -18,12 +18,16 @@ const NOW = Date.parse("2026-12-27T12:00:00Z");
 const HOUR = 3_600_000;
 const id = (name: string, i: number) => `${name === "demo" ? "d" : "e"}${String(i).padStart(63, "0")}`;
 
-/** Files and locks take real time, and all else goes by the clock of the test. So this goes on until it is so, on a busy machine too. */
+/** Files and locks take real time, and all else goes by the clock of the test. */
+const pass = Effect.gen(function* () {
+  yield* TestClock.adjust("5 seconds");
+  yield* Effect.promise(() => new Promise((resolve) => setTimeout(resolve, 5)));
+});
+/** Goes on until it is so, on a busy machine too. */
 const until = Effect.fnUntraced(function* (isSo: () => boolean) {
   for (const end = performance.now() + 100_000; !isSo(); ) {
     assert.isBelow(performance.now(), end, `it never came to this: ${isSo}`);
-    yield* TestClock.adjust("5 seconds");
-    yield* Effect.promise(() => new Promise((resolve) => setTimeout(resolve, 5)));
+    yield* pass;
   }
 });
 
@@ -39,6 +43,10 @@ it.effect(
     Effect.gen(function* () {
       yield* TestClock.setTime(NOW);
       const home = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "roamspace-service-"));
+      // `saveNow` writes the unit of the service there.
+      const { HOME } = process.env;
+      process.env.HOME = home;
+      yield* Effect.addFinalizer(() => Effect.sync(() => void (process.env.HOME = HOME)));
       const write = (file: string, value: unknown) => {
         NodeFS.mkdirSync(NodePath.dirname(NodePath.join(home, file)), { recursive: true });
         NodeFS.writeFileSync(NodePath.join(home, file), typeof value === "string" ? value : JSON.stringify(value));
@@ -106,7 +114,8 @@ it.effect(
           if (plain[0] === "prune" && isLocked) return answer("", 1, "Fatal: no room");
           if (plain[0] === "forget") saves.set(workspace, mine.filter((one) => !plain.includes(one.id)));
           if (plain[0] === "backup") {
-            const one = { id: `f${String((made += 1)).padStart(63, "0")}`, time: new Date(NOW + made).toISOString(), tags: [workspace] };
+            const time = new Date(`${plain[plain.indexOf("--time") + 1]!.replace(" ", "T")}Z`).toISOString();
+            const one = { id: `f${String((made += 1)).padStart(63, "0")}`, time, tags: [workspace] };
             mine.push(one);
             return answer(JSON.stringify({ message_type: "summary", snapshot_id: one.id }));
           }
@@ -139,13 +148,23 @@ it.effect(
         isLocked = false;
         yield* until(() => problem() === "" && /^\d{10}\n\n$/u.test(heard()));
         assert.deepStrictEqual(yield* machine.problem("demo"), {});
+        // All that tell when it was saved say the same: the workspace, its record, the save itself, and whoever waited for it.
+        const asked = yield* machine.saveNow("demo");
+        let answer: Effect.Success<typeof asked.hear>;
+        while ((answer = yield* asked.hear) === undefined) yield* pass;
+        const kept = saves.get(workspaceOf.demo)!.find(({ id }) => id === answer!.save)!;
+        assert.strictEqual(new Date(answer.until).toISOString(), kept.time);
+        yield* until(() => {
+          const { savedAt } = JSON.parse(bucket.get("workspaces/demo")!.text);
+          return savedAt === saves.get(workspaceOf.demo)!.at(-1)!.time && heard() === `${Math.floor(Date.parse(savedAt) / 1000)}\n\n`;
+        });
         // And it is still saved after that.
         const count = made;
         yield* until(() => made > count);
         assert.strictEqual(overlaps, "");
       }).pipe(Effect.scoped, Effect.provide(WorkspaceMachine.layer({ home }).pipe(Layer.provideMerge(ports))));
       clean(home);
-    }),
+    }).pipe(Effect.scoped),
   300_000,
 );
 
