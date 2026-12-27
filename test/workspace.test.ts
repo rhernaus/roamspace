@@ -524,6 +524,7 @@ describe.skipIf(IMAGE === undefined || DISK === undefined)("a workspace", () => 
 
   it("tells an agent about a newer version, once a day, and not if the user said no", () => {
     const news = () => sh("/opt/roamspace/lib/news");
+    sh("rm /state/no-updates");
     assert.match(fs.readFileSync(path.join(asks.folders("demo").out, "version"), "utf8"), /^\d+\.\d+\.\d+\n$/u);
     const newest = (version: string) => sh(`mkdir -p /state/home/.local/state/roamspace; echo ${version} > /state/home/.local/state/roamspace/newest`);
     newest("0.0.1");
@@ -533,6 +534,7 @@ describe.skipIf(IMAGE === undefined || DISK === undefined)("a workspace", () => 
     assert.strictEqual(news(), "");
     sh("rm -r /state/home/.config/roamspace/told-*; touch /state/home/.config/roamspace/skip-99.0.0");
     assert.strictEqual(news(), "");
+    sh("touch /state/no-updates");
     assert.include(sh("jq -r .hooks.SessionStart[0].hooks[0].command /etc/claude-code/managed-settings.json /etc/codex/hooks.json | sort -u"), "news");
   });
 
