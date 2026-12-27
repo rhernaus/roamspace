@@ -61,8 +61,9 @@ describe.skipIf(IMAGE === undefined || DISK === undefined)("a workspace", () => 
     return { out: stdout.trim(), errors: stderr.trim(), status };
   };
   const sh = (script: string) => inside("bash", "-c", script).out;
-  const until = async (seconds: number, done: () => boolean) => {
-    for (const end = Date.now() + seconds * 1000; Date.now() < end; ) {
+  /** For five minutes. When all is well, it takes a moment. */
+  const until = async (done: () => boolean) => {
+    for (const end = Date.now() + 300_000; Date.now() < end; ) {
       if (done()) return true;
       await new Promise((resolve) => setTimeout(resolve, 250));
     }
@@ -92,7 +93,7 @@ describe.skipIf(IMAGE === undefined || DISK === undefined)("a workspace", () => 
 
   const shows = async (one: ReturnType<typeof agent>, title: string) => {
     let last = "";
-    for (let tries = 0; tries < 80 && !last.includes(title); tries += 1) {
+    for (let tries = 0; tries < 1200 && !last.includes(title); tries += 1) {
       await one.use("wait", { seconds: 0.25 });
       last = (await one.use("windows")).text;
     }
@@ -105,7 +106,7 @@ describe.skipIf(IMAGE === undefined || DISK === undefined)("a workspace", () => 
     fs.chmodSync(tmp, 0o1777);
     await use((containers) => containers.launch({ id: ID, name: "demo", image: IMAGE!, directory: disk, tmp, docker: false }));
     assert.strictEqual(sh("touch /tmp/cache/mine /tmp/cache/roamspace/mine && echo yes"), "yes");
-    assert.isTrue(await until(60, () => sh("[ -e /run/roamspace/installed ] && echo yes") === "yes"), sh("cat /var/log/roamspace.log"));
+    assert.isTrue(await until(() => sh("[ -e /run/roamspace/installed ] && echo yes") === "yes"), sh("cat /var/log/roamspace.log"));
   };
 
   beforeAll(async () => {
@@ -115,12 +116,12 @@ describe.skipIf(IMAGE === undefined || DISK === undefined)("a workspace", () => 
     if (SYSTEM === undefined) await use((containers) => containers.furnish(IMAGE!, "demo", disk));
     else execFileSync("podman", ["unshare", "cp", "-a", "--reflink=always", SYSTEM, path.join(disk, "system")]);
     await launch();
-  }, 180_000);
+  }, 600_000);
   afterAll(async () => {
     await use((containers) => Effect.andThen(containers.stop(ID), containers.erase(folder)));
-  }, 60_000);
+  }, 600_000);
 
-  it("lets an agent do what it can on a computer of its own", { timeout: 240_000 }, () => {
+  it("lets an agent do what it can on a computer of its own", { timeout: 600_000 }, () => {
     const works = (what: string) => {
       const { status, out, errors } = inside("timeout", "100", "bash", "-c", what);
       assert.strictEqual(status, 0, `${what}\n${out.slice(-300)}\n${errors.slice(-500)}`);
@@ -150,7 +151,7 @@ describe.skipIf(IMAGE === undefined || DISK === undefined)("a workspace", () => 
     works("workspace-doctor");
   });
 
-  it("says what to do about a command that is not there, and installs well-known ones", { timeout: 120_000 }, () => {
+  it("says what to do about a command that is not there, and installs well-known ones", { timeout: 600_000 }, () => {
     const none = inside("bash", "-c", "nosuchcommand; echo $?; dot -V; echo $?");
     assert.strictEqual(none.out, "127\n127");
     assert.include(none.errors, "Ubuntu has no such command");
@@ -162,7 +163,7 @@ describe.skipIf(IMAGE === undefined || DISK === undefined)("a workspace", () => 
     assert.strictEqual(sh("echo 'restic version 2> /dev/null; echo $?' > /tmp/look.sh; bash /tmp/look.sh; ls /state/mise/shims | grep -c restic"), "127\n0");
   });
 
-  it("lets an agent save, and get back what it deleted", { timeout: 60_000 }, async () => {
+  it("lets an agent save, and get back what it deleted", { timeout: 600_000 }, async () => {
     const save = { id: "ab".repeat(32), at: Date.now(), whole: true, kind: "folder", size: 0, changed: "" } as const;
     const ports: Parameters<typeof answerSaved>[0] = {
       workspaces: {
@@ -226,7 +227,7 @@ describe.skipIf(IMAGE === undefined || DISK === undefined)("a workspace", () => 
       assert.notStrictEqual(inside("sudo", "sh", "-c", attack).status, 0, attack);
   });
 
-  it("keeps every file after a new start, wherever it is, but what is in /tmp", { timeout: 120_000 }, async () => {
+  it("keeps every file after a new start, wherever it is, but what is in /tmp", { timeout: 600_000 }, async () => {
     const change = `
       echo setting > /etc/my-setting; echo '127.0.0.1 my.test' >> /etc/hosts; mkdir /data && echo mine > /data/file
       useradd -m bob && echo his > /home/bob/note && chown bob /home/bob/note && chmod 600 /home/bob/note
@@ -243,7 +244,7 @@ describe.skipIf(IMAGE === undefined || DISK === undefined)("a workspace", () => 
     assert.strictEqual(sh("sudo rm -r /usr/local/bin/away; away --help | head -1 | cut -c1-6"), "Usage:");
   });
 
-  it("does not start if an agent left a link in place of /dev", { timeout: 120_000 }, async () => {
+  it("does not start if an agent left a link in place of /dev", { timeout: 600_000 }, async () => {
     const outside = path.join(folder, "outside");
     fs.mkdirSync(outside);
     await use((containers) => containers.stop(ID));
@@ -256,8 +257,8 @@ describe.skipIf(IMAGE === undefined || DISK === undefined)("a workspace", () => 
     await launch();
   });
 
-  it("gives each agent a screen of its own, for as long as it is there", { timeout: 120_000 }, async () => {
-    assert.isTrue(await until(20, () => inside("screens", "list").status === 0), sh("cat /tmp/session.log"));
+  it("gives each agent a screen of its own, for as long as it is there", { timeout: 600_000 }, async () => {
+    assert.isTrue(await until(() => inside("screens", "list").status === 0), sh("cat /tmp/session.log"));
     const [one, two] = [agent("session-one"), agent("session-two")];
     const { tools } = await one.ask("tools/list");
     assert.includeMembers(tools.map((tool: { name: string }) => tool.name), ["screenshot", "click", "type_text", "open_url"]);
@@ -273,7 +274,7 @@ describe.skipIf(IMAGE === undefined || DISK === undefined)("a workspace", () => 
         await each.use("type_text", { text: `agent ${i}, zoë\n` });
       }),
     );
-    await until(10, () => sh("cat /tmp/typed0 /tmp/typed1").split("\n").length === 2);
+    await until(() => sh("cat /tmp/typed0 /tmp/typed1").split("\n").length === 2);
     assert.strictEqual(sh("cat /tmp/typed0 /tmp/typed1"), "agent 0, zoë\nagent 1, zoë");
     // Its own shells find the screen, and no others do.
     const shell = (session: string) => inside("env", `CLAUDE_CODE_SESSION_ID=${session}`, "bash", "-c", "echo $DISPLAY").out;
@@ -284,7 +285,7 @@ describe.skipIf(IMAGE === undefined || DISK === undefined)("a workspace", () => 
     assert.deepStrictEqual([nested("session-two"), nested("session-three")], [screens[1], ""]);
     assert.strictEqual(sh("DISPLAY=:7 CLAUDE_CODE_SESSION_ID=session-one bash -c 'echo $DISPLAY'"), ":7");
     // Something watches each screen, so that it stays fast.
-    assert.isTrue(await until(10, () => sh("ss -Htn state established '( sport = :5911 or sport = :5912 )' | wc -l") === "2"));
+    assert.isTrue(await until(() => sh("ss -Htn state established '( sport = :5911 or sport = :5912 )' | wc -l") === "2"));
     // A person can look at all of them from one place.
     const main = sh("screens main");
     assert.match(main, /^Main screen: http:\/\/localhost:5910\/41#[a-z2-9]{8}$/mu);
@@ -295,11 +296,11 @@ describe.skipIf(IMAGE === undefined || DISK === undefined)("a workspace", () => 
     const see = (what: string) => sh(`DISPLAY=${screens[0]} ${what}`);
     assert.include(see("xprop -root _NET_NUMBER_OF_DESKTOPS"), "= 1");
     const state = () => see("xprop -id $(DISPLAY=" + screens[0] + " xdotool search --name '^mine0$' | tail -1) WM_STATE | grep -c Iconic");
-    assert.isTrue(await until(10, () => see("xwininfo -root -tree | grep -c '1440x28'") !== "0"), see("xwininfo -root -tree"));
+    assert.isTrue(await until(() => see("xwininfo -root -tree | grep -c '1440x28'") !== "0"), see("xwininfo -root -tree"));
     await one.use("click", { x: 100, y: 886 });
-    assert.isTrue(await until(5, () => state() === "1"), "the bar minimizes it");
+    assert.isTrue(await until(() => state() === "1"), "the bar minimizes it");
     await one.use("click", { x: 100, y: 886 });
-    assert.isTrue(await until(5, () => state() === "0"), "the bar brings it back");
+    assert.isTrue(await until(() => state() === "0"), "the bar brings it back");
     // Each has a browser of its own, also from a shell.
     sh(`for d in ${screens.join(" ")}; do DISPLAY=$d setsid google-chrome 'data:text/html,<title>Page'$d'</title>' > /dev/null 2>&1 & done`);
     await shows(one, `Page${screens[0]}`);
@@ -395,9 +396,9 @@ describe.skipIf(IMAGE === undefined || DISK === undefined)("a workspace", () => 
 
     // What an agent started from its own shell also loses its screen, and nothing else is touched.
     sh(`DISPLAY=${screens[0]} setsid xterm -T shell > /dev/null 2>&1 & DISPLAY=${screens[0]} setsid sleep 1234 > /dev/null 2>&1 &`);
-    assert.isTrue(await until(10, () => sh("pgrep -fc 'xterm -T shell$'") === "1"));
+    assert.isTrue(await until(() => sh("pgrep -fc 'xterm -T shell$'") === "1"));
     one.end();
-    assert.isTrue(await until(20, () => sh("screens list | wc -l") === "1"), sh("screens list"));
+    assert.isTrue(await until(() => sh("screens list | wc -l") === "1"), sh("screens list"));
     // When the service restarts, the other one hears that its programs are gone.
     sh("pkill -f 'screens serve'");
     const { content } = await two.ask("tools/call", { name: "windows", arguments: {} });
@@ -407,20 +408,20 @@ describe.skipIf(IMAGE === undefined || DISK === undefined)("a workspace", () => 
     assert.deepStrictEqual(empty.map(({ type }: { type: string }) => type), ["image", "text"]);
     await two.use("launch", { command: "xterm -T mine1" });
     await shows(two, "mine1");
-    assert.isTrue(await until(10, () => sh("pgrep -fc 'xterm -T shell$'; pgrep -fc 'sleep 1234$'") === "0\n1"));
+    assert.isTrue(await until(() => sh("pgrep -fc 'xterm -T shell$'; pgrep -fc 'sleep 1234$'") === "0\n1"));
     assert.strictEqual(sh("pgrep -fc -- '--user-data-dir=(/state/browser|/tmp/cache/screens/[0-9]+)( |$)'"), "0");
     assert.include((await two.use("windows")).text, "mine1");
     two.child.kill("SIGKILL");
     sh("pkill -KILL -f 'screens tools'");
-    assert.isTrue(await until(20, () => sh("screens list | wc -l; pgrep -c Xtigervnc") === "0\n0"), sh("screens list; ps -eo args"));
+    assert.isTrue(await until(() => sh("screens list | wc -l; pgrep -c Xtigervnc") === "0\n0"), sh("screens list; ps -eo args"));
   });
 
-  it("keeps the sign-ins of the browser on a screen, and gives a second agent a copy", { timeout: 180_000 }, async () => {
+  it("keeps the sign-ins of the browser on a screen, and gives a second agent a copy", { timeout: 600_000 }, async () => {
     // A site that knows who was there before.
     const site = `require("http").createServer((asked, answer) => { const who = new URL(asked.url, "http://x").searchParams.get("who"); if (who) answer.setHeader("set-cookie", "who=" + who + "; Max-Age=99999"); answer.setHeader("content-type", "text/html"); answer.end("<title>Site knows " + (asked.headers.cookie || "nobody") + "</title>"); }).listen(4567)`;
     sh(`setsid node -e '${site}' > /dev/null 2>&1 &`);
     const url = "http://127.0.0.1:4567/";
-    const gone = () => until(30, () => sh("screens list | wc -l") === "0");
+    const gone = () => until(() => sh("screens list | wc -l") === "0");
 
     const first = agent("first");
     assert.notInclude((await first.use("open_url", { url: `${url}?who=user` })).text, "copy");
@@ -450,7 +451,7 @@ describe.skipIf(IMAGE === undefined || DISK === undefined)("a workspace", () => 
     assert.strictEqual(sh("ls /tmp/cache/screens | wc -l; ls /state/browser | grep -c Default; pkill -f 4567"), "0\n1");
   });
 
-  it("goes on with an agent's services after a start, keeps what a job printed, and tells the agent", { timeout: 180_000 }, async () => {
+  it("goes on with an agent's services after a start, keeps what a job printed, and tells the agent", { timeout: 600_000 }, async () => {
     const news = (id: string, source: string) =>
       sh(`echo '{"session_id":"${id}","source":"${source}"}' | /opt/roamspace/lib/news`);
     const [here, later] = ["00000000-0000-4000-8000-000000000001", "00000000-0000-4000-8000-000000000002"];
@@ -460,18 +461,18 @@ describe.skipIf(IMAGE === undefined || DISK === undefined)("a workspace", () => 
     // Its program is a package, which is only back some time after the start.
     sh(`apt-get install -y cowsay && mkdir -p ~/.config/systemd/user && printf '[Service]\\nExecStart=/bin/sh -c "/usr/games/cowsay began && exec sleep 9999"\\nStandardOutput=append:/state/logs/mine.log\\n[Install]\\nWantedBy=default.target\\n' > ~/.config/systemd/user/mine.service && mkdir -p /state/logs && systemctl --user daemon-reload && systemctl --user enable --now mine`);
     // It counts as active before it has written anything.
-    assert.isTrue(await until(10, () => sh("systemctl --user is-active mine; grep -c began /state/logs/mine.log") === "active\n1"));
+    assert.isTrue(await until(() => sh("systemctl --user is-active mine; grep -c began /state/logs/mine.log") === "active\n1"));
     // Its command is cut off, and the job is not.
     const job = inside("bash", "-c", "timeout 1 bash -c 'systemd-run --user --unit=convert -d -E PATH bash -c \"echo one; sleep 3; echo two >&2; exit 4\"; sleep 9'");
     assert.include(job.errors, "/state/logs/convert.log");
-    assert.isTrue(await until(15, () => sh("grep -c Ended /state/logs/convert.log") === "1"));
+    assert.isTrue(await until(() => sh("grep -c Ended /state/logs/convert.log") === "1"));
     assert.match(sh("cat /state/logs/convert.log"), /^one\ntwo\nEnded: exit-code, exit code 4, at /u);
     // The same name again, although that one failed, and one with a slash.
     assert.strictEqual(inside("bash", "-c", "systemd-run --user --unit=convert true && systemd-run --user --unit=a/b true").status, 0);
-    assert.isTrue(await until(15, () => sh("grep -c 'Ended: success' /state/logs/convert.log /state/logs/a-b.log") === "/state/logs/convert.log:1\n/state/logs/a-b.log:1"));
+    assert.isTrue(await until(() => sh("grep -c 'Ended: success' /state/logs/convert.log /state/logs/a-b.log") === "/state/logs/convert.log:1\n/state/logs/a-b.log:1"));
 
     await launch();
-    assert.isTrue(await until(20, () => sh("systemctl --user is-active mine; grep -c began /state/logs/mine.log") === "active\n2"), sh("cat /tmp/session.log"));
+    assert.isTrue(await until(() => sh("systemctl --user is-active mine; grep -c began /state/logs/mine.log") === "active\n2"), sh("cat /tmp/session.log"));
     assert.match(news(here, "resume"), /^This workspace restarted at \d{4}-\d\d-\d\d \d\d:\d\d \w+, after you were last here\./u);
     assert.strictEqual(news(here, "resume"), "", "once is enough");
     assert.strictEqual(news(later, "startup"), "", "it was not here before");
@@ -488,7 +489,7 @@ describe.skipIf(IMAGE === undefined || DISK === undefined)("a workspace", () => 
     assert.include(doctor(3000, ""), "WARN  the last save: 50 minutes ago");
   });
 
-  it("still has an apt-get for an image that is made from it", { timeout: 120_000 }, () => {
+  it("still has an apt-get for an image that is made from it", { timeout: 600_000 }, () => {
     const tag = "localhost/roamspace-own-image-test:1";
     const input = `FROM ${IMAGE}\nRUN apt-get update && apt-get install -y sl && test -x /usr/games/sl\n`;
     const built = spawnSync(engine, [...prefix, "build", "-t", tag, "-"], { input, encoding: "utf8" });

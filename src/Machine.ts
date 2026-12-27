@@ -1289,7 +1289,7 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
     const ports = yield* built;
     const containers = Context.get(ports, WorkspaceContainers.WorkspaceContainers);
     yield* poolOf(ports).change(NodeOS.hostname(), () => undefined);
-    for (let attempt = 0; attempt < 20; attempt += 1) {
+    for (let attempt = 0; attempt < 150; attempt += 1) {
       if ((yield* containers.lent).length === 0) return true;
       yield* Effect.sleep("2 seconds");
     }

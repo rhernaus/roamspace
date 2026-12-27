@@ -42,6 +42,7 @@ DIR = os.environ.get("SCREENS_DIR", "/tmp/roamspace-screens")
 SOCK = f"{DIR}/service.sock"
 # Copies of the browser's profile, for who comes second. See browser.sh, also for the lock.
 PROFILES = "/tmp/cache/screens"
+DIVIDED = "/run/roamspace/divided"  # see as-root.sh
 BROWSER_LOCK = "/tmp/cache/roamspace/browser"
 # A file for each agent session, with its display. bash-env.sh reads it for the agent's own shell.
 SESSIONS = f"{DIR}/by-session"
@@ -182,22 +183,23 @@ class Screens:
         with open(f"{folder}/password", "wb") as file:
             file.write(hidden.stdout)
         gpu = [one for one in sorted(glob.glob("/dev/dri/renderD*")) if os.access(one, os.R_OK | os.W_OK)][:1]
-        def serve_x(*drawn: str) -> None:
+        def serve_x(seconds: float, *drawn: str) -> None:
             start_on(n, "Xtigervnc", display(n), "-geometry", SIZE, "-depth", "24", "-localhost", "-rfbport", str(port(n)),
                      "-SecurityTypes", "VncAuth", "-PasswordFile", f"{folder}/password", "-AlwaysShared",
                      # To the server, everyone comes from this machine. Some wrong passwords would keep the user out too.
                      "-UseBlacklist=0",
                      "-desktop", f"{os.uname().nodename}, {'main screen' if n == MAIN else f'screen {n}'}",
                      *drawn, log=f"{folder}/x.log")
-            self.until(lambda: answers(n), f"{folder}/x.log")
+            self.until(lambda: answers(n), f"{folder}/x.log", seconds)
 
         try:
-            serve_x(*(["-rendernode", gpu[0]] if gpu else []))
+            # With a GPU that it cannot use, it can also go on without.
+            serve_x(*([10, "-rendernode", gpu[0]] if gpu else [300]))
         except RuntimeError:
             if not gpu:
                 raise
             subprocess.run(["systemctl", "--user", "stop", f"screen-{n}.slice"], capture_output=True)
-            serve_x()  # a GPU that it cannot use
+            serve_x(300)
         # It would miss the window of a program that starts before it is ready.
         start_on(n, "openbox", "--startup", f"touch {folder}/ready", log=f"{folder}/openbox.log")
         self.until(lambda: os.path.exists(f"{folder}/ready"), f"{folder}/openbox.log")
@@ -209,8 +211,9 @@ class Screens:
         return {"n": n, "display": display(n), "password": password, "has_page": self.has_page}
 
     @staticmethod
-    def until(is_ready, log: str) -> None:
-        for _ in range(200):
+    def until(is_ready, log: str, seconds: float = 300) -> None:
+        end = time.monotonic() + seconds
+        while time.monotonic() < end:
             if is_ready():
                 return
             time.sleep(0.05)
@@ -232,7 +235,7 @@ class Screens:
                 # Not SIGTERM: Chrome then thinks that the whole computer stops, hurries, and can lose what it did not write yet.
                 os.kill(int(pid), signal.SIGINT)
                 # One of its helpers writes them, and ends some moments after the browser itself, and after its lock is free.
-                for _ in range(100):
+                for _ in range(1200):
                     if subprocess.run(["pgrep", "-f", "--", "--user-data-dir=/state/browser( |$)"], capture_output=True).returncode != 0:
                         break
                     time.sleep(0.05)
@@ -488,13 +491,16 @@ def screen() -> dict:
         mine["conn"].close()
     mine.clear()
     conn = socket.socket(socket.AF_UNIX)
-    for left in range(50, -1, -1):
+    # It starts by itself, and again if it ended. Not longer, because an agent gives up on a tool after a minute. Without control
+    # groups of its own, this workspace has no screens at all.
+    end = time.monotonic() + (50 if had_one or os.path.exists(DIVIDED) else 0)
+    while True:
         with contextlib.suppress(OSError):
             conn.connect(SOCK)
             break
-        # It is there again soon, if it was there before.
-        time.sleep(0.1 if left and had_one else 0)
-    else:
+        if time.monotonic() < end:
+            time.sleep(0.1)
+            continue
         conn.close()
         raise RuntimeError("This workspace has no screens. Just after a start, try again in a minute. If that does not help, see "
                            "/tmp/session.log and /var/log/roamspace.log, and tell the user.")

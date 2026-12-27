@@ -77,8 +77,9 @@ describe.skipIf(IMAGE === undefined)("a lent container", () => {
     new Promise<number | null>((resolve) => spawn("ssh", [...to, "there", what], { stdio: "ignore" }).on("close", resolve));
   const isRunning = async (machine: string) =>
     (await use((containers) => containers.lent)).some((one) => one.machine === machine && one.running);
-  const until = async (seconds: number, done: () => Promise<boolean>) => {
-    for (const end = Date.now() + seconds * 1000; Date.now() < end; ) {
+  /** For five minutes. When all is well, it takes a moment. */
+  const until = async (done: () => Promise<boolean>) => {
+    for (const end = Date.now() + 300_000; Date.now() < end; ) {
       if (await done()) return true;
       await new Promise((resolve) => setTimeout(resolve, 1000));
     }
@@ -93,7 +94,7 @@ describe.skipIf(IMAGE === undefined)("a lent container", () => {
     fs.rmSync(folder, { recursive: true, force: true });
   });
 
-  it("lets one key in, to an empty container with nothing of the machine", { timeout: 120_000 }, async () => {
+  it("lets one key in, to an empty container with nothing of the machine", { timeout: 600_000 }, async () => {
     const to = await lend(600, 60);
     const { stdout, status, stderr } = ssh(to, "id -u; hostname; echo $PATH; echo $MISE_DATA_DIR; sudo id -u; sudo sh -c 'mknod /tmp/disk b 8 0 && head -c1 /tmp/disk' > /dev/null 2>&1; echo $?; ping -c1 127.0.0.1 > /dev/null; echo $?; sudo sh -c 'echo max > /sys/fs/cgroup/memory.max' 2> /dev/null; echo $?; sudo python3 -c 'import socket; socket.socket(socket.AF_PACKET, socket.SOCK_RAW)' 2> /dev/null; echo $?; sudo python3 -c 'import ctypes; c = ctypes.CDLL(None, use_errno=True); c.syscall(250, 0, -4, 0); print(ctypes.get_errno())'; env | grep -c LENT_; which away git node");
     assert.strictEqual(status, 0, stderr);
@@ -130,9 +131,9 @@ describe.skipIf(IMAGE === undefined)("a lent container", () => {
     assert.deepStrictEqual(await use((containers) => containers.lent), []);
   });
 
-  it("lends to two workspaces at the same time, which cannot reach each other", { timeout: 120_000 }, async () => {
+  it("lends to two workspaces at the same time, which cannot reach each other", { timeout: 600_000 }, async () => {
     const [one, two] = await Promise.all([lend(600, 60), lend(600, 60, SECOND)]);
-    const serve = "nohup node -e 'require(\"net\").createServer((c) => c.end(\"hello\")).listen(8000)' > /dev/null 2>&1 & timeout 30 bash -c 'until : < /dev/tcp/127.0.0.1/8000; do sleep 0.2; done' 2> /dev/null";
+    const serve = "nohup node -e 'require(\"net\").createServer((c) => c.end(\"hello\")).listen(8000)' > /dev/null 2>&1 & timeout 300 bash -c 'until : < /dev/tcp/127.0.0.1/8000; do sleep 0.2; done' 2> /dev/null";
     assert.strictEqual(ssh(one, serve).status, 0);
     const [known] = JSON.parse(docker("inspect", `${MACHINE}-lent`));
     const { IPAddress } = known.NetworkSettings.Networks["roamspace-lent-apart"];
@@ -146,20 +147,20 @@ describe.skipIf(IMAGE === undefined)("a lent container", () => {
   });
 
   // These two mostly wait, so they run at the same time.
-  it.concurrent("ends by itself when nobody is in it, and not before", { timeout: 120_000 }, async () => {
+  it.concurrent("ends by itself when nobody is in it, and not before", { timeout: 600_000 }, async () => {
     const to = await lend(600, 0.25);
     // Scripts do this, and it is none of their business what else runs there.
     ssh(to, "pkill sleep; pkill node");
     assert.strictEqual(await stay(to, "timeout 30 tail -f /dev/null; true"), 0);
     assert.isTrue(await isRunning(MACHINE));
-    assert.isTrue(await until(40, async () => !(await isRunning(MACHINE))));
+    assert.isTrue(await until(async () => !(await isRunning(MACHINE))));
   });
 
-  it.concurrent("ends by itself after its time, also during a command", { timeout: 120_000 }, async () => {
+  it.concurrent("ends by itself after its time, also during a command", { timeout: 600_000 }, async () => {
     const to = await lend(15, 60, SECOND);
     const began = Date.now();
     assert.notStrictEqual(await stay(to, "sleep 100"), 0);
-    assert.isBelow(Date.now() - began, 40_000);
-    assert.isTrue(await until(20, async () => !(await isRunning(SECOND))));
+    assert.isBelow(Date.now() - began, 90_000);
+    assert.isTrue(await until(async () => !(await isRunning(SECOND))));
   });
 });

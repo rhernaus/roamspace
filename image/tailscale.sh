@@ -9,9 +9,12 @@ daemon() {
   mkdir -p /state/tailscale
   setsid /opt/roamspace/tailscale/tailscaled --tun=userspace-networking --statedir=/state/tailscale \
     --socket="$socket" --port=0 > /tmp/tailscaled.log 2>&1 < /dev/null &
-  for _ in $(seq 100); do
+  # For five minutes, unless it has ended.
+  local pid=$!
+  for _ in $(seq 1500); do
     [ -S "$socket" ] && return
-    sleep 0.1
+    kill -0 "$pid" 2> /dev/null || break
+    sleep 0.2
   done
   tail -n 3 /tmp/tailscaled.log >&2
   return 1

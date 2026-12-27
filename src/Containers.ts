@@ -199,6 +199,11 @@ const SYSTEM_CALLS = {
     { names: ["add_key", "keyctl", "request_key"], action: "SCMP_ACT_ERRNO", errnoRet: 38 },
   ],
 };
+/**
+ * How often to look if something is ready, twice or four times a second: for five minutes, because a busy disk can make anything
+ * slow. Each place stops at once if the container has ended.
+ */
+const UNTIL_READY = 1200;
 const LENT = "-lent";
 const LENT_NETWORK = "roamspace-lent-apart";
 
@@ -394,7 +399,7 @@ const make = Effect.fn("WorkspaceContainers.make")(function* (options: Container
       "-c",
       DOCKERD,
     ]);
-    for (let attempt = 0; attempt < 120; attempt += 1) {
+    for (let attempt = 0; attempt < UNTIL_READY; attempt += 1) {
       if (yield* fs.exists(socket).pipe(Effect.orElseSucceed(() => false))) return;
       if (attempt % 8 === 7 && (yield* both(spec.id)).helper !== "running") break;
       yield* Effect.sleep("250 millis");
@@ -650,7 +655,7 @@ const make = Effect.fn("WorkspaceContainers.make")(function* (options: Container
             ),
           ),
         );
-    for (let attempt = 0; attempt < 480; attempt += 1) {
+    for (let attempt = 0; attempt < UNTIL_READY; attempt += 1) {
       if (yield* fs.exists(runtime).pipe(Effect.orElseSucceed(() => false))) {
         if (spec.docker)
           // The supervisor tries again and reports it. Work goes on without.
@@ -870,7 +875,7 @@ const make = Effect.fn("WorkspaceContainers.make")(function* (options: Container
         "--",
         `${PROGRAMS}/bin/start-lent`,
       ]);
-      for (let attempt = 0; attempt < 40; attempt += 1) {
+      for (let attempt = 0; attempt < UNTIL_READY / 2; attempt += 1) {
         const script = ": < /dev/tcp/127.0.0.1/2222 && cut -d' ' -f1,2 /state/ssh/host.pub";
         const answer = yield* Effect.result(call(operation, ["exec", name, "bash", "-c", script]));
         if (answer._tag === "Success") {
