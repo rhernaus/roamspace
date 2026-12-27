@@ -500,19 +500,26 @@ def screen() -> dict:
     conn = socket.socket(socket.AF_UNIX)
     # It starts by itself, and again if it ended. Not longer, because an agent gives up on a tool after a minute. Without control
     # groups of its own, this workspace has no screens at all.
-    end = time.monotonic() + (50 if had_one or os.path.exists(DIVIDED) else 0)
+    end = time.monotonic() + 50
     while True:
         with contextlib.suppress(OSError):
             conn.connect(SOCK)
             break
-        if time.monotonic() < end:
+        if time.monotonic() < end and (had_one or os.path.exists(DIVIDED)):
             time.sleep(0.1)
             continue
         conn.close()
         raise RuntimeError("This workspace has no screens. Just after a start, try again in a minute. If that does not help, see "
                            "/tmp/session.log and /var/log/roamspace.log, and tell the user.")
     mine.update(conn=conn, io=conn.makefile("rw"))
-    mine.update(ask({"op": "create", "label": os.path.basename(os.getcwd()), "session": session}))
+    conn.settimeout(max(5, end - time.monotonic()))
+    try:
+        mine.update(ask({"op": "create", "label": os.path.basename(os.getcwd()), "session": session}))
+    except TimeoutError:
+        mine.clear()
+        conn.close()
+        raise RuntimeError("Your screen is slow to start, such as with a busy disk. Try again in a minute.") from None
+    conn.settimeout(None)
     if had_one:
         had_one = False
         raise RuntimeError("Your screen was gone, with all programs on it. You have a new, empty one now. "

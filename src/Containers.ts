@@ -399,7 +399,7 @@ const make = Effect.fn("WorkspaceContainers.make")(function* (options: Container
       "-c",
       DOCKERD,
     ]);
-    // Not longer than 100 seconds. The workspace works without it, and a save waits for its lock for 150.
+    // Not longer than 100 seconds. The workspace works without it, and a save waits meanwhile.
     for (let attempt = 0; attempt < 400; attempt += 1) {
       if (yield* fs.exists(socket).pipe(Effect.orElseSucceed(() => false))) return;
       if (attempt % 8 === 7 && (yield* both(spec.id)).helper !== "running") break;
