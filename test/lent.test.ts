@@ -132,7 +132,7 @@ describe.skipIf(IMAGE === undefined)("a lent container", () => {
 
   it("lends to two workspaces at the same time, which cannot reach each other", { timeout: 120_000 }, async () => {
     const [one, two] = await Promise.all([lend(600, 60), lend(600, 60, SECOND)]);
-    const serve = "nohup node -e 'require(\"net\").createServer((c) => c.end(\"hello\")).listen(8000)' > /dev/null 2>&1 & sleep 2";
+    const serve = "nohup node -e 'require(\"net\").createServer((c) => c.end(\"hello\")).listen(8000)' > /dev/null 2>&1 & timeout 30 bash -c 'until : < /dev/tcp/127.0.0.1/8000; do sleep 0.2; done' 2> /dev/null";
     assert.strictEqual(ssh(one, serve).status, 0);
     const [known] = JSON.parse(docker("inspect", `${MACHINE}-lent`));
     const { IPAddress } = known.NetworkSettings.Networks["roamspace-lent-apart"];
