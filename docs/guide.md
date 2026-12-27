@@ -21,7 +21,11 @@ minutes. A machine that only [lends](#run-commands-on-other-machines) needs no b
 
 ```sh
 roamspace setup --login agents.env
-# Now make the disk with btrfs, as described below
+```
+
+Now make [the disk with btrfs](#a-disk-with-btrfs), unless you have one. Then:
+
+```sh
 roamspace create demo
 ```
 
@@ -271,6 +275,7 @@ that you have.
    ```bash
    bash -ec ' # It stops at the first error.
      PATH=$PATH:/usr/sbin:/sbin # For mkfs.btrfs on Debian.
+     sudo true # Asks for your password before anything changes.
      cd ~/.roamspace
      fallocate -l 100G workspaces.btrfs
      mkfs.btrfs workspaces.btrfs

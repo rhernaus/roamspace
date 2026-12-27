@@ -158,7 +158,11 @@ mkdir -p ~/.local/bin && new=$(mktemp -d) && cd "$new" &&
 ```sh
 # The file has your API keys. With a subscription, leave out --login
 roamspace setup --login ~/agents.env
-# Then make the disk with btrfs
+```
+
+Now make [the disk with btrfs](docs/guide.md#a-disk-with-btrfs), unless you have one. Then:
+
+```sh
 roamspace create demo
 # Or with --tailscale
 roamspace connect demo --for you@example.com
