@@ -116,7 +116,8 @@
       pass("keyup", { code: one });
       lifted.push(one);
     }
-    type(text);
+    // With the bar's Shift. The X server lets Shift go for a small letter.
+    type(document.querySelector("[data-key$=ShiftLeft]").ariaPressed === "true" ? text.toUpperCase() : text);
     letGo();
   };
   const locksOf = (event) => ({ modifierCapsLock: event.getModifierState("CapsLock"), modifierNumLock: event.getModifierState("NumLock") });

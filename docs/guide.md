@@ -7,7 +7,7 @@
 | Change machines | [Move](#add-a-machine-move-a-workspace) · [Bring projects and threads](#bring-projects-and-threads-along) · [Bring a large project](import.md) · [After a breakdown](#when-a-machine-is-lost) |
 | Work elsewhere | [Commands where only you can log in](#run-commands-where-only-you-can-log-in) |
 | Change a workspace | [Agents](#other-agents-and-accounts) · [Screens](#screens-for-agents) · [What agents can change](#what-agents-can-change) · [GPU](#gpu-and-virtual-machines) · [Automatic updates](#automatic-updates) · [Docker](#docker-in-a-workspace) · [Your own image](#your-own-image) |
-| Look after it | [Update](updates.md) · [Check](#check-your-machines) · [Delete](#delete) · [Remove roamspace](#remove-roamspace) |
+| Look after it | [Update](updates.md) · [Check](#check-your-machines) · [Make room](#make-room-on-a-machine) · [Delete](#delete) · [Remove roamspace](#remove-roamspace) |
 
 ## Set up the first machine
 
@@ -55,7 +55,7 @@ everything in `~/.roamspace/storage`. The saves in it are encrypted.
 | **If that machine breaks** | You need [a second copy](#a-second-copy), or all saves are gone | The saves are safe |
 | **Rented machines and `relay.sh`** | Only [with an address on the internet](#an-address-on-the-internet), or on your tailnet | They work |
 
-Old saves stay until you delete the workspace, so the folder grows: look with `du -sh ~/.roamspace/storage`.
+How large is it? Look with `du -sh ~/.roamspace/storage`. [Which old saves stay](#delete-old-saves) is your choice.
 
 The first `roamspace machine add` gives the storage an address on your tailnet, with `tailscale serve`. If Tailscale does
 not allow that, roamspace shows the command to run.
@@ -227,8 +227,8 @@ tar -c notes | ssh my-server '~/.local/bin/roamspace exec demo -- tar -x -C /sta
 Work goes on during a save: roamspace takes a snapshot of the workspace's disk, and uploads what changed.
 
 `roamspace save demo` shows until when the last save has your work, and any problem. If the storage cannot be reached, work goes
-on and saves resume later. Old saves stay there, so you can [get a file back](#get-a-file-or-folder-back). To limit how many, [delete old
-ones](#delete-old-saves).
+on and saves resume later. From older saves, you can [get a file back](#get-a-file-or-folder-back). [Which of them stay](#delete-old-saves) is
+your choice.
 
 **Every file is saved and moves,** wherever it is in the workspace, also sign-ins. Only `/tmp` is not. Most caches are there, so
 downloads and builds can take longer after a restart.
@@ -245,6 +245,7 @@ is done.
 | `workspace-restore docs` | Puts the folder `docs` back from the newest save that has it. Is it still there? Then the older one comes beside it, as `docs.from-1a2b3c4d` |
 | `workspace-restore --list notes.md` | Shows the versions of a file, or saves that can have a folder |
 | `workspace-restore --save 1a2b3c4d notes.md` | Gets the version of that save |
+| `workspace-restore --before "2026-12-20 15:00" notes.md` | Gets it from the newest save before that time that has it, in the time zone of the workspace. `yesterday` and `"3 hours ago"` work too |
 | `workspace-save` | Makes a save now, such as before something risky |
 
 **Or do it yourself,** on any machine that you added. This also works if the workspace runs elsewhere, or not at all:
@@ -252,21 +253,26 @@ is done.
 ```sh
 roamspace restore demo workspaces/site/notes.md                 # shows its versions
 roamspace restore demo workspaces/site/notes.md --to ~/restored # add --save <id> for an older one
+roamspace restore demo workspaces/site/notes.md --to ~/restored --before "2026-12-20 15:00" # in the time zone of this machine
 ```
+
+`yesterday` is this time yesterday. The output says which save it took.
 
 It can be any file, such as `/etc/hosts`. Without a slash at the start, a path is in `/state`. What came and went between two saves
 is in none. A save from before 0.18.0 only has `/state`.
 
 ### Delete old saves
 
-All saves stay, until you choose what to keep. This is one choice, for all your workspaces and on all your machines:
+**A new setup deletes old saves by itself.** Did you set up before 0.20.0? Then all saves stay, until you choose what to keep. This is one
+choice, for all your workspaces and on all your machines. A new setup begins with this one:
 
 ```sh
 roamspace thin --days 2 --daily 30 --monthly 12
 ```
 
 It keeps all saves of the last 2 days, then the last one of each day for 30 days, and then the last one of each month for
-12 months. The newest save of a workspace always stays, and so does the last one from before those 2 days. First it says how many saves this deletes, and asks.
+12 months. The newest save of a workspace always stays, and so does the last one from before those 2 days. If you run it, it first says how many saves
+this deletes, and asks.
 
 **roamspace then does it every day,** on the machine that has the workspace. `roamspace thin` shows your choice, and
 counts in the storage how many saves still have to go. If deleting fails, `roamspace list` says why, and it is tried again
@@ -275,6 +281,34 @@ every hour. `roamspace thin --off` keeps all saves again.
 - **New saves wait meanwhile,** mostly for some seconds, and sometimes for minutes.
 - **A workspace that you released** loses its old saves too, from a day later. The machine that had it last does that.
 - **Each machine needs roamspace 0.18.0 or newer.** One that is off, or lost, deletes nothing.
+
+### Damaged saves
+
+**Once a week, roamspace checks the saves of each workspace,** on the machine that has it, while no agent works. New saves do not wait for
+that. It looks if everything is there, and reads a 26th of the data, so all of it in half a year. With 100 GB of saves, that is about 4 GB each week,
+and the lists of all files. Does your provider ask money for reading? At $0.09 per GB, those 4 GB cost about $0.35.
+
+**Is something damaged?** Then `roamspace list` says so, and agents tell you. The workspace itself still works, but it may not start on
+another machine. So leave it where it is, and make new saves:
+
+1. Do you still need something from an older save? [Get it back](#get-a-file-or-folder-back) first. Most of it mostly still works.
+2. On the machine that has the workspace, stop the service. Work goes on: `systemctl --user stop roamspace`
+3. Set the damaged saves aside. The message names their folder, such as `saves-1a2b…`. If one of your machines keeps the storage, do this there:
+
+   ```sh
+   mv ~/.roamspace/storage/data/*/*/saves-1a2b… ~/damaged-saves
+   ```
+
+   In an S3 bucket, rename or delete that folder with the tools of your provider.
+4. Start the service again, and make a save. It uploads everything once:
+
+   ```sh
+   systemctl --user start roamspace
+   roamspace save demo --now
+   ```
+
+About ten minutes after its start, the service checks again as soon as no agent works, and the message goes. You can then delete the damaged saves. Damage often comes from a disk
+that is failing, so look at that too.
 
 ### A disk with btrfs
 
@@ -339,8 +373,8 @@ Nothing takes over by itself, because a silent machine may still be working. If 
 3. Run `roamspace connect demo` again, with the option you used before. If a device still shows the workspace as
    offline, press **Reconnect**.
 
-If the lost machine returns, it stops its copy and keeps the files. `roamspace list` there shows where. If it also had the
-storage, it [needs your help for that](#another-machine-for-the-storage).
+If the lost machine returns, it stops its copy and keeps the files. `roamspace list` there shows where, and [this deletes
+them](#make-room-on-a-machine). If it also had the storage, it [needs your help for that](#another-machine-for-the-storage).
 
 **Was it stolen, or do you not use it anymore?** Then take away its access to your saves. On the machine that keeps the storage now, or
 on any if you have an S3 bucket:
@@ -811,6 +845,27 @@ can go [to another machine](#run-commands-on-other-machines). See also the [know
 The service `roamspace` on each machine runs `roamspace run`, which keeps the workspaces running and saves them. Its log is in
 `journalctl --user -u roamspace`.
 
+**When memory is full:** all workspaces on a machine together can use 90% of its memory, with their Docker and [what the machine
+lends](#lend-your-own-machines). The rest is for the machine itself. At that limit, the system ends the program that takes the most,
+such as a build. The workspace and T3 Code go on.
+
+## Make room on a machine
+
+**Old copies of workspaces** stay when one moves away or is [continued elsewhere](#when-a-machine-is-lost). `roamspace list` shows
+them. On that machine:
+
+```sh
+roamspace delete demo --old-copies
+```
+
+It says how much room that gives and whether the saves have all the work, and asks. The workspace itself and its saves stay. If it
+comes back later, the machine downloads it again. In a script, add `--yes`, and also `--force` for a copy with work that can be in no save.
+What [its Docker](#docker-in-a-workspace) has on the machine stays until you delete the workspace: images, and volumes from before
+0.20.0 that did not come along yet.
+
+**Images of older versions,** of 4 to 6 GB each, go by themselves within an hour. roamspace keeps the ones that it needs and the
+version before, so that you can go back to that. It never deletes images that you made or downloaded yourself.
+
 ## Time zone
 
 A new workspace has the time zone of the machine where you created it. For a server, that is often UTC. An older one stays
@@ -859,7 +914,8 @@ roamspace delete demo
 
 This deletes its threads, its code and all its saves, and cannot be undone. Run it on the machine that has the
 workspace, or on any if it is released. With `--force`, it also works if that machine is lost. Its entry in T3 Connect
-or Tailscale stays, and so do old files on other machines that ran it: run the same command there.
+or Tailscale stays, and so do old files on other machines that ran it: run the same command there. To delete only those, and keep the
+workspace, use [`--old-copies`](#make-room-on-a-machine).
 
 ## Remove roamspace
 
@@ -871,7 +927,7 @@ Otherwise, first run `podman unshare rm -rf ~/.roamspace/workspaces`, because it
 
 ```sh
 systemctl --user disable --now roamspace
-rm -r ~/.roamspace ~/.local/bin/roamspace ~/.config/systemd/user/roamspace.service
+rm -r ~/.roamspace ~/.local/bin/roamspace ~/.config/systemd/user/roamspace.{service,slice}
 ```
 
 **Does this machine keep the storage?** Then this also deletes the saves of all your workspaces, so first

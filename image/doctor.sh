@@ -25,8 +25,8 @@ waiting=/state/home/.local/state/roamspace/waiting
 [ ! -s $waiting ] || [ -e /state/no-updates ] || echo "-     Updates wait: $(cat $waiting)"
 ended=$(awk '$1 == "oom_kill" {print $2}' /sys/fs/cgroup/memory.events 2> /dev/null)
 [ "${ended:-0}" = 0 ] || echo "-     The memory was full: the system ended $ended programs in this workspace since its last start"
-memory=$(awk '/MemAvailable/ {print int($2 / 1048576)}' /proc/meminfo)
-if [ "$memory" -ge 2 ]; then ok "memory: $memory GB free"; else bad WARN "memory: $memory GB free" "Run less at the same time, or use \`away\`."; fi
+memory=$(awk '/MemTotal/ {total = $2} /MemAvailable/ {left = int(($2 - total / 10) / 1048576); print (left > 0 ? left : 0)}' /proc/meminfo) # See load.sh.
+if [ "$memory" -ge 2 ]; then ok "memory: $memory GB free for workspaces"; else bad WARN "memory: $memory GB free for workspaces" "Run less at the same time, or use \`away\`."; fi
 if [ "$(cat /proc/sys/fs/inotify/max_user_instances)" -ge 1024 ] && [ "$(cat /proc/sys/fs/inotify/max_user_watches)" -ge 524288 ]; then ok "file watchers"; else bad WARN "file watchers" "Dev servers can stop with \"too many open files\". \`roamspace doctor\` on the machine says what to do."; fi
 if timeout 10 docker info > /dev/null 2>&1; then ok "Docker"
 elif { read -r docker < /run/away/out/docker; } 2> /dev/null && [ "$docker" != off ]; then

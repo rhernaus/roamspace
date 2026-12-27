@@ -131,6 +131,13 @@ export interface Removal {
   readonly kept: ReadonlyArray<string>;
 }
 
+/** What is left on this machine of a workspace that moved away, or that was continued elsewhere. No start needs it. */
+export interface OldCopy {
+  readonly directory: string;
+  /** All its work is in the saves. */
+  readonly saved: boolean;
+}
+
 export interface StartResult {
   /** The machine that still held the workspace, after an explicit takeover. */
   readonly continuedFrom: string | null;
@@ -169,6 +176,8 @@ export interface WorkspaceStatus {
   readonly name: string;
   readonly phase: Lease["phase"];
   readonly kept: ReadonlyArray<string>;
+  /** Old copies here with work that is all in the saves. */
+  readonly old: ReadonlyArray<string>;
   readonly container: WorkspaceContainers.ContainerStatus | "unknown";
   /** Null when the bucket has none, undefined when the bucket did not answer. */
   readonly record: Omit<WorkspaceRecords.WorkspaceRecord, "claim"> | null | undefined;
@@ -219,6 +228,8 @@ export class WorkspaceHost extends Context.Service<
       readonly name: string;
       readonly file: string;
       readonly save?: string | undefined;
+      /** Only saves until then, in milliseconds. */
+      readonly before?: number | undefined;
       readonly directory: string;
       readonly for: "workspace" | "owner";
     }) => Effect.Effect<WorkspaceSaves.Save & WorkspaceSaves.Entry, WorkspaceHostError>;
@@ -231,12 +242,26 @@ export class WorkspaceHost extends Context.Service<
     ) => Effect.Effect<{ readonly saves: number; readonly surplus: number }, WorkspaceHostError>;
     /** Deletes the old saves that `keep` does not need, and says how many. Null if that is not up to this machine now. */
     readonly thin: (name: string, keep: Keep) => Effect.Effect<number | null, WorkspaceHostError>;
+    /**
+     * Checks its saves, and reads one part of their data. Says what is damaged, or null. "elsewhere" if this machine does not have the
+     * workspace, and "later" while an agent works or the storage does not answer.
+     */
+    readonly check: (name: string, part: number) => Effect.Effect<"elsewhere" | "later" | { readonly damage: string | null }, WorkspaceHostError>;
     /** What `remove` would delete, or why it would refuse. Changes nothing. */
     readonly planRemoval: (input: RemovalInput) => Effect.Effect<Removal, WorkspaceHostError>;
     /** Carries out `planned`, or refuses if it would now do more. Repeat it after an interruption. */
     readonly remove: (
       input: RemovalInput & { readonly planned: Removal },
     ) => Effect.Effect<void, WorkspaceHostError>;
+    /** The old copies here, which `removeCopies` deletes, and how many bytes that frees at least, if this machine can tell. */
+    readonly oldCopies: (
+      name: string,
+    ) => Effect.Effect<{ readonly copies: ReadonlyArray<OldCopy>; readonly frees: number | undefined }, WorkspaceHostError>;
+    /**
+     * Deletes exactly these old copies, and nothing in the storage. Refuses if they are not the ones that are here now. What its Docker
+     * has on this machine stays: volumes from before 0.20.0 can wait there, and no save has those.
+     */
+    readonly removeCopies: (name: string, planned: ReadonlyArray<OldCopy>) => Effect.Effect<void, WorkspaceHostError>;
     /** One supervision step. Safe to repeat after any interruption. */
     readonly supervise: (name: string) => Effect.Effect<SupervisedState, WorkspaceHostError>;
     readonly runs: (
@@ -378,6 +403,39 @@ const make = Effect.fn("WorkspaceHost.make")(function* (options: {
     lease.phase === "running" &&
     lease.saves !== undefined &&
     (record.saves ?? 0) < lease.saves;
+
+  /**
+   * The storage went back to before this machine released it. Then nobody can tell which files are the newest. By the
+   * number of saves, because each start has a claim of its own. One from before 0.18.0 has no number.
+   */
+  const isOlder = (record: WorkspaceRecords.WorkspaceRecord, lease: Lease) =>
+    (record.saves ?? 0) < (lease.saves ?? 0) ||
+    // Another machine went on from the older one.
+    (record.saves !== undefined && record.saves === lease.saves && !lease.saved.includes(record.snapshot ?? "")) ||
+    (record.state === "active" && lease.phase === "released" && lease.current?.claim === record.claim);
+
+  /**
+   * What `lease` still names here without a need: the copies that it kept, and the last one, if this machine lost the workspace or
+   * released it to another. `without` goes on naming that last one, so that a new workspace with this name gets nothing of its Docker.
+   */
+  const copiesOf = Effect.fn("WorkspaceHost.copiesOf")(function* (name: string, lease: Lease, stored: WorkspaceRecords.StoredRecord) {
+    const { current, kept, phase } = lease;
+    const isLost = current !== null && lease.pending.length === 0 && !owns(stored, lease);
+    const last = isLost && (yield* local(fs.exists(stateDir(name, current.state)))) ? current : undefined;
+    const isSaved =
+      phase === "released" &&
+      last?.workspace === stored.record.workspace &&
+      // Before 0.18.0, no save had the folder `cache`.
+      last.disk === true &&
+      stored.record.snapshot !== null &&
+      !kept.includes(last.state) &&
+      !isOlder(stored.record, lease);
+    const copies = [...new Set([...kept, ...(last === undefined ? [] : [last.state])])].map(
+      (state): OldCopy => ({ directory: stateDir(name, state), saved: isSaved && state === last.state }),
+    );
+    const without: Lease = { ...lease, kept: [], ...(isLost ? { phase: "released" } : {}) };
+    return { copies, without, isLost };
+  });
 
   /** False if they are gone, such as with a disk that is not mounted or a backup that left them out. */
   const hasFiles = Effect.fn("WorkspaceHost.hasFiles")(function* (
@@ -693,14 +751,7 @@ const make = Effect.fn("WorkspaceHost.make")(function* (options: {
             yield* claim(name, lease, lease.current!, stored, record, ready);
             return { continuedFrom: null };
           }
-          // The storage went back to before this machine released it. Then nobody can tell which files are the newest. By the
-          // number of saves, because each start has a claim of its own. One from before 0.18.0 has no number.
-          const isOlder =
-            (record.saves ?? 0) < (lease.saves ?? 0) ||
-            // Another machine went on from the older one.
-            (record.saves !== undefined && record.saves === lease.saves && !lease.saved.includes(record.snapshot ?? "")) ||
-            (record.state === "active" && lease.phase === "released" && lease.current?.claim === record.claim);
-          const mine = isOlder && lease.phase !== "running" && lease.current?.workspace === record.workspace ? lease.current : undefined;
+          const mine = isOlder(record, lease) && lease.phase !== "running" && lease.current?.workspace === record.workspace ? lease.current : undefined;
           if (mine !== undefined && input.continueFromLastSave !== true)
             return yield* refuse(
               "owned-elsewhere",
@@ -947,20 +998,30 @@ const make = Effect.fn("WorkspaceHost.make")(function* (options: {
     },
   );
 
+  /** The saves that someone means, the oldest first: that one, or the last ones, until `before` if there is one. Never none. */
+  const choose = Effect.fn("WorkspaceHost.choose")(function* (
+    name: string,
+    { save, before = Infinity }: { readonly save?: string | undefined; readonly before?: number | undefined },
+  ) {
+    const { workspace } = (yield* existing(name)).record;
+    const all = (yield* saves.all(workspace)).filter(({ at }) => at <= before);
+    const chosen = save === undefined ? all.slice(-MOST_SEARCHED) : all.filter(({ id }) => id.startsWith(save));
+    if (save !== undefined && chosen.length !== 1)
+      return yield* refuse("missing", `${name} has no save ${save}. It may be deleted by now.`);
+    if (chosen.length === 0) return yield* refuse("missing", `${name} has no save ${before === Infinity ? "yet" : "from before that time"}.`);
+    return { workspace, chosen };
+  });
+
   /** One at a time, so that each knows how much room there is. */
   const copying = yield* Semaphore.make(1);
   const bring: WorkspaceHost["Service"]["bring"] = Effect.fn("WorkspaceHost.bring")(
-    function* ({ name, file, save, directory, for: whom }) {
-      const { workspace } = (yield* existing(name)).record;
-      const all = yield* saves.all(workspace);
-      const chosen = save === undefined ? all.slice(-MOST_SEARCHED) : all.filter(({ id }) => id.startsWith(save));
-      if (save !== undefined && chosen.length !== 1)
-        return yield* refuse("missing", `${name} has no save ${save}. It may be deleted by now.`);
+    function* ({ name, file, save, before, directory, for: whom }) {
+      const { workspace, chosen } = yield* choose(name, { save, before });
       const found = yield* newestWith(workspace, chosen, file);
       if (found === undefined)
         return yield* refuse(
           "missing",
-          save === undefined ? `None of the last ${chosen.length} saves of ${name} has ${file}.` : `Save ${save} does not have ${file}.`,
+          save === undefined ? `None of the last ${chosen.length} saves of ${name}${before === undefined ? "" : " before that time"} has ${file}.` : `Save ${save} does not have ${file}.`,
         );
       return yield* copying.withPermits(1)(
         Effect.gen(function* () {
@@ -1024,6 +1085,17 @@ const make = Effect.fn("WorkspaceHost.make")(function* (options: {
     if (chosen === undefined) return null;
     yield* saves.thin(chosen.workspace, chosen.surplus);
     return chosen.surplus.length;
+  });
+
+  const check: WorkspaceHost["Service"]["check"] = Effect.fn("WorkspaceHost.check")(function* (name, part) {
+    const stored = yield* Effect.orElseSucceed(records.read(name), () => null);
+    if (stored === null) return "later";
+    const lease = yield* readLease(name);
+    if (!exists(stored) || !owns(stored, lease) || stored.record.state !== "active") return "elsewhere";
+    if ((yield* runs(name)).busy > 0) return "later";
+    const { workspace } = stored.record;
+    const found = yield* saves.check(workspace, part);
+    return { damage: found === null ? null : `${WorkspaceSaves.savesPrefix(workspace).slice(0, -1)}: ${found}` };
   });
 
   const release = Effect.fn("WorkspaceHost.release")(function* (name: string) {
@@ -1132,7 +1204,7 @@ const make = Effect.fn("WorkspaceHost.make")(function* (options: {
           const lease = yield* readLease(name);
           if (lease?.deleting !== workspace || lease.pending.length > 0) return;
           yield* removeUnused(name, lease);
-          for (const entry of ["states", "problem.json", "lease.json"])
+          for (const entry of ["states", "problem.json", "checked.json", "lease.json"])
             yield* local(discard(path.join(root(name), entry)));
         }),
       );
@@ -1200,6 +1272,35 @@ const make = Effect.fn("WorkspaceHost.make")(function* (options: {
     return plan;
   });
 
+  const lookAtCopies = Effect.fn("WorkspaceHost.lookAtCopies")(function* (name: string) {
+    const stored = yield* records.read(name);
+    const found = yield* readLease(name);
+    if (!exists(stored))
+      return yield* refuse("missing", `There is no workspace named ${name} in your storage. If this machine has files of a deleted one, run \`roamspace delete ${name}\`.`);
+    if (found === undefined) return undefined;
+    const lease = settled(found, stored);
+    return { ...(yield* copiesOf(name, lease, stored)), id: lease.id };
+  });
+  const oldCopies = Effect.fn("WorkspaceHost.oldCopies")(function* (name: string) {
+    const copies = (yield* lookAtCopies(name))?.copies ?? [];
+    return { copies, frees: copies.length === 0 ? 0 : yield* contents.frees(copies.map(({ directory }) => directory), containers.asRoot) };
+  });
+  const removeCopies = Effect.fn("WorkspaceHost.removeCopies")(function* (name: string, planned: ReadonlyArray<OldCopy>) {
+    yield* exclusively(
+      name,
+      Effect.gen(function* () {
+        const now = yield* lookAtCopies(name);
+        if (now === undefined || JSON.stringify(now.copies) !== JSON.stringify(planned))
+          return yield* refuse("changed", `${name} changed since you confirmed, so nothing was deleted. Run the command again.`);
+        // A copy that lost its workspace can still run, if the service did not look yet.
+        if (now.isLost) yield* containers.stop(now.id);
+        // The lease goes last. After an interruption, the list still shows them, and a repeated command deletes the rest.
+        yield* removeUnused(name, now.isLost ? { ...now.without, current: null } : now.without);
+        yield* keep(name, now.without);
+      }),
+    );
+  });
+
   const requireLocal = Effect.fn("WorkspaceHost.requireLocal")(function* (name: string) {
     const lease = yield* readLease(name);
     if (lease?.current == null) return yield* refuse("missing", `${name} is not on this machine.`);
@@ -1243,6 +1344,8 @@ const make = Effect.fn("WorkspaceHost.make")(function* (options: {
       name,
       phase: lease?.phase ?? "idle",
       kept: (lease?.kept ?? []).map((state) => stateDir(name, state)),
+      old:
+        lease === undefined || !exists(stored) ? [] : (yield* copiesOf(name, lease, stored)).copies.flatMap(({ directory, saved }) => (saved ? [directory] : [])),
       container,
       record:
         answer._tag === "Failure"
@@ -1298,8 +1401,11 @@ const make = Effect.fn("WorkspaceHost.make")(function* (options: {
     erase: (directory) => Effect.ignore(containers.erase(directory)),
     weighKeep,
     thin,
+    check,
     planRemoval,
     remove,
+    oldCopies,
+    removeCopies,
     supervise,
     runs,
     chat,

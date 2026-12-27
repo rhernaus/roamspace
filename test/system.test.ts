@@ -568,8 +568,9 @@ it("tells an agent after a command that the memory was full or that the machine 
   machine(1, 8, 0, 0);
   assert.match(hears("PostToolUseFailure"), /^The memory was full, so the system ended 1 of the programs in this workspace\. Run heavy/u);
   assert.strictEqual(hears(), "");
-  machine(3, 1.5, 0, 0);
-  assert.match(hears(), /ended 2 of the programs in this workspace\. This machine is almost out of memory: less than 2 GB is free\. Run heavy/u);
+  // More than 3 GB of the 32 are not for workspaces.
+  machine(3, 5, 0, 0);
+  assert.match(hears(), /ended 2 of the programs in this workspace\. This machine has almost no memory left for its workspaces\. Run heavy/u);
   machine(3, 8, 40, cpus);
   assert.strictEqual(hears(), "");
   later();

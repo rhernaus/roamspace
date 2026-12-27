@@ -56,6 +56,7 @@ import { CLOUDS, forAgents } from "./providers.ts";
 import { type Access, bootScript, enter, imagesOnly, sshFiles } from "./rented.ts";
 import { answerSaved, type SavedPorts } from "./saved.ts";
 import { type Answer as SaveAnswer, makeSaveNow } from "./saveNow.ts";
+import { Checked, makeChecking } from "./checking.ts";
 import { makePolicy, makeThinning } from "./thinning.ts";
 import * as WorkspaceSaves from "./Saves.ts";
 import { installTool } from "./tool.ts";
@@ -150,6 +151,12 @@ const Problem = Schema.Struct({ detail: Schema.optionalKey(Schema.String), docke
 
 const SERVICE = "roamspace.service";
 const STORAGE_SERVICE = "roamspace-storage.service";
+/**
+ * For all workspaces here together, with their Docker and what this machine lends. The rest stays free for the machine itself, which
+ * otherwise stops answering. An owner who wants another limit has `systemctl --user edit` for that.
+ */
+const SLICE_UNIT = "[Unit]\nDescription=roamspace: the workspaces\n\n[Slice]\nMemoryMax=90%\n";
+const TIDY_EVERY = "1 hour";
 /** The questions that src/saved.ts answers. */
 const SAVED: ReadonlySet<string> = new Set(["save", "saves", "restore", "restored"]);
 const SHARE_IMAGES_EVERY_MS = 60_000;
@@ -620,6 +627,11 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
           storedKey === undefined && invite.saveKey !== null ? Effect.ignore(fs.remove(files.saveKey)) : Effect.void,
         ),
       );
+      // Only with a new save key: whoever has one already has a setup, which goes on as it was.
+      if (existing === undefined && invite.saveKey === null)
+        yield* makePolicy(Context.get(ports, WorkspaceRecords.WorkspaceRecords)).begin.pipe(
+          Effect.mapError((cause) => new WorkspaceSetupError({ detail: cause.message, cause })),
+        );
       // Another machine keeps it now. This older copy must never decide again who runs what. If this breaks off,
       // nothing starts here until the machine is added again.
       if (own === undefined && kept !== undefined) {
@@ -1408,20 +1420,50 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
       Effect.orElseSucceed(() => ({})),
     );
 
+  const checkedFile = (name: string) => path.join(files.workspaces, name, "checked.json");
+  const lastCheck = (name: string) => Effect.orElseSucceed(load(checkedFile(name), Checked), () => undefined);
+
   const saveNow = Effect.fn("WorkspaceMachine.saveNow")(function* (name: string) {
     yield* ensureService;
     const id = yield* saveAsks.ask(name).pipe(Effect.mapError(failed("Could not ask the service.")));
     return { hear: saveAsks.hear(name, id), forget: saveAsks.forget(name, id) };
   });
 
+  /** Containers that are in it already get the limit at once. */
+  const limitMemory = Effect.gen(function* () {
+    const unit = path.join(NodeOS.homedir(), ".config/systemd/user", WorkspaceContainers.SLICE);
+    if ((yield* Effect.orElseSucceed(fs.readFileString(unit), () => "")) === SLICE_UNIT) return;
+    yield* storeText(unit, SLICE_UNIT);
+    yield* succeeds(["systemctl", "--user", "daemon-reload"]);
+  });
+
   const run = Effect.gen(function* () {
     const ports = yield* built;
     const workspaces = Context.get(ports, WorkspaceHost.WorkspaceHost);
+    yield* Effect.catch(limitMemory, (error) => Effect.logWarning(error.message));
+    yield* Effect.gen(function* () {
+      const images: Array<string> = [];
+      for (const name of yield* workspaces.local) {
+        const { record } = yield* workspaces.status(name);
+        // The storage does not answer, so nobody can tell what this one needs.
+        if (record === undefined) return;
+        if (record !== null) images.push(record.image);
+      }
+      const gone = yield* Context.get(ports, WorkspaceContainers.WorkspaceContainers).tidy(images);
+      if (gone.length > 0) yield* Effect.logInfo("Images of older versions deleted", { images: gone.join(", ") });
+    }).pipe(
+      Effect.catchCause((cause) => Effect.logWarning(cause)),
+      Effect.andThen(Effect.sleep(TIDY_EVERY)),
+      Effect.forever,
+      Effect.forkDetach,
+    );
     interface Progress extends SaveProgress {
       stepping: boolean;
       savingSince: number | null;
       /** Why old saves are still there. */
       old: string | null;
+      /** What the weekly check found. */
+      checked: string | null;
       lastSave: WorkspaceHost.Saved | undefined;
       failures: number;
       retryAt: number;
@@ -1441,7 +1483,7 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
       problem: string | null,
     ) {
       const { docker } = state;
-      const saves = (state.saves = together(problem, state.old));
+      const saves = (state.saves = together(problem, state.checked, state.old));
       const detail = together(saves, docker);
       if (state.reported === detail) return;
       state.reported = detail;
@@ -1585,9 +1627,23 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
           if (state !== undefined) state.old = problem;
         }),
     });
+    const checking = makeChecking({
+      names: workspaces.local,
+      last: lastCheck,
+      keep: (name, checked) => Effect.ignore(checked === undefined ? fs.remove(checkedFile(name)) : store(checkedFile(name), Checked, checked)),
+      check: workspaces.check,
+      report: (name, problem) =>
+        Effect.sync(() => {
+          const state = progress.get(name);
+          if (state !== undefined) state.checked = problem;
+        }),
+    });
+    // One after the other: a check would take what is being deleted for damage.
     yield* Effect.sleep(THIN_FIRST).pipe(
       Effect.andThen(
         thinning.pipe(
+          Effect.catchCause((cause) => Effect.logWarning(cause)),
+          Effect.andThen(checking),
           Effect.catchCause((cause) => Effect.logWarning(cause)),
           Effect.andThen(Effect.sleep(THIN_LOOK_EVERY)),
           Effect.forever,
@@ -1754,6 +1810,7 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
           stepping: false,
           savingSince: null,
           old: null,
+          checked: (yield* lastCheck(name))?.problem ?? null,
           lastSave: undefined,
           savedRuns: -1,
           savedAt: 0,

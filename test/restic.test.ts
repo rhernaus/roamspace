@@ -2,6 +2,7 @@
  * Finding, restoring and deleting old saves with the real restic, in a folder instead of a bucket. GitHub runs it with
  * the restic of src/Saves.ts. Without RESTIC, the path of that program, there is nothing to test.
  */
+import { randomBytes } from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
@@ -37,6 +38,9 @@ describe.skipIf(RESTIC === undefined)("restic", () => {
   const save = async (whole = false): Promise<WorkspaceSaves.Save> => ({ id: await Effect.runPromise(saves.backup({ ...input, whole, at: Date.now() })), at: 0, whole });
   const ids = async () => (await Effect.runPromise(saves.all("w1"))).map(({ id }) => id);
 
+  /** As after a start of the service. */
+  let build: () => Promise<WorkspaceSaves.WorkspaceSaves["Service"]>;
+
   beforeAll(async () => {
     NodeFS.mkdirSync(state);
     NodeFS.copyFileSync(RESTIC!, NodePath.join(bin, "restic"));
@@ -67,10 +71,8 @@ describe.skipIf(RESTIC === undefined)("restic", () => {
       ),
       Layer.provide(NodeServices.layer),
     );
-    saves = Context.get(
-      await Effect.runPromise(Layer.buildWithScope(layer, scope)),
-      WorkspaceSaves.WorkspaceSaves,
-    );
+    build = async () => Context.get(await Effect.runPromise(Layer.buildWithScope(layer, scope)), WorkspaceSaves.WorkspaceSaves);
+    saves = await build();
   });
   afterAll(() => {
     for (const folder of [root, bin]) NodeFS.rmSync(folder, { recursive: true, force: true });
@@ -143,6 +145,50 @@ describe.skipIf(RESTIC === undefined)("restic", () => {
     assert.strictEqual(await Effect.runPromise(saves.backup({ ...one, parent: first })), first);
     assert.deepStrictEqual((await Effect.runPromise(saves.all("w2"))).map(({ id }) => id), [first]);
   });
+
+  it("a check finds damage in the part that it reads, and new saves in an empty place are whole again", async () => {
+    const one = { ...input, workspace: "w3" };
+    const repository = NodePath.join(root, "saves-w3");
+    const check = (part: number) => Effect.runPromise(saves.check("w3", part % WorkspaceSaves.CHECK_PARTS));
+    NodeFS.writeFileSync(at("big"), randomBytes(3_000_000));
+    const first = await Effect.runPromise(saves.backup(one));
+    // Saves do not wait for a check, which finds nothing wrong with what they add.
+    const meanwhile = async () => {
+      for (let i = 0; i < 4; i += 1) {
+        put("meanwhile", String(i).repeat(3000));
+        await Effect.runPromise(saves.backup(one));
+      }
+    };
+    assert.deepStrictEqual(await Promise.all([check(0), check(1), check(2), meanwhile()]), [null, null, null, undefined]);
+
+    // One byte of a file that only has data. Its name says which part it is in.
+    const packs = NodeFS.readdirSync(NodePath.join(repository, "data"), { recursive: true, withFileTypes: true })
+      .filter((entry) => entry.isFile())
+      .map(({ parentPath, name }) => ({ file: NodePath.join(parentPath, name), name }));
+    const { file, name } = packs.reduce((most, entry) => (NodeFS.statSync(entry.file).size > NodeFS.statSync(most.file).size ? entry : most));
+    const bytes = NodeFS.readFileSync(file);
+    bytes[1000]! ^= 1;
+    NodeFS.chmodSync(file, 0o600);
+    NodeFS.writeFileSync(file, bytes);
+    const part = Number.parseInt(name.slice(0, 2), 16);
+    const [damage, other] = await Promise.all([check(part), check(part + 1)]);
+    assert.include(damage, name.slice(0, 8));
+    assert.notInclude(damage, "\n");
+    assert.isNull(other);
+    // One that is gone shows in each check.
+    NodeFS.rmSync(file, { force: true });
+    assert.include(await check(part + 1), name.slice(0, 8));
+
+    // What the guide says under Damaged saves.
+    NodeFS.renameSync(repository, NodePath.join(root, "damaged"));
+    saves = await build();
+    const again = await Effect.runPromise(saves.backup({ ...one, parent: first }));
+    assert.deepStrictEqual((await Effect.runPromise(saves.all("w3"))).map(({ id }) => id), [again]);
+    assert.isNull(await check(part));
+    const target = NodeFS.mkdtempSync(NodePath.join(root, "again-"));
+    await Effect.runPromise(saves.restore("w3", again, target));
+    assert.strictEqual(NodeFS.statSync(NodePath.join(target, "big")).size, 3_000_000);
+  }, 60_000);
 
   it("deletes the old saves that a setting does not need, and keeps the rest whole", async () => {
     const before = await ids();

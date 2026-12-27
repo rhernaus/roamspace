@@ -574,6 +574,9 @@ describe.skipIf(!able)("the pages for a person", { timeout: 300_000 }, () => {
     await one.sees("Heard ArrowLeft.");
     await user.ask("Input.insertText", { text: "z" });
     await one.sees("Heard z.");
+    await user.tap("[data-key$=ShiftLeft]");
+    await user.ask("Input.insertText", { text: "z" });
+    await one.sees("Heard Z.");
     const control = "[data-key$=ControlLeft]";
     for (const letter of ["a", "c"]) {
       await user.tap(control);

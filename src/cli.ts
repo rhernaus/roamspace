@@ -1,3 +1,4 @@
+import { spawnSync } from "node:child_process";
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
@@ -34,7 +35,7 @@ import * as WorkspaceMachine from "./Machine.ts";
 import { WorkspaceStorage } from "./Records.ts";
 import { lineFor } from "./relay.ts";
 import { TESTED_T3 } from "./t3.ts";
-import type { Keep } from "./thinning.ts";
+import { type Keep, KEEP } from "./thinning.ts";
 
 const nameArgument = Argument.String("name").pipe(
   Argument.withDescription("Workspace name: lowercase letters, digits and dashes."),
@@ -157,6 +158,9 @@ const setupCommand = Command.make("setup", {
             `\nIt keeps the saves of all your workspaces, in ${keeps}. So leave this machine on, and keep a second copy. This says how:\n  https://github.com/rhernaus/roamspace/blob/main/docs/guide.md#a-second-copy`,
           );
         if (first && Option.isNone(flags.saveKey)) {
+          yield* Console.log(
+            `\nOld saves are deleted by themselves. Each workspace keeps ${describeKeep(KEEP)}. To keep all: roamspace thin --off. To choose something else: roamspace thin --help`,
+          );
           const warning = "Without it nobody can open your saves, and it cannot be recovered";
           // What an agent or a script runs ends up in a transcript.
           yield* Console.log(
@@ -379,6 +383,34 @@ const restartCommand = Command.make("restart", {
   ),
 );
 
+const deleteOldCopies = Effect.fn("cli.deleteOldCopies")(function* (
+  host: WorkspaceHost["Service"],
+  { name, yes, force }: { readonly name: string; readonly yes: boolean; readonly force: boolean },
+) {
+  const { copies, frees } = yield* host.oldCopies(name);
+  if (copies.length === 0) return yield* Console.log(`This machine has no old copies of ${name}.`);
+  const isAllSaved = copies.every(({ saved }) => saved);
+  yield* Console.log(
+    [
+      `Old copies of ${name} on this machine:`,
+      ...copies.map(({ directory, saved }) => `  ${directory}\n    ${saved ? "All its work is in the saves." : "It can have work that is in NO save."}`),
+      `${frees === undefined ? "This machine cannot tell how much room that frees." : `Without them, at least ${sizeOf(frees)} more is free.`} The workspace itself and its saves stay.`,
+      "What its Docker has on this machine stays too: images, and volumes from before 0.20.0 that wait until it starts here again.",
+    ].join("\n"),
+  );
+  if (!yes) {
+    if (!isTerminal()) return yield* usage("Not a terminal, so nothing was deleted. Confirm with --yes.");
+    const message = isAllSaved ? "Delete them?" : "Delete them, with the work that is in no save?";
+    const confirmed = yield* Prompt.run(Prompt.Confirm({ message, initial: false })).pipe(
+      Effect.catchTags({ QuitError: () => Effect.succeed(false) }),
+    );
+    if (!confirmed) return yield* Console.log("Left as is.");
+  } else if (!isAllSaved && !force)
+    return yield* usage("Nothing was deleted, because of the work that can be in no save. If you do not need it, add --force.");
+  yield* host.removeCopies(name, copies);
+  yield* Console.log("✓ The old copies are gone.");
+});
+
 const deleteCommand = Command.make("delete", {
   ...homeFlag,
   name: nameArgument,
@@ -395,8 +427,14 @@ const deleteCommand = Command.make("delete", {
     ),
     Flag.withDefault(false),
   ),
+  oldCopies: Flag.Boolean("old-copies").pipe(
+    Flag.withDescription(
+      "Only delete what this machine still has of it after it moved away or was continued elsewhere. The workspace and its saves stay.",
+    ),
+    Flag.withDefault(false),
+  ),
 }).pipe(
-  Command.withDescription("Delete a workspace: its threads, its files and all its saves."),
+  Command.withDescription("Delete a workspace: its threads, its files and all its saves. Or only its old copies on this machine."),
   Command.withHandler((flags) =>
     withMachine(
       flags,
@@ -404,6 +442,7 @@ const deleteCommand = Command.make("delete", {
         const { name, force } = flags;
         yield* checkName(name);
         const host = yield* machine.host;
+        if (flags.oldCopies) return yield* deleteOldCopies(host, flags);
         const planned = yield* host.planRemoval({ name, force });
         const { scope, record, kept } = planned;
         const what = {
@@ -588,6 +627,13 @@ const saveCommand = Command.make("save", {
   ),
 );
 
+/** In milliseconds. `date` knows many ways to say one, and the time zone. image/saves.mjs does the same. */
+const timeIn = (text: string) =>
+  Effect.suspend(() => {
+    const { status, stdout } = spawnSync("date", [`--date=${text}`, "+%s"], { encoding: "utf8" });
+    return status === 0 ? Effect.succeed(Number(stdout) * 1000) : usage(`${text} is not a time. Use one such as "2026-12-20 15:00", yesterday or "3 hours ago".`);
+  });
+
 const restoreCommand = Command.make("restore", {
   ...homeFlag,
   name: nameArgument,
@@ -605,6 +651,11 @@ const restoreCommand = Command.make("restore", {
     Flag.withDescription("From this save. Without it, from the newest one that has it."),
     Flag.optional,
   ),
+  before: Flag.String("before").pipe(
+    Flag.withMetavar("time"),
+    Flag.withDescription('From the newest save before this time that has it, such as "2026-12-20 15:00", yesterday or "3 hours ago". In the time zone of this machine.'),
+    Flag.optional,
+  ),
 }).pipe(
   Command.withDescription(
     "Get a file or folder back from a save, or see its versions. Also of a workspace on another machine. Nothing in the workspace changes.",
@@ -619,7 +670,7 @@ const restoreCommand = Command.make("restore", {
         const line = (one: { readonly id: string; readonly at: number }, more = "") =>
           `  ${shortId(one.id)}  ${clockTime(one.at)}${more}`;
         if (Option.isNone(flags.path)) {
-          if (Option.isSome(flags.to) || Option.isSome(flags.save)) return yield* usage("Name the file or folder to restore.");
+          if ([flags.to, flags.save, flags.before].some(Option.isSome)) return yield* usage("Name the file or folder to restore.");
           const { saves } = yield* host.history(name);
           if (saves.length === 0) return yield* usage(`${name} has no save yet.`);
           return yield* Console.log(
@@ -634,7 +685,7 @@ const restoreCommand = Command.make("restore", {
         if ("problem" in place) return yield* usage(place.problem);
         const { file } = place;
         if (Option.isNone(flags.to)) {
-          if (Option.isSome(flags.save)) return yield* usage("Say where to put it, with --to <folder>.");
+          if (Option.isSome(flags.save) || Option.isSome(flags.before)) return yield* usage("Say where to put it, with --to <folder>.");
           const { saves, newest, versions, hasOlder } = yield* host.history(name, file);
           if (newest === undefined) return yield* usage(notThere(file, saves.length, hasOlder));
           const isFile = versions.length > 0;
@@ -648,12 +699,14 @@ const restoreCommand = Command.make("restore", {
                 : `The newest save with ${file} is the first one. Some that are older:`,
               ...shown,
               ...(versions.length > 20 || hasOlder ? ["  There are older ones too."] : []),
-              `Get it with: roamspace restore ${name} ${quote(file)} --to <folder> [--save <id>]`,
+              `Get it with: roamspace restore ${name} ${quote(file)} --to <folder> [--save <id> | --before <time>]`,
             ].join("\n"),
           );
         }
         const save = Option.getOrUndefined(flags.save);
         if (save !== undefined && !/^[0-9a-f]{8,64}$/u.test(save)) return yield* usage(`${save} is not the ID of a save.`);
+        if (save !== undefined && Option.isSome(flags.before)) return yield* usage("Use --save or --before, not both.");
+        const before = Option.isNone(flags.before) ? undefined : yield* timeIn(flags.before.value);
         const folder = NodePath.resolve(flags.to.value);
         const target = NodePath.join(folder, NodePath.basename(file));
         if (NodeFS.lstatSync(target, { throwIfNoEntry: false }) !== undefined)
@@ -665,7 +718,7 @@ const restoreCommand = Command.make("restore", {
           return NodeFS.mkdtempSync(NodePath.join(folder, ".roamspace-"));
         });
         const found = yield* Effect.ensuring(
-          Effect.tap(host.bring({ name, file, save, directory: part, for: "owner" }), (found) =>
+          Effect.tap(host.bring({ name, file, save, before, directory: part, for: "owner" }), (found) =>
             local(() => {
               if (NodeFS.lstatSync(target, { throwIfNoEntry: false }) !== undefined) throw new Error(`${target} is there already now.`);
               const from = NodePath.join(part, NodePath.basename(file));
@@ -690,8 +743,6 @@ const describeKeep = ({ days, daily, monthly }: Keep) =>
     ...(daily > days ? [`the last one of each day for ${daily} days`] : []),
     ...(monthly > 0 ? [`the last one of each month for ${monthly === 1 ? "a month" : `${monthly} months`}`] : []),
   ].join(", ");
-const KEEP: Keep = { days: 2, daily: 30, monthly: 12 };
-
 const thinCommand = Command.make("thin", {
   ...homeFlag,
   days: Flag.Int("days").pipe(Flag.withDescription(`Keep all saves of so many days. ${KEEP.days} if you never said.`), Flag.optional),
@@ -796,7 +847,7 @@ const listCommand = Command.make("list", {
         if (missing !== null) yield* Console.log(only === undefined ? `Workspaces of your other machines are not in this list. ${missing}` : missing);
         else if (workspaces.length === 0 && rentals.length === 0) yield* Console.log("No workspaces yet.");
         for (const workspace of workspaces) {
-          const { name, record, owned, container, kept } = workspace;
+          const { name, record, owned, container, kept, old } = workspace;
           const problems = [yield* problemOf(machine, workspace), (yield* machine.problem(name)).docker];
           const where =
             record === undefined
@@ -822,6 +873,8 @@ const listCommand = Command.make("list", {
                 : [`  last save: ${lastSave(record)}`]),
               ...problems.flatMap((problem) => (problem === undefined ? [] : [`  problem: ${problem}`])),
               ...kept.map((directory) => `  unsaved work: ${directory}`),
+              ...old.map((directory) => `  old copy, with all its work in the saves: ${directory}`),
+              ...(old.length === 0 ? [] : [`  To make room: roamspace delete ${name} --old-copies`]),
             ].join("\n"),
           );
         }

@@ -27,6 +27,7 @@ To get something back from a save: workspace-restore --help`
   : `Usage: workspace-restore <path>
        workspace-restore --list <path>
        workspace-restore --save <id> <path>
+       workspace-restore --before <time> <path>
 
 Gets a file or folder back from the last save that has it. It never replaces anything: if it is still there, the one of
 the save comes beside it, as <path>.from-<id>. Then compare them, such as with diff -r, and take what you need.
@@ -34,6 +35,7 @@ It can be any file, wherever it is. Only what is in /tmp is in no save.
 
   --list         show the versions of a file, or the saves that can have a folder, with their IDs
   --save <id>    from this save, such as one from before something in a folder was deleted
+  --before <time>  from the newest save before this time that has it, such as "2026-12-20 15:00", yesterday or "3 hours ago"
 
 It is saved about every five minutes. For a save right now: workspace-save`;
 
@@ -121,22 +123,33 @@ const list = async (question, file) => {
   console.log(`Get one with: workspace-restore --save <id> ${file}`);
 };
 
+/** Which save the options mean, for a question to the service. Empty for the newest one. */
+const chosen = ({ save, before }) => {
+  if (save !== undefined && before !== undefined) throw new Failure(USAGE);
+  if (save !== undefined && !/^[0-9a-f]{8,64}$/u.test(save))
+    throw new Failure(`${save} is not the ID of a save. See them with: workspace-restore --list <path>`);
+  if (before === undefined) return save === undefined ? {} : { save };
+  // It knows many ways to say a time, and the time zone. src/cli.ts does the same.
+  const { status, stdout } = spawnSync("date", [`--date=${before}`, "+%s"], { encoding: "utf8" });
+  if (status !== 0) throw new Failure(`${before} is not a time. Use one such as "2026-12-20 15:00", yesterday or "3 hours ago".`);
+  return { before: Number(stdout) * 1000 };
+};
+
 const restore = async (args) => {
   let given;
   try {
-    given = parseArgs({ args, allowPositionals: true, options: { list: { type: "boolean" }, save: { type: "string" } } });
+    given = parseArgs({ args, allowPositionals: true, options: { list: { type: "boolean" }, save: { type: "string" }, before: { type: "string" } } });
   } catch {
     throw new Failure(USAGE);
   }
   const { values, positionals } = given;
   const [file] = positionals;
-  if (positionals.length !== 1 || file === "") throw new Failure(USAGE);
-  if (values.save !== undefined && !/^[0-9a-f]{8,64}$/u.test(values.save))
-    throw new Failure(`${values.save} is not the ID of a save. See them with: workspace-restore --list ${file}`);
+  if (positionals.length !== 1 || file === "" || (values.list && values.before !== undefined)) throw new Failure(USAGE);
+  const which = chosen(values);
   const real = realPath(file);
   const question = { path: `${real}/`.startsWith(`${STATE}/`) ? `/state${real.slice(STATE.length)}` : real };
   if (values.list) return list(question, file);
-  const { restored, id } = await ask({ ask: "restore", ...question, ...(values.save === undefined ? {} : { save: values.save }) }, "Still restoring.");
+  const { restored, id } = await ask({ ask: "restore", ...question, ...which }, "Still restoring.");
   try {
     const isThere = isAt(real);
     const target = isThere ? `${real}.from-${restored.save}` : real;
