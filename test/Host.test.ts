@@ -511,6 +511,28 @@ it.effect("an interrupted start on a machine with an older copy never runs that 
   ).pipe(provide),
 );
 
+it.effect("a start after an interrupted release takes the files that are here, with what no save has", () =>
+  atEveryStep((at, when) =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const world = yield* makeWorld;
+        const a = world.machine("a");
+        yield* a.start({ create: { image } });
+        yield* a.write("one");
+        const old = yield* a.age;
+        yield* fs.writeFileString(`${old}/only-here`, "");
+        const crashed = yield* world.crashing(at, when, a.release);
+        yield* a.start({ restart: true });
+        const { directory } = (yield* a.running)[0]!;
+        assert.isTrue(yield* fs.exists(`${directory}/state/only-here`), `step ${at} ${when}`);
+        assert.strictEqual(yield* a.work, "one\n");
+        return crashed;
+      }),
+    ),
+  ).pipe(provide),
+);
+
 it.effect("an interrupted release loses nothing and never leaves two copies running", () =>
   atEveryStep((at, when) =>
     Effect.scoped(
