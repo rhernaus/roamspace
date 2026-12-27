@@ -380,8 +380,7 @@ describe.skipIf(IMAGE === undefined || DISK === undefined)("a workspace", () => 
       for (const type of ["mousePressed", "mouseReleased"]) await ask("Input.dispatchMouseEvent", { type, x, y, button: "left", clickCount: 1 });
       await wait(500);
       // T3 Code's preview sends a paste without the V. Command with D or E does nothing, so with Command down
-      // these letters of the text would be missing. This comes first: a new character changes the screen's keyboard, and until
-      // Openbox knows that, which takes a moment on a busy machine, it does not stop these keys.
+      // these letters of the text would be missing.
       await ask("Input.dispatchKeyEvent", { type: "rawKeyDown", key: "Meta", code: "MetaLeft", windowsVirtualKeyCode: 91, modifiers: 4, location: 1 });
       for (const [one, code] of [["d", 68], ["e", 69]]) await key(one, "Key" + one.toUpperCase(), code, { modifiers: 4 });
       await ask("Input.insertText", { text: "typed é " });
