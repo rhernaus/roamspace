@@ -173,6 +173,8 @@ export interface WorkspaceStatus {
   /** Null when the bucket has none, undefined when the bucket did not answer. */
   readonly record: Omit<WorkspaceRecords.WorkspaceRecord, "claim"> | null | undefined;
   readonly owned: boolean;
+  /** Why `record` is undefined. */
+  readonly silence?: string;
 }
 
 /** The newest ones that a search looks at. That is a few days without thinning, and much longer with it. */
@@ -258,6 +260,13 @@ export class WorkspaceHost extends Context.Service<
     readonly local: Effect.Effect<ReadonlyArray<string>>;
     /** Those, and all others in the bucket. `missing` says why the others are not there. */
     readonly all: Effect.Effect<
+      { readonly workspaces: ReadonlyArray<WorkspaceStatus>; readonly missing: string | null },
+      WorkspaceHostError
+    >;
+    /** What `all` says of this one, without a look at the others. */
+    readonly one: (
+      name: string,
+    ) => Effect.Effect<
       { readonly workspaces: ReadonlyArray<WorkspaceStatus>; readonly missing: string | null },
       WorkspaceHostError
     >;
@@ -1229,6 +1238,7 @@ const make = Effect.fn("WorkspaceHost.make")(function* (options: {
             ? null
             : (record as WorkspaceStatus["record"]),
       owned: owns(stored, lease),
+      ...(answer._tag === "Failure" ? { silence: answer.failure.message } : {}),
     };
   });
 
@@ -1239,6 +1249,14 @@ const make = Effect.fn("WorkspaceHost.make")(function* (options: {
     return names;
   }).pipe(Effect.orElseSucceed(() => []));
 
+  /** Not a name that was only used before. */
+  const isThere = ({ record }: WorkspaceStatus) => record !== null && record?.state !== "deleted";
+  const one: WorkspaceHost["Service"]["one"] = Effect.fn("WorkspaceHost.one")(function* (name) {
+    const here: ReadonlyArray<string> = yield* localNames;
+    const found = yield* status(name);
+    const isKnown = here.includes(name) || (found.record !== undefined && isThere(found));
+    return { workspaces: isKnown ? [found] : [], missing: found.silence ?? null };
+  });
   const all = Effect.gen(function* () {
     const here: ReadonlyArray<string> = yield* localNames;
     const look = (names: ReadonlyArray<string>) => Effect.forEach(names, status, { concurrency: 10 });
@@ -1249,8 +1267,7 @@ const make = Effect.fn("WorkspaceHost.make")(function* (options: {
     // At the same time, because without an answer each waits a while.
     const [{ stored, missing }, mine] = yield* Effect.all([names, look(here)], { concurrency: 2 });
     const others = yield* look(stored.filter((name) => !here.includes(name)));
-    const exists = others.filter(({ record }) => record !== null && record?.state !== "deleted");
-    return { workspaces: [...mine, ...exists], missing };
+    return { workspaces: [...mine, ...others.filter(isThere)], missing };
   });
 
   return WorkspaceHost.of({
@@ -1276,6 +1293,7 @@ const make = Effect.fn("WorkspaceHost.make")(function* (options: {
     enter,
     local: localNames,
     all,
+    one,
   });
 });
 

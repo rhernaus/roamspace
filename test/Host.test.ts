@@ -389,6 +389,7 @@ const makeWorld = Effect.gen(function* () {
         use((host) => host.remove({ name: NAME, force, planned })),
       supervise: use((host) => host.supervise(NAME)),
       status: use((host) => host.status(NAME)),
+      one: (name = NAME) => use((host) => host.one(name)),
       all: use((host) => host.all),
       disk: path.join(directory, label),
       running,
@@ -1108,6 +1109,44 @@ it.effect("every machine sees all workspaces, also after the one that ran them i
       world.offline.delete("b");
       yield* a.remove();
       assert.deepStrictEqual(yield* seen, []);
+    }),
+  ).pipe(provide),
+);
+
+it.effect("one workspace is looked up without the others, and nothing that all of them show is missing", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const world = yield* makeWorld;
+      const [a, b] = [world.machine("a"), world.machine("b")];
+      const same = Effect.fnUntraced(function* (on: typeof a) {
+        const { workspaces, missing } = yield* on.one();
+        assert.deepStrictEqual(workspaces, (yield* on.all).workspaces);
+        return { found: workspaces.length, missing };
+      });
+      assert.deepStrictEqual(yield* same(a), { found: 0, missing: null });
+      yield* a.start({ create: { image } });
+      // Of the others, it asks nothing.
+      const { record } = world.objects.get(NAME)!;
+      world.objects.set("other", { record, etag: "1" });
+      assert.deepStrictEqual((yield* a.one()).workspaces.map(({ name }) => name), [NAME]);
+      world.objects.delete("other");
+      for (const on of [a, b]) assert.deepStrictEqual(yield* same(on), { found: 1, missing: null });
+      // Without an answer, only the machine that has it knows it, and both say why.
+      for (const [label, on, found] of [["a", a, 1], ["b", b, 0]] as const) {
+        world.offline.add(label);
+        const silent = yield* same(on);
+        assert.strictEqual(silent.found, found);
+        assert.include(silent.missing, "offline");
+        world.offline.delete(label);
+      }
+      // Its record is gone.
+      const stored = world.objects.get(NAME)!;
+      world.objects.delete(NAME);
+      assert.strictEqual((yield* same(a)).found, 1);
+      world.objects.set(NAME, stored);
+      // Deleted from b: a still has its files.
+      yield* b.remove(true);
+      assert.deepStrictEqual([(yield* same(a)).found, (yield* same(b)).found], [1, 0]);
     }),
   ).pipe(provide),
 );

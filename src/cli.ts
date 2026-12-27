@@ -773,13 +773,12 @@ const listCommand = Command.make("list", {
       Effect.fnUntraced(function* (machine) {
         const host = yield* machine.host;
         const only = Option.getOrUndefined(flags.name);
-        const all = yield* host.all;
-        const { missing } = all;
-        const workspaces = all.workspaces.filter(({ name }) => only === undefined || name === only);
+        if (only !== undefined) yield* checkName(only);
+        const { workspaces, missing } = only === undefined ? yield* host.all : yield* host.one(only);
         const rentals = (yield* machine.rentals).filter(({ name }) => only === undefined || name === only);
         if (only !== undefined && workspaces.length === 0)
-          return yield* usage(`There is no workspace named ${only}${missing === null ? "" : `, as far as this machine knows. ${missing}`}. See all with \`roamspace list\`.`);
-        if (missing !== null) yield* Console.log(`Workspaces of your other machines are not in this list. ${missing}`);
+          return yield* usage(`There is no workspace named ${only}${missing === null ? "." : `, as far as this machine knows. ${missing}`} See all with \`roamspace list\`.`);
+        if (missing !== null) yield* Console.log(only === undefined ? `Workspaces of your other machines are not in this list. ${missing}` : missing);
         else if (workspaces.length === 0 && rentals.length === 0) yield* Console.log("No workspaces yet.");
         for (const workspace of workspaces) {
           const { name, record, owned, container, kept } = workspace;
