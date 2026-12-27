@@ -92,8 +92,8 @@ COPY known_hosts /etc/ssh/ssh_known_hosts
 # For lent.sh, which writes the user of a machine that lends. In a workspace, its user always has this number.
 RUN userdel -r ubuntu && printf 't3:*:1000:1000:T3 Code:/state/home:/bin/bash\n' >> /etc/passwd && printf 't3:x:1000:\n' >> /etc/group \
     && chmod 666 /etc/passwd /etc/group && install -d -m 1777 /state
-# The home folder, installed tools and agent state are in /state. All caches are in /tmp, the one place where nothing stays. Of
-# what Cargo builds, only the parts go there.
+# The home folder, installed tools and agent state are in /state. Caches are in /tmp, the one place where nothing stays. Of
+# what Cargo builds, only the parts go there. The store of pnpm is no cache: what `pnpm add -g` installs are links into it.
 ENV HOME=/state/home SHELL=/bin/bash LANG=C.UTF-8 GIT_TERMINAL_PROMPT=0 \
     XDG_CACHE_HOME=/tmp/cache NPM_CONFIG_CACHE=/tmp/cache/npm PLAYWRIGHT_BROWSERS_PATH=/tmp/cache/playwright \
     CARGO_BUILD_BUILD_DIR=/tmp/cache/cargo/{workspace-path-hash} \
