@@ -44,6 +44,9 @@ switch (check) {
     const { lineage } = JSON.parse(String(row?.payload));
     process.exit(lineage.parentThreadId === null && lineage.relationshipToParent === null && T3.parentOf(db, String(row!.id)) === undefined ? 0 : 1);
   }
+  case "session":
+    console.log(T3.SESSION);
+    break;
   case "typed":
     console.log(T3.TYPED.map((source) => `["\`]${source}["\`]`).join(",[[:space:]]*"));
     break;

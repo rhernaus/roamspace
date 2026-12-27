@@ -37,6 +37,7 @@ It can stop between turns and continue on another machine.
   brings back what changed. `away --status` shows the machines, and `--on <machine>` chooses one. Its last line says what
   came of the command, and whether to run it again. What you installed with `apt-get` and `mise use -g` is
   installed there too, before the first command, but not what is from npm, pip or uv. More: `away --help`.
+  Longer than your own time limit? `away --detach`, then `away --wait <id>`.
 - **Which data may leave:** without `--on`, `away` only uses the user's own machines. With `--on rented-…`, a provider can
   see the project and its history. So never do that with a project that must stay on the user's machines.
 - **Renting** costs money: `away --rent <size>`, within the owner's budget, for long and heavy work while the owner's
@@ -57,11 +58,15 @@ It can stop between turns and continue on another machine.
   When a session starts, you hear at most once a day what waits.
 - **Your own screen:** the `screen` tools show programs with a window, on a screen that no other agent uses. Your shells
   find it by themselves. Before you start on it, show it to the user in T3 Code's preview, as `screen_info` says. They can watch there, and take control of
-  that tab, such as to sign in on a website. Its status says so. Then wait until they give it back. For tests of a web
+  that tab, such as to sign in on a website. Its status says so. Then wait until they give it back. If that takes long, end your
+  turn: the screen waits up to 30 minutes for you, with its programs. Then use a `screen` tool before a program from your shell. For tests of a web
   page, a headless browser is faster: `google-chrome`, or Playwright's `channel: "chrome"`.
   Show pages to the user with T3 Code's preview tools. The browser on your screen stays signed in to websites, also for later sessions.
-- **Docker, GPU and KVM** are there only if the user turned them on, on the machine itself: `roamspace start <workspace>
-  --docker` or `--devices`. That restarts the workspace. With Docker, mount only folders under `/state`, and keep data in
-  volumes. Containers, images and volumes do not move along.
+- **Docker** works, with `docker` and `docker compose`, unless the user turned it off. Mount only folders under `/state`. Volumes are saved and
+  move along. Images and containers do not, so keep the commands that make a container in a file, and data in volumes **with a name**: a new
+  container does not use one without. After a move, no container uses those, so look at them before `docker volume prune`, which deletes them. If
+  the machine misses something for Docker, `docker` says what. Tell the user.
+- **GPU and KVM** are there only if the user turned them on, on the machine itself: `roamspace start <workspace> --devices`. That
+  restarts the workspace.
 - **About roamspace:** the user runs `roamspace` on the machine itself, not in here. For questions about it, read
   https://github.com/rhernaus/roamspace first: the README, `docs/guide.md` and `docs/how-it-works.md`.

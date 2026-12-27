@@ -1,0 +1,6 @@
+# What opens a link, for programs that ask xdg-open or GTK. What the user chooses goes to their home folder, and comes first.
+[Default Applications]
+text/html=google-chrome.desktop
+application/xhtml+xml=google-chrome.desktop
+x-scheme-handler/http=google-chrome.desktop
+x-scheme-handler/https=google-chrome.desktop

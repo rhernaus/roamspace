@@ -1,0 +1,470 @@
+/**
+ * The screens of agents, with a real X server, window manager and browser. Only test/screens.sh runs this, in a container of its
+ * own. Never in a workspace: a mistake in screens.py could delete what is there. It starts a second service, with displays, ports
+ * and a browser profile of its own.
+ */
+import { type ChildProcess, spawn, spawnSync } from "node:child_process";
+import * as fs from "node:fs";
+import * as os from "node:os";
+import * as path from "node:path";
+import * as readline from "node:readline";
+
+import { afterAll, assert, beforeAll, describe, it } from "@effect/vitest";
+
+/** Only test/screens.sh sets this. */
+const able = process.env.ROAMSPACE_SCREENS_TEST === "alone";
+for (const one of able ? ["/state/t3/userdata", "/state/workspaces"] : [])
+  if (fs.existsSync(one) && fs.readdirSync(one).length > 0) throw new Error(`This is a real workspace: ${one} has something in it. Nothing is tested here. Use test/screens.sh`);
+const IMAGE = path.resolve("image");
+const RUN = `/run/user/${process.getuid!()}`;
+
+const folder = fs.mkdtempSync(path.join(os.tmpdir(), "screens-test-"));
+const file = (name: string) => path.join(folder, name);
+const read = (name: string) => (name !== "" && fs.existsSync(file(name)) ? fs.readFileSync(file(name), "utf8") : "");
+/** Not those of the first service. */
+const FIRST = 70;
+const PAGES = 5910 + FIRST - 1;
+/** In seconds. A busy machine needs some between a click and what has to see it. */
+const BUSY = 15;
+const env = {
+  ...process.env, XDG_RUNTIME_DIR: RUN, PATH: `${file("bin")}:${process.env.PATH}`, BASH_ENV: file("bash-env"),
+  SCREENS_DIR: file("run"), SCREENS_CACHE: file("cache"), SCREENS_BROWSER: file("browser"), SCREENS_FIRST: `${FIRST}`,
+  SCREENS_BUSY: `${BUSY}`, SCREENS_SHARE: file("share"), SCREENS_PAGE: path.join(IMAGE, "screen.html"),
+} as Record<string, string | undefined>;
+for (const name of ["DISPLAY", "ROAMSPACE_DISPLAY", "ROAMSPACE_SESSION", "ROAMSPACE_SESSIONS", "CLAUDE_CODE_SESSION_ID", "CODEX_THREAD_ID", "XDG_DATA_DIRS"]) delete env[name];
+
+const sh = (script: string, more: Record<string, string> = {}) =>
+  spawnSync("bash", ["-c", script], { encoding: "utf8", env: { ...env, ...more }, timeout: 300_000 }).stdout.trim();
+/** What a shell of this agent does. */
+const shell = (session: string, script: string) => sh(script, { CLAUDE_CODE_SESSION_ID: session });
+const until = async (done: () => boolean | Promise<boolean>, why = () => "") => {
+  for (const end = Date.now() + 300_000; Date.now() < end; ) {
+    if (await done()) return;
+    await new Promise((resolve) => setTimeout(resolve, 50));
+  }
+  assert.fail(`It did not happen. ${why()}`);
+};
+
+const agents = new Set<ChildProcess>();
+/** The tools, as Claude Code starts them. */
+const agent = (session: string, cwd = folder, more: Record<string, string> = {}) => {
+  const child = spawn(file("bin/screens"), ["tools"], { cwd, env: { ...env, CLAUDE_CODE_SESSION_ID: session, ...more }, stdio: ["pipe", "pipe", "inherit"] });
+  agents.add(child);
+  const waiting = new Map<number, (answer: any) => void>();
+  readline.createInterface(child.stdout!).on("line", (line) => {
+    const answer = JSON.parse(line);
+    waiting.get(answer.id)!(answer.result);
+  });
+  let last = 0;
+  /** With its error, if there is one. */
+  const ask = (name: string, given: object = {}) =>
+    new Promise<{ content: { type: string; text: string; data: string }[]; isError?: boolean }>((resolve) => {
+      waiting.set((last += 1), resolve);
+      child.stdin!.write(`${JSON.stringify({ jsonrpc: "2.0", id: last, method: "tools/call", params: { name, arguments: given } })}\n`);
+    });
+  const use = async (name: string, given: object = {}) => {
+    const { content, isError } = await ask(name, given);
+    assert.isUndefined(isError, `${name}: ${content[0]!.text}`);
+    return content[0]!.text;
+  };
+  const sees = async (title: string, log = "") => {
+    let last = "";
+    await until(async () => (last = await use("windows")).includes(title), () => `${title}, but:\n${last}\n${read(log)}`);
+  };
+  const place = async (title: string) => (await use("windows")).split("\n").find((row) => row.endsWith(title))!.split(" ").slice(0, 4).map(Number) as [number, number, number, number];
+  return {
+    ask, use, sees, place,
+    display: async () => /DISPLAY=(:\d+)/u.exec(await use("screen_info"))![1]!,
+    end: () => new Promise<void>((resolve) => { child.on("close", () => resolve()); child.stdin!.end(); }),
+  };
+};
+type Agent = ReturnType<typeof agent>;
+
+const list = () => sh("screens list");
+const runs = (pid: string) => fs.existsSync(`/proc/${pid}`) && !/^State:\s+Z/mu.test(fs.readFileSync(`/proc/${pid}/status`, "utf8"));
+/** Something of the program itself. */
+const python = (script: string, more: Record<string, string> = {}) =>
+  sh(`python3 - <<'E'
+import importlib.util, sys
+sys.dont_write_bytecode = True
+spec = importlib.util.spec_from_file_location("screens", "${path.join(IMAGE, "screens.py")}"); screens = importlib.util.module_from_spec(spec); spec.loader.exec_module(screens)
+${script}
+E`, more);
+/** Whoever looks at the page and clicks there. */
+const click = async (info: string) => {
+  const [, page, password] = /with the path (\/\d+)#(\w{8}) /u.exec(info)!;
+  await new Promise<void>((resolve, reject) => {
+    const socket = new WebSocket(`ws://127.0.0.1:${PAGES}${page}`);
+    socket.onerror = () => reject(new Error("The page cannot connect"));
+    socket.onmessage = () => { socket.send(`active ${password}`); socket.close(); };
+    socket.onclose = () => resolve();
+  });
+};
+
+const KEYS = `
+import sys, tkinter
+window = tkinter.Tk(); window.title(sys.argv[1]); window.geometry(sys.argv[2])
+heard = open(sys.argv[3], "a", buffering=1)
+window.bind("<KeyPress>", lambda event: heard.write(f"{event.keysym} {event.state & 0x4d:#x} {event.char!r}\\n"))
+window.mainloop()`;
+const PAGE = `<title>Empty</title><style>body{margin:0}div{position:absolute;top:300px;width:200px;height:150px}</style>
+<textarea id=field style="width:900px;height:200px" autofocus></textarea>
+<div id=from draggable=true style="left:50px;background:#8cf">from</div><div id=to style="left:700px;background:#fc8">to</div>
+<script>field.oninput = () => { document.title = "Has " + field.value + "." };
+from.ondragstart = (event) => event.dataTransfer.setData("text", "it");
+to.ondragover = (event) => event.preventDefault();
+to.ondrop = (event) => { event.preventDefault(); document.title = "Dropped " + event.dataTransfer.getData("text") }</script>`;
+
+/** As in a workspace: systemd starts it, without the rights that this shell has, and with the settings that session.sh wrote. */
+const serve = async (more: Record<string, string> = {}) => {
+  const given = Object.entries({ ...env, ...more }).filter(([name]) => /^(SCREENS_.*|PATH|BASH_ENV)$/u.test(name));
+  sh(`systemd-run --user --quiet --collect --unit=screens-test $(sed -n 's/^Amb/--property=&/p' ${RUN}/systemd/user/screens.service.d/rights.conf) --property=StandardError=append:${file("service.log")} \
+    ${given.map(([name, value]) => `'--setenv=${name}=${value}'`).join(" ")} -- ${file("bin/screens")} serve`);
+  await until(() => fs.existsSync(file("run/service.sock")) && list() === "", () => read("service.log"));
+};
+const stop = async () => {
+  for (const one of agents) one.kill("SIGKILL");
+  agents.clear();
+  sh("systemctl --user kill --signal=KILL screens-test");
+  await until(() => sh("systemctl --user is-active screens-test") !== "active");
+  // Only this test has these numbers.
+  for (let n = FIRST; n < FIRST + 12; n += 1) sh(`systemctl --user stop screen-${n}.slice`);
+  fs.rmSync(file("run"), { recursive: true, force: true });
+};
+const keys = async (one: Agent, name: string, at = "600x300+100+100") => {
+  await one.use("launch", { command: `python3 ${file("keys.py")} ${name} ${at} ${file(name)}` });
+  await one.sees(name);
+  const [x, y] = await one.place(name);
+  await one.use("click", { x: x + 50, y: y + 50 });
+};
+const heard = async (name: string, last: string) => {
+  await until(() => read(name).includes(last), () => `${last} in ${read(name)}`);
+  const all = read(name).trim();
+  fs.truncateSync(file(name));
+  return all;
+};
+
+beforeAll(() => {
+  if (!able) return;
+  fs.mkdirSync(file("bin"));
+  fs.mkdirSync(file("share/applications"), { recursive: true });
+  for (const [from, to] of [["screens.py", "screens"], ["browser.sh", "google-chrome"]] as const)
+    fs.writeFileSync(file(`bin/${to}`), fs.readFileSync(path.join(IMAGE, from)), { mode: 0o755 });
+  // With the paths of this test.
+  fs.writeFileSync(file("bash-env"), fs.readFileSync(path.join(IMAGE, "bash-env.sh"), "utf8").replaceAll("/opt/roamspace/share", file("share")));
+  if (fs.existsSync(path.join(IMAGE, "chrome.desktop")))
+    for (const name of ["google-chrome", "com.google.Chrome"])
+      fs.writeFileSync(file(`share/applications/${name}.desktop`), fs.readFileSync(path.join(IMAGE, "chrome.desktop"), "utf8").replace("/opt/roamspace/bin", file("bin")));
+  if (fs.existsSync(path.join(IMAGE, "mimeapps.list"))) fs.copyFileSync(path.join(IMAGE, "mimeapps.list"), file("share/applications/mimeapps.list"));
+  fs.writeFileSync(file("keys.py"), KEYS);
+  fs.writeFileSync(file("page.html"), PAGE);
+});
+afterAll(async () => {
+  if (able) await stop();
+  fs.rmSync(folder, { recursive: true, force: true });
+});
+
+describe.skipIf(!able)("what the screens remove", () => {
+  it("is only what is below their own folders", () => {
+    const [run, copies, outside] = [file("erase/run"), file("erase/cache/screens"), file("erase/outside")];
+    for (const one of [`${run}/70`, `${copies}/70`, outside]) fs.mkdirSync(one, { recursive: true });
+    fs.writeFileSync(`${run}/file`, "");
+    fs.symlinkSync(outside, `${run}/link`);
+    // This only tells what it would remove.
+    const removes = (paths: string[], more: Record<string, string>) =>
+      JSON.parse(python(`import json
+removed = []
+screens.shutil.rmtree = lambda path, **_: removed.append(path)
+screens.os.remove = lambda path: removed.append(path)
+for path in json.loads('${JSON.stringify(paths)}'):
+    try: screens.erase(path)
+    except ValueError: pass
+print(json.dumps(removed))`, more));
+    const own = { SCREENS_DIR: run, SCREENS_CACHE: file("erase/cache") };
+    const wrong = ["/", "", "s", "/s", "..", "run/70", "/state", outside, run, `${run}/`, `${run}/..`, `${run}/70/..`, `${run}-other`, `${run}/link`, `${run}/link/file`, copies];
+    const right = [`${run}/70`, `${run}/file`, `${copies}/70`];
+    assert.deepStrictEqual(removes([...wrong, ...right], own), right);
+    // With a mistake in the settings, such a folder is not theirs either.
+    for (const wide of ["/", "", "/state"]) assert.deepStrictEqual(removes(["/70", "/state/70", "70"], { SCREENS_DIR: wide, SCREENS_CACHE: "" }), []);
+  });
+
+  it("goes through one function", () => {
+    const rest = fs.readFileSync(path.join(IMAGE, "screens.py"), "utf8").replace(/^def erase\(.*?\n\n\n/msu, "");
+    assert.notMatch(rest, /def erase|rmtree|os\.(remove|unlink|rmdir)|\.unlink\(|"rm"/u);
+    assert.notMatch(fs.readFileSync(path.join(IMAGE, "browser.sh"), "utf8"), /\brm -\w*r/u);
+  });
+});
+
+describe.skipIf(!able)("a screen", { timeout: 300_000 }, () => {
+  beforeAll(async () => {
+    await stop();
+    await serve();
+  });
+
+  it("presses the keys that an agent names, and no others", async () => {
+    const one = agent("keys");
+    await keys(one, "keys");
+    const names = [...Array.from({ length: 12 }, (_, i) => `F${i + 1}`), ...Array.from({ length: 10 }, (_, i) => `KP_${i}`), "KP_Add", "KP_Subtract", "KP_Multiply", "KP_Divide", "KP_Decimal", "KP_Enter", "KP_End", "Return"];
+    await one.use("key", { keys: names.join(" ") });
+    assert.deepStrictEqual((await heard("keys", "Return")).split("\n").map((line) => line.split(" ").slice(0, 2).join(" ")), names.map((name) => `${name} 0x0`));
+    await one.use("key", { keys: "ctrl+F5 shift+KP_Add 9 eacute x" });
+    assert.deepStrictEqual((await heard("keys", "\nx ")).split("\n").filter((line) => !/^(Control|Shift)/u.test(line)).map((line) => line.split(" ").slice(0, 2).join(" ")), ["F5 0x4", "KP_Add 0x1", "9 0x0", "eacute 0x0", "x 0x0"]);
+    const { isError, content } = await one.ask("key", { keys: "F55 ctrl+nosuchkey" });
+    assert.isTrue(isError);
+    assert.include(content[0]!.text, "nosuchkey");
+    for (const wrong of ["ctrl++", "x 42"]) assert.include((await one.ask("key", { keys: wrong })).content[0]!.text, "Nothing is pressed.");
+    await one.use("key", { keys: "ctrl+plus y" });
+    assert.match(await heard("keys", "\ny "), /^plus 0x[45] /mu);
+    await one.end();
+  });
+
+  it("types every character in a web page, also the first time, and drops there what it drags", async () => {
+    const one = agent("page");
+    await one.use("open_url", { url: `file://${file("page.html")}` });
+    await one.sees("Empty");
+    const [x, y] = await one.place("Empty - Google Chrome");
+    // Its own bars are above the page, and their height is the browser's business.
+    const top = async () => {
+      const shown = Buffer.from((await one.ask("screenshot")).content[0]!.data, "base64");
+      fs.writeFileSync(file("shown.png"), shown);
+      return Number(sh(`python3 -c 'from PIL import Image; im = Image.open("${file("shown.png")}").convert("RGB"); print(next((y for y in range(im.height) if im.getpixel((${x} + 60, y)) == (0x88, 0xcc, 0xff)), 0))'`));
+    };
+    await until(async () => (await top()) > 0);
+    const from = await top();
+    for (const text of ["ÅÉØåéøÄÖÜ", "ßŒœŁł€–“”…", "日本語 Жя", "😀 ŐőĞğ naïve ÆÐÞ"]) {
+      await one.use("click", { x: x + 300, y: from - 200 });
+      await one.use("key", { keys: "ctrl+a" });
+      await one.use("type_text", { text });
+      await one.sees(`Has ${text}.`);
+    }
+    await one.use("drag", { x1: x + 100, y1: from + 50, x2: x + 800, y2: from + 75 });
+    await one.sees("Dropped it");
+    await one.end();
+  });
+
+  it("clicks before it types, and moves a window", async () => {
+    const one = agent("click");
+    await keys(one, "left", "400x300+50+100");
+    await keys(one, "right", "400x300+800+100");
+    // A busy window manager gets the click late, and gives the focus only then.
+    const manager = sh(`for p in $(pgrep -x openbox); do tr '\\0' '\\n' < /proc/$p/environ 2> /dev/null | grep -qx "DISPLAY=${await one.display()}" && echo $p; done`);
+    assert.match(manager, /^\d+$/u);
+    const [x, y] = await one.place("left");
+    process.kill(Number(manager), "SIGSTOP");
+    const both = one.use("click", { x: x + 50, y: y + 50 }).then(() => one.use("key", { keys: "z" }));
+    await new Promise((resolve) => setTimeout(resolve, 1500));
+    process.kill(Number(manager), "SIGCONT");
+    await both;
+    await until(() => /^z /mu.test(read("left") + read("right")));
+    assert.match(read("left"), /^z /mu, "the key goes to the window that it clicked");
+    await one.use("drag", { x1: x + 100, y1: y - 10, x2: x + 250, y2: y + 190 });
+    await until(async () => JSON.stringify((await one.place("left")).slice(0, 2)) === JSON.stringify([x + 150, y + 200]));
+    await one.end();
+  });
+
+  it("shows a part of the screen enlarged, and never a screen that is not there anymore", async () => {
+    fs.mkdirSync(file("slow"));
+    fs.writeFileSync(file("slow/import"), `#!/bin/bash\n/usr/bin/import "$@" > ${folder}/image; [ ! -e ${folder}/hold ] || { touch ${folder}/held; while [ -e ${folder}/hold ]; do sleep 0.05; done; }\ncat ${folder}/image\n`, { mode: 0o755 });
+    const one = agent("part", folder, { PATH: `${file("slow")}:${env.PATH}` });
+    await keys(one, "part", "300x200+400+300");
+    const size = (data: string) => { const image = Buffer.from(data, "base64"); return [image.readUInt32BE(16), image.readUInt32BE(20)]; };
+    assert.deepStrictEqual(size((await one.ask("screenshot")).content[0]!.data), [1440, 900]);
+    const { content } = await one.ask("screenshot", { x: 400, y: 280, width: 360, height: 200 });
+    assert.deepStrictEqual(size(content[0]!.data), [1440, 800]);
+    assert.include(content[1]!.text, "(400 + a / 4, 280 + b / 4)");
+    // What it says is true: a corner of the window is where windows() says that it is.
+    const [x, y] = await one.place("part");
+    fs.writeFileSync(file("part.png"), Buffer.from(content[0]!.data, "base64"));
+    const colour = (image: string, a: number, b: number) => sh(`python3 -c 'from PIL import Image; print(Image.open("${file(image)}").convert("RGB").getpixel((${a}, ${b})))'`);
+    fs.writeFileSync(file("whole.png"), Buffer.from((await one.ask("screenshot")).content[0]!.data, "base64"));
+    for (const [a, b] of [[0, 0], [-1, 0], [0, -1], [-6, 40]] as const)
+      assert.strictEqual(colour("part.png", (x + a - 400) * 4 + 2, (y + b - 280) * 4 + 2), colour("whole.png", x + a, y + b));
+    // Beyond the edge, it is what is there.
+    assert.deepStrictEqual(size((await one.ask("screenshot", { x: 1240, y: 800, width: 500, height: 500 })).content[0]!.data), [1400, 700]);
+    assert.isTrue((await one.ask("screenshot", { x: 1500, y: 0, width: 10, height: 10 })).isError);
+
+    const n = Number((await one.display()).slice(2));
+    fs.writeFileSync(file("hold"), "");
+    const late = one.ask("screenshot");
+    await until(() => fs.existsSync(file("held")));
+    sh(`systemctl --user stop screen-${n}.slice`);
+    await until(async () => (await one.ask("windows")).isError !== true);
+    fs.rmSync(file("hold"));
+    assert.include((await late).content[0]!.text, "was replaced");
+    await one.end();
+  });
+
+  it("keeps its size, whatever a viewer asks", async () => {
+    const one = agent("size");
+    const info = await one.use("screen_info");
+    const [, n, password] = /with the path \/(\d+)#(\w{8}) /u.exec(info)!;
+    const ask = `
+import socket, struct
+conn = socket.create_connection(("127.0.0.1", ${5910 + Number(n)})); server = conn.makefile("rb")
+server.read(12); conn.sendall(b"RFB 003.008\\n"); server.read(server.read(1)[0]); conn.sendall(b"\\x02")
+conn.sendall(screens.des(b"${password}", server.read(16))); assert server.read(4) == bytes(4)
+conn.sendall(b"\\x01"); server.read(20); server.read(struct.unpack(">I", server.read(4))[0])
+conn.sendall(struct.pack(">BxHi", 2, 1, -308))  # it knows about screens of another size
+update = struct.pack(">BBHHHH", 3, 0, 0, 0, 1, 1)
+conn.sendall(update); server.read(4 + 12 + 4 + 16)  # the size of now
+conn.sendall(struct.pack(">BxHHBxIHHHHI", 251, 800, 600, 1, 0, 0, 0, 800, 600, 0) + update)
+print("answered" if server.read(4) else "")`;
+    assert.strictEqual(python(ask), "answered");
+    const wide = async () => sh(`DISPLAY=${await one.display()} xdpyinfo | awk '/dimensions/ {print $2}'`);
+    assert.strictEqual(await wide(), "1440x900");
+    await one.end();
+  });
+
+  it("works on after the agent deleted its folder", async () => {
+    const gone = file("worktree");
+    fs.mkdirSync(gone);
+    const one = agent("folder", gone);
+    await one.use("screen_info");
+    fs.rmdirSync(gone);
+    await one.use("launch", { command: `pwd > ${file("where")}` });
+    await until(() => read("where") !== "");
+    assert.strictEqual(read("where"), "/\n");
+    fs.mkdirSync(gone);
+    await one.use("launch", { command: `pwd > ${file("again")}` });
+    await until(() => read("again") !== "");
+    assert.strictEqual(read("again"), `${gone}\n`);
+    await one.end();
+  });
+
+  it("opens links of programs in the browser of its screen", async () => {
+    const one = agent("links");
+    const n = Number((await one.display()).slice(2));
+    for (const [open, name] of [["xdg-open", "xdg"], ["gio open", "gio"]] as const) {
+      fs.writeFileSync(file(`${name}.html`), `<title>By ${name}</title>`);
+      shell("links", `setsid ${open} 'file://${file(`${name}.html`)}' > ${file("opened")} 2>&1 &`);
+      await one.sees(`By ${name}`, "opened");
+    }
+    await one.use("launch", { command: `xdg-open 'http://127.0.0.1:9/$HOME'` });
+    await one.sees("127.0.0.1");
+    const [shown, pid] = read("cache/roamspace/browser").trim().split(" ");
+    assert.strictEqual(shown, `:${100 + n}`);
+    assert.include(fs.readFileSync(`/proc/${pid}/cmdline`, "utf8"), `--user-data-dir=${file("browser")}`);
+    assert.include(fs.readFileSync(`/proc/${pid}/cgroup`, "utf8"), `/screen-${n}.slice/`);
+    await one.end();
+  });
+});
+
+describe.skipIf(!able)("a screen whose agent is away", { timeout: 300_000 }, () => {
+  beforeAll(async () => {
+    await stop();
+    await serve();
+  });
+
+  it("waits for the agent, and gives it back with its programs", async () => {
+    const one = agent("away");
+    await keys(one, "stays");
+    const [shown, info] = [await one.display(), await one.use("screen_info")];
+    assert.strictEqual(shell("away", "echo $DISPLAY"), shown);
+    await one.end();
+    await until(() => list().includes("waits for its agent"));
+    // Its shells would start something on a screen that can go any moment.
+    assert.strictEqual(shell("away", "echo $DISPLAY"), "");
+    // The user goes on there, and the agent that comes back waits for them.
+    await click(info);
+    const back = agent("away");
+    assert.strictEqual(await back.display(), shown);
+    assert.include((await back.ask("key", { keys: "a" })).content[0]!.text, "The user is using your screen now.");
+    assert.include(await back.use("windows"), "stays");
+    assert.strictEqual(shell("away", "echo $DISPLAY"), shown);
+    assert.notInclude(list(), "waits");
+    await back.end();
+  });
+
+  it("gives the browser with the sign-ins to an agent that needs it, unless the user is busy there", async () => {
+    fs.rmSync(file("browser"), { recursive: true, force: true });
+    const site = spawn("node", ["-e", `require("http").createServer((asked, answer) => { const who = new URL(asked.url, "http://x").searchParams.get("who"); if (who) answer.setHeader("set-cookie", "who=" + who + "; Max-Age=99999"); answer.setHeader("content-type", "text/html"); answer.end("<title>Knows " + (asked.headers.cookie || "nobody") + "</title>"); }).listen(0, "127.0.0.1", function () { console.log(this.address().port) })`], { stdio: ["ignore", "pipe", "inherit"] });
+    try {
+      const port = await new Promise<string>((resolve) => site.stdout!.once("data", (data) => resolve(`${data}`.trim())));
+      const url = `http://127.0.0.1:${port}/`;
+      const one = agent("signs-in");
+      await one.use("open_url", { url: `${url}?who=user` });
+      await one.sees("Knows nobody");
+      const info = await one.use("screen_info");
+      await one.end();
+      await until(() => list().includes("waits"));
+      await click(info);
+      const two = agent("comes-second");
+      assert.include(await two.use("open_url", { url }), "you have a copy");
+      await two.sees("Knows");
+      await two.end();
+      await new Promise((resolve) => setTimeout(resolve, BUSY * 1000 + 500)); // now they are not busy there anymore
+      const three = agent("comes-third");
+      assert.notInclude(await three.use("open_url", { url }), "copy");
+      await three.sees("Knows who=user");
+      // The first one hears why its page is gone.
+      const back = agent("signs-in");
+      assert.include((await back.ask("windows")).content[0]!.text, "another agent needed the browser");
+      assert.strictEqual(await back.use("windows"), "There are no windows.");
+      await Promise.all([three.end(), back.end()]);
+    } finally {
+      site.kill();
+    }
+  });
+
+  it("goes when its time is over, with what the agent's shell started on it and nothing else", async () => {
+    await stop();
+    await serve({ SCREENS_KEEP: "3" });
+    const one = agent("sweep");
+    const shown = await one.display();
+    const other = agent("other");
+    await other.use("screen_info");
+    const start = (session: string, name: string, command: string, more = "") => {
+      shell(session, `${more} setsid bash -c 'echo $$ > ${file(name)}; ${command}' > /dev/null 2>&1 &`);
+      return file(name);
+    };
+    const window = (title: string, geometry = "300x100+0+0") => `python3 ${file("keys.py")} ${title} ${geometry} /dev/null`;
+    start("sweep", "window", `exec ${window("mine")}`);
+    // It starts again each time.
+    start("sweep", "loop", `while :; do ${window("loop")}; done`);
+    // A server has the DISPLAY of the agent too, but shows nothing.
+    start("sweep", "server", "exec sleep 300");
+    // Another session, and nobody's.
+    start("other", "theirs", `exec ${window("theirs")}`, `DISPLAY=${shown}`);
+    // An agent that this one started, and its window.
+    fs.writeFileSync(file("bin/codex"), "#!/bin/bash\n\"$@\" &\nwait\nsleep 300\n", { mode: 0o755 });
+    start("sweep", "nested", `exec ${file("bin/codex")} ${window("nested")}`);
+    for (const title of ["mine", "loop", "theirs", "nested"]) await one.sees(title);
+    // One on the screen that does not want to end does not keep it for long.
+    await one.use("launch", { command: "trap '' TERM; sleep 300" });
+    const pid = (name: string) => read(name).trim();
+    assert.strictEqual(sh(`tr '\\0' '\\n' < /proc/${pid("server")}/environ | grep ^DISPLAY`), `DISPLAY=${shown}`);
+    // It ends these three, and leaves the others alone. Those lose their screen, and end by that if they have a window.
+    const [again] = sh(`pgrep -P ${pid("loop")}`).split("\n");
+    assert.strictEqual(python(`print(*sorted(screens.shown_from_shell(${Number(shown.slice(2))}, "sweep")))`), [pid("window"), pid("loop"), again].map(Number).sort((x, y) => x - y).join(" "));
+    await one.end();
+    const began = Date.now();
+    await until(() => !list().split("\n").some((line) => line.includes(shown)), list);
+    assert.isBelow(Date.now() - began, 60_000);
+    assert.deepStrictEqual(["window", "loop"].filter((name) => runs(pid(name))), []);
+    assert.isTrue(runs(pid("server")) && runs(pid("nested")));
+    assert.include(list(), "\t", "the other one is still there");
+    // Who comes back later hears it.
+    const back = agent("sweep");
+    assert.include((await back.ask("screen_info")).content[0]!.text, "Your screen was gone");
+    for (const name of ["server", "nested"]) sh(`pkill -KILL -s ${pid(name)}`);
+    await Promise.all([back.end(), other.end()]);
+  });
+
+  it("waits with at most three", async () => {
+    await stop();
+    await serve();
+    const shown: string[] = [];
+    for (const name of ["a", "b", "c", "d"]) {
+      const one = agent(`most-${name}`);
+      shown.push(await one.display());
+      await one.end();
+    }
+    await until(() => list().split("\n").length === 3 && !list().includes(shown[0]!), list);
+    assert.strictEqual(list().split("\n").filter((line) => line.includes("waits")).length, 3);
+    // An agent without a name cannot come back.
+    const nobody = agent("");
+    await nobody.use("screen_info");
+    await nobody.end();
+    await until(() => list().split("\n").length === 3);
+  });
+});

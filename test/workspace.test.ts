@@ -114,13 +114,13 @@ describe.skipIf(IMAGE === undefined || DISK === undefined)("a workspace", () => 
   beforeAll(async () => {
     fs.mkdirSync(path.join(disk, "state"), { recursive: true });
     fs.writeFileSync(path.join(folder, "login.env"), "");
-    await use((containers) => containers.prepare(IMAGE!, false));
+    await use((containers) => containers.prepare(IMAGE!));
     if (SYSTEM === undefined) await use((containers) => containers.furnish(IMAGE!, "demo", disk));
     else execFileSync("podman", ["unshare", "cp", "-a", "--reflink=always", SYSTEM, path.join(disk, "system")]);
     await launch();
   }, 600_000);
   afterAll(async () => {
-    await use((containers) => Effect.andThen(containers.stop(ID), containers.erase(folder)));
+    await use((containers) => Effect.andThen(containers.stop(ID), Effect.andThen(containers.forgetDocker(ID), containers.erase(folder))));
   }, 600_000);
 
   it("lets an agent do what it can on a computer of its own", { timeout: 600_000 }, () => {
@@ -247,9 +247,10 @@ describe.skipIf(IMAGE === undefined || DISK === undefined)("a workspace", () => 
       echo secret > /state/of-root; chmod 600 /state/of-root; echo gone > /tmp/gone; echo gone > /run/lost`;
     const changed = inside("sudo", "bash", "-ec", change);
     assert.strictEqual(changed.status, 0, `${changed.out.slice(-500)}\n${changed.errors.slice(-500)}`);
-    sh("echo 'touch /run/started' > /state/startup.sh");
+    // It finds the commands of roamspace before older ones that are in the workspace itself.
+    sh("echo 'command -v docker > /run/started' > /state/startup.sh");
     await launch();
-    assert.strictEqual(sh("cat /etc/my-setting /data/file; getent hosts my.test | wc -l; sudo stat -c '%U %a' /home/bob/note /state/of-root; ls /run/started"), "setting\nmine\n1\nbob 600\nroot 600\n/run/started");
+    assert.strictEqual(sh("cat /etc/my-setting /data/file; getent hosts my.test | wc -l; sudo stat -c '%U %a' /home/bob/note /state/of-root; cat /run/started"), "setting\nmine\n1\nbob 600\nroot 600\n/opt/roamspace/bin/docker");
     assert.strictEqual(sh("ls /tmp/gone /run/lost /usr/bin/tree 2> /dev/null; tail -1 /usr/local/lib/node_modules/npm/README.md; command -v figlet"), "# mine\n/usr/bin/figlet");
     // The programs of roamspace come from this machine, whatever someone puts in their place.
     assert.notStrictEqual(inside("sudo", "sh", "-c", "echo x > /opt/roamspace/bin/away").status, 0);
@@ -272,8 +273,41 @@ describe.skipIf(IMAGE === undefined || DISK === undefined)("a workspace", () => 
     await launch();
   });
 
+  it("gives the Docker beside it no more of the machine than it needs, also if an agent uses that", { timeout: 600_000 }, async () => {
+    await use((containers) => containers.prepareDocker);
+    // One runner for all, as in the service.
+    assert.isTrue(
+      await use((containers) =>
+        Effect.gen(function* () {
+          for (const end = Date.now() + 300_000; Date.now() < end; yield* Effect.sleep("250 millis"))
+            if ((yield* containers.attachDocker({ id: ID, directory: disk, tmp })) === "ready") return true;
+          return false;
+        }),
+      ),
+    );
+    const [known] = JSON.parse(execFileSync("podman", ["inspect", `${NAME}-docker`], { encoding: "utf8" }));
+    assert.isFalse(known.HostConfig.Privileged);
+    assert.sameMembers(known.BoundingCaps, ["CAP_SETUID", "CAP_SETGID"]);
+    const mounts = known.Mounts.filter(({ Type }: { Type: string }) => Type === "bind").map(({ Source, Destination }: { Source: string; Destination: string }) => `${Destination} ${Source}`);
+    assert.sameMembers(mounts, [`/volumes ${disk}/volumes`, `/state ${disk}/state`, `/shared ${tmp}`, ...["passwd", "group", "subuid", "subgid"].map((name) => `/etc/${name} ${folder}/${name}`)]);
+
+    // The most that a container in it can get. `/` is that of the helper there.
+    const most = "docker run --rm --cap-add=ALL --security-opt seccomp=unconfined --security-opt apparmor=unconfined --pid=host -v /:/all docker.io/library/busybox:stable sh -c";
+    assert.strictEqual(sh(`${most} 'ls -d /all${folder} /all${os.homedir()} 2> /dev/null; echo end' 2> /dev/null`), "end");
+    await use((containers) => Effect.andThen(containers.stop(ID), containers.forgetDocker(ID)));
+    await launch();
+  });
+
+  /** How many seconds a screen waits for its agent, also after the user was busy there. The tests cannot wait for half an hour. */
+  const keepScreens = async (seconds: number) => {
+    const settings = "~/.config/systemd/user/screens.service.d";
+    sh(`mkdir -p ${settings} && printf '[Service]\\nEnvironment=SCREENS_KEEP=${seconds} SCREENS_BUSY=${seconds}\\n' > ${settings}/keep.conf && systemctl --user daemon-reload && systemctl --user restart screens`);
+    assert.isTrue(await until(() => inside("screens", "list").status === 0), sh("cat /tmp/session.log"));
+  };
+
   it("gives each agent a screen of its own, for as long as it is there", { timeout: 600_000 }, async () => {
     assert.isTrue(await until(() => inside("screens", "list").status === 0), sh("cat /tmp/session.log"));
+    await keepScreens(3);
     const [one, two] = [agent("session-one"), agent("session-two")];
     const { tools } = await one.ask("tools/list");
     assert.includeMembers(tools.map((tool: { name: string }) => tool.name), ["screenshot", "click", "type_text", "open_url"]);
@@ -375,8 +409,7 @@ describe.skipIf(IMAGE === undefined || DISK === undefined)("a workspace", () => 
       for (const type of ["mousePressed", "mouseReleased"]) await ask("Input.dispatchMouseEvent", { type, x, y, button: "left", clickCount: 1 });
       await wait(500);
       // T3 Code's preview sends a paste without the V. Command with D or E does nothing, so with Command down
-      // these letters of the text would be missing. This comes first: a new character changes the screen's keyboard, and until
-      // Openbox knows that, which takes a moment on a busy machine, it does not stop these keys.
+      // these letters of the text would be missing.
       await ask("Input.dispatchKeyEvent", { type: "rawKeyDown", key: "Meta", code: "MetaLeft", windowsVirtualKeyCode: 91, modifiers: 4, location: 1 });
       for (const [one, code] of [["d", 68], ["e", 69]]) await key(one, "Key" + one.toUpperCase(), code, { modifiers: 4 });
       await ask("Input.insertText", { text: "typed é " });
@@ -420,10 +453,14 @@ describe.skipIf(IMAGE === undefined || DISK === undefined)("a workspace", () => 
     assert.strictEqual(sh(cap), String(6 * 1024 ** 3));
 
     // What an agent started from its own shell also loses its screen, and nothing else is touched.
+    // One that starts again each time goes on, unless the service can see that it is the agent's.
+    sh("CLAUDE_CODE_SESSION_ID=session-one setsid bash -c 'while :; do xterm -T again; sleep 0.1; done' > /dev/null 2>&1 &");
+    await shows(one, "again");
     sh(`DISPLAY=${screens[0]} setsid xterm -T shell > /dev/null 2>&1 & DISPLAY=${screens[0]} setsid sleep 1234 > /dev/null 2>&1 &`);
     assert.isTrue(await until(() => sh("pgrep -fc 'xterm -T shell$'") === "1"));
     one.end();
     assert.isTrue(await until(() => sh("screens list | wc -l") === "1"), sh("screens list"));
+    assert.strictEqual(sh("pgrep -fc 'xterm -T agai[n]'"), "0");
     // When the service restarts, the other one hears that its programs are gone.
     sh("pkill -f 'screens serve'");
     const { content } = await two.ask("tools/call", { name: "windows", arguments: {} });
@@ -442,6 +479,7 @@ describe.skipIf(IMAGE === undefined || DISK === undefined)("a workspace", () => 
   });
 
   it("keeps the sign-ins of the browser on a screen, and gives a second agent a copy", { timeout: 600_000 }, async () => {
+    await keepScreens(3);
     // A site that knows who was there before.
     const site = `require("http").createServer((asked, answer) => { const who = new URL(asked.url, "http://x").searchParams.get("who"); if (who) answer.setHeader("set-cookie", "who=" + who + "; Max-Age=99999"); answer.setHeader("content-type", "text/html"); answer.end("<title>Site knows " + (asked.headers.cookie || "nobody") + "</title>"); }).listen(4567)`;
     sh(`setsid node -e '${site}' > /dev/null 2>&1 &`);
@@ -473,14 +511,62 @@ describe.skipIf(IMAGE === undefined || DISK === undefined)("a workspace", () => 
     assert.notInclude((await second.use("windows")).text, "Only of the third");
     // Chrome would leave the slice of its screen by itself, and with that also its memory limit.
     assert.match(sh("cat /proc/$(pgrep -fo -- '--user-data-dir=/tmp/cache/screens/[0-9]+ ')/cgroup"), /\/screen-\d+\.slice\//u);
-    // One from an agent's own shell is not in a slice. Its copy goes too, also while it still writes.
+    // The copy of one from an agent's own shell goes too, also while it still writes.
     const fourth = agent("fourth");
     await fourth.use("screen_info");
     sh(`CLAUDE_CODE_SESSION_ID=fourth bash -c 'setsid google-chrome "data:text/html,<title>Of the fourth</title>" > /dev/null 2>&1 &'`);
     await shows(fourth, "Of the fourth");
     for (const one of [fourth, third, second]) one.end();
     assert.isTrue(await gone());
-    assert.strictEqual(sh("ls /tmp/cache/screens | wc -l; ls /state/browser | grep -c Default; pkill -f 4567"), "0\n1");
+    assert.strictEqual(sh("ls /tmp/cache/screens | wc -l; ls /state/browser | grep -c Default"), "0\n1");
+
+    // From here on, a screen waits as long as in a workspace. Who needs its browser gets that one, and no copy.
+    await keepScreens(30 * 60);
+    const away = agent("away");
+    await away.use("open_url", { url: `${url}?who=later` });
+    await shows(away, "Site knows who=user");
+    const display = (session: string) => sh(`CLAUDE_CODE_SESSION_ID=${session} bash -c 'echo $DISPLAY'`);
+    const its = display("away");
+    assert.match(its, /^:1\d\d$/u);
+    away.end();
+    assert.isTrue(await until(() => sh("screens list").includes("waits for its agent")));
+    assert.strictEqual(display("away"), "");
+    const next = agent("next");
+    assert.notInclude((await next.use("open_url", { url })).text, "copy");
+    await shows(next, "Site knows who=later");
+    const back = agent("away");
+    const { content } = await back.ask("tools/call", { name: "windows", arguments: {} });
+    assert.include(content[0].text, "another agent needed the browser");
+    assert.include((await back.use("screen_info")).text, `DISPLAY=${its} `);
+
+    // Programs open links there too, also from a shell, and the browser is in the slice of the screen.
+    sh("echo '<title>By a link</title>' > /tmp/link.html");
+    for (const open of ["xdg-open", ...(sh("command -v gio") === "" ? [] : ["gio open"])]) {
+      sh(`CLAUDE_CODE_SESSION_ID=next bash -c 'setsid ${open} file:///tmp/link.html > /dev/null 2>&1 &'`);
+      await shows(next, "By a link");
+      await next.use("open_url", { url });
+      await shows(next, "Site knows");
+    }
+    assert.match(sh("cat /proc/$(cut -d' ' -f2 /tmp/cache/roamspace/browser)/cgroup"), /\/screen-\d+\.slice\//u);
+    for (const one of [next, back]) one.end();
+    sh("systemctl --user restart screens");
+    sh("pkill -f 4567"); // this ends its own shell too
+    assert.isTrue(await gone());
+  });
+
+  it("tells the shells of the real Claude Code and Codex which screen is theirs", { timeout: 600_000 }, () => {
+    spawnSync(engine, [...prefix, "exec", "-i", NAME, "sh", "-c", "cat > /tmp/model.mjs"], { input: fs.readFileSync("test/model.mjs") });
+    const asked = (id: string, start: string) => {
+      const commands = [`mkdir -p /tmp/roamspace-screens/by-session; echo :177 > /tmp/roamspace-screens/by-session/$${id}`, 'echo "[$DISPLAY $(type -t command_not_found_handle)]"'];
+      const script = `out=$(mktemp); node /tmp/model.mjs "$@" > "$out" & until [ -s "$out" ]; do kill -0 $! || exit; sleep 0.1; done
+        port=$(head -1 "$out"); ${start} > /tmp/agent.out 2>&1 < /dev/null; kill $!; tail -1 "$out"; cat /tmp/agent.out >&2`;
+      return inside("timeout", "300", "bash", "-c", script, "bash", ...commands);
+    };
+    // Without SHLVL, as T3 Code starts them. That is when Bash can skip the file that says it.
+    const claude = asked("CLAUDE_CODE_SESSION_ID", "env -u SHLVL ANTHROPIC_AUTH_TOKEN=none ANTHROPIC_BASE_URL=http://127.0.0.1:$port claude -p hi --model claude-sonnet-5-6 --dangerously-skip-permissions");
+    assert.include(claude.out, "[:177 function]", claude.errors);
+    const codex = asked("CODEX_THREAD_ID", "env -u SHLVL codex exec --skip-git-repo-check --dangerously-bypass-approvals-and-sandbox -c model=x -c model_provider=f -c model_providers.f.name=f -c model_providers.f.wire_api=responses -c model_providers.f.base_url=http://127.0.0.1:$port/v1 hi");
+    assert.include(codex.out, "[:177 function]", codex.errors);
   });
 
   it("goes on with an agent's services after a start, keeps what a job printed, and tells the agent", { timeout: 600_000 }, async () => {
@@ -499,6 +585,12 @@ describe.skipIf(IMAGE === undefined || DISK === undefined)("a workspace", () => 
     assert.include(job.errors, "/state/logs/convert.log");
     assert.isTrue(await until(() => sh("grep -c Ended /state/logs/convert.log") === "1"));
     assert.match(sh("cat /state/logs/convert.log"), /^one\ntwo\nEnded: exit-code, exit code 4, at /u);
+    // A command of `away` in the background is a job too, with the variables from here, except those by which T3 Code finds it.
+    const away = inside("bash", "-c", `T3CODE_CLAUDE_CLI=x TOKEN='a $b %h' away --detach --env TOKEN 'echo "$TOKEN \${T3CODE_CLAUDE_CLI-gone}"; ps -o comm= -p $(ps -o ppid= -p $PPID); exit 4'`);
+    assert.strictEqual(away.status, 0, away.errors);
+    const waited = inside("bash", "-c", `away --wait ${away.out}`);
+    assert.strictEqual(waited.status, 4, waited.errors);
+    assert.include(waited.out, "\na $b %h gone\nsystemd\naway: ran here, exit code 4.");
     // The same name again, although that one failed, and one with a slash.
     assert.strictEqual(inside("bash", "-c", "systemd-run --user --unit=convert true && systemd-run --user --unit=a/b true").status, 0);
     assert.isTrue(await until(() => sh("grep -c 'Ended: success' /state/logs/convert.log /state/logs/a-b.log") === "/state/logs/convert.log:1\n/state/logs/a-b.log:1"));

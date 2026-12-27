@@ -93,13 +93,24 @@ describe.skipIf(IMAGE === undefined || DISK === undefined || RESTIC === undefine
       assert.strictEqual(status, 0, `${script}\n${stdout}\n${stderr}`);
       return stdout.trim();
     };
-    return { home, use, lease, read, directory, inside };
+    /** Until Docker beside it is ready, for five minutes. Stops at once if it does not start. */
+    const docker = (name: string) =>
+      use((host) =>
+        Effect.gen(function* () {
+          for (const end = Date.now() + 300_000; Date.now() < end; yield* Effect.sleep("250 millis")) {
+            const how = yield* host.docker(name);
+            if (how !== "starting") return how;
+          }
+          return "not ready in time";
+        }),
+      );
+    return { home, use, lease, read, directory, inside, docker };
   };
   const [a, b] = IMAGE === undefined || DISK === undefined || RESTIC === undefined ? [] : [machine("a"), machine("b")];
   const image = IMAGE!;
   /** Every file with its owner, rights, size and link. Not what a running workspace writes all the time. */
   const listing = (directory: string) =>
-    execFileSync("podman", ["unshare", "sh", "-c", `cd "$1" && find system state \\( -path state/t3 -o -path system/var/log -o -path state/home/.local/state \\) -prune -o -printf '%p %y %m %U %G %s %l\\n' | grep -v '^[^ ]* d ' | sort`, "sh", directory], { encoding: "utf8", maxBuffer: 1 << 28 });
+    execFileSync("podman", ["unshare", "sh", "-c", `cd "$1" && find system state volumes \\( -path state/t3 -o -path system/var/log -o -path state/home/.local/state \\) -prune -o -printf '%p %y %m %U %G %s %l\\n' | grep -v '^[^ ]* d ' | sort`, "sh", directory], { encoding: "utf8", maxBuffer: 1 << 28 });
 
   beforeAll(async () => {
     fs.mkdirSync(master);
@@ -191,16 +202,103 @@ describe.skipIf(IMAGE === undefined || DISK === undefined || RESTIC === undefine
     assert.strictEqual(a!.inside("old", "cat /state/workspaces/site/a"), "work");
   });
 
-  it("works with Docker inside, which reaches the files in /state", { timeout: 900_000 }, async () => {
-    await b!.use((host) => host.start({ name: "docker", create: { image, docker: true } }));
-    assert.strictEqual(await b!.use((host) => host.supervise("docker")), "running");
+  const POSTGRES = "docker.io/library/postgres:17-alpine";
+  /** Runs SQL in the Postgres of a workspace, once that is ready. For five minutes, and not if it has ended. */
+  const SQL = `sql() {
+    for _ in $(seq 1200); do
+      docker exec db pg_isready -qh 127.0.0.1 -U postgres && { docker exec db psql -h 127.0.0.1 -U postgres -Atc "$1"; return; }
+      [ "$(docker inspect -f '{{.State.Running}}' db)" = true ] || { docker logs --tail 9 db >&2; return 1; }
+      sleep 0.25
+    done; return 1; }`;
+  const START = `docker run -d --name db -e POSTGRES_PASSWORD=x -v demo_db:/var/lib/postgresql/data ${POSTGRES} > /dev/null 2>&1`;
+
+  it("has a Docker of its own, and its volumes are in each save and move along, also of a database that writes", { timeout: 900_000 }, async () => {
+    await a!.use((host) => host.start({ name: "docker", create: { image } }));
+    assert.strictEqual(await a!.docker("docker"), "ready");
+    // Files in /state are the same in both, and belong to the same users.
     const run = "docker run --rm -v /state/workspaces:/w docker.io/library/busybox:stable sh -c 'echo made > /w/by-docker; id -u' 2> /dev/null";
-    assert.strictEqual(b!.inside("docker", `${run}; stat -c '%U' /state/workspaces/by-docker; cat /state/workspaces/by-docker`), "0\nt3\nmade");
+    assert.strictEqual(a!.inside("docker", `${run}; stat -c '%U' /state/workspaces/by-docker; cat /state/workspaces/by-docker`), "0\nt3\nmade");
     // Testcontainers gives the socket to a container, by the path in DOCKER_HOST.
-    assert.strictEqual(b!.inside("docker", "docker run --rm -v ${DOCKER_HOST#unix://}:/socket docker.io/library/busybox:stable sh -c '[ -S /socket ] && echo a socket'"), "a socket");
-    await b!.use((host) => host.save("docker"));
-    // Its images are still there after a start.
-    await b!.use((host) => host.start({ name: "docker", restart: true }));
-    assert.strictEqual(b!.inside("docker", `docker images -q | wc -l; ${run}`), "1\n0");
+    assert.strictEqual(a!.inside("docker", "docker run --rm -v ${DOCKER_HOST#unix://}:/socket docker.io/library/busybox:stable sh -c '[ -S /socket ] && echo a socket'"), "a socket");
+    // Users that only exist in a container, and their rights.
+    a!.inside("docker", `set -e; docker volume create --label com.docker.compose.project=demo demo_db; ${START}
+      docker run --rm -v users:/v ${POSTGRES} sh -c 'cd /v; for u in 0 999 1000; do echo $u > u$u; chown $u:$u u$u; done; chmod 600 u999'
+      ${SQL}
+      sql 'create table seen(n int primary key)'
+      docker exec -d db sh -c 'i=0; while [ $i -lt 100000 ] && psql -h 127.0.0.1 -qU postgres -c "insert into seen values ($i)"; do echo $i > /tmp/next; mv /tmp/next /tmp/last; i=$((i+1)); done'
+      for _ in $(seq 1200); do [ "$(docker exec db cat /tmp/last 2> /dev/null || echo 0)" -lt 20 ] || break; sleep 0.25; done`);
+    const confirmed = Number(a!.inside("docker", "docker exec db cat /tmp/last"));
+    assert.isAtLeast(confirmed, 20);
+    await a!.use((host) => host.save("docker"));
+
+    // As if the first machine is gone. This one has never seen its Docker.
+    await b!.use((host) => host.start({ name: "docker", continueFromLastSave: true }));
+    assert.strictEqual(await b!.docker("docker"), "ready");
+    assert.strictEqual(b!.inside("docker", "docker ps -aq | wc -l; docker volume ls -q | sort; docker volume inspect -f '{{json .Labels}}' demo_db"), '0\ndemo_db\nusers\n{"com.docker.compose.project":"demo"}');
+    const [count, last] = b!.inside("docker", `${START}; ${SQL}; sql 'select count(*), max(n) from seen'`).split("|").map(Number);
+    assert.isAtLeast(last!, confirmed, "what was confirmed before the save is there");
+    assert.strictEqual(count, last! + 1, "and nothing in between is missing");
+    assert.strictEqual(b!.inside("docker", `docker run --rm -v users:/v ${POSTGRES} sh -c 'cd /v; stat -c "%n %u:%g %a" u*'`), "u0 0:0 644\nu1000 1000:1000 644\nu999 999:999 600");
+
+    // And back, with an ordinary move. The first machine first stops its old copy.
+    assert.strictEqual(await a!.use((host) => host.supervise("docker")), "fenced");
+    b!.inside("docker", `${SQL}; sql 'insert into seen values (-1)'`);
+    await b!.use((host) => host.release("docker"));
+    const volumes = (all: string) => all.split("\n").filter((line) => line.startsWith("volumes/"));
+    const before = volumes(listing(b!.directory("docker")));
+    assert.isAbove(before.length, 900);
+    await a!.use((host) => host.start({ name: "docker" }));
+    assert.deepStrictEqual(volumes(listing(a!.directory("docker"))), before);
+    assert.strictEqual(await a!.docker("docker"), "ready");
+    // Its images and containers stayed on this machine.
+    assert.strictEqual(a!.inside("docker", `docker images -q | wc -l; docker start db; ${SQL}; sql 'select min(n), count(*) from seen'`), `2\ndb\n-1|${count! + 1}`);
+
+    // One file from a save, by the name that Docker has for it.
+    const mine = path.join(a!.home, "from-volume");
+    fs.mkdirSync(mine);
+    await a!.use((host) => host.bring({ name: "docker", file: "/images/volumes/demo_db/_data/PG_VERSION", directory: mine, for: "owner" }));
+    assert.strictEqual(fs.readFileSync(path.join(mine, "PG_VERSION"), "utf8"), "17\n");
+  });
+
+  it("takes the volumes along that Docker had before 0.20.0, and can go without Docker", { timeout: 900_000 }, async () => {
+    const BUSYBOX = "docker.io/library/busybox:stable";
+    const asRoot = (script: string, ...args: string[]) => execFileSync("podman", ["unshare", "sh", "-ec", script, "sh", ...args], { encoding: "utf8" }).trim();
+    const compose = `cd /state/workspaces/shop && docker compose up 2>&1 | grep -E 'was here|already exists' | sed 's/.*| //'`;
+    await a!.use((host) => host.start({ name: "volumes", create: { image } }));
+    assert.strictEqual(await a!.docker("volumes"), "ready");
+    a!.inside("volumes", `mkdir /state/workspaces/shop && cat > /state/workspaces/shop/compose.yaml <<'EOF'
+services:
+  one:
+    image: ${BUSYBOX}
+    command: sh -c 'echo "$$HOSTNAME was here" | sed s/^[0-9a-f]*/someone/ >> /data/log; cat /data/log'
+    volumes: [db:/data]
+volumes:
+  db:
+EOF
+      docker volume create --label kept=yes old && docker run --rm -v old:/v ${BUSYBOX} sh -c 'echo mine > /v/file; chown 999:70 /v/file; chmod 600 /v/file' 2> /dev/null`);
+    assert.strictEqual(a!.inside("volumes", compose), "someone was here");
+    const { id } = a!.read("volumes");
+    await a!.use((_host, containers) => containers.stop(id));
+
+    // As that version left it, also with commands of its own.
+    const directory = a!.directory("volumes");
+    const beside = execFileSync("podman", ["volume", "inspect", "-f", "{{.Mountpoint}}", `roamspace-${id}-docker`], { encoding: "utf8" }).trim();
+    asRoot('cd "$1/system/usr/local" && rm -rf bin/docker lib/docker && mkdir -p libexec/docker/cli-plugins && for one in bin/docker libexec/docker/cli-plugins/docker-compose; do printf "#!/bin/sh\\necho older\\n" > $one; chmod 755 $one; done', directory);
+    asRoot('rm -rf "$2/volumes"; cp -a "$1/volumes" "$2/volumes"; rm -rf "$1/volumes"', directory, beside);
+    const lease = a!.read("volumes");
+    delete lease.current.docker;
+    fs.writeFileSync(a!.lease("volumes"), JSON.stringify(lease));
+    await a!.use((host) => host.start({ name: "volumes", restart: true }));
+    assert.strictEqual(await a!.docker("volumes"), "ready");
+    assert.strictEqual(asRoot('ls "$1/volumes"', beside), "metadata.db");
+    assert.strictEqual(a!.inside("volumes", `docker volume inspect -f '{{json .Labels}}' old; docker run --rm -v old:/v ${BUSYBOX} sh -c 'cat /v/file; stat -c "%u:%g %a" /v/file'`), '{"kept":"yes"}\nmine\n999:70 600');
+    assert.strictEqual(a!.inside("volumes", compose), "someone was here\nsomeone was here", "and Compose knows it as its own");
+    assert.match(a!.inside("volumes", "docker compose version; docker buildx version"), /^Docker Compose version v\S+\n\S+\/buildx v/u);
+
+    // Without it, the workspace goes on, and the volumes stay.
+    await a!.use((host) => host.start({ name: "volumes", docker: false }));
+    assert.strictEqual(await a!.docker("volumes"), "off");
+    assert.include(a!.inside("volumes", "docker ps 2>&1 || true"), "Docker is off in this workspace");
+    assert.isTrue(fs.existsSync(path.join(a!.directory("volumes"), "volumes/old")));
   });
 });

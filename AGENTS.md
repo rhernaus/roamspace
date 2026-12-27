@@ -5,10 +5,12 @@ containers or disks**, and only count them as skipped. GitHub runs all but D for
 
 | Change in | What it does | Also run |
 | --- | --- | --- |
-| `src/cli.ts` | The commands. `test/docs.test.ts` compares them with the docs | |
+| `src/cli.ts` | The commands: `test/cli.test.ts`. `test/docs.test.ts` compares them with the docs | |
 | `src/Machine.ts` | Setup, and the service: `test/service.test.ts` | A |
 | `src/Host.ts` | Who owns a workspace. Start, save, move, delete: `test/Host.test.ts` | A |
 | `src/Containers.ts`, `image/` | Containers, and what is in them: `test/workspace.test.ts` | A |
+| `attachDocker`, `prepareDocker` and `takeAlong` in `src/Containers.ts`, `image/docker.sh` | Docker beside a workspace: `test/helper.test.ts` | A |
+| `image/screens.py`, `browser.sh`, `session.sh` | The screens of agents: `test/screens.test.ts`, in a container of its own | A |
 | `src/Contents.ts` | Files, snapshots on btrfs, the threads: `test/Contents.test.ts`, `test/snapshot.test.ts` | A, B |
 | `src/Saves.ts`, `src/saved.ts`, `image/saves.mjs` | Saves with restic, and getting files back | A, C |
 | `src/Records.ts`, `src/shared.ts`, `src/ownStorage.ts` | The objects in the bucket, and roamspace's own storage | A |
@@ -37,6 +39,8 @@ id=$(docker create "$(grep -o 'docker.io/restic/restic@sha256:[0-9a-f]*' src/Sav
 docker cp "$id:/usr/bin/restic" /tmp/restic && docker rm "$id"
 ```
 
+For the screens of agents only: `test/screens.sh <image>`, with an image that Podman built from `image/`.
+
 ## Rules
 
 - **All texts are in plain, short English:** docs, messages, comments and commits. A message says what happened and what to do.
@@ -50,8 +54,10 @@ docker cp "$id:/usr/bin/restic" /tmp/restic && docker rm "$id"
   A change there, or in `image/as-root.sh`, needs a check in `test/workspace.test.ts`.
 - A workspace asks the service with files in two folders (`src/asks.ts`). It writes in `in`, and can only read `out`. So never let
   something from `in` decide where the service writes.
-- A workspace has a disk of its own: `system` is `/` and `state` is `/state`. Every file in it is saved, so never add a list of
-  files that are kept or left out. `test/disk.test.ts` moves one, also one from before 0.18.0.
+- A workspace has a disk of its own: `system` is `/`, `state` is `/state`, and `volumes` has those of its Docker. Every file in
+  it is saved, so never add a list of files that are kept or left out. `test/disk.test.ts` moves one, also one from before 0.18.0.
+- Never run `test/screens.test.ts` or a changed `image/screens.py` in a workspace, but with `test/screens.sh`: a mistake once deleted
+  all projects there. `erase` in `image/screens.py` is the only thing in it that removes files.
 - `protect` in `src/Contents.ts` keeps workspaces from deleting each other's snapshots on btrfs.
 - What is in `/opt/roamspace` in the image reaches each workspace at its next start. All else in the image only reaches new ones, so
   put programs of roamspace, and settings that have to change with them, in there.

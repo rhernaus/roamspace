@@ -55,6 +55,24 @@ T3 Code then continues the turn by itself, and tells the agent that it was cut s
 - **Keep the setting on** in T3 Code, also for each project: **Settings → Maintenance → Continue threads after restarts**.
 - **Not for a move:** `roamspace move` and `roamspace release` refuse while an agent is busy.
 
+## To 0.20.0
+
+Do this once on each machine, and update all of them at the same time. Then restart each workspace: with that, it gets [a Docker of its
+own](guide.md#docker-in-a-workspace), and Docker's volumes are saved and move along from then on.
+
+- **Did you turn it off before, with `--no-docker`?** An older version did not write that down, so it comes on once. Turn it off
+  again with `roamspace start demo --no-docker`, also before that restart. From now on, that stays, also after a move.
+- **Restart it before you move it.** At that restart, Docker takes along the volumes that it already has. That can take minutes for large
+  ones: the workspace works meanwhile, and `docker` waits. If you move it before, they wait on the old machine, and come along when the
+  workspace starts there again.
+- **That needs room** on the disk of the workspaces. If a volume does not fit, Docker does not start, `roamspace list` says which one, and
+  nothing is lost.
+- **Did it run on several machines?** Each takes its own volumes along when the workspace starts there. If the workspace has one with the
+  same name already, the older one stays behind on that machine.
+- **Update all machines at the same time.** An older version starts the workspace without Docker, and forgets `--no-docker`. The volumes
+  stay on its disk.
+- **A machine that misses something for Docker** starts the workspace without it, and `roamspace list` says what to do.
+
 ## To 0.19.0
 
 New workspaces have [only the basics](guide.md#what-agents-can-change), and agents install what a project needs.
@@ -98,7 +116,7 @@ can keep Docker, and needs no btrfs. So first look what each machine with worksp
 
 | From | What changes |
 | --- | --- |
-| **0.20.0** | Agents give you [links to a dev server](guide.md#reach-a-workspace) that open on your phone, if the workspace is on Tailscale. There, `tailscale serve` no longer takes the address of T3 Code by mistake, and Tailscale starts again if it stopped. An agent hears it when the memory was full or the machine is overloaded. All of this works after a restart of the workspace |
+| **0.20.0** | [What changes for your workspaces](#to-0200). **Each workspace has [Docker](guide.md#docker-in-a-workspace) by default, and its volumes are saved and move along.** It works after a restart of the workspace, which also brings the version of `docker` that fits. Each start of Docker left two empty volumes without a name on your machine. New ones no longer stay. **[The screen of an agent](guide.md#screens-for-agents) waits up to 30 minutes** after the agent stops, with its programs, so you can take your time to sign in. An agent's shells find its screen, and links open there. **Agents give you [links to a dev server](guide.md#reach-a-workspace) that open on your phone**, if the workspace is on Tailscale. There, `tailscale serve` no longer takes the address of T3 Code by mistake, and Tailscale starts again if it stopped. An agent hears it when the memory was full or the machine is overloaded |
 | **0.19.0** | **New workspaces are smaller, and agents install what a project needs.** [What that changes for yours](#to-0190). What was installed in a workspace with `apt-get`, [the other machines get too](guide.md#what-goes-along). Of the system, only security fixes and Google Chrome [are updated by themselves](guide.md#automatic-updates), besides the agents. An agent hears once a day what else waits. A command that is not there says how to get it, and nothing installs itself anymore. **Your agent now tells you what is wrong** at the start of a session: if saves fail, or the disk has less than 10 GB left. Then old caches in `/tmp/cache` also go by themselves. **`away` only uses [a rented machine](guide.md#rent-a-machine) if you name it**, and the last line of each command says what came of it. New: `away --env` gives a command a key or token without showing it. The time of a save is now that of the work in it, so it can look older than before. `roamspace doctor` sees a full disk of the workspaces. `roamspace connect --tailscale` only shows links in a terminal. With `--docker`, tests that start their own containers with Testcontainers work again, after a restart of the workspace |
 | **0.18.1** | The first start of an older workspace takes `/state/cache` along. 0.18.0 left it behind. On [the screens of agents](guide.md#screens-for-agents), you can now paste from a Mac and type characters with Option, and Command+D no longer hides all windows. The memory limit of a screen now counts for its browser too |
 | **0.18.0** | **A workspace is now like a computer: every file stays, wherever it is, except in `/tmp`.** It needs [some steps on each machine](#to-0180). [Files and folders come back from old saves](guide.md#get-a-file-or-folder-back): agents do it with `workspace-restore`, and you with `roamspace restore`. Agents can also make a save with `workspace-save`. [`roamspace thin`](guide.md#delete-old-saves) deletes old saves in all workspaces, if you choose that. The sign-in of Claude Code and Codex moves along too, and [the browser on the screens of agents stays signed in](guide.md#screens-for-agents). After a restart, an agent's own services run again, and it hears that all else has stopped. You need no S3 bucket anymore: the first machine that you set up can keep [the storage of all workspaces](guide.md#your-own-storage) itself. That is now the default of `roamspace setup` on a new machine. Nothing changes if you have a bucket, and you cannot change from one to the other |
