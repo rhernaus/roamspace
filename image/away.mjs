@@ -1210,7 +1210,11 @@ const main = async (args) => {
     });
   use();
   if (code === 127)
-    say(`${place} has the tools of the workspace image, and what you install here with \`apt-get install\` or \`mise use -g\`. Nothing else comes along, such as from npm, pip or uv.`);
+    say(
+      input.packages === undefined
+        ? `${place} takes no packages of this workspace, because its roamspace is older or the list did not get there. It only has the tools of the workspace image, and those from \`mise use -g\` here. If the command needs a package: \`away sudo apt-get install -y <package>\`.`
+        : `${place} has the tools of the workspace image, and what you install here with \`apt-get install\` or \`mise use -g\`. Nothing else comes along, such as from npm, pip or uv.`,
+    );
   say(`ran on ${place} for ${Math.round((Date.now() - started) / 1000)} s, exit code ${code}.`);
   return code === 0 && !complete ? NOT_RUN : code;
 };
@@ -1300,19 +1304,16 @@ const HAD = `autoconf bc bison bsdextrautils clang cloc cmake default-libmysqlcl
   shellcheck socat sqlite3 strace time uuid-runtime vim-tiny vulkan-tools xclip xxd zlib1g-dev`;
 /**
  * What someone installed here, on top of what the image had. What came along with it, does so there too. Of an older system,
- * the rest is only `older`: installing all of that takes minutes on each machine, and most projects need none of it. There,
- * those of another source than Ubuntu (`foreign`) are another version, or cannot be had.
+ * the rest is only `older`: installing all of that takes minutes on each machine, and most projects need none of it.
  */
 const packagesHere = () => {
   const list = path.join(APT, "roamspace/packages");
   const others = new Set(packagesWith("apt/extended_states", /^Auto-Installed: 1$/mu));
-  const ubuntu = new Set(packagesWith("dpkg/status", /^Maintainer: .*(ubuntu|canonical|debian)/imu));
   // Which core commands there are, each system decides itself.
   const chosen = [...installedPackages()].filter((name) => !others.has(name) && !name.startsWith("coreutils-from-"));
   const isOlder = !fs.existsSync(list);
   const had = (isOlder ? HAD : fs.readFileSync(list, "utf8")).split(/\s+/u);
-  const packages = chosen.filter((name) => !had.includes(name));
-  return { packages, older: isOlder ? chosen.filter((name) => had.includes(name)) : [], foreign: packages.filter((name) => !ubuntu.has(name)) };
+  return { packages: chosen.filter((name) => !had.includes(name)), older: isOlder ? chosen.filter((name) => had.includes(name)) : [] };
 };
 /** Takes the list there if it changed, and gives its name. In a file, because it can be too long for an argument. */
 const sendPackages = async () => {
@@ -1321,27 +1322,27 @@ const sendPackages = async () => {
   if (fs.existsSync(sent) && fs.readFileSync(sent, "utf8") === name) return name;
   try {
     await withConnection(() => askThere("packages", { name }, { input: list }));
-    fs.writeFileSync(sent, name);
   } catch (error) {
-    // An older roamspace there takes no list, and runs the command without it.
+    // An older roamspace there takes no list. The command can still run, and this says so if that matters.
     if (!(error instanceof Failure)) throw error;
+    return undefined;
   }
+  fs.writeFileSync(sent, name);
   return name;
 };
 const listFile = (name) => path.join(STORE, `packages-${name}.json`);
-/** An older workspace sends none. */
 const packagesOf = (name) =>
-  name !== undefined && fs.existsSync(listFile(name)) ? JSON.parse(fs.readFileSync(listFile(name), "utf8")) : { packages: [], older: [], foreign: [] };
+  name !== undefined && fs.existsSync(listFile(name)) ? JSON.parse(fs.readFileSync(listFile(name), "utf8")) : { packages: [], older: [] };
 const lackingPackages = (names) => {
   const installed = installedPackages();
   return names.filter((name) => !installed.has(name));
 };
-/** Those that Ubuntu does not have, and those that failed for another reason. After an hour, that can be over. */
-const [UNKNOWN, FAILED] = ["packages-unknown", "packages-failed"].map((name) => path.join(STORE, name));
+/** What could not be installed, for whatever reason. After an hour, that can be over. */
+const FAILED = path.join(STORE, "packages-failed");
 const newPackages = ({ packages }) => {
-  const again = Date.now() - (statOf(FAILED)?.mtimeMs ?? 0) > 3_600_000;
-  const known = [UNKNOWN, ...(again ? [] : [FAILED])].flatMap((file) => (fs.existsSync(file) ? fs.readFileSync(file, "utf8").split("\n") : []));
-  return lackingPackages(packages).filter((name) => !known.includes(name));
+  const isRecent = Date.now() - (statOf(FAILED)?.mtimeMs ?? 0) < 3_600_000;
+  const failed = isRecent ? fs.readFileSync(FAILED, "utf8").split("\n") : [];
+  return lackingPackages(packages).filter((name) => !failed.includes(name));
 };
 const nameSome = (names) => `${names.slice(0, 80).join(" ")}${names.length > 80 ? ` and ${names.length - 80} more` : ""}`;
 /** After a command that failed, because this can be why. The long list of an older system only once, or if a command is not there. */
@@ -1410,8 +1411,10 @@ const setUp = async (root, log, steps, isNew) => {
 
 const there = {
   packages: async ({ name }) => {
+    const list = fs.readFileSync(0);
+    if (hash(list) !== name) throw new Failure("the list of packages did not arrive whole.");
     fs.mkdirSync(STORE, { recursive: true });
-    fs.writeFileSync(`${listFile(name)}.${process.pid}`, fs.readFileSync(0));
+    fs.writeFileSync(`${listFile(name)}.${process.pid}`, list);
     fs.renameSync(`${listFile(name)}.${process.pid}`, listFile(name));
     return 0;
   },
@@ -1427,35 +1430,38 @@ const there = {
       const left = Math.ceil((end - Date.now()) / 1000);
       if (left <= 0) return undefined;
       return call("timeout", ["-k", "10", String(left), ...command], { name: command[0] }).catch(({ message, status }) => {
-        why = status === 124 ? "It did not end in time." : message;
+        // It ends itself with the same signal if the program needed the last one.
+        why = status === 124 || status === null ? "It did not end in time." : message;
       });
     };
-    // Exact names only: apt takes one that it does not know for a pattern, and a last - for "remove".
-    const known = new Set((await run("apt-cache", "pkgnames"))?.split("\n"));
-    const lists = path.join(APT, "apt/lists");
-    // Without its lists, apt knows none.
-    const unknown = fs.existsSync(lists) && fs.readdirSync(lists).some((one) => one.includes("_Packages")) ? lacked.filter((name) => !known.has(name)) : [];
-    if (unknown.length > 0) {
-      fs.appendFileSync(UNKNOWN, `${unknown.join("\n")}\n`);
-      say(`Ubuntu does not have these packages of this workspace: ${nameSome(unknown)}. Commands run there without them. If one needs it, install it there with \`away\`, such as from its own source.`);
-    }
+    let hasNew;
+    /** Gets new lists, once. Another source than Ubuntu can fail. */
+    const update = async () => {
+      hasNew ??= !/^(Err|E):.*ubuntu\.com/mu.test((await run("bash", "-c", "apt-get -q update 2>&1 || true")) ?? "E: ubuntu.com");
+      if (!hasNew) why ||= "The newest lists of packages did not arrive.";
+      return hasNew;
+    };
+    /** Exact names only: apt takes one that it does not know for a pattern, and a last - for "remove". Undefined if apt fails. */
+    const known = async () => {
+      const all = (await run("apt-cache", "pkgnames"))?.split("\n");
+      return all && lacked.filter((name) => all.includes(name));
+    };
+    // After a stop halfway, apt refuses everything until this is done.
+    await run("sudo", "-n", "dpkg", "--force-confold", "--configure", "-a");
+    let names = await known();
+    if (names?.length !== lacked.length && (await update())) names = await known();
     /** Nothing here has to survive a loss of power, so this does not wait for the disk after each file. */
-    const install = (names) => run("apt-get", "-q", "-y", "--no-remove", "-o", "Dpkg::Options::=--force-unsafe-io", "install", "--", ...names);
-    const names = lacked.filter((name) => known.has(name));
-    if (names.length > 0 && (await install(names)) === undefined) {
-      // One that was stopped halfway, or old lists. Otherwise, one of them is why, and that must not stop the others.
-      await run("sudo", "-n", "dpkg", "--force-confold", "--configure", "-a");
-      if ((await run("apt-get", "-q", "-o", "APT::Update::Error-Mode=any", "update")) !== undefined)
-        for (const name of names) if (lackingPackages([name]).length > 0) await install([name]);
-    }
-    const failed = lackingPackages(lacked.filter((name) => !unknown.includes(name)));
-    if (failed.length > 0) {
-      // With those that failed before, because this is the time of all of them.
-      fs.writeFileSync(FAILED, `${lackingPackages(wanted.packages).join("\n")}\n`);
-      say(`not installed there: ${nameSome(failed)}. Commands run without them, and this tries it again in an hour. ${why || "It has no lists of packages."}`);
-    }
-    const others = wanted.foreign.filter((name) => lacked.includes(name) && lackingPackages([name]).length === 0);
-    if (others.length > 0) say(`here from another source, and there from Ubuntu, so perhaps another version: ${nameSome(others)}.`);
+    const install = (some) => run("apt-get", "-q", "-y", "--no-remove", "-o", "Dpkg::Options::=--force-unsafe-io", "install", "--", ...some);
+    // Old lists can be why, or one of them. That must not stop the others.
+    if (names?.length > 0 && (await install(names)) === undefined && (await update()))
+      for (const name of names) if (lackingPackages([name]).length > 0) await install([name]);
+    const failed = lackingPackages(lacked);
+    if (failed.length === 0) return 0;
+    // With those that failed before, because this is the time of all of them.
+    fs.writeFileSync(FAILED, `${lackingPackages(wanted.packages).join("\n")}\n`);
+    const unknown = hasNew && names ? failed.filter((name) => !names.includes(name)) : [];
+    if (unknown.length > 0) why = `Ubuntu does not have ${nameSome(unknown)}: install that there with \`away\` from its own source, if a command needs it. ${why}`;
+    say(`not installed there: ${nameSome(failed)}. Commands run without that, and this tries it again in an hour. ${why}`.trim());
     return 0;
   },
   /** One for all worktrees of a project, so that history goes there once. */

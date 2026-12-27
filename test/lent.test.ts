@@ -3,6 +3,7 @@
  * machine. test/compat.sh runs this with the image it built. Without one, there is nothing to test.
  */
 import { spawn, spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
@@ -127,10 +128,11 @@ describe.skipIf(IMAGE === undefined)("a lent container", () => {
 
     // It gets the packages of the workspace. What Ubuntu does not have, does not hold up the others.
     const words = (input: object) => Buffer.from(JSON.stringify(input)).toString("base64");
-    const packages = JSON.stringify({ packages: ["git", "ninja-build", "no-such-package", "git-", "app+1"], older: [], foreign: [] });
-    const installed = ssh(to, `echo '${packages}' | away --there packages ${words({ name: "x" })} && away --there install ${words({ list: "x" })} && command -v ninja git`);
+    const packages = JSON.stringify({ packages: ["git", "ninja-build", "no-such-package", "git-", "app+1"], older: [] });
+    const name = createHash("sha256").update(packages).digest("hex").slice(0, 16);
+    const installed = ssh(to, `printf %s '${packages}' | away --there packages ${words({ name })} && away --there install ${words({ list: name })} && command -v ninja git`);
     assert.strictEqual(installed.stdout, "/usr/bin/ninja\n/usr/bin/git\n", installed.stderr);
-    assert.include(installed.stderr, "Ubuntu does not have these packages of this workspace: no-such-package git- app+1.");
+    assert.include(installed.stderr, "Ubuntu does not have no-such-package git- app+1");
 
     // Whatever is in it, all of it goes.
     ssh(to, "mkdir -p /state/a/b && touch /state/a/b/c && chmod -R a-w /state/a");
