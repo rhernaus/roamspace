@@ -68,28 +68,31 @@
   for (const name of ["keydown", "keyup"]) {
     keys.addEventListener(name, (event) => {
       active();
-      if (event.isComposing || ["Unidentified", "Process", "Dead"].includes(event.key)) return;
+      // Not when a key goes up: Shift can do that while a letter with an accent is not ready yet.
+      if (name === "keydown" && (event.isComposing || ["Unidentified", "Process", "Dead"].includes(event.key))) return;
+      if (name === "keydown" && (event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "v") return; // the text comes as input
+      const [modifierCapsLock, modifierNumLock] = ["CapsLock", "NumLock"].map((one) => event.getModifierState(one));
+      const locks = { modifierCapsLock, modifierNumLock };
       if (name === "keydown") {
-        for (const one of lifted) if (down.has(one)) pass("keydown", down.get(one));
+        // The browser knows best what is still down. Windows does not always say that a Shift went up.
+        for (const one of lifted) if (down.has(one) && event.getModifierState(down.get(one).key)) pass("keydown", down.get(one), locks);
         lifted = [];
       }
       if (/^(Control|Meta|Alt|Shift)/.test(event.code)) {
         if (name === "keydown") down.set(event.code, { key: event.key, code: event.code, location: event.location });
         else down.delete(event.code);
       }
-      if (name === "keydown" && (event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "v") {
-        // The text of a paste comes as keys, and would be shortcuts with Control or Command down. The next key gets
-        // them back.
-        lifted = [...down.keys()];
-        for (const one of lifted) pass("keyup", { code: one });
-        return;
-      }
-      const [modifierCapsLock, modifierNumLock] = ["CapsLock", "NumLock"].map((one) => event.getModifierState(one));
-      if (pass(name, event, { modifierCapsLock, modifierNumLock }) === false) event.preventDefault();
+      if (pass(name, event, locks) === false) event.preventDefault();
     });
   }
   const typed = () => {
     active();
+    // Text goes to the screen as keys, which would be shortcuts with Control or Command down: Command and D hides all windows.
+    // The next key gets them back. Not at the V of a paste, because T3 Code's preview sends only the Command and the text.
+    for (const one of down.keys()) if (!lifted.includes(one)) {
+      pass("keyup", { code: one });
+      lifted.push(one);
+    }
     type(keys.value);
     keys.value = "";
   };

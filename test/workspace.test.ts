@@ -348,7 +348,7 @@ describe.skipIf(IMAGE === undefined || DISK === undefined)("a workspace", () => 
       for (let i = 0; i < 100 && !tab; i += 1, await wait(200)) tab = await fetch("http://127.0.0.1:9333/json").then((all) => all.json()).then((all) => all.find((each) => each.type === "page"), () => undefined);
       const s = new WebSocket(tab.webSocketDebuggerUrl); await new Promise((next) => { s.onopen = next; });
       let last = 0; const waiting = new Map();
-      s.onmessage = ({ data }) => { const answer = JSON.parse(data); waiting.get(answer.id)?.(answer.result); };
+      s.onmessage = ({ data }) => { const answer = JSON.parse(data); if (answer.error) throw new Error(data); waiting.get(answer.id)?.(answer.result); };
       const ask = (method, params = {}) => new Promise((next) => { waiting.set((last += 1), next); s.send(JSON.stringify({ id: last, method, params })); });
       const run = async (expression) => (await ask("Runtime.evaluate", { expression, awaitPromise: true, userGesture: true })).result.value;
       const key = async (key, code, keyCode, more = {}) => { for (const type of ["rawKeyDown", "keyUp"]) await ask("Input.dispatchKeyEvent", { type, key, code, windowsVirtualKeyCode: keyCode, ...more, ...(type === "keyUp" ? { commands: [] } : {}) }); };
@@ -364,6 +364,10 @@ describe.skipIf(IMAGE === undefined || DISK === undefined)("a workspace", () => 
       await ask("Input.dispatchKeyEvent", { type: "rawKeyDown", key: "Control", code: "ControlLeft", windowsVirtualKeyCode: 17, modifiers: 2, location: 1 });
       await key("v", "KeyV", 86, { modifiers: 2, commands: ["paste"] });
       await ask("Input.dispatchKeyEvent", { type: "keyUp", key: "Control", code: "ControlLeft", windowsVirtualKeyCode: 17, location: 1 });
+      // T3 Code's preview sends a paste without the V. With Command down, the d would hide all windows.
+      await ask("Input.dispatchKeyEvent", { type: "rawKeyDown", key: "Meta", code: "MetaLeft", windowsVirtualKeyCode: 91, modifiers: 4, location: 1 });
+      await ask("Input.insertText", { text: " done" });
+      await ask("Input.dispatchKeyEvent", { type: "keyUp", key: "Meta", code: "MetaLeft", windowsVirtualKeyCode: 91, location: 1 });
       await wait(300);
       await key("Enter", "Enter", 13);
       console.log("done"); process.exit();
@@ -378,7 +382,7 @@ describe.skipIf(IMAGE === undefined || DISK === undefined)("a workspace", () => 
     // It can still look, and the other agent notices nothing.
     assert.strictEqual((await one.use("screenshot")).type, "image");
     await two.use("click", { x: 720, y: 450 });
-    assert.strictEqual(sh("cat /tmp/theirs"), "typed é päss{}$ 1");
+    assert.strictEqual(sh("cat /tmp/theirs"), "typed é päss{}$ 1 done");
     // The page is still open, but nobody uses it.
     await one.use("wait", { seconds: 11 });
     assert.strictEqual((await one.use("wait", { seconds: 0 })).text, "ok");
