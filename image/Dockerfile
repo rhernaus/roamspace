@@ -36,10 +36,12 @@ RUN get() { curl -fsSLo /tmp/dl "$1" && echo "$2  /tmp/dl" | sha256sum -c -; } \
     && get https://registry.npmjs.org/@novnc/novnc/-/novnc-1.7.0.tgz \
        32689f18d6abe96bc6530828a6bd0b9ae33bda07c083a6575ed255b5a8f2e903 \
     && mkdir -p /opt/roamspace/share/novnc && tar xzf /tmp/dl -C /opt/roamspace/share/novnc --strip-components=1 && rm /tmp/dl
-# For projects that ask for no version. What mise installs for a project comes first in PATH.
+# For projects that ask for no version. What mise installs for a project comes first in PATH. saves.mjs has to work after someone
+# deleted that one, so it has its own: a hard link, so the image does not grow.
 RUN curl -fsSLo /tmp/node https://nodejs.org/dist/v24.20.0/node-v24.20.0-linux-x64.tar.xz \
     && echo "2f2c0da162318f0de47665410c7c8c2ed3d36c8f3105de4bbc61176c70a7cbf2  /tmp/node" | sha256sum -c - \
-    && tar xJf /tmp/node -C /usr/local --strip-components=1 --exclude='*.md' --exclude='*/LICENSE' && rm /tmp/node && node --version
+    && tar xJf /tmp/node -C /usr/local --strip-components=1 --exclude='*.md' --exclude='*/LICENSE' && rm /tmp/node && node --version \
+    && mkdir -p /opt/roamspace/lib && ln /usr/local/bin/node /opt/roamspace/lib/node
 # Ubuntu has Chromium only as a snap, which needs more than a container has. Google keeps only its newest versions, so this
 # one has no fixed version. It brings its own source, so upkeep.sh updates it each day. browser.sh is what people type.
 RUN curl -fsSLo /tmp/chrome.deb https://dl.google.com/linux/direct/google-chrome-stable_current_amd64.deb \

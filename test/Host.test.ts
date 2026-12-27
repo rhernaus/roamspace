@@ -263,6 +263,7 @@ const makeWorld = Effect.gen(function* () {
               );
             }),
           ),
+        list: () => Effect.void,
         weigh: () => Effect.sync(() => size),
         bring: (_workspace, { id }, _file, target) =>
           external(Effect.orDie(fs.writeFileString(path.join(target, "brought"), snapshots.get(id)!.work))),

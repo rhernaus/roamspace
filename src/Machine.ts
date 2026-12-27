@@ -151,7 +151,7 @@ const Problem = Schema.Struct({ detail: Schema.optionalKey(Schema.String), docke
 const SERVICE = "roamspace.service";
 const STORAGE_SERVICE = "roamspace-storage.service";
 /** The questions that src/saved.ts answers. */
-const SAVED: ReadonlySet<string> = new Set(["save", "saves", "restore", "restored"]);
+const SAVED: ReadonlySet<string> = new Set(["save", "saves", "missing", "restore", "restored"]);
 const SHARE_IMAGES_EVERY_MS = 60_000;
 const SHARE_IMAGES_RETRY_MS = 2 * 60 * 60_000;
 const SUPERVISE_EVERY = "10 seconds";

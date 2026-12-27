@@ -217,11 +217,18 @@ export class WorkspaceHost extends Context.Service<
      */
     readonly bring: (input: {
       readonly name: string;
-      readonly file: string;
+      /** Several are all from one save, and come with the folders above them. */
+      readonly file: string | ReadonlyArray<string>;
       readonly save?: string | undefined;
       readonly directory: string;
       readonly for: "workspace" | "owner";
     }) => Effect.Effect<WorkspaceSaves.Save & WorkspaceSaves.Entry, WorkspaceHostError>;
+    /** Writes what a save has to the file `target`: see `list` in Saves.ts. Without `save`, it is the last one. */
+    readonly names: (input: {
+      readonly name: string;
+      readonly save?: string | undefined;
+      readonly target: string;
+    }) => Effect.Effect<WorkspaceSaves.Save, WorkspaceHostError>;
     /** Deletes what `bring` brought. */
     readonly erase: (directory: string) => Effect.Effect<void>;
     /** How many saves there are, and how many of them `keep` would delete. */
@@ -947,6 +954,15 @@ const make = Effect.fn("WorkspaceHost.make")(function* (options: {
     },
   );
 
+  const names: WorkspaceHost["Service"]["names"] = Effect.fn("WorkspaceHost.names")(function* ({ name, save, target }) {
+    const { workspace } = (yield* existing(name)).record;
+    const found = (yield* saves.all(workspace)).findLast(({ id }) => id.startsWith(save ?? ""));
+    if (found === undefined) return yield* refuse("missing", save === undefined ? `${name} has no save yet.` : `${name} has no save ${save}. It may be deleted by now.`);
+    if (!found.whole) return yield* refuse("missing", "That save is from before 0.18.0, and only has /state. Get a folder of it with: workspace-restore --save <id> <path>");
+    yield* saves.list(workspace, found, target);
+    return found;
+  });
+
   /** One at a time, so that each knows how much room there is. */
   const copying = yield* Semaphore.make(1);
   const bring: WorkspaceHost["Service"]["bring"] = Effect.fn("WorkspaceHost.bring")(
@@ -956,7 +972,9 @@ const make = Effect.fn("WorkspaceHost.make")(function* (options: {
       const chosen = save === undefined ? all.slice(-MOST_SEARCHED) : all.filter(({ id }) => id.startsWith(save));
       if (save !== undefined && chosen.length !== 1)
         return yield* refuse("missing", `${name} has no save ${save}. It may be deleted by now.`);
-      const found = yield* newestWith(workspace, chosen, file);
+      const last = chosen.at(-1);
+      const found =
+        typeof file === "string" ? yield* newestWith(workspace, chosen, file) : last && { ...last, kind: "folder" as const, size: 0, changed: "" };
       if (found === undefined)
         return yield* refuse(
           "missing",
@@ -972,7 +990,7 @@ const make = Effect.fn("WorkspaceHost.make")(function* (options: {
             if (needed + ROOM_LEFT > free)
               return yield* refuse(
                 "local-state",
-                `The disk at ${at} has no room for it: ${file} needs ${WorkspaceSaves.sizeOf(needed)} there${needed > bytes ? ", because it is copied once more" : ""}, and only ${WorkspaceSaves.sizeOf(free)} are free. Restore a part of it.`,
+                `The disk at ${at} has no room for it: ${typeof file === "string" ? file : "what is gone"} needs ${WorkspaceSaves.sizeOf(needed)} there${needed > bytes ? ", because it is copied once more" : ""}, and only ${WorkspaceSaves.sizeOf(free)} are free. Restore a part of it.`,
               );
           }
           yield* saves.bring(workspace, found, file, directory);
@@ -1294,6 +1312,7 @@ const make = Effect.fn("WorkspaceHost.make")(function* (options: {
     release,
     save,
     history,
+    names,
     bring,
     erase: (directory) => Effect.ignore(containers.erase(directory)),
     weighKeep,

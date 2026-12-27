@@ -3,6 +3,7 @@ import { execFileSync, spawn } from "node:child_process";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
+import { gzipSync } from "node:zlib";
 
 import { afterAll, assert, beforeEach, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
@@ -29,7 +30,7 @@ let state: string;
 let saved: string;
 let asks: ReturnType<typeof makeAsks>;
 let ports: SavedPorts;
-let brought: Array<{ file: string; save: string | undefined }>;
+let brought: Array<{ file: string | ReadonlyArray<string>; save: string | undefined }>;
 const put = (folder: string, file: string, text: string) => {
   fs.mkdirSync(path.dirname(path.join(folder, file)), { recursive: true });
   fs.writeFileSync(path.join(folder, file), text);
@@ -67,10 +68,30 @@ beforeEach(async () => {
       bring: ({ file, save, directory }) =>
         Effect.suspend(() => {
           brought.push({ file, save });
+          if (typeof file !== "string") {
+            for (const one of file) {
+              fs.mkdirSync(path.dirname(path.join(directory, one)), { recursive: true });
+              fs.cpSync(inSave(one), path.join(directory, one), { recursive: true, verbatimSymlinks: true });
+            }
+            return Effect.succeed({ id: SAVE, at: AT, whole: true, kind: "folder" as const, size: 0, changed: "" });
+          }
           const one = found(file);
           if (one === undefined) return Effect.fail(refuse(`No save has ${file}.`));
           execFileSync("cp", ["-a", inSave(file), directory]);
           return Effect.succeed(one);
+        }),
+      names: ({ target }) =>
+        Effect.sync(() => {
+          const all = (folder: string): object[] =>
+            fs.readdirSync(path.join(saved, folder), { withFileTypes: true }).sort((a, b) => (a.name < b.name ? -1 : 1)).flatMap((one) => {
+              const file = path.join(folder, one.name);
+              const { size } = fs.lstatSync(path.join(saved, file));
+              const type = one.isDirectory() ? "dir" : one.isFile() ? "file" : "symlink";
+              return [{ path: `/state/${file}`, type, ...(type === "file" ? { size } : {}) }, ...(type === "dir" ? all(file) : [])];
+            });
+          const lines = [{ struct_type: "snapshot" }, { path: "/system/tmp/gone", type: "file", size: 1 }, { path: "/volumes/db", type: "dir" }, ...all("")];
+          fs.writeFileSync(target, gzipSync(lines.map((one) => `${JSON.stringify(one)}\n`).join("")));
+          return { id: SAVE, at: AT, whole: true };
         }),
       erase,
     },
@@ -161,6 +182,49 @@ it("does not replace what another program makes meanwhile, and leaves nothing ha
   assert.deepStrictEqual(fs.readdirSync(path.join(state, "site")).sort(), ["file", "folder"]);
 });
 
+it("finds what is gone, and puts back only that", async () => {
+  for (const file of ["site/docs/a.md", "site/docs/deep/b.md", "site/kept", "site/odd *[x] -> $y", "notes", "shop/.git/refs/old", "shop/data.db", "shop/data.db-wal", "lost/data.db", "lost/data.db-wal"]) put(saved, file, "old");
+  put(state, "site/kept", "new work");
+  put(state, "shop/.git/HEAD", "new");
+  put(state, "shop/data.db", "new");
+  fs.symlinkSync("nowhere", path.join(saved, "site/link"));
+  const { code, out } = await run("workspace-restore", ["--missing"]);
+  const list = `Gone since the save of 2026-12-26 12:00:00 (abababab):
+  /state/lost/  2 files, 6 bytes
+  /state/notes  1 file, 3 bytes
+  /state/site/docs/  2 files, 6 bytes
+  /state/site/link  1 file, 0 bytes
+  /state/site/odd *[x] -> $y  1 file, 3 bytes
+Together 7 files, 18 bytes.
+`;
+  assert.deepStrictEqual([code, out.replace(/^Look.*\n/mu, "")], [0, list]);
+  assert.include(out, "workspace-restore --missing --apply --save abababab\n");
+  assert.deepStrictEqual(brought, []);
+  // Only a part, also from inside it.
+  const part = await run("workspace-restore", ["--missing", "--apply", "docs/deep"], { cwd: path.join(state, "site") });
+  assert.include(part.out, "Gone from docs/deep since the save of 2026-12-26 12:00:00 (abababab):\n  /state/site/docs/deep/  1 file, 3 bytes\n");
+  assert.deepStrictEqual(fs.readdirSync(path.join(state, "site")).sort(), ["docs", "kept"]);
+  const all = await run("workspace-restore", ["--missing", "--apply", "--save", "abababab"]);
+  assert.deepStrictEqual([all.code, all.errors], [0, ""]);
+  assert.deepStrictEqual(["site/docs/a.md", "site/odd *[x] -> $y", "notes", "lost/data.db-wal", "site/kept", "shop/data.db"].map(read), ["old", "old", "old", "old", "new work", "new"]);
+  assert.strictEqual(fs.readlinkSync(path.join(state, "site/link")), "nowhere");
+  // What Git and SQLite tidied up would do harm beside their newer files.
+  assert.deepStrictEqual([fs.readdirSync(path.join(state, "shop")).sort(), fs.readdirSync(path.join(state, "shop/.git"))], [[".git", "data.db"], ["HEAD"]]);
+  assert.match((await run("workspace-restore", ["--missing"])).out, /^All that the save of .* has is still here\./u);
+  assert.deepStrictEqual(leftovers(), []);
+}, 60_000);
+
+it("puts thousands of single files back with few questions", async () => {
+  const names = Array.from({ length: 2600 }, (_, i) => `many/${"long".repeat(50)}-${i}`);
+  put(state, "many/kept", "kept");
+  for (const name of names) put(saved, name, "x");
+  const { code, out, errors } = await run("workspace-restore", ["--missing", "--apply", "many"]);
+  assert.deepStrictEqual([code, errors], [0, ""]);
+  assert.include(out, "Together 2,600 files, 2.6 kB.\nAll of it is back.");
+  assert.lengthOf(brought, 2);
+  assert.lengthOf(fs.readdirSync(path.join(state, "many")), 2601);
+}, 300_000);
+
 it("lists the versions of a file and the saves of a folder", async () => {
   put(saved, "site/a", "old");
   assert.include((await run("workspace-restore", ["--list", "site/a"])).out, "  abababab  saved 2026-12-26 12:00:00  3 bytes\n");
@@ -196,7 +260,7 @@ it("saves at once, and says what went wrong", async () => {
   fs.rmSync(path.join(root, "asks/demo"), { recursive: true });
   assert.include((await run("workspace-save", [], { serves: false })).errors, "restart it once");
   for (const args of [["demo"], ["--now"]]) assert.strictEqual((await run("workspace-save", args)).code, 64);
-  for (const args of [[], ["a", "b"], ["--save"], ["--to", "b", "a"]]) assert.strictEqual((await run("workspace-restore", args)).code, 64);
+  for (const args of [[], ["a", "b"], ["--save"], ["--to", "b", "a"], ["--apply", "a"], ["--missing", "--list", "a"]]) assert.strictEqual((await run("workspace-restore", args)).code, 64);
 });
 
 it("files that nobody fetched do not stay", async () => {

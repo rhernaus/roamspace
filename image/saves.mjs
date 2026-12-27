@@ -1,13 +1,17 @@
-#!/usr/local/bin/node
+#!/opt/roamspace/lib/node
 // `workspace-save` and `workspace-restore`: an agent makes a save, or gets a file or folder back from one.
 //
 // Only the service on the owner's machine can read and make saves. It puts what this asks for in a folder that the
 // workspace can only read, and this copies it from there. So nothing in a workspace decides where the service writes.
+//
+// It has a Node of its own, which nobody here can delete: the one in /usr/local can be what has to come back.
 import { spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import * as fs from "node:fs";
 import * as path from "node:path";
+import { createInterface } from "node:readline";
 import { parseArgs } from "node:util";
+import { createGunzip } from "node:zlib";
 
 const ASKS = process.env.AWAY_ASKS ?? "/run/away";
 const STATE = process.env.SAVES_STATE ?? "/state";
@@ -27,6 +31,7 @@ To get something back from a save: workspace-restore --help`
   : `Usage: workspace-restore <path>
        workspace-restore --list <path>
        workspace-restore --save <id> <path>
+       workspace-restore --missing [--apply] [--save <id>] [<path>]
 
 Gets a file or folder back from the last save that has it. It never replaces anything: if it is still there, the one of
 the save comes beside it, as <path>.from-<id>. Then compare them, such as with diff -r, and take what you need.
@@ -34,6 +39,11 @@ It can be any file, wherever it is. Only what is in /tmp is in no save.
 
   --list         show the versions of a file, or the saves that can have a folder, with their IDs
   --save <id>    from this save, such as one from before something in a folder was deleted
+  --missing      after something was deleted by accident, and you do not know what: lists all that the save has and this
+                 workspace has not. Without a path, that is everywhere. Without --save, it is the last save. That can be one
+                 from after the accident: --list /state/home shows older ones
+  --apply        with --missing: puts all of that back, and nothing else. Look at the list first, and name a path if you
+                 only want a part. What is there stays as it is
 
 It is saved about every five minutes. For a save right now: workspace-save`;
 
@@ -88,6 +98,34 @@ const ask = async (question, slow) => {
   }
 };
 
+/** Asks for something from a save, and uses the copy that the service makes. */
+const handedOver = async (question, slow, use) => {
+  const { restored, id } = await ask(question, slow);
+  try {
+    return await use(path.join(ASKS, "out/restored", restored.id, restored.name), restored);
+  } finally {
+    // It takes room on the disk. Without this, the service deletes it later.
+    await ask({ ask: "restored", id }, "").catch(() => {});
+  }
+};
+
+const putAt = (copy, target) => {
+  const parent = path.dirname(target);
+  const first = fs.mkdirSync(parent, { recursive: true });
+  if (first !== undefined) {
+    // This runs as root, and whoever has the folder above should have these too.
+    const { uid, gid } = fs.statSync(path.dirname(first));
+    for (let made = parent; made.length >= first.length; made = path.dirname(made)) fs.chownSync(made, uid, gid);
+  }
+  const part = `${target}.part-${randomUUID()}`;
+  // It gets its name when it is whole, and never in place of something that came meanwhile.
+  const { status, stderr } = spawnSync("sh", ["-c", 'cp -aT --reflink=auto -- "$1" "$2" && mv -nT -- "$2" "$3"', "sh", copy, part, target], { encoding: "utf8" });
+  const isLeft = isAt(part);
+  if (isLeft) spawnSync("sh", ["-c", 'chmod -R u+rwX "$1"; rm -rf "$1"', "sh", part]);
+  if (status !== 0) throw new Failure(`It could not be copied. ${stderr.trim().slice(-500)}`);
+  if (isLeft) throw new Failure(`${target} is there already.`);
+};
+
 /** Where it really is, also behind a link such as a project's folder, as far as that still exists. */
 const realPath = (given) => {
   const full = path.resolve(given);
@@ -121,49 +159,103 @@ const list = async (question, file) => {
   console.log(`Get one with: workspace-restore --save <id> ${file}`);
 };
 
+/** What starts empty, or comes from the machine. */
+const NOT_OURS = /^\/(?:tmp|run|proc|sys|dev|opt\/roamspace)(?:\/|$)/u;
+/**
+ * What programs tidy up themselves, in a folder that is still there. Claude Code does that all the time. The rest would do harm
+ * beside the newer files: Git would take an old branch for the current one, and SQLite would write old pages into the database.
+ */
+const isTidied = (inside, real) => /\/\.git\/|\/claude\/(?:sessions|shell-snapshots)\//u.test(inside) || (/-(?:wal|shm|journal)$/u.test(real) && isAt(real.replace(/-[a-z]+$/u, "")));
+const isGone = (file) => {
+  try {
+    return !isAt(file);
+  } catch (error) {
+    return error.code === "ENOTDIR";
+  }
+};
+const isIn = (file, folder) => file === folder || file.startsWith(folder === "/" ? folder : `${folder}/`);
+/** What a save has in `top` and this workspace has not. A folder that is gone is one of them, and not all that is in it. */
+const goneFrom = async (names, top) => {
+  const gone = [];
+  // It names a folder before what is in it.
+  for await (const line of createInterface({ input: fs.createReadStream(names).pipe(createGunzip()) })) {
+    const { path: place, type, size = 0 } = JSON.parse(line);
+    // Beside these two, a save has the volumes of Docker, which are not in this system.
+    if (place === undefined || !/^\/(?:system|state)\//u.test(place)) continue;
+    const file = place.replace(/^\/system/u, "");
+    if (!isIn(file, top) || NOT_OURS.test(file)) continue;
+    let last = gone.at(-1);
+    if (last === undefined || !isIn(file, last.file)) {
+      const real = file.startsWith("/state/") ? `${STATE}${file.slice("/state".length)}` : file;
+      if (!isGone(real) || isTidied(file.slice(top.length), real)) continue;
+      gone.push((last = { file, place, real, isFolder: type === "dir", files: 0, bytes: 0 }));
+    }
+    if (type !== "dir") last.files += 1;
+    last.bytes += size;
+  }
+  return gone;
+};
+const amount = ({ files, bytes }) => {
+  let unit = 0;
+  for (; bytes >= 1000 && unit < 3; unit += 1) bytes /= 1000;
+  return `${files.toLocaleString("en")} ${files === 1 ? "file" : "files"}, ${bytes.toFixed(unit > 0 && bytes < 10 ? 1 : 0)} ${["bytes", "kB", "MB", "GB"][unit]}`;
+};
+/** One question to the service has room for about this much, and so has the command that it runs. */
+const MOST_NAMES = 500_000;
+
+const missing = async (file, top, save, isReal) => {
+  const { gone, from, id } = await handedOver({ ask: "missing", ...(save === undefined ? {} : { save }) }, "Still looking.", async (names, { save: id, at }) => ({
+    gone: await goneFrom(names, top),
+    from: `the save of ${time(at)} (${id})`,
+    id,
+  }));
+  if (gone.length === 0) return console.log(`All that ${from} has${file === undefined ? "" : ` in ${file}`} is still here. Was it deleted before that? Then choose an older one, with --save.`);
+  console.log(`Gone${file === undefined ? "" : ` from ${file}`} since ${from}:`);
+  for (const one of gone) console.log(`  ${one.file}${one.isFolder ? "/" : ""}  ${amount(one)}`);
+  const sum = (of) => gone.reduce((all, one) => all + one[of], 0);
+  console.log(`Together ${amount({ files: sum("files"), bytes: sum("bytes") })}.`);
+  if (!isReal) return console.log(`Look if you want all of it. Then this puts it back, and nothing else: workspace-restore --missing --apply --save ${id}${file === undefined ? "" : ` ${file}`}`);
+  let failed = 0;
+  for (let at = 0; at < gone.length; ) {
+    const some = [];
+    for (let room = MOST_NAMES; at < gone.length && (room -= Buffer.byteLength(JSON.stringify(gone[at].place)) + 20) > 0; at += 1) some.push(gone[at]);
+    await handedOver({ ask: "restore", save: id, paths: some.map((one) => one.file) }, "Still restoring.", (folder) => {
+      for (const { file, place, real } of some)
+        try {
+          putAt(path.join(folder, place), real);
+        } catch (error) {
+          failed += 1;
+          say(`${file} did not come back. ${error.message}`);
+        }
+    });
+  }
+  if (failed > 0) throw new Failure(`${failed} of ${gone.length} did not come back. The rest is there.`);
+  console.log("All of it is back.");
+};
+
 const restore = async (args) => {
   let given;
   try {
-    given = parseArgs({ args, allowPositionals: true, options: { list: { type: "boolean" }, save: { type: "string" } } });
+    given = parseArgs({ args, allowPositionals: true, options: { list: { type: "boolean" }, save: { type: "string" }, missing: { type: "boolean" }, apply: { type: "boolean" } } });
   } catch {
     throw new Failure(USAGE);
   }
   const { values, positionals } = given;
   const [file] = positionals;
-  if (positionals.length !== 1 || file === "") throw new Failure(USAGE);
+  if (positionals.length > 1 || file === "" || (file === undefined && !values.missing) || (values.missing ? values.list : values.apply)) throw new Failure(USAGE);
   if (values.save !== undefined && !/^[0-9a-f]{8,64}$/u.test(values.save))
-    throw new Failure(`${values.save} is not the ID of a save. See them with: workspace-restore --list ${file}`);
-  const real = realPath(file);
+    throw new Failure(`${values.save} is not the ID of a save. See them with: workspace-restore --list ${file ?? "/state/home"}`);
+  const real = realPath(file ?? "/");
   const question = { path: `${real}/`.startsWith(`${STATE}/`) ? `/state${real.slice(STATE.length)}` : real };
+  if (values.missing) return missing(file, question.path, values.save, values.apply);
   if (values.list) return list(question, file);
-  const { restored, id } = await ask({ ask: "restore", ...question, ...(values.save === undefined ? {} : { save: values.save }) }, "Still restoring.");
-  try {
+  await handedOver({ ask: "restore", ...question, ...(values.save === undefined ? {} : { save: values.save }) }, "Still restoring.", (copy, { save, at }) => {
     const isThere = isAt(real);
-    const target = isThere ? `${real}.from-${restored.save}` : real;
-    const parent = path.dirname(target);
-    const first = fs.mkdirSync(parent, { recursive: true });
-    if (first !== undefined) {
-      // This runs as root, and whoever has the folder above should have these too.
-      const { uid, gid } = fs.statSync(path.dirname(first));
-      for (let made = parent; made.length >= first.length; made = path.dirname(made)) fs.chownSync(made, uid, gid);
-    }
-    const part = `${target}.part-${randomUUID()}`;
-    // It gets its name when it is whole, and never in place of something that came meanwhile.
-    const { status, stderr } = spawnSync(
-      "sh",
-      ["-c", 'cp -aT --reflink=auto -- "$1" "$2" && mv -nT -- "$2" "$3"', "sh", path.join(ASKS, "out/restored", restored.id, restored.name), part, target],
-      { encoding: "utf8" },
-    );
-    const isLeft = isAt(part);
-    if (isLeft) spawnSync("sh", ["-c", 'chmod -R u+rwX "$1"; rm -rf "$1"', "sh", part]);
-    if (status !== 0) throw new Failure(`It could not be copied. ${stderr.trim().slice(-500)}`);
-    if (isLeft) throw new Failure(`${target} is there already.`);
-    const from = `the save of ${time(restored.at)} (${restored.save})`;
+    const target = isThere ? `${real}.from-${save}` : real;
+    putAt(copy, target);
+    const from = `the save of ${time(at)} (${save})`;
     console.log(isThere ? `${file} is still there, so the one from ${from} is in ${target}` : `Restored ${file} from ${from}.`);
-  } finally {
-    // It takes room on the disk. Without this, the service deletes it later.
-    await ask({ ask: "restored", id }, "").catch(() => {});
-  }
+  });
 };
 
 // The files of a system belong to root and to other users.

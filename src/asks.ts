@@ -26,7 +26,7 @@ const Command = Schema.String.check(Schema.isPattern(/^(?=\s*\S)[\n\x20-\x7e]{1,
 const Ask = Schema.Struct({
   at: Schema.Finite,
   /** `borrow` is for a free machine of the owner. It never rents. */
-  ask: Schema.Literals(["status", "rent", "borrow", "stop", "relay", "save", "saves", "restore", "restored"]),
+  ask: Schema.Literals(["status", "rent", "borrow", "stop", "relay", "save", "saves", "missing", "restore", "restored"]),
   /** A size of a provider, or the name of a machine. */
   size: Schema.optionalKey(Schema.String.check(Schema.isPattern(/^[\w.-]{1,40}$/u))),
   /** Also if this workspace has one of that size already. */
@@ -45,7 +45,9 @@ const Ask = Schema.Struct({
   step: Schema.optionalKey(Schema.String.check(Schema.isPattern(/^[0-9a-f]{16}\/[1-9]\d{0,5}$/u))),
   /** For `saves` and `restore`: a file or folder. */
   path: Schema.optionalKey(Schema.String.check(Schema.isPattern(/^\/.{0,4096}$/su))),
-  /** For `restore`: the save that it comes from, or the start of its name. */
+  /** For `restore`, instead of `path`: all of these, from one save. */
+  paths: Schema.optionalKey(Schema.Array(Schema.String.check(Schema.isPattern(/^\/.{0,4096}$/su)))),
+  /** For `restore` and `missing`: the save that it comes from, or the start of its name. */
   save: Schema.optionalKey(Schema.String.check(Schema.isPattern(/^[0-9a-f]{8,64}$/u))),
   /** For `restored`: the question whose files are copied. */
   id: Schema.optionalKey(Schema.String.check(Schema.isPattern(ID))),
@@ -67,7 +69,7 @@ export interface Answer {
     readonly tellUser: boolean;
   };
   readonly saved?: { readonly until: number; readonly save?: string };
-  /** `id` is the folder in `RESTORED`, and `name` what is in it. */
+  /** `id` is the folder in `RESTORED`, and `name` what is in it. Empty for `paths`: then it has the folders of the save itself. */
   readonly restored?: {
     readonly id: string;
     readonly name: string;
@@ -130,7 +132,8 @@ export interface Answer {
 }
 
 const NAME = /^([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})\.json$/u;
-const LARGEST = 40_000;
+/** `paths` can be many. See image/saves.mjs. */
+const LARGEST = 600_000;
 /** After this, whoever asked is gone. */
 const FRESH_MS = 60_000;
 const KEEP_ANSWERS_MS = 3 * 60_000;
