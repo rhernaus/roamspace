@@ -9,6 +9,8 @@ import * as path from "node:path";
 
 import { afterEach, assert, beforeEach, it } from "@effect/vitest";
 
+import * as T3 from "../src/t3.ts";
+
 /** Apt itself decides here, so only where it is. */
 const HAS_APT = spawnSync("sh", ["-c", "command -v apt-get dpkg jq"]).status === 0;
 let home = "";
@@ -34,6 +36,7 @@ const scriptOf = (file: string, more = "") => {
     .replaceAll("/etc/init.d", `${home}/init`)
     .replaceAll("/opt/google", `${home}/google`)
     .replaceAll("/opt/roamspace/lib", `${home}/lib`)
+    .replaceAll("/sys/fs/cgroup/", `${home}/cgroup/`)
     .replaceAll("/run/", `${home}/run/`);
   return more === "" ? text : `${text.slice(0, text.indexOf('\nmkdir -p "$here"'))}\nmkdir -p "$here"; ${more}`;
 };
@@ -100,7 +103,8 @@ case " $* " in *" -s "*) exec /usr/bin/apt-get "$@" ;; esac
   program("curl", `exit "$(cat "${home}/offline" 2> /dev/null || echo 0)"`);
   program("mise", "exit 1");
 });
-afterEach(() => fs.rmSync(home, { recursive: true, force: true }));
+// A program that a test just ended can still write its last file there.
+afterEach(() => fs.rmSync(home, { recursive: true, force: true, maxRetries: 50, retryDelay: 20 }));
 
 /** What the service wrote about the last save, and how many GB are free. */
 const health = (save: string | undefined, free: number) => {
@@ -401,6 +405,39 @@ it("says whether there is a GPU", () => {
   assert.match(run("doctor.sh").out, /^ok {4}GPU$/mu);
 });
 
+it("tells two weeks before that Tailscale wants a new sign-in, and the doctor which updates wait and what was ended", () => {
+  const news = () => run("news.sh", "", [], '{"session_id":"00000000-0000-4000-8000-000000000001","source":"startup"}').out;
+  const doctor = () => run("doctor.sh").out;
+  /** A sign-in that ends after this many days. The user can also turn its end off. */
+  const signedIn = (days?: number) => {
+    const ends = days === undefined ? {} : { KeyExpiry: new Date(Date.now() + days * 86_400_000).toISOString().replace(/\.\d+/u, "") };
+    program("tailscale", `[ "$*" = "status --json" ] && echo '${JSON.stringify({ Self: { Online: true, ...ends } })}'`);
+    return ends.KeyExpiry?.slice(0, 10);
+  };
+  program("google-chrome", "echo '<p>opened</p>'");
+  health(`${minutesAgo(4)}\n\n`, 50);
+  write("cgroup/memory.events", "oom 0\noom_kill 0\n");
+  signedIn(3);
+  assert.strictEqual(news(), "", "it is not on Tailscale");
+  write("state/tailscale/tailscaled.state", "");
+  let ends = signedIn(15);
+  assert.strictEqual(news(), "");
+  assert.include(doctor(), `ok    Tailscale's sign-in: until ${ends}\n`);
+  assert.match(doctor(), /^ok {4}Chrome opens a page$/mu);
+  assert.notMatch(doctor(), /Updates wait|memory was full/u);
+  ends = signedIn(13);
+  assert.match(news(), new RegExp(`Tailscale's sign-in: until ${ends}\\. After that, .*Disable key expiry.*\`roamspace connect <workspace> --tailscale\`.* tell the user in one line`, "u"));
+  signedIn();
+  assert.strictEqual(news(), "");
+  assert.notInclude(doctor(), "Tailscale's sign-in");
+
+  write(`${here}/waiting`, "3 packages (`apt-get upgrade -y --with-new-pkgs`)");
+  write("cgroup/memory.events", "oom 9\noom_kill 2\n");
+  program("google-chrome", "echo 'no display' >&2; exit 1");
+  assert.include(doctor(), "-     Updates wait: 3 packages (`apt-get upgrade -y --with-new-pkgs`)\n-     The memory was full: the system ended 2 programs");
+  assert.match(doctor(), /^WARN {2}Chrome opens a page\n {6}Run `google-chrome /mu);
+});
+
 it("deletes old caches only while the disk is almost full, and only whole folders that nobody uses", async () => {
   const cache = (...names: string[]) => at("tmp-cache", ...names);
   /** A day is two seconds here. Each folder that it deletes makes 4 GB free. */
@@ -446,4 +483,100 @@ it("deletes old caches only while the disk is almost full, and only whole folder
   assert.deepStrictEqual(left(), ["a-link", "fresh", "open", "runs"]);
   for (const one of users) one.stdin!.end();
   assert.strictEqual(fs.readFileSync(at("outside/work"), "utf8"), "mine");
+});
+
+/** Tailscale's own programs, which only write down what they are asked. */
+const tailscale = () => {
+  for (const name of ["tailscale", "tailscaled"]) write(`tailscale/${name}`, `#!/bin/bash\necho "${name} $*" >> "${home}/tailscale/asked"\n`, 0o755);
+  write("state/tailscale/tailscaled.state", "");
+  return scriptOf("tailscale.sh").replaceAll("/opt/roamspace/tailscale", at("tailscale")).replaceAll("/tmp/tailscaled", at("tailscaled")).replaceAll("/state/tailscale ", at("state/tailscale "));
+};
+const asked = () => (fs.existsSync(at("tailscale/asked")) ? fs.readFileSync(at("tailscale/asked"), "utf8").trim().split("\n") : []);
+
+it("keeps port 443 on Tailscale for T3 Code", () => {
+  const script = tailscale();
+  const call = (args: ReadonlyArray<string>) => spawnSync("bash", ["-c", script, "tailscale", ...args], { env: settings(), encoding: "utf8" });
+  const words = (lines: string[]) => lines.map((line) => line.split(" "));
+  for (const args of words(["serve 3000", "serve --bg 3000", "serve --bg --https=443 localhost:3000", "serve --bg --set-path=/app 3000", "serve reset", "serve --https=443 off", "funnel 3000", "funnel --bg 3773", "funnel --https 443 3773", "funnel reset"])) {
+    const { status, stderr } = call(args);
+    assert.strictEqual(status, 1, args.join(" "));
+    assert.match(stderr, /^Port 443 is the address of T3 Code here, .*`tailscale (serve|funnel) --bg --https=8443 <port>`.*\n$/u);
+  }
+  assert.deepStrictEqual(asked(), []);
+  const fine = [...T3.SERVES, ...words(["serve status", "serve status --json", "serve --help", "serve --bg 3773", "serve --bg --https=8443 3000", "serve --https 8443 off", "serve --tcp=5432 tcp://localhost:5432", "funnel --bg --https=8443 3000", "funnel status", "status --json"])];
+  for (const args of fine) assert.strictEqual(call(args).status, 0, args.join(" "));
+  assert.deepStrictEqual(asked(), fine.map((args) => `tailscale --socket=${at("tailscaled.sock")} ${args.join(" ")}`));
+});
+
+it("starts Tailscale again if it stopped, and leaves it alone while it runs", async () => {
+  const script = tailscale();
+  // It makes its socket, and answers for as long as the socket is there. A minute is short here.
+  write("tailscale/tailscaled", `#!/bin/bash\necho "tailscaled $*" >> "${home}/tailscale/asked"\nexec python3 -c 'import socket; socket.socket(socket.AF_UNIX).bind("${home}/tailscaled.sock")'\n`, 0o755);
+  program("sleep", 'exec /usr/bin/sleep 0.05');
+  const starts = () => asked().filter((line) => line.startsWith("tailscaled ")).length;
+  const looks = () => asked().length;
+  const until = async (done: () => boolean) => {
+    for (const end = Date.now() + 300_000; !done(); ) {
+      assert.isBelow(Date.now(), end);
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    }
+  };
+  const keeps = spawn("bash", ["-c", script, "tailscale", "workspace-keep"], { env: settings(), stdio: "ignore" });
+  const ended = new Promise((resolve) => keeps.once("exit", resolve));
+  try {
+    await until(() => starts() === 1 && looks() >= 5);
+    assert.strictEqual(starts(), 1);
+    fs.rmSync(at("tailscaled.sock"));
+    await until(() => starts() === 2 && fs.existsSync(at("tailscaled.sock")));
+  } finally {
+    keeps.kill();
+    await ended;
+  }
+}, 700_000);
+
+it("tells an agent after a command that the memory was full or that the machine is overloaded, and does not repeat it", () => {
+  const cpus = os.availableParallelism();
+  /** How many programs were ended, GB free, how much of a minute work waited, and how much work there is. */
+  const machine = (ended: number, free: number, waiting: number, load: number) => {
+    write("cgroup/memory.events", `oom 9\noom_kill ${ended}\noom_group_kill 0\n`);
+    write("proc/meminfo", `MemTotal: 33554432 kB\nMemFree: 1 kB\nMemAvailable: ${free * 1048576} kB\n`);
+    write("proc/pressure/cpu", `some avg10=99.00 avg60=${waiting.toFixed(2)} avg300=99.00 total=1\nfull avg10=0.00 avg60=0.00 avg300=0.00 total=0\n`);
+    write("proc/loadavg", `${load.toFixed(2)} 1.00 1.00 1/2 3\n`);
+  };
+  const script = scriptOf("load.sh").replaceAll("/proc/", `${at("proc")}/`).replaceAll(`${home}${home}`, home);
+  const here = `run/user/${os.userInfo().uid}`;
+  fs.mkdirSync(at(here), { recursive: true });
+  const hears = (event = "PostToolUse") => {
+    const { stdout, stderr, status } = spawnSync("bash", ["-c", script, "load", event], { env: settings(), encoding: "utf8", input: '{"tool_name":"Bash"}' });
+    assert.deepStrictEqual([stderr, status], ["", 0]);
+    if (stdout === "") return "";
+    const { hookEventName, additionalContext } = JSON.parse(stdout).hookSpecificOutput;
+    assert.strictEqual(hookEventName, event);
+    assert.match(additionalContext, / with `away` in front of them\. `away --status` shows which have room\.$/u);
+    return String(additionalContext);
+  };
+  const later = () => {
+    const past = new Date(Date.now() - 31 * 60_000);
+    fs.utimesSync(at(here, "load-told"), past, past);
+  };
+  // Busy, but nothing waits long. And one program that waits, while most CPUs are free.
+  machine(0, 8, 20, cpus * 2);
+  assert.strictEqual(hears(), "");
+  machine(0, 8, 90, cpus / 2);
+  assert.strictEqual(hears(), "");
+  // A build that was ended has failed. Claude Code has another event for that, and can run both.
+  machine(1, 8, 0, 0);
+  assert.match(hears("PostToolUseFailure"), /^The memory was full, so the system ended 1 of the programs in this workspace\. Run heavy/u);
+  assert.strictEqual(hears(), "");
+  machine(3, 1.5, 0, 0);
+  assert.match(hears(), /ended 2 of the programs in this workspace\. This machine is almost out of memory: less than 2 GB is free\. Run heavy/u);
+  machine(3, 8, 40, cpus);
+  assert.strictEqual(hears(), "");
+  later();
+  assert.match(hears(), /^This machine is overloaded, so everything here is slow now\. Run heavy/u);
+  assert.strictEqual(hears(), "");
+  // `away` just said it.
+  later();
+  write("tmp-cache/away-hint", "");
+  assert.strictEqual(hears(), "");
 });

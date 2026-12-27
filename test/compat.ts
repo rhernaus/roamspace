@@ -53,6 +53,13 @@ switch (check) {
   case "typed":
     console.log(T3.TYPED.map((source) => `["\`]${source}["\`]`).join(",[[:space:]]*"));
     break;
+  case "serves": {
+    // In its code, the ports and the path are variables, and there can be conditions between the arguments.
+    const variable = "[$][{][^}]{1,40}[}]";
+    for (const args of T3.SERVES)
+      console.log(args.map((one) => `["\`]${one.replace("443", variable).replace("127.0.0.1:3773", `${variable}:${variable}`).replace(/=\/$/u, `=${variable}`)}["\`]`).join(".{1,150}"));
+    break;
+  }
   case "answer":
     // How it makes the message for an answer on a card, with who gave it.
     console.log(`["\`]${T3.ANSWER}.{1,40}requestId.{1,60}join.{1,20}createdBy:`);
