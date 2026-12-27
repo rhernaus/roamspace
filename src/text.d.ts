@@ -58,3 +58,7 @@ declare module "*/hooks" {
   const text: string;
   export default text;
 }
+declare module "*/opencode.js" {
+  const text: string;
+  export default text;
+}

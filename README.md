@@ -115,8 +115,8 @@ roamspace connect work --for you@example.com
 
 ![Two agents in the workspace demo each use a screen of their own, with a mouse, a keyboard and a browser. You watch the second screen in T3 Code, and can take control.](docs/images/feature-screens.svg)
 
-Agents can test desktop apps and use websites without getting in each other's way. Claude Code and Codex have the tools
-for it. You watch in T3 Code, beside the chat, and take control when you want, such as to sign in somewhere.
+Agents can test desktop apps and use websites without getting in each other's way. Claude Code, Codex and OpenCode
+have the tools for it. You watch in T3 Code, beside the chat, and take control when you want, such as to sign in somewhere.
 
 [Watch a screen, and what agents can do there](docs/guide.md#screens-for-agents)
 

@@ -18,6 +18,7 @@ import lent from "../image/lent.sh" with { type: "text" };
 import mimeapps from "../image/mimeapps.list" with { type: "text" };
 import missing from "../image/missing.sh" with { type: "text" };
 import news from "../image/news.sh" with { type: "text" };
+import opencode from "../image/opencode.js" with { type: "text" };
 import profile from "../image/profile.sh" with { type: "text" };
 import saves from "../image/saves.mjs" with { type: "text" };
 import screen from "../image/screen.html" with { type: "text" };
@@ -51,6 +52,7 @@ export const RECIPE: Readonly<Record<string, string>> = {
   "mimeapps.list": mimeapps,
   "missing.sh": missing,
   "news.sh": news,
+  "opencode.js": opencode,
   "profile.sh": profile,
   "saves.mjs": saves,
   "screen.html": screen,

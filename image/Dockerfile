@@ -122,7 +122,7 @@ COPY --chmod=755 systemctl.sh /opt/roamspace/bin/systemctl
 COPY screen.html /opt/roamspace/share/screen.html
 COPY chrome.desktop /opt/roamspace/share/applications/google-chrome.desktop
 COPY mimeapps.list /opt/roamspace/share/applications/
-COPY agents.md hooks profile.sh bash-env.sh /opt/roamspace/lib/
+COPY agents.md hooks opencode.js profile.sh bash-env.sh /opt/roamspace/lib/
 COPY --chmod=755 missing.sh /opt/roamspace/lib/missing
 COPY --chmod=755 upkeep.sh /opt/roamspace/lib/upkeep
 COPY --chmod=755 health.sh /opt/roamspace/lib/health

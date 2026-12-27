@@ -1,11 +1,12 @@
 #!/bin/bash
-# When a session of an agent starts or goes on. Claude Code and Codex say on the input which one that is.
+# When a session of an agent starts or goes on. Claude Code and Codex say on the input which one that is,
+# and opencode.js does it for OpenCode.
 # The relay's reviewer is no agent of the user. It must not hear this, or use up what others have to hear. See src/relay.ts.
 [ -z "${ROAMSPACE_REVIEWER:-}" ] || exit 0
 # Did the workspace restart since this session was here? The folder is gone after that, like all that ran.
 here=/run/user/$(id -u)/sessions
 read -r session source < <(timeout 2 jq -r '"\(.session_id) \(.source)"' 2> /dev/null)
-if [[ $session =~ ^[A-Za-z0-9-]{8,64}$ ]]; then
+if [[ $session =~ ^[A-Za-z0-9_-]{8,64}$ ]]; then
   if [ "$source" = resume ] && [ ! -e "$here/$session" ]; then
     echo "This workspace restarted at $(date -d "@$(stat -c %Y /proc/1)" '+%F %H:%M %Z'), after you were last here. What you had running is gone, such as dev servers, databases and background commands, and so is /tmp. All other files are still there, and services that you enabled with systemctl --user run again. Start what else your work needs."
   fi

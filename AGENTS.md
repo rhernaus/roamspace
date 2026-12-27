@@ -16,6 +16,7 @@ containers or disks**, and only count them as skipped. GitHub runs all but D for
 | `src/Records.ts`, `src/shared.ts`, `src/ownStorage.ts` | The objects in the bucket, and roamspace's own storage | A |
 | `src/pool.ts`, `src/lending.ts`, `image/lent.sh` | Machines that lend: `test/lent.test.ts` | A |
 | `src/clouds.ts` and a file for each provider, `src/Rentals.ts`, `src/rented.ts`, `src/budget.ts`, `src/agents.ts` | Renting, and what agents may rent. Only `test/first-start.sh` really starts a rented machine for the first time, and only at GitHub | A for `src/rented.ts` |
+| `image/opencode.js` | The plugin that tells OpenCode about its workspace: `test/workspace.test.ts` | A |
 | `image/upkeep.sh`, `image/news.sh`, `image/missing.sh` | Updates, what an agent hears about them, and about a command that is not there: `test/system.test.ts`, `test/upkeep.test.ts` | A |
 | `image/away.mjs`, `src/asks.ts` | `away`, and how a workspace asks the service | A |
 | `src/image.ts` | Which files make the image. A new one in `image/` goes in its list | A |

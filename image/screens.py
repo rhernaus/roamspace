@@ -3,7 +3,7 @@
 
   screens serve   the service that makes and removes screens, and shows them on a web page (screen.html). The user's own
                   systemd runs it, see session.sh
-  screens tools   the MCP server that gives one agent session the tools to see and use its screen
+  screens tools   the MCP server that gives one agent session, or each session of OpenCode, the tools for its screen
   screens list    the open screens
   screens main    the main screen for a person, which shows the others. Prints its address and password
   screens view N  shows screen N there, on its own page
@@ -385,7 +385,7 @@ class Screens:
 
     def name(self, n: int, session: str) -> None:
         """Tells the shells of an agent session which screen is theirs."""
-        if re.fullmatch(r"[A-Za-z0-9-]{1,64}", session):
+        if re.fullmatch(r"[A-Za-z0-9_-]{1,64}", session):
             self.sessions[n] = session
             os.makedirs(SESSIONS, mode=0o700, exist_ok=True)
             with open(f"{SESSIONS}/.{session}", "w") as file:
@@ -1178,8 +1178,16 @@ def call(rid, params: dict) -> None:
         send({"id": rid, "result": {"content": [{"type": "text", "text": text}], "isError": True}})
 
 
+def pass_on(child: subprocess.Popen) -> None:
+    for line in child.stdout:  # type: ignore[union-attr]
+        with output_lock:
+            sys.stdout.write(line)
+            sys.stdout.flush()
+
+
 def tools() -> None:
     """MCP over standard input and output, one message per line."""
+    others: dict[str, subprocess.Popen] = {}
     for line in sys.stdin:
         try:
             message = json.loads(line)
@@ -1190,6 +1198,16 @@ def tools() -> None:
             continue
         if method == "tools/call":
             global session
+            # OpenCode has one of these for all its sessions in a folder. So each session gets a process of its own, which ends
+            # with this one.
+            one = str((params.get("_meta") or {}).get("ai.opencode/sessionID", ""))
+            if one and one != session:
+                if one not in others:
+                    others[one] = subprocess.Popen([sys.executable, __file__, "tools"], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                                   text=True, bufsize=1, env={**os.environ, "CLAUDE_CODE_SESSION_ID": one})
+                    threading.Thread(target=pass_on, args=(others[one],), daemon=True).start()
+                others[one].stdin.write(line)  # type: ignore[union-attr]
+                continue
             # First what comes with the call: a Codex that Claude Code started has the name of that session too.
             session = re.sub(r"[^A-Za-z0-9-]", "", str((params.get("_meta") or {}).get("threadId", "")))[:64] or session
             # Not in turn, so that a long wait holds nothing up.
