@@ -49,8 +49,9 @@ import {
   serverSettings,
   serveCommand,
   storageOf,
+  withNewKey,
 } from "./ownStorage.ts";
-import { ASKED_WITHIN_MS, type Heard, type Lender, makeOwn, makePool, OWN } from "./pool.ts";
+import { ASKED_WITHIN_MS, FORGET_MS, type Heard, type Lender, makeOwn, makePool, OWN } from "./pool.ts";
 import { CLOUDS, forAgents } from "./providers.ts";
 import { type Access, bootScript, enter, imagesOnly, sshFiles } from "./rented.ts";
 import { answerSaved, type SavedPorts } from "./saved.ts";
@@ -90,6 +91,8 @@ export const MachineInvite = Schema.Struct({
   taken: Schema.Array(Schema.String),
   rented: Schema.optionalKey(Schema.Boolean),
   images: Schema.optionalKey(WorkspaceSaves.ImagesAccess),
+  /** The machine that the owner just removed. */
+  removed: Schema.optionalKey(Schema.String),
 });
 export type MachineInvite = typeof MachineInvite.Type;
 
@@ -116,6 +119,26 @@ export interface BurstInput {
   readonly another?: boolean;
   /** Called when it has a file. False if nobody wants it anymore. */
   readonly onFile?: () => boolean;
+}
+
+export interface KnownMachine {
+  readonly name: string;
+  /** Undefined if it was not added from here, and for this machine itself. */
+  readonly peer: WorkspacePeer | undefined;
+  /** What it says of itself, if it lends. */
+  readonly lender: Lender | undefined;
+  /** The workspaces that it runs, or that nobody released since. */
+  readonly has: ReadonlyArray<string>;
+}
+export interface KnownMachines {
+  /** The name of this one, which is in the list too. */
+  readonly here: string;
+  /** The machine that keeps the storage. Null with a bucket. */
+  readonly keeper: string | null;
+  readonly accessKeyId: string;
+  readonly machines: ReadonlyArray<KnownMachine>;
+  /** Why some can be missing. */
+  readonly missing: string | null;
 }
 
 /** There if this machine lends. */
@@ -182,6 +205,22 @@ export class WorkspaceMachine extends Context.Service<
       name: string,
       peer: WorkspacePeer,
     ) => Effect.Effect<void, WorkspaceSetupError>;
+    /** The owner's machines: those that were added here, that lend, that have a workspace, or that keep the storage. */
+    readonly known: Effect.Effect<KnownMachines, WorkspaceSetupError | WorkspaceHost.WorkspaceHostError>;
+    /** Gives this machine a new key: the one of `storage`, or a new one for the storage that it keeps itself. */
+    readonly replaceKey: (
+      storage: WorkspaceRecords.WorkspaceStorage | null,
+    ) => Effect.Effect<
+      void,
+      | WorkspaceSetupError
+      | WorkspaceRecords.StorageUnavailableError
+      | WorkspaceRecords.StorageUnsafeError
+      | WorkspaceSaves.SaveError
+    >;
+    /** Takes a machine out of the lists. */
+    readonly forgetMachine: (name: string) => Effect.Effect<void, WorkspaceSetupError | CloudError>;
+    /** Whether this machine has API keys for the agents in new workspaces. */
+    readonly hasApiKeys: Effect.Effect<boolean>;
     /** Null if machines outside the owner's network can reach the storage, and otherwise how to change that. */
     readonly notPublic: Effect.Effect<string | null, WorkspaceSetupError>;
     /** Installs and starts the user service that supervises this machine's workspaces. */
@@ -645,6 +684,49 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
     peer: WorkspacePeer,
   ) {
     yield* store(files.peers, Peers, { ...(yield* peers), [name]: peer });
+  });
+
+  const known = Effect.gen(function* () {
+    const { machine, storage } = yield* configured;
+    const ports = yield* built;
+    const [added, { workspaces, missing }, { lenders }, now] = [
+      yield* peers,
+      yield* Context.get(ports, WorkspaceHost.WorkspaceHost).all,
+      // If it does not answer, `missing` says so.
+      yield* Effect.orElseSucceed(poolOf(ports).read, () => ({ lenders: {} as Record<string, Lender> })),
+      yield* Clock.currentTimeMillis,
+    ];
+    const lending = Object.entries(lenders).filter(([, { at }]) => now - at < FORGET_MS);
+    const active = workspaces.flatMap(({ name, record }) => (record?.state === "active" ? [{ name, on: record.machine }] : []));
+    const names = new Set([machine.name, ...Object.keys(added), ...lending.map(([name]) => name), ...active.map(({ on }) => on)]);
+    const keeper =
+      storage.own !== true ? null : (yield* keptHere) !== undefined ? machine.name : new URL(storage.endpoint).hostname.split(".")[0]!;
+    // An address has no capitals, and the name of a machine can.
+    if (keeper !== null && ![...names].some((name) => name.toLowerCase() === keeper.toLowerCase())) names.add(keeper);
+    return {
+      here: machine.name,
+      keeper,
+      accessKeyId: storage.accessKeyId,
+      machines: [...names].map((name) => ({
+        name,
+        peer: name === machine.name ? undefined : added[name],
+        lender: lending.find(([one]) => one === name)?.[1],
+        has: active.filter(({ on }) => on === name).map((one) => one.name),
+      })),
+      missing,
+    };
+  });
+  const replaceKey = Effect.fn("WorkspaceMachine.replaceKey")(function* (
+    storage: WorkspaceRecords.WorkspaceStorage | null,
+  ) {
+    const own = yield* keptHere;
+    if (own !== undefined) yield* store(files.ownStorageKeys, OwnStorage, withNewKey(own));
+    yield* setup({ storage: own === undefined ? storage : null, saveKey: null, login: null, dns: [], taken: [] });
+  });
+  const forgetMachine = Effect.fn("WorkspaceMachine.forgetMachine")(function* (name: string) {
+    const { [name]: gone, ...others } = yield* peers;
+    if (gone !== undefined) yield* store(files.peers, Peers, others);
+    yield* poolOf(yield* built).change(name, () => undefined);
   });
 
   /** Installs a user service, starts it, and restarts it if its text changed. */
@@ -1774,6 +1856,13 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
     prepareImage,
     peers,
     addPeer,
+    known,
+    replaceKey,
+    forgetMachine,
+    hasApiKeys: fs.readFileString(files.login).pipe(
+      Effect.map((login) => /^\s*\w+\s*=\s*\S/mu.test(login)),
+      Effect.orElseSucceed(() => false),
+    ),
     notPublic,
     ensureService,
     run,
