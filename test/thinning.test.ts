@@ -2,9 +2,7 @@ import { assert, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as TestClock from "effect/testing/TestClock";
 
-import { type Keep, makePolicy, makeThinning } from "../src/thinning.ts";
-
-const KEEP: Keep = { days: 2, daily: 30, monthly: 12 };
+import { type Keep, KEEP, makePolicy, makeThinning } from "../src/thinning.ts";
 
 /** Two workspaces, and what the service does with them. */
 const makeWorld = () => {
@@ -109,6 +107,12 @@ it.effect("the choice is in the bucket, for all machines", () =>
             return true;
           }),
       });
+    assert.isNull(yield* machine().read);
+    // A new setup begins with one. It never replaces a choice, also not to keep all.
+    yield* machine().begin;
+    assert.deepStrictEqual(yield* machine().read, { days: 2, daily: 30, monthly: 12 });
+    yield* machine().write(null);
+    yield* machine().begin;
     assert.isNull(yield* machine().read);
     yield* machine().write(KEEP);
     assert.deepStrictEqual(yield* machine().read, KEEP);

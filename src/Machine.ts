@@ -56,6 +56,7 @@ import { CLOUDS, forAgents } from "./providers.ts";
 import { type Access, bootScript, enter, imagesOnly, sshFiles } from "./rented.ts";
 import { answerSaved, type SavedPorts } from "./saved.ts";
 import { type Answer as SaveAnswer, makeSaveNow } from "./saveNow.ts";
+import { Checked, makeChecking } from "./checking.ts";
 import { makePolicy, makeThinning } from "./thinning.ts";
 import * as WorkspaceSaves from "./Saves.ts";
 import { installTool } from "./tool.ts";
@@ -620,6 +621,11 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
           storedKey === undefined && invite.saveKey !== null ? Effect.ignore(fs.remove(files.saveKey)) : Effect.void,
         ),
       );
+      // Only with a new save key: whoever has one already has a setup, which goes on as it was.
+      if (existing === undefined && invite.saveKey === null)
+        yield* makePolicy(Context.get(ports, WorkspaceRecords.WorkspaceRecords)).begin.pipe(
+          Effect.mapError((cause) => new WorkspaceSetupError({ detail: cause.message, cause })),
+        );
       // Another machine keeps it now. This older copy must never decide again who runs what. If this breaks off,
       // nothing starts here until the machine is added again.
       if (own === undefined && kept !== undefined) {
@@ -1408,6 +1414,9 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
       Effect.orElseSucceed(() => ({})),
     );
 
+  const checkedFile = (name: string) => path.join(files.workspaces, name, "checked.json");
+  const lastCheck = (name: string) => Effect.orElseSucceed(load(checkedFile(name), Checked), () => undefined);
+
   const saveNow = Effect.fn("WorkspaceMachine.saveNow")(function* (name: string) {
     yield* ensureService;
     const id = yield* saveAsks.ask(name).pipe(Effect.mapError(failed("Could not ask the service.")));
@@ -1422,6 +1431,8 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
       savingSince: number | null;
       /** Why old saves are still there. */
       old: string | null;
+      /** What the weekly check found. */
+      checked: string | null;
       lastSave: WorkspaceHost.Saved | undefined;
       failures: number;
       retryAt: number;
@@ -1441,7 +1452,7 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
       problem: string | null,
     ) {
       const { docker } = state;
-      const saves = (state.saves = together(problem, state.old));
+      const saves = (state.saves = together(problem, state.checked, state.old));
       const detail = together(saves, docker);
       if (state.reported === detail) return;
       state.reported = detail;
@@ -1585,9 +1596,23 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
           if (state !== undefined) state.old = problem;
         }),
     });
+    const checking = makeChecking({
+      names: workspaces.local,
+      last: lastCheck,
+      keep: (name, checked) => Effect.ignore(checked === undefined ? fs.remove(checkedFile(name)) : store(checkedFile(name), Checked, checked)),
+      check: workspaces.check,
+      report: (name, problem) =>
+        Effect.sync(() => {
+          const state = progress.get(name);
+          if (state !== undefined) state.checked = problem;
+        }),
+    });
+    // One after the other: a check would take what is being deleted for damage.
     yield* Effect.sleep(THIN_FIRST).pipe(
       Effect.andThen(
         thinning.pipe(
+          Effect.catchCause((cause) => Effect.logWarning(cause)),
+          Effect.andThen(checking),
           Effect.catchCause((cause) => Effect.logWarning(cause)),
           Effect.andThen(Effect.sleep(THIN_LOOK_EVERY)),
           Effect.forever,
@@ -1754,6 +1779,7 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
           stepping: false,
           savingSince: null,
           old: null,
+          checked: (yield* lastCheck(name))?.problem ?? null,
           lastSave: undefined,
           savedRuns: -1,
           savedAt: 0,

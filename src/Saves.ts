@@ -96,6 +96,8 @@ export class WorkspaceSaves extends Context.Service<
     readonly free: (workspace: string) => Effect.Effect<void, SaveError>;
     /** Deletes these saves, and then what no other save uses. Until that is done, nothing can be saved. */
     readonly thin: (workspace: string, snapshots: ReadonlyArray<string>) => Effect.Effect<void, SaveError>;
+    /** What is damaged in its saves, or null. Of the data, it reads one of `CHECK_PARTS` parts, counted from 0. Saves go on meanwhile. */
+    readonly check: (workspace: string, part: number) => Effect.Effect<string | null, SaveError>;
     /** Removes all its saves. Other saves in the repository that was shared wait for it. */
     readonly remove: (workspace: string) => Effect.Effect<void, SaveError>;
     /** The bucket's copy of a workspace image, if it has one. */
@@ -145,6 +147,8 @@ const LIVE = "live";
 const LIVE_MS = 24 * 3_600_000;
 /** At a time, so that no save waits for long. The rest goes the next day. */
 const MOST_REPACKED = "500M";
+/** With one each week, all data is read in half a year. */
+export const CHECK_PARTS = 26;
 /** Each save has about 800 characters in the list, and without thinning there are 100,000 in a year. */
 const LONGEST_LIST = 400_000_000;
 /** In what restic takes for a pattern. */
@@ -530,6 +534,17 @@ const make = Effect.fn("WorkspaceSaves.make")(function* (options: {
     },
   );
 
+  const check: WorkspaceSaves["Service"]["check"] = Effect.fn("WorkspaceSaves.check")(function* (workspace, part) {
+    // Its own lock would hold up each save. Without one, new saves do no harm: it first looks which saves there are.
+    const args = ["check", "--no-lock", "--quiet", `--read-data-subset=${part + 1}/${CHECK_PARTS}`];
+    const look = restic("check the saves of", { workspace }, args, { env: { GOMAXPROCS: "2" } }).pipe(
+      Effect.as(null),
+      Effect.catch((error) => (error.detail.includes("repository contains errors") ? Effect.succeed(error.detail.split("\n")[0]!) : Effect.fail(error))),
+    );
+    // If the connection is lost halfway, restic calls all that it could not read damaged. Then the second look fails, or finds nothing.
+    return (yield* look) === null ? null : yield* look;
+  });
+
   const remove = Effect.fn("WorkspaceSaves.remove")(function* (workspace: string) {
     const operation = "delete the saves of";
     // The name is not enough: a newer workspace can have it.
@@ -615,6 +630,7 @@ const make = Effect.fn("WorkspaceSaves.make")(function* (options: {
     surplus,
     free,
     thin,
+    check,
     remove,
     findImage,
     loadImage,

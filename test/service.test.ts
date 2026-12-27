@@ -215,7 +215,13 @@ it.effect(
       yield* Effect.gen(function* () {
         const machine = yield* WorkspaceMachine.WorkspaceMachine;
         yield* Effect.forkScoped(machine.run);
-        const read = (file: string) => (NodeFS.existsSync(NodePath.join(home, file)) ? NodeFS.readFileSync(NodePath.join(home, file), "utf8") : "");
+        const read = (file: string) => {
+          try {
+            return NodeFS.readFileSync(NodePath.join(home, file), "utf8");
+          } catch {
+            return "";
+          }
+        };
         // It is saved meanwhile.
         yield* until(() => made > 1 && read("workspaces/demo/problem.json").includes("sudo apt-get install crun") && read("asks/demo/out/save") !== "");
         // Its saves are well, and both `roamspace list` and `workspace-doctor` tell that apart.

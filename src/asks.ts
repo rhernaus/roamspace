@@ -47,6 +47,8 @@ const Ask = Schema.Struct({
   path: Schema.optionalKey(Schema.String.check(Schema.isPattern(/^\/.{0,4096}$/su))),
   /** For `restore`: the save that it comes from, or the start of its name. */
   save: Schema.optionalKey(Schema.String.check(Schema.isPattern(/^[0-9a-f]{8,64}$/u))),
+  /** For `restore`: only saves until then, in milliseconds. */
+  before: Schema.optionalKey(Schema.Finite),
   /** For `restored`: the question whose files are copied. */
   id: Schema.optionalKey(Schema.String.check(Schema.isPattern(ID))),
 });

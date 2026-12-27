@@ -29,7 +29,7 @@ let state: string;
 let saved: string;
 let asks: ReturnType<typeof makeAsks>;
 let ports: SavedPorts;
-let brought: Array<{ file: string; save: string | undefined }>;
+let brought: Array<{ file: string; save: string | undefined; before?: number }>;
 const put = (folder: string, file: string, text: string) => {
   fs.mkdirSync(path.dirname(path.join(folder, file)), { recursive: true });
   fs.writeFileSync(path.join(folder, file), text);
@@ -64,9 +64,9 @@ beforeEach(async () => {
           hasOlder: false,
         });
       },
-      bring: ({ file, save, directory }) =>
+      bring: ({ file, save, before, directory }) =>
         Effect.suspend(() => {
-          brought.push({ file, save });
+          brought.push({ file, save, ...(before === undefined ? {} : { before }) });
           const one = found(file);
           if (one === undefined) return Effect.fail(refuse(`No save has ${file}.`));
           execFileSync("cp", ["-a", inSave(file), directory]);
@@ -79,10 +79,10 @@ beforeEach(async () => {
   };
 });
 
-const run = async (command: "workspace-save" | "workspace-restore", args: string[], { cwd = state, serves = true, first = "" } = {}) => {
+const run = async (command: "workspace-save" | "workspace-restore", args: string[], { cwd = state, serves = true, first = "", zone = "UTC" } = {}) => {
   const child = spawn(process.execPath, [path.join(bin, `${command}.mjs`), ...args], {
     cwd,
-    env: { ...process.env, PATH: `${first}:${process.env.PATH}`, TZ: "UTC", AWAY_ASKS: path.join(root, "asks/demo"), SAVES_STATE: state, SAVES_SILENT_MS: "1500", SAVES_ROOT: "0" },
+    env: { ...process.env, PATH: `${first}:${process.env.PATH}`, TZ: zone, AWAY_ASKS: path.join(root, "asks/demo"), SAVES_STATE: state, SAVES_SILENT_MS: "1500", SAVES_ROOT: "0" },
   });
   let [out, errors] = ["", ""];
   child.stdout.on("data", (chunk) => (out += chunk));
@@ -166,6 +166,19 @@ it("lists the versions of a file and the saves of a folder", async () => {
   assert.include((await run("workspace-restore", ["--list", "site/a"])).out, "  abababab  saved 2026-12-26 12:00:00  3 bytes\n");
   const { out } = await run("workspace-restore", ["--list", "site"]);
   assert.include(out, "  abababab  saved 2026-12-26 12:00:00\n  cdcdcdcd  saved 2026-12-26 11:59:59\n");
+});
+
+it("takes the newest save before a time, in the time zone of the workspace", async () => {
+  put(saved, "site/a", "old");
+  const { code, out } = await run("workspace-restore", ["--before", "2026-12-27 15:00", "site/a"], { zone: "America/New_York" });
+  assert.deepStrictEqual([code, out], [0, "Restored site/a from the save of 2026-12-26 07:00:00 (abababab).\n"]);
+  assert.strictEqual(brought[0]!.before, Date.parse("2026-12-27T20:00:00Z"));
+  const now = Date.now();
+  await run("workspace-restore", ["--before", "yesterday", "site/a"]);
+  assert.closeTo(brought[1]!.before!, now - 24 * 3_600_000, 60_000);
+  assert.deepInclude(await run("workspace-restore", ["--before", "some day", "site/a"]), { code: 75, errors: 'some day is not a time. Use one such as "2026-12-20 15:00", yesterday or "3 hours ago".\n' });
+  for (const other of [["--list"], ["--save", "abababab"]]) assert.strictEqual((await run("workspace-restore", ["--before", "yesterday", ...other, "site/a"])).code, 64);
+  assert.lengthOf(brought, 2);
 });
 
 it("refuses what no save has", async () => {

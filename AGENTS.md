@@ -12,7 +12,7 @@ containers or disks**, and only count them as skipped. GitHub runs all but D for
 | `attachDocker`, `prepareDocker` and `takeAlong` in `src/Containers.ts`, `image/docker.sh` | Docker beside a workspace: `test/helper.test.ts` | A |
 | `image/screens.py`, `browser.sh`, `session.sh` | The screens of agents: `test/screens.test.ts`, in a container of its own | A |
 | `src/Contents.ts` | Files, snapshots on btrfs, the threads: `test/Contents.test.ts`, `test/snapshot.test.ts` | A, B |
-| `src/Saves.ts`, `src/saved.ts`, `image/saves.mjs` | Saves with restic, and getting files back | A, C |
+| `src/Saves.ts`, `src/saved.ts`, `src/checking.ts`, `image/saves.mjs` | Saves with restic, their weekly check, and getting files back | A, C |
 | `src/Records.ts`, `src/shared.ts`, `src/ownStorage.ts` | The objects in the bucket, and roamspace's own storage | A |
 | `src/pool.ts`, `src/lending.ts`, `image/lent.sh` | Machines that lend: `test/lent.test.ts` | A |
 | `src/clouds.ts` and a file for each provider, `src/Rentals.ts`, `src/rented.ts`, `src/budget.ts`, `src/agents.ts` | Renting, and what agents may rent. Only `test/first-start.sh` really starts a rented machine for the first time, and only at GitHub | A for `src/rented.ts` |

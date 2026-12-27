@@ -219,6 +219,8 @@ export class WorkspaceHost extends Context.Service<
       readonly name: string;
       readonly file: string;
       readonly save?: string | undefined;
+      /** Only saves until then, in milliseconds. */
+      readonly before?: number | undefined;
       readonly directory: string;
       readonly for: "workspace" | "owner";
     }) => Effect.Effect<WorkspaceSaves.Save & WorkspaceSaves.Entry, WorkspaceHostError>;
@@ -231,6 +233,11 @@ export class WorkspaceHost extends Context.Service<
     ) => Effect.Effect<{ readonly saves: number; readonly surplus: number }, WorkspaceHostError>;
     /** Deletes the old saves that `keep` does not need, and says how many. Null if that is not up to this machine now. */
     readonly thin: (name: string, keep: Keep) => Effect.Effect<number | null, WorkspaceHostError>;
+    /**
+     * Checks its saves, and reads one part of their data. Says what is damaged, or null. "elsewhere" if this machine does not have the
+     * workspace, and "later" while an agent works or the storage does not answer.
+     */
+    readonly check: (name: string, part: number) => Effect.Effect<"elsewhere" | "later" | { readonly damage: string | null }, WorkspaceHostError>;
     /** What `remove` would delete, or why it would refuse. Changes nothing. */
     readonly planRemoval: (input: RemovalInput) => Effect.Effect<Removal, WorkspaceHostError>;
     /** Carries out `planned`, or refuses if it would now do more. Repeat it after an interruption. */
@@ -947,20 +954,30 @@ const make = Effect.fn("WorkspaceHost.make")(function* (options: {
     },
   );
 
+  /** The saves that someone means, the oldest first: that one, or the last ones, until `before` if there is one. Never none. */
+  const choose = Effect.fn("WorkspaceHost.choose")(function* (
+    name: string,
+    { save, before = Infinity }: { readonly save?: string | undefined; readonly before?: number | undefined },
+  ) {
+    const { workspace } = (yield* existing(name)).record;
+    const all = (yield* saves.all(workspace)).filter(({ at }) => at <= before);
+    const chosen = save === undefined ? all.slice(-MOST_SEARCHED) : all.filter(({ id }) => id.startsWith(save));
+    if (save !== undefined && chosen.length !== 1)
+      return yield* refuse("missing", `${name} has no save ${save}. It may be deleted by now.`);
+    if (chosen.length === 0) return yield* refuse("missing", `${name} has no save ${before === Infinity ? "yet" : "from before that time"}.`);
+    return { workspace, chosen };
+  });
+
   /** One at a time, so that each knows how much room there is. */
   const copying = yield* Semaphore.make(1);
   const bring: WorkspaceHost["Service"]["bring"] = Effect.fn("WorkspaceHost.bring")(
-    function* ({ name, file, save, directory, for: whom }) {
-      const { workspace } = (yield* existing(name)).record;
-      const all = yield* saves.all(workspace);
-      const chosen = save === undefined ? all.slice(-MOST_SEARCHED) : all.filter(({ id }) => id.startsWith(save));
-      if (save !== undefined && chosen.length !== 1)
-        return yield* refuse("missing", `${name} has no save ${save}. It may be deleted by now.`);
+    function* ({ name, file, save, before, directory, for: whom }) {
+      const { workspace, chosen } = yield* choose(name, { save, before });
       const found = yield* newestWith(workspace, chosen, file);
       if (found === undefined)
         return yield* refuse(
           "missing",
-          save === undefined ? `None of the last ${chosen.length} saves of ${name} has ${file}.` : `Save ${save} does not have ${file}.`,
+          save === undefined ? `None of the last ${chosen.length} saves of ${name}${before === undefined ? "" : " before that time"} has ${file}.` : `Save ${save} does not have ${file}.`,
         );
       return yield* copying.withPermits(1)(
         Effect.gen(function* () {
@@ -1024,6 +1041,17 @@ const make = Effect.fn("WorkspaceHost.make")(function* (options: {
     if (chosen === undefined) return null;
     yield* saves.thin(chosen.workspace, chosen.surplus);
     return chosen.surplus.length;
+  });
+
+  const check: WorkspaceHost["Service"]["check"] = Effect.fn("WorkspaceHost.check")(function* (name, part) {
+    const stored = yield* Effect.orElseSucceed(records.read(name), () => null);
+    if (stored === null) return "later";
+    const lease = yield* readLease(name);
+    if (!exists(stored) || !owns(stored, lease) || stored.record.state !== "active") return "elsewhere";
+    if ((yield* runs(name)).busy > 0) return "later";
+    const { workspace } = stored.record;
+    const found = yield* saves.check(workspace, part);
+    return { damage: found === null ? null : `${WorkspaceSaves.savesPrefix(workspace).slice(0, -1)}: ${found}` };
   });
 
   const release = Effect.fn("WorkspaceHost.release")(function* (name: string) {
@@ -1132,7 +1160,7 @@ const make = Effect.fn("WorkspaceHost.make")(function* (options: {
           const lease = yield* readLease(name);
           if (lease?.deleting !== workspace || lease.pending.length > 0) return;
           yield* removeUnused(name, lease);
-          for (const entry of ["states", "problem.json", "lease.json"])
+          for (const entry of ["states", "problem.json", "checked.json", "lease.json"])
             yield* local(discard(path.join(root(name), entry)));
         }),
       );
@@ -1298,6 +1326,7 @@ const make = Effect.fn("WorkspaceHost.make")(function* (options: {
     erase: (directory) => Effect.ignore(containers.erase(directory)),
     weighKeep,
     thin,
+    check,
     planRemoval,
     remove,
     supervise,

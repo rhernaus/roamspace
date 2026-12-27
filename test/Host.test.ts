@@ -61,6 +61,9 @@ const makeWorld = Effect.gen(function* () {
   let beforeLock: Effect.Effect<void> = Effect.void;
   /** In how many saves each search looked. */
   const searched: number[] = [];
+  /** Which part of whose saves was checked, and what that finds. */
+  const checks: string[] = [];
+  let damage: string | null = null;
   const missingImages = new Set<string>();
   const offline = new Set<string>();
   const engineDown = new Set<string>();
@@ -282,6 +285,7 @@ const makeWorld = Effect.gen(function* () {
               for (const id of ids) snapshots.delete(id);
             }),
           ),
+        check: (workspace, part) => Effect.sync(() => (checks.push(`${workspace} ${part}`), damage)),
         remove: (workspace) =>
           external(
             Effect.sync(() => {
@@ -387,8 +391,9 @@ const makeWorld = Effect.gen(function* () {
       release: use((host) => host.release(NAME)),
       save: use((host) => host.save(NAME)),
       history: (wanted?: string) => use((host) => host.history(NAME, wanted)),
-      bring: (wanted: string, to: string, save?: string) =>
-        use((host) => host.bring({ name: NAME, file: wanted, save, directory: to, for: "workspace" })),
+      bring: (wanted: string, to: string, save?: string, before?: number) =>
+        use((host) => host.bring({ name: NAME, file: wanted, save, before, directory: to, for: "workspace" })),
+      check: use((host) => host.check(NAME, 3)),
       weighKeep: use((host) => host.weighKeep(NAME, KEEP)),
       thin: use((host) => host.thin(NAME, KEEP)),
       enter: use((host) => host.enter(NAME, ["true"], false)),
@@ -448,6 +453,8 @@ const makeWorld = Effect.gen(function* () {
     containers,
     entered,
     searched,
+    checks,
+    break: (what: string) => void (damage = what),
     onLock: (what: Effect.Effect<void>) => {
       beforeLock = what;
     },
@@ -2058,6 +2065,27 @@ it.effect("only the machine that had a workspace last deletes its old saves, als
   ).pipe(provide),
 );
 
+it.effect("only the machine that has a workspace checks its saves, and not while an agent works", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const world = yield* makeWorld;
+      const [a, b] = [world.machine("a"), world.machine("b")];
+      yield* a.start({ create: { image } });
+      const { workspace } = [...world.objects.values()][0]!.record;
+      assert.deepStrictEqual(yield* a.check, { damage: null });
+      assert.strictEqual(yield* b.check, "elsewhere");
+      world.setBusy(1);
+      assert.strictEqual(yield* a.check, "later");
+      world.setBusy(0);
+      assert.deepStrictEqual(world.checks, [`${workspace} 3`]);
+      world.break("pack 12: does not exist");
+      assert.deepStrictEqual(yield* a.check, { damage: `saves-${workspace}: pack 12: does not exist` });
+      yield* a.release;
+      assert.strictEqual(yield* a.check, "elsewhere");
+    }),
+  ).pipe(provide),
+);
+
 it.effect("no save goes if another machine took over while old ones were looked for", () =>
   Effect.scoped(
     Effect.gen(function* () {
@@ -2109,6 +2137,10 @@ it.effect("a file comes back from the newest save that has it, on any machine", 
       assert.include(yield* refusal(b.bring("/state/other", to)), "None of the last 11 saves");
       assert.include(yield* refusal(b.bring("/state/notes", to, saves[0]!.id)), "does not have /state/notes");
       assert.include(yield* refusal(b.bring("/state/notes", to, "f".repeat(64))), "has no save");
+      // By time: here, the third save is of 3 milliseconds after 1970.
+      assert.strictEqual((yield* b.bring("/state/notes", to, undefined, 3)).at, 3);
+      assert.include(yield* refusal(b.bring("/state/notes", to, undefined, 1)), "None of the last 1 saves of demo before that time");
+      assert.include(yield* refusal(b.bring("/state/notes", to, undefined, 0)), "demo has no save from before that time");
       world.grow(2 ** 60);
       assert.include(yield* refusal(b.bring("/state/notes", to)), "no room");
       // It goes to one disk, and the agent copies it to that of the workspace. Each needs room once.

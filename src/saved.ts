@@ -111,7 +111,7 @@ export const answerSaved = Effect.fn("saved.answerSaved")(
     const work = Effect.gen(function* () {
       yield* Effect.sync(() => NodeFS.mkdirSync(part, { recursive: true, mode: 0o700 }));
       // The workspace makes a copy of it.
-      const found = yield* ports.workspaces.bring({ name, file, save: question.save, directory: part, for: "workspace" });
+      const found = yield* ports.workspaces.bring({ name, file, save: question.save, before: question.before, directory: part, for: "workspace" });
       yield* Effect.sync(() => NodeFS.renameSync(part, NodePath.join(folder, id)));
       return found;
     }).pipe(Effect.ensuring(ports.workspaces.erase(part)));
