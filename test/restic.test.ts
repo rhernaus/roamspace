@@ -153,7 +153,7 @@ describe.skipIf(RESTIC === undefined)("restic", () => {
     ]);
     const to = NodeFS.mkdtempSync(NodePath.join(root, "several-"));
     const files = ["/usr/a [1]*.txt", "/usr/folder", "/state/c"];
-    assert.strictEqual(await Effect.runPromise(saves.weigh("w1", disk, files, to)), 21 + 24 + 7 + 3 * 4096);
+    assert.strictEqual(await Effect.runPromise(saves.weigh("w1", disk, files, to)), 21 + 24 + 7 + 5 * 4096);
     await Effect.runPromise(saves.bring("w1", disk, files, to));
     assert.deepStrictEqual(NodeFS.readdirSync(to, { recursive: true }).sort(), ["state", "state/c", "system", "system/usr", "system/usr/a [1]*.txt", "system/usr/folder", "system/usr/folder/deep", "system/usr/folder/deep/b"]);
     const { mode, mtimeMs } = NodeFS.statSync(NodePath.join(to, "system/usr/folder"));
