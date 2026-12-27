@@ -339,7 +339,7 @@ EOF
     const cannot = await b!.use((host) => Effect.flip(Effect.andThen(host.start({ name: "volumes", docker: true }), Effect.gen(function* () {
       for (const end = Date.now() + 300_000; Date.now() < end; yield* Effect.sleep("250 millis")) yield* host.docker("volumes");
     }))));
-    assert.match(cannot.message, /it stopped\. [^\n]*\n?The volume odd cannot be marked\. Is the disk of Podman full\?$/u);
+    assert.match(cannot.message, /it stopped\. The volume odd cannot be marked\. Is the disk of Podman full\?\n[^\n]*Is a directory$/u);
     assert.include((await b!.use((host) => Effect.flip(host.release("volumes")))).message, "would stay on this machine: odd. Docker is taking them along");
     await b!.use((host) => host.release("volumes", true));
     assert.strictEqual(asRoot('ls "$1/volumes"', podman("volume", "inspect", "-f", "{{.Mountpoint}}", there)), "odd");

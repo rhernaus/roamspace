@@ -193,6 +193,7 @@ export const makeAsks = (root: string) => {
     /**
      * Which roamspace runs this workspace, for `image/news.sh`, how its last save went, for `image/doctor.sh`, and how its Docker
      * is, for both that and `image/docker.sh`: `off`, `starting`, `ready`, or else what is wrong.
+     * Only one at a time may tell the same, so `docker` is told under the lock of the workspace.
      */
     tell: (name: string, what: "version" | "save" | "docker", text: string) =>
       Effect.sync(() => {
