@@ -253,6 +253,9 @@ describe.skipIf(IMAGE === undefined || DISK === undefined)("a workspace", () => 
     assert.strictEqual(sh("ls /tmp/gone /run/lost /usr/bin/tree 2> /dev/null; tail -1 /usr/local/lib/node_modules/npm/README.md; command -v figlet"), "# mine\n/usr/bin/figlet");
     // The programs of roamspace come from this machine, whatever someone puts in their place.
     assert.notStrictEqual(inside("sudo", "sh", "-c", "echo x > /opt/roamspace/bin/away").status, 0);
+    // Also the Claude Code that judges what an agent wants to run on the user's machine.
+    assert.notStrictEqual(inside("sudo", "sh", "-c", "echo x > /opt/roamspace/lib/claude").status, 0);
+    assert.match(sh("sudo mv /usr/local/bin/claude /usr/local/bin/claude.away; env -i HOME=/tmp /opt/roamspace/lib/claude --version; sudo mv /usr/local/bin/claude.away /usr/local/bin/claude"), /Claude Code/u);
     assert.strictEqual(sh("sudo rm -r /usr/local/bin/away; away --help | head -1 | cut -c1-6"), "Usage:");
   });
 

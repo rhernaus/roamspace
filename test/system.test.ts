@@ -431,6 +431,16 @@ it("tells each session what is wrong with the saves and the disk, for as long as
   assert.strictEqual(news(), "");
 });
 
+it("tells the relay's reviewer nothing, and keeps the news for an agent", () => {
+  health(`${minutesAgo(40)}\n\n`, 50);
+  write("state/system-note", "Something is gone.");
+  assert.strictEqual(run("news.sh", "").out.match(/Something is/gu)?.length, 2);
+  write("state/system-note", "Something is gone.");
+  const { stdout } = spawnSync("bash", ["-c", scriptOf("news.sh")], { env: { ...settings(), ROAMSPACE_REVIEWER: "1" }, encoding: "utf8", input: "" });
+  assert.strictEqual(stdout, "");
+  assert.isTrue(fs.existsSync(at("state/system-note")));
+});
+
 it("deletes old caches only while the disk is almost full, and only whole folders that nobody uses", async () => {
   const cache = (...names: string[]) => at("tmp-cache", ...names);
   /** A day is two seconds here. Each folder that it deletes makes 4 GB free. */

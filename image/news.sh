@@ -1,5 +1,7 @@
 #!/bin/bash
 # When a session of an agent starts or goes on. Claude Code and Codex say on the input which one that is.
+# The relay's reviewer is no agent of the user. It must not hear this, or use up what others have to hear. See src/relay.ts.
+[ -z "${ROAMSPACE_REVIEWER:-}" ] || exit 0
 # Did the workspace restart since this session was here? The folder is gone after that, like all that ran.
 here=/run/user/$(id -u)/sessions
 read -r session source < <(timeout 2 jq -r '"\(.session_id) \(.source)"' 2> /dev/null)
