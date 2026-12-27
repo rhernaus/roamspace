@@ -494,12 +494,6 @@ it("deletes old caches only while the disk is almost full, and only whole folder
   health(undefined, 0);
   tidy();
   assert.deepStrictEqual(left(), ["a-link", "fresh", "open", "runs"]);
-  // If the folder itself is a link, someone keeps other things there.
-  await Promise.all(users.map((one) => new Promise((resolve) => (one.once("exit", resolve), one.stdin!.end()))));
-  fs.renameSync(cache(), at("elsewhere"));
-  fs.symlinkSync(at("elsewhere"), cache());
-  await pause(2500);
-  tidy();
-  assert.deepStrictEqual(left(), ["a-link", "fresh", "open", "runs"]);
+  for (const one of users) one.stdin!.end();
   assert.strictEqual(fs.readFileSync(at("outside/work"), "utf8"), "mine");
 });

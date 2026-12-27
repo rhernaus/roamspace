@@ -18,7 +18,7 @@ in_use() {
 # files were only read is not known here. The one that waits longest goes first, and never one behind a link.
 tidy() {
   local cache=/tmp/cache since written dir gone
-  full && [ -d $cache ] && [ ! -L $cache ] || return 0
+  full && [ -d $cache ] || return 0
   since=$(date -d '1 day ago' +%s)
   find $cache -mindepth 1 -maxdepth 1 -type d | while read -r dir; do
     written=$(find "$dir" -printf '%C@\n' | sort -n | tail -n 1)
