@@ -9,6 +9,7 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { afterEach, assert, beforeEach, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
 import * as Terminal from "effect/Terminal";
 import { Command } from "effect/cli";
@@ -86,6 +87,25 @@ const RECORD = {
   ...{ version: 2, workspace: "00000000-0000-4000-8000-00000000000d", epoch: 1, claim: "one", machine: "home", image: "own:1" },
   ...{ state: "active", snapshot: "a".repeat(64), savedAt: new Date().toISOString() },
 };
+/** Someone in a terminal who presses this key, or Ctrl-C. */
+const pressing = (key?: string) =>
+  Layer.succeed(
+    Terminal.Terminal,
+    Terminal.make({
+      ...{ columns: Effect.succeed(80), rows: Effect.succeed(24), readLine: Effect.fail(new Terminal.QuitError({})), display: () => Effect.void },
+      size: Effect.gen(function* () {
+        const queue = yield* Queue.unbounded<Terminal.Size, any>();
+        yield* Queue.offer(queue, { columns: 80, rows: 24 });
+        return queue;
+      }),
+      readInput: Effect.gen(function* () {
+        const queue = yield* Queue.unbounded<Terminal.UserInput, any>();
+        if (key === undefined) yield* Queue.end(queue);
+        else yield* Queue.offer(queue, { input: Option.some(key), key: { name: key, ctrl: false, meta: false, shift: false } });
+        return queue;
+      }),
+    }),
+  );
 /** A bucket that keeps what is written, by its path. */
 const bucketOf = (objects: Map<string, string>) =>
   HttpClient.make((request) =>
@@ -159,23 +179,7 @@ it.live("an update never waits for an answer that nobody can give", () =>
     release.newest = "99.0.0";
     // Someone who presses Ctrl-C.
     terminal(true);
-    const gone = Layer.succeed(
-      Terminal.Terminal,
-      Terminal.make({
-        ...{ columns: Effect.succeed(80), rows: Effect.succeed(24), readLine: Effect.fail(new Terminal.QuitError({})), display: () => Effect.void },
-        size: Effect.gen(function* () {
-          const queue = yield* Queue.unbounded<Terminal.Size, any>();
-          yield* Queue.offer(queue, { columns: 80, rows: 24 });
-          return queue;
-        }),
-        readInput: Effect.gen(function* () {
-          const queue = yield* Queue.unbounded<Terminal.UserInput, any>();
-          yield* Queue.end(queue);
-          return queue;
-        }),
-      }),
-    );
-    assert.match(yield* run(["update"], { platform: Layer.mergeAll(NodeServices.layer, gone) }), /Left as is\.$/u);
+    assert.match(yield* run(["update"], { platform: Layer.mergeAll(NodeServices.layer, pressing()) }), /Left as is\.$/u);
     assert.deepStrictEqual([release.installed, ran()], [[], []]);
   }),
 );
@@ -265,6 +269,20 @@ it.live("the list of machines says what each can do and has, also if one is off 
   }),
 );
 
+it.live("the list has the machine that keeps the storage, once, also if nothing else names it", () =>
+  Effect.gen(function* () {
+    const bucket = bucketOf(machines("/b/p"));
+    const storage = JSON.parse(NodeFS.readFileSync(at("home/storage.json"), "utf8"));
+    const keeps = (name: string) => {
+      put("home/storage.json", JSON.stringify({ ...storage, endpoint: `https://${name}.example.ts.net:8443`, own: true }));
+      return Effect.map(run(["machine", "list"], { bucket }), (shown) => shown.split("\n").filter((line) => line.toLowerCase().startsWith(name)));
+    };
+    assert.deepStrictEqual(yield* keeps("first-pc"), ["first-pc    was not added from here. Keeps the storage"]);
+    put("home/machines.json", JSON.stringify({ "Old-PC": { target: "old-pc", command: "roamspace" } }));
+    assert.deepStrictEqual(yield* keeps("old-pc"), ["Old-PC      does not answer, or has an older roamspace. Keeps the storage"]);
+  }),
+);
+
 it.live("removing a machine gives the storage new keys, and says who still needs them", () =>
   Effect.gen(function* () {
     const own = { bucket: "roamspace-0123456789abcdef", port: 7171, accessKeyId: "roamspace", secretAccessKey: "ab".repeat(32) };
@@ -280,7 +298,7 @@ it.live("removing a machine gives the storage new keys, and says who still needs
 
     for (const [args, why] of [
       [["office-pc"], "Not a terminal, so nothing changed. Confirm with --yes."],
-      [["nobody", "--yes"], "There is no machine named nobody. You can remove: my-server, office-pc, old-pc, attic-pc."],
+      [["nobody", "--yes"], "Nothing changed, because nobody is not in the list of your machines: my-server, office-pc, old-pc, attic-pc. Is the name right? Then run this in a terminal, without --yes."],
       [["home-pc", "--yes"], "home-pc is this machine. You can remove: my-server"],
     ] as const)
       assert.include(yield* run(["machine", "remove", ...args], { bucket }), `refused: ${why}`);
@@ -306,6 +324,21 @@ it.live("removing a machine gives the storage new keys, and says who still needs
     assert.deepInclude(invite.storage, { endpoint: "https://home-pc.example.ts.net:8443", secretAccessKey: secret() });
     assert.deepStrictEqual(namesIn("home/machines.json"), ["my-server", "old-pc"]);
     assert.deepStrictEqual(Object.keys(JSON.parse(objects.get(`/${own.bucket}/home/lenders.json`)!).lenders), ["my-server"]);
+
+    // Such as the one that added this one, after its workspaces went on elsewhere.
+    terminal(true);
+    const before = secret();
+    const ask = (key?: string) => run(["machine", "remove", "first-pc"], { bucket, platform: Layer.mergeAll(NodeServices.layer, pressing(key)) });
+    const left = yield* ask();
+    assert.include(left, "first-pc is not in the list of your machines. Only these will have access after this: ");
+    assert.match(left, /after this: .*my-server, old-pc, .*attic-pc/u);
+    assert.match(left, /Left as is\.$/u);
+    assert.strictEqual(secret(), before);
+    const removed = yield* ask("y");
+    assert.include(removed, "✓ The storage has new keys, and first-pc is removed.");
+    assert.include(removed, "✓ my-server has the new keys.");
+    assert.notStrictEqual(secret(), before);
+    terminal(false);
 
     // Another machine cannot make keys for it.
     put("home/storage.json", JSON.stringify({ ...storage, endpoint: "https://attic-pc.example.ts.net:8443" }));

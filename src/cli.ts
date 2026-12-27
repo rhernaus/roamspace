@@ -1638,9 +1638,12 @@ const machineRemoveCommand = Command.make("remove", {
           return yield* usage(`Only the machine that keeps your storage can make new keys. Run this on ${keeper}.`);
         const others = machines.filter((one) => one.name !== here);
         const gone = others.find((one) => one.name === name);
-        if (gone === undefined)
+        const names = others.map((one) => one.name).join(", ") || "none";
+        if (name === here) return yield* usage(`${name} is this machine. You can remove: ${names}.`);
+        // It can be one that is not known here, such as the one that added all others. Or a typing mistake, which only a person sees.
+        if (gone === undefined && (flags.yes || !isTerminal()))
           return yield* usage(
-            `${name === here ? `${name} is this machine` : `There is no machine named ${name}`}. You can remove: ${others.map((one) => one.name).join(", ") || "none"}.${missing === null ? "" : ` ${missing}`}`,
+            `Nothing changed, because ${name} is not in the list of your machines: ${names}.${missing === null ? "" : ` ${missing}`} Is the name right? Then run this in a terminal, without --yes.`,
           );
         const isBucket = keeper === null;
         if (isBucket && Option.isNone(flags.storage))
@@ -1655,9 +1658,13 @@ const machineRemoveCommand = Command.make("remove", {
         const theirs = isBucket ? "the new key" : "the new keys";
         const fix = (target: string) => `run here: roamspace machine add ${target}`;
         const byHand = isBucket ? "run there: roamspace setup --storage <file>" : fix("<ssh-target>");
-        const [only, ...more] = gone.has;
+        const has = gone?.has ?? [];
+        const [only, ...more] = has;
         yield* Console.log(
           [
+            ...(gone === undefined
+              ? [`${name} is not in the list of your machines. Only these will have access after this: ${[here, ...others.map((one) => one.name)].join(", ")}.`]
+              : []),
             isBucket
               ? `This gives your other machines the new key, so that you can delete the old one, which ${name} has.`
               : `This gives the storage new keys, so that ${name} cannot read or change your saves anymore.`,
@@ -1665,7 +1672,7 @@ const machineRemoveCommand = Command.make("remove", {
             ...(only === undefined
               ? []
               : [
-                  `${gone.has.join(", ")} ${more.length === 0 ? "is" : "are"} still there. Do you have that machine? Then first run \`roamspace release ${more.length === 0 ? only : "<name>"}\` on it${more.length === 0 ? "" : " for each"}. If not, what came after the last save is lost.`,
+                  `${has.join(", ")} ${more.length === 0 ? "is" : "are"} still there. Do you have that machine? Then first run \`roamspace release ${more.length === 0 ? only : "<name>"}\` on it${more.length === 0 ? "" : " for each"}. If not, what came after the last save is lost.`,
                 ]),
             ...rest.flatMap((one) =>
               one.peer === undefined
@@ -1701,7 +1708,7 @@ const machineRemoveCommand = Command.make("remove", {
               return Console.log(`✗ ${other} still needs ${theirs}: ${how}`);
             }),
           );
-        for (const one of gone.has)
+        for (const one of has)
           yield* Console.log(`Continue ${one} from its last save: roamspace start ${one} --${CONTINUE_FLAG}`);
         yield* Console.log(
           `${name} still has what was on it: the save key, your agents' API keys, and the files and sign-ins of workspaces that ran there.\nIs it stolen? This says what to replace: https://github.com/rhernaus/roamspace/blob/main/docs/guide.md#when-a-machine-is-lost`,

@@ -207,7 +207,7 @@ export class WorkspaceMachine extends Context.Service<
       name: string,
       peer: WorkspacePeer,
     ) => Effect.Effect<void, WorkspaceSetupError>;
-    /** The owner's machines: those that were added here, that lend, or that have a workspace. */
+    /** The owner's machines: those that were added here, that lend, that have a workspace, or that keep the storage. */
     readonly known: Effect.Effect<KnownMachines, WorkspaceSetupError | WorkspaceHost.WorkspaceHostError>;
     /** Gives this machine a new key: the one of `storage`, or a new one for the storage that it keeps itself. */
     readonly replaceKey: (
@@ -696,10 +696,13 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
     const lending = Object.entries(lenders).filter(([, { at }]) => now - at < FORGET_MS);
     const active = workspaces.flatMap(({ name, record }) => (record?.state === "active" ? [{ name, on: record.machine }] : []));
     const names = new Set([machine.name, ...Object.keys(added), ...lending.map(([name]) => name), ...active.map(({ on }) => on)]);
+    const keeper =
+      storage.own !== true ? null : (yield* keptHere) !== undefined ? machine.name : new URL(storage.endpoint).hostname.split(".")[0]!;
+    // An address has no capitals, and the name of a machine can.
+    if (keeper !== null && ![...names].some((name) => name.toLowerCase() === keeper.toLowerCase())) names.add(keeper);
     return {
       here: machine.name,
-      keeper:
-        storage.own !== true ? null : (yield* keptHere) !== undefined ? machine.name : new URL(storage.endpoint).hostname.split(".")[0]!,
+      keeper,
       accessKeyId: storage.accessKeyId,
       machines: [...names].map((name) => ({
         name,

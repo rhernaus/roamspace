@@ -318,7 +318,8 @@ delete its snapshots.
 
 ![You continue from the last save on machine B and give the new copy an address. If machine A returns, its service sees that it lost ownership and stops the old copy, keeping its files.](images/lost-machine.svg)
 
-Nothing takes over by itself, because a silent machine may still be working. If it is really gone:
+Nothing takes over by itself, because a silent machine may still be working. If it is really gone, and it kept the storage, first
+[let another machine keep that](#another-machine-for-the-storage). Then:
 
 1. On another machine, run `roamspace start demo --continue-from-last-save`.
 2. Remove the old address. T3 Connect: **Settings → your account picture → Manage account → T3 Connect → Deregister**.
@@ -329,7 +330,8 @@ Nothing takes over by itself, because a silent machine may still be working. If 
 If the lost machine returns, it stops its copy and keeps the files. `roamspace list` there shows where. If it also had the
 storage, it [needs your help for that](#another-machine-for-the-storage).
 
-**Was it stolen, or do you not use it anymore?** Then take away its access to your saves. On the machine that keeps the storage:
+**Was it stolen, or do you not use it anymore?** Then take away its access to your saves. On the machine that keeps the storage now, or
+on any if you have an S3 bucket:
 
 ```sh
 roamspace machine remove my-server
@@ -339,6 +341,8 @@ roamspace machine remove my-server
   what to run for it. Until then it goes on working, but saves nothing.
 - **With [an S3 bucket](#an-s3-bucket-instead),** only your provider can make keys. Make a second key for the same bucket, put it
   in a file such as `bucket.json`, and add `--storage bucket.json`. Delete the old key at your provider when this says so.
+- **It can be a machine that is not in `roamspace machine list`,** such as the one that added all others. This then asks if the
+  name is right.
 - **It deletes nothing on that machine.** If you still have it, first run `roamspace release` there for each workspace, and then
   [remove roamspace](#remove-roamspace).
 
