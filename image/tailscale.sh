@@ -21,9 +21,9 @@ daemon() {
 }
 # T3 Code has port 443, and `serve` and `funnel` take that one if they get no other. What T3 Code itself runs is in src/t3.ts.
 keeps_t3() {
-  case "${2:-help}" in status | get-config | set-config | drain | clear | advertise | help) return ;; esac
+  case "${2:-help}" in status | help) return ;; esac
   case "$*" in "serve "*[\ :]3773 | "serve --https=443 --set-path=/ off" | "serve --tcp=443 off") return ;; esac
-  [[ " $* " =~ \ --?(help|h|service)[\ =] ]] || [[ " $* " =~ \ --?(https?|tcp|tls-terminated-tcp)[\ =]([0-9]+)\  && ${BASH_REMATCH[2]} != 443 ]]
+  [[ " $* " =~ \ --?(help|h)[\ =] ]] || [[ " $* " =~ \ --?(https?|tcp)[\ =]([0-9]+)\  && ${BASH_REMATCH[2]} != 443 ]]
 }
 case "${1:-}" in
   workspace-daemon) daemon ;;
