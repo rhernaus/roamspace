@@ -14,38 +14,45 @@ import * as path from "node:path";
 const LONGEST = 16_000;
 /** The ID of the thread that an agent works in. What the user wrote there says what they want. See src/t3.ts. */
 const THREAD = process.env.T3CODE_THREAD_ID;
-const USAGE = `Usage: away [--on <machine>] [--send <path>]... [--back <path>]... <command>
-       away --status | --stop [<machine>] | --rent <size> [--hours <n>] [--another]
+const USAGE = `Usage: away [--on <machine>] [--send <path>]... [--back <path>]... [--env <name>]... <command>
+       away --status | --stop [<machine>] | --rent [<size>] [--hours <n>] [--another]
        away --relay [--minutes <n>] --why <reason> <command> | --relay [--minutes <n>] --wait
 
-Runs a command on an extra machine of this workspace, or here if there is none. It gets a copy of this Git project.
+Runs a command on another machine of the owner, or here if this workspace uses none. It gets a copy of this Git project.
 Without --on, a project stays on the machine that it used last, because what commands installed or made is there.
+It never goes to a rented one by itself, because the provider can see the project and its history. Name that with --on.
 When this machine is overloaded and there is none, it also asks for a free one of the owner, for the next commands.
 Files outside the project and files that Git ignores do not go along, and nothing comes back but the output.
 In a folder without Git, only what you name with --send goes along, such as: away --send . python train.py
 
-  --on <machine> run it on this one. A machine of the owner is free, and comes by itself. To use several, start a
-                 command for each at the same time, and check the exit code of each
+  --on <machine> run it on this one, such as rented-small. A machine of the owner is free, and comes by itself. To use
+                 several, start a command for each at the same time, and check the exit code of each
   --send <path>  also send a file or folder that Git ignores, such as data or .env.test. It stays there, so do that
                  again only when it changed. Secrets in a folder stay here unless you name them too. From outside
                  the project, first copy what the command needs to a folder here that Git ignores.
-  --back <path>  bring back what changed there in this file or folder, such as pnpm-lock.yaml
+  --back <path>  bring back what changed there in this file or folder, such as pnpm-lock.yaml. Did a file change here
+                 too? Then that of the command comes beside it, as <path>.from-<machine>
+  --env <name>   give the command this variable, with the value that it has here. Variables do not go along by
+                 themselves. Use this for a key or token: nobody sees the value in a list of processes or a log
 
 Use quotes for more than one command: away 'pnpm build && pnpm test'
-Variables go behind it: away CI=1 pnpm test
+Variables that anyone may see go behind it: away CI=1 pnpm test
+
+The last line says what came of it, and whether to run it again. If it worked, the exit code is 0. It is 75 if nothing
+ran, if nobody knows whether it ran, or if it worked and not all files came back as asked.
 
 A copy gets the tools that you installed here with: mise use -g, and those that the project asks for. A new one also
 runs the project's Setup action from t3.json first.
 If there is none, or packages change, install them there with: away <install command>
 
   --status       show the CPUs, the load over 1, 5 and 15 minutes, and the memory of this machine and of the others,
-                 and what is in use or can be rented
+                 what is in use, and what is left to rent for
   --stop         end what --on or --rent got, for everyone in this workspace: the one that you name, or all of them.
                  Without this, they end by themselves
   --rent <size>  rent a machine within the owner's budget, and call it rented-<size>. Tell the user when you do. All
                  projects of this workspace can use it. With --another, also if there is one of that size already.
-                 Each size is of one provider, as --status shows. If it goes over the budget, this rents nothing, and
-                 says how to ask the user.
+                 If it goes over the budget, this rents nothing, and says how to ask the user. Without a size, this
+                 only shows the sizes and prices of each provider, and what is not allowed.
   --hours <n>    for so many hours at most, instead of 1. It ends earlier after 15 minutes without a command, and a
                  machine of the owner after an hour.
 
@@ -180,18 +187,16 @@ const parseRelay = ([flag, ...rest]) => {
   // Only what the user sees exactly as it is.
   if (!/^(?=\s*\S)[\n\x20-\x7e]+$/u.test(command) || command.length > LONGEST)
     throw new Failure(`use at most ${LONGEST} plain characters: no tabs, accents or other signs, because the user has to see exactly what runs.`);
-  return { patience, question: { why: why.slice(0, 500), command, ...(/^[\w:.-]{1,200}$/u.test(THREAD ?? "") && { thread: THREAD }) } };
+  return { patience, question: { why: why.slice(0, 500), command, ...(THREAD && { thread: THREAD }) } };
 };
 
 /** The options that run no command. */
 const parseQuestion = (args) => {
-  const [flag, ...rest] = args.flatMap((arg) => (/^--(rent|hours|stop|stop-renting)=/u.test(arg) ? arg.split(/=(.*)/su, 2) : [arg]));
+  const [flag, ...rest] = args.flatMap((arg) => (/^--(rent|hours|stop)=/u.test(arg) ? arg.split(/=(.*)/su, 2) : [arg]));
   if (flag === "--status" && rest.length === 0) return { flag };
-  // Until 0.10.0 it was only `--stop-renting`.
-  const isStop = flag === "--stop" || flag === "--stop-renting";
-  if (isStop && rest.length <= 1 && (rest.length === 0 || NAME.test(rest[0]))) return { flag, size: rest[0] };
+  if (flag === "--stop" && rest.length <= 1 && (rest.length === 0 || NAME.test(rest[0]))) return { flag, size: rest[0] };
   if (flag !== "--rent") {
-    if (flag === "--status" || isStop) throw new Failure(USAGE);
+    if (flag === "--status" || flag === "--stop") throw new Failure(USAGE);
     return {};
   }
   const asked = { flag, size: rest.shift() };
@@ -205,13 +210,18 @@ const parseQuestion = (args) => {
 };
 
 const parse = (args) => {
-  const wanted = { on: undefined, send: [], back: [], command: "" };
+  const wanted = { on: undefined, send: [], back: [], env: [], command: "" };
   let at = 0;
   for (; at < args.length; at += 1) {
     const [flag, value] = args[at].split(/=(.*)/su);
-    if (!["--on", "--send", "--back"].includes(flag)) break;
+    if (!["--on", "--send", "--back", "--env"].includes(flag)) break;
     const given = value ?? args[(at += 1)];
-    if (flag !== "--on") {
+    if (flag === "--env") {
+      // A value here would be in the list of processes, which this is there to prevent.
+      if (!/^[a-z_]\w*$/iu.test(given ?? "")) throw new Failure("--env needs only the name of a variable. Its value comes from here.");
+      if (process.env[given] === undefined) throw new Failure(`${given} is not set here. Export it first.`);
+      wanted.env.push(given);
+    } else if (flag !== "--on") {
       if (!given) throw new Failure(`${flag} needs a path.`);
       wanted[flag.slice(2)].push(given);
     } else if (NAME.test(given ?? "")) wanted.on = given;
@@ -314,22 +324,27 @@ const loadThere = async (machine) => {
   }
 };
 
-const showStatus = async () => {
-  const { overloaded, share, ...load } = loadHere();
-  const print = (text) => console.log(text);
-  let status = {};
-  let trouble;
+const print = (text) => console.log(text);
+/** What the service knows, or why it does not say so. */
+const askStatus = async () => {
   try {
-    const { state, text, status: known } = (await ask({ ask: "status" }))();
-    if (state === "done") status = known;
-    else trouble = text ?? "the service could not answer.";
+    const { state, text, status } = (await ask({ ask: "status" }))();
+    if (state !== "done") return { trouble: text ?? "the service could not answer.", status: {} };
+    /** An older service knows one provider, and not its name. */
+    return { status: { ...status, providers: status.providers ?? [{ ...status, offers: status.offers ?? [], note: status.provider }] } };
   } catch (error) {
     if (!(error instanceof Failure)) throw error;
-    trouble = error.message;
+    return { trouble: error.message, status: {} };
   }
-  const { machine = "here", used = [], closed, own = [], relay: relayed, total } = status;
-  /** An older service knows one provider, and not its name. */
-  const providers = status.providers ?? [{ ...status, offers: status.offers ?? [], note: status.provider }];
+};
+const shareOf = ({ left, month, currency }) => `${amount(left, currency)} of ${amount(month, currency)}`;
+const leftOf = (budget) => `${shareOf(budget)} is left this month`;
+const silent = ({ cloud, problem }) => `${cloud} cannot be used now${problem ? `: ${problem}` : ""}.`;
+
+const showStatus = async () => {
+  const { overloaded, share, ...load } = loadHere();
+  const { trouble, status } = await askStatus();
+  const { machine = "here", used = [], closed, own = [], relay: relayed, total, providers = [] } = status;
   let open = [];
   try {
     open = openMachines();
@@ -364,23 +379,32 @@ const showStatus = async () => {
   if (relayed) print(relayed);
   /** Commands of others get what the owner's own work leaves there. */
   const restOf = ({ cpus, busy = 0 }) => Math.max(Math.round(cpus - busy), 0);
-  if (names.length > 0)
-    print("Run a command on one with `away --on <name> <command>`, or on several at the same time. The owner's own are free. Tell the user which you use.");
   const { cpus } = load;
   const [free] = own.filter((one) => one.unavailable === null).sort((a, b) => restOf(b) - restOf(a));
-  if (free) {
-    const here = overloaded ? share : cpus;
-    print(
-      restOf(free) > here
-        ? `Heavy work goes faster on ${free.size}: ${restOf(free)} CPUs, against ${overloaded ? "about " : ""}${here} here.`
-        : `Work here gets ${overloaded ? "about " : ""}${here} CPUs, so one command is not faster there. More can run at the same time.`,
-    );
-  }
+  const here = overloaded ? share : cpus;
+  if (free && restOf(free) > here)
+    print(`Heavy work goes faster on ${free.size}, with ${restOf(free)} CPUs against ${overloaded ? "about " : ""}${here} here: away --on ${free.size} <command>`);
+  else if (names.length > 0)
+    print(`${free ? "One command is not faster there, but more can run at the same time" : "Run a command on one of them"}: away --on <name> <command>`);
   if (trouble !== undefined) {
     print(`Other machines: ${trouble}`);
     return 0;
   }
-  const leftOf = ({ left, month, currency }) => `${amount(left, currency)} of ${amount(month, currency)} is left this month`;
+  const mayRent = providers.filter(({ month }) => month !== undefined);
+  const answering = mayRent.filter(({ currency }) => currency !== undefined);
+  const budget = (total ? [total] : answering).map((one) => `${one.cloud === undefined ? "" : `${one.cloud} `}${shareOf(one)}`).join(", ");
+  const more = "Sizes and prices: away --rent";
+  if (closed !== null) print([closed, ...(providers.some(({ offers }) => offers.length > 0) ? [more] : [])].join(" "));
+  else print([`You can rent one. Left this month: ${budget}.`, ...mayRent.filter((one) => !answering.includes(one)).map(silent), more].join(" "));
+  return 0;
+};
+
+/** For `--rent` without a size. */
+const showOffers = async () => {
+  const { overloaded, share, cpus } = loadHere();
+  const { trouble, status } = await askStatus();
+  if (trouble !== undefined) throw new Failure(trouble);
+  const { closed, total, providers } = status;
   if (closed !== null) print(closed);
   else if (total) print(`You may rent for this workspace. For all providers together, ${leftOf(total)}.`);
   else print("You may rent for this workspace.");
@@ -396,7 +420,7 @@ const showStatus = async () => {
       continue;
     }
     if (currency === undefined) {
-      if (closed === null) print(`${name}does not answer now.`);
+      if (cloud !== undefined) print(silent({ cloud, problem: one.problem }));
       continue;
     }
     if (closed === null) print(`${name}${leftOf({ ...one, month, currency })}, ${hours} h at a time at most.`);
@@ -413,7 +437,7 @@ const showStatus = async () => {
     if (best > 0 && best <= (overloaded ? share : cpus))
       print(`For those: work here gets ${overloaded ? `about ${share}` : cpus} CPUs, so none of these is faster. Renting then only takes work off this machine.`);
     if (closed === null && (best > 0 || offers.some((one) => one.asks)))
-      print("Rent with `away --rent <size> --hours 1`. It takes 1 to 10 minutes to get ready, and the first command in a project sends that project. Tell the user when you rent, where, and what it costs. If it goes over the budget, the user has to approve it first: then this gives you the text for a question card.");
+      print("Rent with `away --rent <size> --hours 1`. It takes 1 to 10 minutes to get ready. Commands only go there with `away --on` and its name, and the first one in a project sends that project. Tell the user when you rent, where, and what it costs. If it goes over the budget, the user has to approve it first: then this gives you the text for a question card.");
   }
   return 0;
 };
@@ -458,21 +482,21 @@ const relay = async ({ patience, question }) => {
     if (result) {
       if (question === undefined) say(`this is the answer to: ${result.command}`);
       await new Promise((resolve) => process.stdout.write(Buffer.from(result.output, "base64"), resolve));
-      return result.code;
+      return result.code === 0 ? 0 : conclude("ended", { at: "on the user's machine", code: result.code });
     }
     asked = { step: waits.step };
   }
 };
 
 const rent = async ({ size, hours, another }) => {
-  if (!NAME.test(size ?? "")) throw new Failure("name a size. `away --status` shows them.");
+  if (size === undefined) return showOffers();
+  if (!NAME.test(size)) throw new Failure("name a size. `away --rent` shows them.");
   if (hours !== undefined && !(/^\d+$/u.test(hours) && Number(hours) >= 1 && Number(hours) <= 72)) throw new Failure("--hours needs a whole number from 1 to 72.");
   if (!(await findProject())) throw new Failure("this is not a project, so `away` could not use the machine here.");
   // The user can approve in this thread what goes over the budget.
-  const thread = /^[\w:.-]{1,200}$/u.test(THREAD ?? "") && { thread: THREAD };
-  const ready = await get({ ask: "rent", size, ...(hours && { hours: Number(hours) }), ...(another && { another }), ...thread });
+  const ready = await get({ ask: "rent", size, ...(hours && { hours: Number(hours) }), ...(another && { another }), ...(THREAD && { thread: THREAD }) });
   if (ready !== undefined) {
-    say(`${ready} Commands go there with \`away --on\` and its name, in all projects of this workspace. Tell the user.`);
+    say(`${ready} Commands only go there with \`away --on\` and its name, in all projects of this workspace. Tell the user.`);
     return 0;
   }
   // The service forgets who asked when it restarts, and then also ends what was not ready.
@@ -503,7 +527,7 @@ const stopRenting = async (size) => {
 
 const noAccess = ({ code }) =>
   new Failure(
-    `cannot use other machines from here (${code}). A thread without full access cannot. Nothing ran. Run the command without away.`,
+    `cannot use other machines from here (${code}). A thread without full access cannot.`,
   );
 
 /** The machines that commands can go to now. */
@@ -546,27 +570,34 @@ const goTo = ({ door, config, host, label, isOwn }) => {
 
 const lastFile = ({ root }) => path.join(WORK, `last-${hash(root)}`);
 
-/** Where a command of this project goes. Undefined if there is no other machine. */
+/** Where a command of this project goes. Undefined if it runs here. Only `--on` takes a rented one: a provider can see what goes there. */
 const choose = async (on, project) => {
   if (on !== undefined) {
     const named = () => openMachines().find(({ label }) => label === on);
     const open = named();
     if (open !== undefined) return open;
     const ready = await get({ ask: "borrow", size: on });
-    if (ready === undefined) throw new Failure(`${on} is not ready yet. Nothing ran. Run the same again in a minute.`);
+    if (ready === undefined) throw new Failure(`${on} is not ready yet. Run the same again in a minute.`);
     const found = named();
-    if (found === undefined) throw new Failure(`${on} was ready, and is gone again. Nothing ran. See \`away --status\`.`);
+    if (found === undefined) throw new Failure(`${on} was ready, and is gone again. See \`away --status\`.`);
     say(ready);
     return found;
   }
-  const open = openMachines();
+  const open = openMachines().filter(({ isOwn }) => isOwn);
   let last;
   try {
     if (project) last = fs.readFileSync(lastFile(project), "utf8");
   } catch {}
-  // A project that is new to all goes to one of the owner, if there is any, and where nothing ran for the longest time.
+  // A project that is new to all goes where nothing ran for the longest time.
   const usedAt = ({ machine }) => fs.statSync(path.join(USED, machine), { throwIfNoEntry: false })?.mtimeMs ?? 0;
-  return open.find(({ machine }) => machine === last) ?? open.sort((a, b) => b.isOwn - a.isOwn || usedAt(a) - usedAt(b))[0];
+  return open.find(({ machine }) => machine === last) ?? open.sort((a, b) => usedAt(a) - usedAt(b))[0];
+};
+
+/** What to run to get the same on this machine. */
+const sameOn = (name, args) => {
+  const same = args.map((arg) => (/^[\w./:=@%+,-]+$/u.test(arg) ? arg : quote(arg))).join(" ");
+  // One line that nobody has to search for.
+  return `away --on ${name} ${same.length > 200 || same.includes("\n") ? "<the same>" : same}`;
 };
 
 /** What was kept about machines that are gone. Commands can still run on one that takes no new ones. */
@@ -855,12 +886,16 @@ const send = async (project, snapshot) => {
   return store;
 };
 
-/** Streams the command's output. The code is undefined if the connection broke. */
+/**
+ * Streams the command's output. The code is undefined if the connection broke. The values of `--env` go over the
+ * connection itself: both sides show the arguments of a program to everyone.
+ */
 const runThere = (input) =>
   new Promise((resolve) => {
     // The other end stops the command when its input ends, so also when this program is killed.
     const child = spawn("ssh", [...sshArgs(), thereCommand("run", input)], { stdio: ["pipe", "inherit", "inherit"] });
     child.stdin.on("error", () => {});
+    if (input.env.length > 0) child.stdin.write(`${JSON.stringify(Object.fromEntries(input.env.map((name) => [name, process.env[name]])))}\n`);
     let stopped = null;
     const stop = (signal) => {
       stopped = signal;
@@ -941,7 +976,37 @@ const statesOf = (project, paths) => {
   return states;
 };
 
-/** Puts changed files where they belong, unless they changed here too or could do harm here. Removes nothing. */
+/**
+ * Puts the command's file beside another version here, as `workspace-restore` does. Returns its name, or undefined if
+ * that is not possible, such as with a name that gets too long. With that end, no program takes it for what it is a
+ * version of. It is a new file of the project like any other, so it also goes along with the next command, as each
+ * command starts with the files that are here.
+ */
+const putBeside = async (root, file, source) => {
+  const from = `${file}.from-${place.split(" ").at(-1).replace(/[^\w.-]/gu, "-")}`;
+  try {
+    for (let i = 1; ; i += 1) {
+      const name = i === 1 ? from : `${from}-${i}`;
+      const target = path.join(root, name);
+      const old = statOf(target);
+      if (old?.isFile() && (await digest(target).catch(() => "")) === (await digest(source))) return name;
+      if (old) continue;
+      fs.mkdirSync(path.dirname(target), { recursive: true });
+      // Never through a link, or over what came there just now.
+      fs.copyFileSync(source, target, fs.constants.COPYFILE_EXCL);
+      // Who may read it is the same as for the one here. Nobody starts it by accident.
+      fs.chmodSync(target, (statOf(path.join(root, file)) ?? statOf(target)).mode & 0o666);
+      return name;
+    }
+  } catch {
+    return undefined;
+  }
+};
+
+/**
+ * Puts changed files where they belong, or beside what is here if that changed too, unless they could do harm here.
+ * Removes nothing. Returns how many did not come, and how many came beside another one.
+ */
 const bringBack = async (project, snapshot, wanted, extra, states, id) => {
   const box = fs.mkdtempSync(path.join(DIR, "back-"));
   try {
@@ -1013,6 +1078,11 @@ const bringBack = async (project, snapshot, wanted, extra, states, id) => {
     }
 
     const refused = [...late];
+    /** Why it may not take the place of what is here. */
+    const conflictOf = (file) => {
+      if (stateOf(statOf(path.join(project.root, file), { bigint: true })) !== states.get(file)) return "changed here meanwhile.";
+      return newer.has(file) ? "is another version here than the one that the command started with." : undefined;
+    };
     const whyNot = (file) => {
       if (!within(file, wanted)) return "was not asked for.";
       const parts = file.split(path.sep);
@@ -1023,10 +1093,11 @@ const bringBack = async (project, snapshot, wanted, extra, states, id) => {
         return `can start programs or hold secrets. Name ${named} itself to get it.`;
       const now = statOf(path.join(project.root, file), { bigint: true });
       if (now?.isDirectory()) return "is a folder here.";
-      if (stateOf(now) !== states.get(file)) return "changed here meanwhile.";
-      if (newer.has(file)) return "is another version here than the one that the command started with. To get it, first remove it here.";
+      const conflict = conflictOf(file);
+      // Beside a file with secrets, the new name would not show that it has them too.
+      if (conflict !== undefined && (risky !== -1 || (now && !now.isFile()))) return `${conflict} To get it, first remove it here.`;
       const unsent = snapshot ? unknown(file) : !wanted.includes(file) && packed.files[file]?.start === undefined;
-      if (now && unsent && !within(file, extra) && !extra.includes("")) return "was not sent, so it stays. Name it itself to get it.";
+      if (states.has(file) && now && unsent && !within(file, extra) && !extra.includes("")) return "was not sent, so it stays. Name it itself to get it.";
       // A link can lead out of the project, or to its Git hooks.
       const parent = parentOf(path.join(project.root, file));
       if (isLinked(parent)) return "is behind a link here.";
@@ -1044,6 +1115,7 @@ const bringBack = async (project, snapshot, wanted, extra, states, id) => {
       refused.push(`${file} is ignored by Git here. Name it itself to get it.`);
     }
     let written = 0;
+    const besides = [];
     for (const file of came) {
       const [source, target] = [path.join(files, file), path.join(project.root, file)];
       const [old, next] = [target, source].map((one) => statOf(one));
@@ -1051,16 +1123,26 @@ const bringBack = async (project, snapshot, wanted, extra, states, id) => {
       const same = old?.isFile() && old.size === next.size && ((old.mode & 0o100) !== 0) === runs;
       if (same && (await digest(source)) === (await digest(target).catch(() => ""))) continue;
       if (!allowed(file)) continue;
-      fs.mkdirSync(path.dirname(target), { recursive: true });
-      // A new file takes the place of the old one, or of a link. Who may read it stays the same.
-      const beside = path.join(path.dirname(target), `.away-${randomUUID()}`);
-      fs.copyFileSync(source, beside, fs.constants.COPYFILE_EXCL);
-      if (old?.isFile()) fs.chmodSync(beside, (old.mode & 0o666) | (runs ? (old.mode & 0o444) >> 2 : 0));
-      // Someone can have changed it during the copying.
-      if (allowed(file)) {
-        fs.renameSync(beside, target);
-        written += 1;
-      } else fs.rmSync(beside);
+      if (conflictOf(file) === undefined) {
+        fs.mkdirSync(path.dirname(target), { recursive: true });
+        // A new file takes the place of the old one, or of a link. Who may read it stays the same.
+        const fresh = path.join(path.dirname(target), `.away-${randomUUID()}`);
+        fs.copyFileSync(source, fresh, fs.constants.COPYFILE_EXCL);
+        if (old?.isFile()) fs.chmodSync(fresh, (old.mode & 0o666) | (runs ? (old.mode & 0o444) >> 2 : 0));
+        // Someone can have changed it during the copying.
+        const isFree = allowed(file);
+        if (isFree && conflictOf(file) === undefined) {
+          fs.renameSync(fresh, target);
+          written += 1;
+          continue;
+        }
+        fs.rmSync(fresh);
+        if (!isFree) continue;
+      }
+      const conflict = `${file} ${conflictOf(file) ?? "changed here meanwhile."}`;
+      const beside = await putBeside(project.root, file, source);
+      if (beside === undefined) refused.push(`${conflict} To get it, first remove it here.`);
+      else besides.push(`${conflict} The one of the command is in ${beside}`);
     }
     for (const file of others) refused.push(`${file} is a link.`);
     for (const one of wanted)
@@ -1069,14 +1151,35 @@ const bringBack = async (project, snapshot, wanted, extra, states, id) => {
     say(`brought back ${written} changed ${written === 1 ? "file" : "files"}.`);
     if (idle.length > 0)
       say(`other versions there, which the command did not change: ${idle.slice(0, 5).join(", ")}${idle.length > 5 ? ", …" : ""}. To get them, first remove them here.`);
+    for (const one of besides.slice(0, 20)) say(one);
+    if (besides.length > 20) say(`${besides.length - 20} more came beside another version here. Their names end in the same way.`);
+    if (besides.length > 0) say("compare them, take what you need, and remove the others: they are new files of this project now, so they also go along with the next command.");
     for (const reason of refused.slice(0, 20)) say(`not brought back: ${reason}`);
     if (refused.length > 20) say(`not brought back: ${refused.length - 20} more.`);
-    return refused.length === 0;
+    return { stayed: refused.length, beside: besides.length };
   } finally {
     // If the unpacking failed, there can be closed folders in it.
     await call("chmod", ["-R", "u+rwX", box]).catch(() => {});
     fs.rmSync(box, { recursive: true, force: true });
   }
+};
+
+/**
+ * The last line about a command: what came of it, and whether to run it again. The exit code alone does not say that,
+ * because 75 can mean three things, and a command can end with it too.
+ */
+const conclude = (what, { at, code, stayed = 0, beside = 0 } = {}) => {
+  const count = (n, text) => (n > 0 ? [`${n} ${n === 1 ? "file" : "files"} ${text}`] : []);
+  // Null if nothing came back at all.
+  const left = stayed === null ? "none of its files came back" : [...count(stayed, "stayed there"), ...count(beside, "came beside yours")].join(", and ");
+  const [text, exit] = {
+    nothing: ["nothing ran, and nothing here changed. Solve that and run it again, or run it without `away`.", NOT_RUN],
+    unknown: ["nobody knows how far the command got. Nothing here changed. Run it again only if doing it twice does no harm.", code ?? NOT_RUN],
+    ended: [`ran ${at}, exit code ${code}. ${code === 0 ? "" : "That is from the command itself."}${left && ` Also, ${left}: see above.`}`, code],
+    worked: [`ran ${at}, exit code 0. The command worked and need not run again${stayed === null ? ", unless you need its files" : ""}, but ${left}: see above.`, NOT_RUN],
+  }[what];
+  say(text.trim());
+  return exit;
 };
 
 const main = async (args) => {
@@ -1092,20 +1195,42 @@ const main = async (args) => {
     if (flag === "--rent") return rent(options);
     return stopRenting(options.size);
   }
-  const { on, command, ...wanted } = parse(args);
+  try {
+    return await runCommand(args);
+  } catch (error) {
+    // Once the command can have begun, nothing in there ends in this way.
+    if (!(error instanceof Failure) || error.message === USAGE) throw error;
+    say(error.message);
+    return conclude("nothing");
+  }
+};
+
+const runCommand = async (args) => {
+  const { on, command, env, ...wanted } = parse(args);
   const project = await findProject();
   const canGo = project !== undefined && (project.common !== undefined || wanted.send.length > 0);
   const hint = project ? " Name what the command needs with --send." : "";
-  if (!canGo && on !== undefined) throw new Failure(`this is not a Git project, so it cannot go to ${on}.${hint} Nothing ran.`);
+  if (!canGo && on !== undefined) throw new Failure(`this is not a Git project, so it cannot go to ${on}.${hint}`);
+  const here = async (why) => {
+    say(why);
+    const code = await runHere(command);
+    return code === 0 ? code : conclude("ended", { at: "here", code });
+  };
   const machine = await choose(on, project);
-  if (machine === undefined) {
-    say(`no extra machine is in use, so this runs here.${canGo ? " See which are free with `away --status`, and use one with --on." : ""}`);
-    await relieve();
-    return runHere(command);
-  }
+  if (machine === undefined) await relieve();
   if (!canGo) {
-    say(`this is not a Git project, so this runs here.${hint && ` To run it on ${machine.label}, name what it needs with --send.`}`);
-    return runHere(command);
+    const other = machine ?? openMachines()[0];
+    return here(
+      `this is not a Git project, so this runs here.${project && other ? ` To run it on ${other.label}, ${other.isOwn ? "" : "add --on with that name, and "}name what it needs with --send.` : ""}`,
+    );
+  }
+  if (machine === undefined) {
+    const rented = openMachines().find(({ isOwn }) => !isOwn);
+    return here(
+      rented
+        ? `this runs here. ${rented.label} is rented, so its provider sees what goes there. To use it: ${sameOn(rented.label, args)}`
+        : "no extra machine is in use, so this runs here. See which are free with `away --status`, and use one with --on.",
+    );
   }
   goTo(machine);
   tidy();
@@ -1114,16 +1239,16 @@ const main = async (args) => {
       const file = path.join(fs.realpathSync(process.cwd()), one);
       const full = path.isAbsolute(one) ? path.resolve(one) : file;
       if (full === project.root && (project.common || flag === "back"))
-        throw new Failure(`Name files or folders in the project with --${flag}, not all of it. Nothing ran.`);
+        throw new Failure(`Name files or folders in the project with --${flag}, not all of it.`);
       if (full !== project.root && !inside(project.root, full))
         throw new Failure(
-          `${one} is not in this project. Nothing ran.${flag === "send" ? " Copy what the command needs from it to a folder here that Git ignores. Then send the copy, and let the command use it." : ""}`,
+          `${one} is not in this project.${flag === "send" ? " Copy what the command needs from it to a folder here that Git ignores. Then send the copy, and let the command use it." : ""}`,
         );
       return path.relative(project.root, full);
     }),
   );
   for (const one of [...extra, ...back].filter((name) => name !== "")) {
-    if (isLinked(parentOf(path.join(project.root, one)))) throw new Failure(`${one} is behind a link here. Nothing ran.`);
+    if (isLinked(parentOf(path.join(project.root, one)))) throw new Failure(`${one} is behind a link here.`);
   }
   // The service ends the rental when nobody uses it.
   const use = () => {
@@ -1153,18 +1278,16 @@ const main = async (args) => {
       store = await send(project, snapshot);
     }
     if (!(await copyThere(project, direct, id))) direct = [];
-    fs.writeFileSync(lastFile(project), machine.machine);
+    // Without --on, commands never go to a rented one.
+    if (machine.isOwn) fs.writeFileSync(lastFile(project), machine.machine);
   } catch (error) {
     if (!(error instanceof Failure)) throw error;
-    // The rental can have ended meanwhile.
-    if (on === undefined && !fs.existsSync(path.join(DOOR, "ssh_config"))) {
-      say(`${place} is gone, so this runs here.`);
-      return runHere(command);
-    }
-    throw new Failure(
-      `${error.message}\naway: nothing ran. If this keeps happening, run the command without away.${/not permitted|denied/iu.test(error.message) ? " A thread without full access cannot use the network." : ""}`,
-    );
+    // It can have ended meanwhile.
+    if (on === undefined && !fs.existsSync(path.join(DOOR, "ssh_config"))) return here(`${place} is gone, so this runs here.`);
+    throw /not permitted|denied/iu.test(error.message) ? new Failure(`${error.message}\naway: a thread without full access cannot use the network.`) : error;
   }
+  /** What to put before a command, to run it in this copy. */
+  const again = machine.isOwn ? "away" : `away --on ${machine.label}`;
   const input = {
     id,
     store,
@@ -1173,6 +1296,8 @@ const main = async (args) => {
     cwd: fs.realpathSync(process.cwd()),
     ...(snapshot && { commit: snapshot.commit, head: snapshot.head, branch: snapshot.branch, upstream: snapshot.upstream }),
     command,
+    again,
+    env,
     back,
     direct,
     // Git can know that only here.
@@ -1181,35 +1306,29 @@ const main = async (args) => {
     alone: back.length > 0 || known.length > 0,
   };
   let { code, stopped } = await runThere(input);
-  if (stopped) return code;
+  if (stopped) return conclude("unknown", { code });
   if (code !== 0) {
     // This can also be the code of ssh, Docker or the other end. That one knows, and stops what nobody sees.
     const lost = code === undefined;
     if (lost) say(`lost the connection to ${place}.`);
     const answer = await withConnection(() => askThere("result", { id })).catch(() => "unknown");
-    if (answer === "") {
-      say("nothing ran there, and nothing here changed.");
-      return NOT_RUN;
-    }
-    if (!/^\d+$/u.test(answer)) {
-      say("it is not known how far the command got there. Nothing here changed. Run it again if that is safe.");
-      return NOT_RUN;
-    }
+    if (answer === "") return conclude("nothing");
+    if (!/^\d+$/u.test(answer)) return conclude("unknown");
     code = Number(answer);
     if (lost) say("the command had ended. Part of its output may be missing.");
   }
-  let complete = true;
+  let left = { stayed: 0, beside: 0 };
   if (back.length > 0)
-    complete = await bringBack(project, snapshot, back, extra, states, id).catch((error) => {
+    left = await bringBack(project, snapshot, back, extra, states, id).catch((error) => {
       if (!(error instanceof Failure)) throw error;
       say(`nothing came back: ${error.message}`);
-      return false;
+      return { stayed: null };
     });
   use();
   if (code === 127)
-    say(`${place} has the tools of the workspace image, and those from \`mise use -g\` here. Install others here in that way, or there with \`away mise install\`.`);
-  say(`ran on ${place} for ${Math.round((Date.now() - started) / 1000)} s, exit code ${code}.`);
-  return code === 0 && !complete ? NOT_RUN : code;
+    say(`${place} has the tools of the workspace image, and those from \`mise use -g\` here. Install others here in that way, or there with \`${again} mise install\`.`);
+  const at = `on ${place} for ${Math.round((Date.now() - started) / 1000)} s`;
+  return conclude(code === 0 && (left.stayed !== 0 || left.beside > 0) ? "worked" : "ended", { at, code, ...left });
 };
 
 // ---------------------------------------------------------------- there
@@ -1366,8 +1485,9 @@ const there = {
     return new Promise((resolve) => child.on("error", () => resolve(127)).on("exit", (code) => resolve(code ?? 1)));
   },
   /** Makes the copy equal to the project at home. Ignored files, such as installed packages, stay. */
-  update: async ({ id, store, tools, root: wanted, commit, head, branch, upstream, alone, direct, ignored: ignoredThere, runner }) => {
+  update: async ({ id, store, tools, root: wanted, commit, head, branch, upstream, alone, direct, ignored: ignoredThere, runner, again = "away" }) => {
     const root = placed(wanted);
+    const isEmpty = fs.readdirSync(root).length === 0;
     const own = path.join(STORE, hash(wanted));
     const running = runningIn(wanted);
     const current = path.join(own, "commit");
@@ -1488,6 +1608,9 @@ const there = {
     // A setup can be in them, need them, and change them.
     receive(isNew || install);
     const setup = isNew ? setupOf(root) : undefined;
+    // Without Git and a setup, a copy never counts as ready.
+    if (isNew && setup === undefined && (commit !== undefined || isEmpty))
+      say(`this copy is new, and the project has no Setup action in t3.json. Packages may have to be installed there first, with: ${again} <install command>`);
     const steps = [install && "mise install", setup].filter(Boolean);
     if (steps.length > 0) {
       await setUp(root, log, steps, isNew);
@@ -1525,6 +1648,19 @@ const there = {
       cancelled = true;
       cancel();
     };
+    let values = {};
+    const heard = new Promise((resolve) => {
+      let text = "";
+      // An older `away` at home does not send it.
+      if (!input.env?.length) return resolve();
+      process.stdin.setEncoding("utf8").on("data", function hear(data) {
+        text += data;
+        if (!text.includes("\n")) return;
+        process.stdin.off("data", hear);
+        values = JSON.parse(text);
+        resolve();
+      });
+    });
     process.stdin.on("end", onEnd).on("error", onEnd).resume();
     for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"]) process.on(signal, onEnd);
 
@@ -1555,7 +1691,7 @@ const there = {
     const missing = await missingTools(cwd);
     if (missing !== "") {
       const tools = missing.split("\n").map((line) => line.split(/\s+/u, 2).join(" "));
-      say(`these tools are not there: ${tools.join(", ")}. Install them with \`away mise install\`.`);
+      say(`these tools are not there: ${tools.join(", ")}. Install them with \`${input.again ?? "away"} mise install\`.`);
     }
     const root = placed(input.root);
     const names = input.commit === undefined ? input.back : [...new Set([...input.ignored, ...(await ignoredNames(root, input.back))])];
@@ -1563,8 +1699,9 @@ const there = {
     const before = new Map();
     walk(root, names, (file, stat) => before.set(file, { state: stateOf(stat), sum: stat.isFile() ? "" : "not a file" }));
     for (const [file, entry] of before) entry.sum ||= await digest(path.join(root, file)).catch(() => "not readable");
+    if (!cancelled) await Promise.race([heard, new Promise((resolve) => (cancel = resolve))]);
     if (cancelled) return end("", NOT_RUN);
-    const group = startGroup(input.command, { cwd, stdio: ["ignore", "inherit", "inherit"] });
+    const group = startGroup(input.command, { cwd, env: { ...process.env, ...values }, stdio: ["ignore", "inherit", "inherit"] });
     cancel = group.stop;
     const [ended, signal] = await group.ended;
     const cut = cancelled;

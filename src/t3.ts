@@ -38,6 +38,11 @@ export const ABOUT = "/.well-known/t3/environment";
 /** Agents have the ID of their thread in this variable. `image/away.mjs` reads it. */
 export const THREAD = "T3CODE_THREAD_ID";
 /**
+ * T3 Code decides what an ID looks like. That of a delegated thread has the ID of the call in it, with `%` for other
+ * signs, and is up to a few thousand long. So this only keeps out what no ID can have.
+ */
+export const THREAD_ID = /^[\x21-\x7e]{1,5000}$/u;
+/**
  * Where only a person types. Agents also write in threads, with T3 Code's tools and with `t3 thread send`. With other
  * names, nothing counts as typed, and then everything needs the user's approval.
  */
@@ -47,6 +52,8 @@ export interface Said {
   /** In milliseconds. */
   readonly at: number;
   readonly from: "user" | "agent";
+  /** From the thread that delegated the work, so many steps up. A "yes" there answers the agent there. */
+  readonly above?: number;
   readonly text: string;
   /** If this was on a question card: what they chose, as they saw it, or typed. The question is a message of the agent. */
   readonly answers?: ReadonlyArray<string>;
@@ -76,8 +83,36 @@ function answersOn(db: DatabaseSync, thread: string, request: string): ReadonlyA
   });
 }
 
-/** The last messages of a thread, the oldest first. Nothing that the user did not type counts as theirs. */
+/**
+ * The thread that delegated a task to this one. A fork has a parent too, but goes its own way after that, and nobody
+ * delegated anything to it.
+ */
+export function parentOf(db: DatabaseSync, thread: string): string | undefined {
+  mustBeTable(db, "orchestration_v2_projection_threads");
+  const row = db.prepare("SELECT payload_json AS payload FROM orchestration_v2_projection_threads WHERE thread_id = ?").get(thread);
+  const { lineage } = JSON.parse(String(row?.payload ?? "{}"));
+  return lineage?.relationshipToParent === "subagent" && typeof lineage.parentThreadId === "string" ? lineage.parentThreadId : undefined;
+}
+
+/** A delegated thread can delegate too. An agent can also write a circle in this file. */
+const MOST_PARENTS = 10;
+
+/**
+ * The last messages that are about the work in a thread, the oldest first. The user mostly talks to the thread that
+ * delegated it, and answers there. What the agent there says or answers stays the word of an agent.
+ */
 export function readChat(db: DatabaseSync, thread: string, most: number): ReadonlyArray<Said> {
+  const threads = new Set<string>();
+  for (let one: string | undefined = thread; one !== undefined && !threads.has(one) && threads.size <= MOST_PARENTS; one = parentOf(db, one))
+    threads.add(one);
+  return [...threads]
+    .flatMap((one, above) => readThread(db, one, most).map((said) => (above === 0 ? said : { ...said, above })))
+    .sort((a, b) => a.at - b.at)
+    .slice(-most);
+}
+
+/** Those of one thread. Nothing that the user did not type counts as theirs. */
+function readThread(db: DatabaseSync, thread: string, most: number): ReadonlyArray<Said> {
   mustBeTable(db, "orchestration_v2_projection_messages");
   mustBeTable(db, "orchestration_v2_projection_turn_items");
   return db

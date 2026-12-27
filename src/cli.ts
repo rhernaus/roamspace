@@ -1209,7 +1209,7 @@ const cloudBudgetCommand = Command.make("budget", {
             `\nAll providers together, at most:\n${totals.map(({ name, month, spent }) => `  ${name}: ${money(month, CAP_CURRENCY)} per month, of which ${money(spent, CAP_CURRENCY)} is used.`).join("\n")}`,
           );
         if (shown.some(({ policies }) => policies.length > 0)) yield* Console.log(
-          "\nEvery project of a workspace with a budget, in which an agent uses `away`, then goes to that provider, with its Git history. Keep a project that must stay home in another workspace.",
+          "\nAgents can then send any project of such a workspace to that provider, with its Git history, by naming the rented machine. Keep a project that must stay home in another workspace.",
         );
       }),
     ),
@@ -1300,7 +1300,7 @@ const burstCommand = Command.make("burst", {
   ),
 }).pipe(
   Command.withDescription(
-    "Show the extra machines of a workspace, and which ones it can get. Add one of your own with --on, or rent one with --size. Agents run heavy commands there with `away <command>`.",
+    "Show the extra machines of a workspace, and which ones it can get. Add one of your own with --on, or rent one with --size. Agents run heavy commands there with `away --on <machine> <command>`.",
   ),
   Command.withHandler((flags) =>
     withMachine(
@@ -1367,7 +1367,7 @@ const burstCommand = Command.make("burst", {
           tell: Console.log,
         });
         yield* Console.log(
-          `✓ ${name} can use ${labelOf(rental)}, ${own !== undefined ? "your own machine" : `rented from ${rental.cloud}${price}`}.\n\nAgents run heavy commands there with \`away <command>\`, or \`away --on ${labelOf(rental)} <command>\` if there are more machines. The rest stays here.\n${own === undefined ? "The machine" : "The container there"} is deleted after ${idleMinutes} min without such a command, and at ${clockTime(rental.until)} at the latest. End it earlier with:\n  roamspace burst ${name} --stop --on ${labelOf(rental)}`,
+          `✓ ${name} can use ${labelOf(rental)}, ${own !== undefined ? "your own machine" : `rented from ${rental.cloud}${price}`}.\n\n${own === undefined ? "Tell an agent to use it. Commands only go there by name, because the provider can see the project" : "Agents run heavy commands there with `away <command>`, or by name if there are more machines"}:\n  away --on ${labelOf(rental)} <command>\n\nThe rest stays here. ${own === undefined ? "The machine" : "The container there"} is deleted after ${idleMinutes} min without such a command, and at ${clockTime(rental.until)} at the latest. End it earlier with:\n  roamspace burst ${name} --stop --on ${labelOf(rental)}`,
         );
       }),
     ),
