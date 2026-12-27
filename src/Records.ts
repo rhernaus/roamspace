@@ -37,7 +37,10 @@ export const WorkspaceRecord = Schema.Struct({
   claim: Schema.NonEmptyString,
   machine: Schema.NonEmptyString,
   image: plain(IMAGE),
-  /** Runs a helper beside it, so containers work inside. */
+  /**
+   * Whether containers work inside, with a helper beside it. Only `false` means no. It was `true` or nothing before 0.19.0. A
+   * roamspace from before that starts it without Docker if there is nothing, and forgets a `false`. The volumes stay on the disk.
+   */
   docker: Schema.optionalKey(Schema.Boolean),
   /** Gets KVM and the GPU of the machine where it runs, as far as that has them. */
   devices: Schema.optionalKey(Schema.Boolean),

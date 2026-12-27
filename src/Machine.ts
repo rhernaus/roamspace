@@ -174,11 +174,11 @@ export class WorkspaceMachine extends Context.Service<
     ) => Effect.Effect<MachineInvite, WorkspaceSetupError>;
     /** The workspace host of a machine that is set up. */
     readonly host: Effect.Effect<WorkspaceHost.WorkspaceHost["Service"], WorkspaceSetupError>;
-    /** Gets an image ahead of time. */
+    /** Gets an image ahead of time. Tells why Docker would not work in a workspace here, which is no reason to stay away. */
     readonly prepareImage: (
       image: string,
       docker: boolean,
-    ) => Effect.Effect<void, WorkspaceSetupError | WorkspaceHost.WorkspaceHostError>;
+    ) => Effect.Effect<string | null, WorkspaceSetupError | WorkspaceHost.WorkspaceHostError>;
     readonly peers: Effect.Effect<typeof Peers.Type, WorkspaceSetupError>;
     readonly addPeer: (
       name: string,
@@ -454,7 +454,12 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
   const prepareImage = (image: string, docker: boolean) =>
     Effect.flatMap(Effect.all([host, configured]), ([workspaces, { machine }]) =>
       // A rented one only runs commands.
-      machine.rented === true ? workspaces.fetch(image) : workspaces.prepare(image, docker),
+      machine.rented === true
+        ? Effect.as(workspaces.fetch(image), null)
+        : Effect.andThen(
+            workspaces.prepare(image),
+            docker ? Effect.match(workspaces.prepareDocker, { onSuccess: () => null, onFailure: ({ message }) => message }) : Effect.succeed(null),
+          ),
     );
 
   /** Anthropic does not allow others to pass on the sign-in of a Claude subscription. One in a workspace stays in that. */
@@ -1329,6 +1334,7 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
       reported: string | null | undefined;
       /** The workspace works, but not all of it. */
       docker: string | null;
+      tendingDocker: boolean;
     }
     const trouble = (state: Progress) =>
       [state.docker, state.old].filter((text) => text !== null).join(" ") || null;
@@ -1391,6 +1397,18 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
       yield* Effect.ignore(asks.tell(name, what, text));
       told.set(`${name} ${what}`, text);
     });
+    /** Apart from a step, because getting Docker can take minutes. Work and saves go on meanwhile. */
+    const tendDocker = (name: string, state: Progress) =>
+      workspaces.docker(name).pipe(
+        Effect.map((how) => ({ how, problem: null })),
+        Effect.catch(({ message }) => Effect.succeed({ how: `Docker does not work in this workspace. ${message.replaceAll("\n", " ")}`, problem: `Docker does not work in it. ${message}` })),
+        Effect.flatMap(({ how, problem }) => {
+          state.docker = problem;
+          return Effect.ignore(asks.tell(name, "docker", how));
+        }),
+        Effect.catchCause((cause) => Effect.logWarning(cause)),
+        Effect.ensuring(Effect.sync(() => (state.tendingDocker = false))),
+      );
     const step = Effect.fn("WorkspaceMachine.step")(function* (name: string, state: Progress) {
       const now = yield* Clock.currentTimeMillis;
       const supervised = yield* workspaces.supervise(name);
@@ -1416,10 +1434,10 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
         return yield* report(name, state, state.old);
       }
       if (supervised === "started") yield* Effect.logInfo("Workspace started", { name });
-      state.docker =
-        supervised === "no-docker"
-          ? "Docker does not start in it. See `journalctl --user -u roamspace`."
-          : null;
+      if (!state.tendingDocker) {
+        state.tendingDocker = true;
+        yield* Effect.forkDetach(tendDocker(name, state));
+      }
       if (state.savingSince === null && state.failures === 0)
         yield* report(name, state, trouble(state));
       if (state.savingSince !== null) {
@@ -1650,6 +1668,7 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
           retryAt: 0,
           reported: undefined,
           docker: null,
+          tendingDocker: false,
         };
         progress.set(name, state);
         // A start or a stop can outlast the interval.

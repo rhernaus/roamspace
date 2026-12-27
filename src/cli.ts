@@ -186,6 +186,20 @@ const tellDevices = Effect.fn("cli.tellDevices")(function* (host: WorkspaceHost[
   ].join("\n");
 });
 
+/** Only who asks for it by name gets an error, and then before anything changes. */
+const mustHaveDocker = (host: WorkspaceHost["Service"], flag: Option.Option<boolean>) =>
+  Option.getOrElse(flag, () => false) ? host.prepareDocker : Effect.void;
+/** The workspace works already. This only waits to tell how its Docker is. */
+const tellDocker = Effect.fn("cli.tellDocker")(function* (host: WorkspaceHost["Service"], name: string) {
+  for (let seconds = 0; seconds < 300; seconds += 1) {
+    const found = yield* Effect.result(host.docker(name));
+    if (found._tag === "Failure") return yield* Console.log(`\nDocker does not work in it, and all else does. ${found.failure.message}`);
+    if (found.success !== "starting") return;
+    yield* Effect.sleep("1 second");
+  }
+  yield* Console.log("\nDocker in it is still starting. `roamspace list` says if something is wrong.");
+});
+
 const createCommand = Command.make("create", {
   ...homeFlag,
   name: nameArgument,
@@ -200,8 +214,8 @@ const createCommand = Command.make("create", {
     Flag.optional,
   ),
   docker: dockerFlag.pipe(
-    Flag.withDescription("Let agents run containers in it, with docker and docker compose."),
-    Flag.withDefault(false),
+    Flag.withDescription("Let agents run containers in it, with docker and docker compose. This is the default. --no-docker leaves it out."),
+    Flag.optional,
   ),
   devices: devicesFlag.pipe(
     Flag.withDescription("Let agents use KVM and the GPU of the machine where it runs, for Android emulators and VMs."),
@@ -223,10 +237,12 @@ const createCommand = Command.make("create", {
         yield* machine.ensureService;
         const host = yield* machine.host;
         const image = Option.getOrElse(flags.image, () => imageForT3(flags.t3));
-        yield* host.start({ name: flags.name, create: { image, docker: flags.docker, devices: flags.devices, ...(timeZone === undefined ? {} : { timeZone }) } });
+        yield* mustHaveDocker(host, flags.docker);
+        yield* host.start({ name: flags.name, create: { image, docker: Option.getOrElse(flags.docker, () => true), devices: flags.devices, ...(timeZone === undefined ? {} : { timeZone }) } });
         yield* Console.log(
           `✓ ${flags.name} is running here, with ${describeImage(image)}.${flags.devices ? `\n${yield* tellDevices(host, flags.name)}` : ""}\n\nReach it from your devices with:\n  roamspace connect ${flags.name} --for you@example.com   (T3 Connect)\n  roamspace connect ${flags.name} --tailscale             (your tailnet)`,
         );
+        yield* tellDocker(host, flags.name);
       }),
     ),
   ),
@@ -237,6 +253,7 @@ const tellRunning = (host: WorkspaceHost["Service"], name: string) =>
     const { record } = yield* host.status(name);
     yield* Console.log(`✓ ${name} is running here${record ? `, with ${describeImage(record.image)}` : ""}.`);
     if (record?.devices === true) yield* Console.log(yield* tellDevices(host, name));
+    yield* tellDocker(host, name);
   });
 
 const interruptFlag = Flag.Boolean("interrupt").pipe(
@@ -264,7 +281,7 @@ const startCommand = Command.make("start", {
     Flag.optional,
   ),
   docker: dockerFlag.pipe(
-    Flag.withDescription("Turn containers inside it on, or off with --no-docker."),
+    Flag.withDescription("Turn containers inside it off with --no-docker, or on again."),
     Flag.optional,
   ),
   devices: devicesFlag.pipe(
@@ -293,6 +310,7 @@ const startCommand = Command.make("start", {
           return yield* Console.log(
             `${flags.name} runs here already. To restart it:\n  roamspace restart ${flags.name}`,
           );
+        yield* mustHaveDocker(host, flags.docker);
         const started = yield* host.start({
           name: flags.name,
           continueFromLastSave: flags.continueFromLastSave,
@@ -466,7 +484,12 @@ const moveCommand = Command.make("move", {
         const host = yield* machine.host;
         const { record } = yield* host.status(flags.name);
         // Building an image takes minutes. Do it while the workspace still runs here.
-        if (record) yield* runOn(peer.target, `${peer.command} prepare ${record.docker === true ? "--docker " : ""}${quote(record.image)}`);
+        if (record) {
+          // Without a word, one of before 0.19.0 does not look at Docker.
+          const docker = record.docker === undefined ? "" : record.docker ? "--docker " : "--no-docker ";
+          const missing = yield* runOn(peer.target, `${peer.command} prepare ${docker}${quote(record.image)}`);
+          if (missing !== "") yield* Console.log(`On ${flags.machine}: ${missing}`);
+        }
         const extra = yield* extraOf(machine, flags.name);
         yield* host.release(flags.name);
         yield* Console.log(`✓ Saved. Starting on ${flags.machine}…`);
@@ -1557,11 +1580,15 @@ const joinCommand = Command.make("join", homeFlag).pipe(
 const prepareCommand = Command.make("prepare", {
   ...homeFlag,
   image: Argument.String("image"),
-  docker: dockerFlag.pipe(Flag.withDefault(false)),
+  docker: dockerFlag.pipe(Flag.withDefault(true)),
 }).pipe(
   Command.unlisted,
   Command.withHandler((flags) =>
-    withMachine(flags, (machine) => machine.prepareImage(flags.image, flags.docker)),
+    withMachine(flags, (machine) =>
+      Effect.flatMap(machine.prepareImage(flags.image, flags.docker), (missing) =>
+        missing === null ? Effect.void : Console.log(`Docker will not work in a workspace there, and all else does. ${missing}`),
+      ),
+    ),
   ),
 );
 

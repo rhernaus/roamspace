@@ -147,3 +147,63 @@ it.effect(
     }),
   60_000,
 );
+
+it.effect(
+  "a machine that misses something for Docker runs and saves the workspace anyway, and tells its owner and the agents",
+  () =>
+    Effect.gen(function* () {
+      yield* TestClock.setTime(NOW);
+      const home = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "roamspace-service-"));
+      const write = (file: string, value: unknown) => {
+        NodeFS.mkdirSync(NodePath.dirname(NodePath.join(home, file)), { recursive: true });
+        NodeFS.writeFileSync(NodePath.join(home, file), typeof value === "string" ? value : JSON.stringify(value));
+      };
+      write("machine.json", { name: "here", engine: ["podman"], dns: [] });
+      write("storage.json", { endpoint: "https://s3.example.com", bucket: "b", prefix: "p", region: "auto", accessKeyId: "id", secretAccessKey: "secret" });
+      write("save.key", "key");
+      write("restic", "");
+      NodeFS.mkdirSync(NodePath.join(home, "asks/demo/out"), { recursive: true });
+      const [workspace, snapshot] = ["00000000-0000-4000-8000-00000000000d", id("demo", 9)];
+      const claim = { claim: "demo", workspace, state: "s", from: snapshot, disk: true, docker: true };
+      write("workspaces/demo/lease.json", { id: "c-demo", phase: "running", current: claim, pending: [], saved: [snapshot], kept: [], deleting: null });
+      write("workspaces/demo/states/s/system/etc/hosts", "");
+      write("workspaces/demo/states/s/state/work", "work");
+      let record = JSON.stringify({ version: 2, workspace, epoch: 1, claim: "demo", machine: "here", state: "active", image: "own:1", snapshot, savedAt: new Date(NOW).toISOString() });
+      const http = HttpClient.make((asked) =>
+        Effect.sync(() => {
+          if (!new URL(asked.url).pathname.endsWith("/workspaces/demo.json")) return HttpClientResponse.fromWeb(asked, new Response("", { status: 404 }));
+          if (asked.method === "PUT") record = new TextDecoder().decode(asked.body._tag === "Uint8Array" ? asked.body.body : undefined);
+          return HttpClientResponse.fromWeb(asked, new Response(record, { headers: { etag: `"${record.length}"` } }));
+        }),
+      );
+      let made = 0;
+      const asked: string[] = [];
+      const run: ProcessRunner.ProcessRunner["Service"]["run"] = ({ args }) =>
+        Effect.sync(() => {
+          const line = args.join(" ");
+          asked.push(line);
+          const answer = (stdout: string) => ({ code: 0, stdout, stderr: "" });
+          if (line.startsWith("ps")) return answer("roamspace-c-demo\trunning\n");
+          if (line.startsWith("info")) return answer("runc");
+          if (line.includes(" snapshots ")) return answer(JSON.stringify([{ id: snapshot, time: new Date(NOW).toISOString(), tags: [workspace, "disk"] }]));
+          if (line.includes(" backup ")) return answer(JSON.stringify({ message_type: "summary", snapshot_id: `f${String((made += 1)).padStart(63, "0")}` }));
+          return answer("");
+        });
+      const ports = Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, Layer.succeed(HttpClient.HttpClient, http), Layer.succeed(ProcessRunner.ProcessRunner, { run, show: () => Effect.succeed(0) }));
+      yield* Effect.gen(function* () {
+        const machine = yield* WorkspaceMachine.WorkspaceMachine;
+        yield* Effect.forkScoped(machine.run);
+        const missing = Effect.map(machine.problem("demo"), (problem) => problem?.includes("sudo apt-get install crun") === true);
+        for (let step = 0; step < 400 && !(made > 1 && (yield* missing)); step += 1) {
+          yield* TestClock.adjust("5 seconds");
+          yield* Effect.promise(() => new Promise((resolve) => setTimeout(resolve, 5)));
+        }
+        assert.include(yield* machine.problem("demo"), "sudo apt-get install crun");
+        assert.isAbove(made, 1, "it is saved meanwhile");
+        assert.match(NodeFS.readFileSync(NodePath.join(home, "asks/demo/out/docker"), "utf8"), /^Docker does not work in this workspace\. .*sudo apt-get install crun.*\n$/u);
+        assert.isFalse(asked.some((line) => /^(?:build|run|stop|rm) /u.test(line)), "nothing is tried in vain, and the workspace goes on");
+      }).pipe(Effect.scoped, Effect.provide(WorkspaceMachine.layer({ home }).pipe(Layer.provideMerge(ports))));
+      clean(home);
+    }),
+  60_000,
+);

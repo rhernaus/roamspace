@@ -112,13 +112,13 @@ describe.skipIf(IMAGE === undefined || DISK === undefined)("a workspace", () => 
   beforeAll(async () => {
     fs.mkdirSync(path.join(disk, "state"), { recursive: true });
     fs.writeFileSync(path.join(folder, "login.env"), "");
-    await use((containers) => containers.prepare(IMAGE!, false));
+    await use((containers) => containers.prepare(IMAGE!));
     if (SYSTEM === undefined) await use((containers) => containers.furnish(IMAGE!, "demo", disk));
     else execFileSync("podman", ["unshare", "cp", "-a", "--reflink=always", SYSTEM, path.join(disk, "system")]);
     await launch();
   }, 600_000);
   afterAll(async () => {
-    await use((containers) => Effect.andThen(containers.stop(ID), containers.erase(folder)));
+    await use((containers) => Effect.andThen(containers.stop(ID), Effect.andThen(containers.forgetDocker(ID), containers.erase(folder))));
   }, 600_000);
 
   it("lets an agent do what it can on a computer of its own", { timeout: 600_000 }, () => {
@@ -254,6 +254,47 @@ describe.skipIf(IMAGE === undefined || DISK === undefined)("a workspace", () => 
     assert.include(refused.message, "/dev is not a folder");
     assert.deepStrictEqual(fs.readdirSync(outside), []);
     swap('rm "$1/dev" && mv "$1/dev.own" "$1/dev"');
+    await launch();
+  });
+
+  it("gives the Docker beside it no more of the machine than it needs, also if an agent uses that", { timeout: 600_000 }, async () => {
+    await use((containers) => containers.prepareDocker);
+    // One runner for all, as in the service.
+    assert.isTrue(
+      await use((containers) =>
+        Effect.gen(function* () {
+          for (const end = Date.now() + 300_000; Date.now() < end; yield* Effect.sleep("250 millis"))
+            if ((yield* containers.attachDocker({ id: ID, directory: disk, tmp })) === "ready") return true;
+          return false;
+        }),
+      ),
+    );
+    const [known] = JSON.parse(execFileSync("podman", ["inspect", `${NAME}-docker`], { encoding: "utf8" }));
+    assert.isFalse(known.HostConfig.Privileged);
+    assert.sameMembers(known.BoundingCaps, ["CAP_SETUID", "CAP_SETGID"]);
+    const mounts = known.Mounts.filter(({ Type }: { Type: string }) => Type === "bind").map(({ Source, Destination }: { Source: string; Destination: string }) => `${Destination} ${Source}`);
+    assert.sameMembers(mounts, [`/volumes ${disk}/volumes`, `/state ${disk}/state`, `/shared ${tmp}`, ...["passwd", "group", "subuid", "subgid"].map((name) => `/etc/${name} ${folder}/${name}`)]);
+
+    // The most that a container in it can get. `/` is that of the helper there.
+    const most = "docker run --rm --cap-add=ALL --security-opt seccomp=unconfined --security-opt apparmor=unconfined --pid=host -v /:/all docker.io/library/busybox:stable sh -c";
+    const outside = path.join(folder, "outside-docker");
+    fs.mkdirSync(outside);
+    assert.strictEqual(sh(`${most} 'ls -d /all${folder} /all${os.homedir()} 2> /dev/null; echo end' 2> /dev/null`), "end");
+    // A subvolume would be missing in a save.
+    assert.include(sh("docker run --rm --cap-add=ALL --security-opt seccomp=unconfined -v inner:/v docker.io/library/alpine:3 sh -c 'apk add -q btrfs-progs && btrfs subvolume create /v/sub 2>&1' 2> /dev/null"), "Operation not permitted");
+    // In its own folder, an agent can put a link in place of the one for the volumes. That leads nowhere outside.
+    execFileSync("podman", ["kill", `${NAME}-docker`]);
+    const images = execFileSync("podman", ["volume", "inspect", "-f", "{{.Mountpoint}}", `${NAME}-docker`], { encoding: "utf8" }).trim();
+    execFileSync("podman", ["unshare", "sh", "-c", 'rm -r "$1/volumes" && ln -s "$2" "$1/volumes"', "sh", images, outside]);
+    await use((containers) =>
+      Effect.gen(function* () {
+        for (const end = Date.now() + 300_000; Date.now() < end; yield* Effect.sleep("250 millis"))
+          if ((yield* Effect.orElseSucceed(containers.attachDocker({ id: ID, directory: disk, tmp }), () => "starting")) === "ready") return;
+      }),
+    );
+    assert.strictEqual(sh("docker volume ls -q"), "inner");
+    assert.deepStrictEqual(fs.readdirSync(outside), []);
+    await use((containers) => Effect.andThen(containers.stop(ID), containers.forgetDocker(ID)));
     await launch();
   });
 

@@ -32,6 +32,8 @@ const Claim = Schema.Struct({
   disk: Schema.optionalKey(Schema.Boolean),
   /** The directory from before 0.18.0 that all its files come from. */
   made: Schema.optionalKey(Schema.String),
+  /** It was started with Docker, or without. Missing in one of before 0.19.0. */
+  docker: Schema.optionalKey(Schema.Boolean),
 });
 
 /**
@@ -100,7 +102,7 @@ export interface StartInput {
     | undefined;
   /** Switches to this image, which is how T3 Code inside is updated. */
   readonly image?: string | undefined;
-  /** Switches Docker inside it on or off. */
+  /** Switches Docker inside it on or off. It is on by default. */
   readonly docker?: boolean | undefined;
   /** Gives it KVM and the GPU of its machine, or takes them away. */
   readonly devices?: boolean | undefined;
@@ -151,8 +153,6 @@ export interface History {
 export type SupervisedState =
   | "not-here"
   | "running"
-  /** Running, but its Docker helper does not start. */
-  | "no-docker"
   | "started"
   /** Work goes on, but nothing new starts until ownership can be checked. */
   | "offline"
@@ -186,7 +186,14 @@ export class WorkspaceHost extends Context.Service<
     /** Gets an image: from the bucket if it has a copy, or by building or pulling it. */
     readonly fetch: (image: string) => Effect.Effect<void, WorkspaceHostError>;
     /** Makes all ready for a start, or tells why this machine cannot run a workspace. */
-    readonly prepare: (image: string, docker: boolean) => Effect.Effect<void, WorkspaceHostError>;
+    readonly prepare: (image: string) => Effect.Effect<void, WorkspaceHostError>;
+    /** The same for Docker in a workspace, which works without it. */
+    readonly prepareDocker: Effect.Effect<void, WorkspaceHostError>;
+    /**
+     * Keeps Docker running beside a workspace that runs here. It does not wait until Docker is ready: ask again. Fails with what
+     * is wrong, and the workspace goes on.
+     */
+    readonly docker: (name: string) => Effect.Effect<"off" | WorkspaceContainers.DockerState, WorkspaceHostError>;
     /** What a workspace with `devices` gets on this machine. */
     readonly devices: Effect.Effect<WorkspaceContainers.Devices, WorkspaceHostError>;
     /** Gives the bucket a copy of an image that is built here, once this machine has it. */
@@ -431,7 +438,7 @@ const make = Effect.fn("WorkspaceHost.make")(function* (options: {
     image: record.image,
     directory: stateDir(name, lease.current!.state),
     tmp: tmpDir(name),
-    docker: record.docker === true,
+    docker: record.docker !== false,
     devices: record.devices === true,
     timeZone: record.timeZone,
   });
@@ -450,11 +457,11 @@ const make = Effect.fn("WorkspaceHost.make")(function* (options: {
     }
     yield* containers.fetch(image);
   });
-  const prepare = Effect.fn("WorkspaceHost.prepare")(function* (image: string, docker: boolean) {
+  const prepare = Effect.fn("WorkspaceHost.prepare")(function* (image: string) {
     yield* containers.canRun;
     yield* contents.canCreate(options.directory);
     yield* fetch(image);
-    yield* containers.prepare(image, docker);
+    yield* containers.prepare(image);
   });
 
   /** Keeps a copy of an image that this machine built, unless the bucket has one. */
@@ -499,7 +506,7 @@ const make = Effect.fn("WorkspaceHost.make")(function* (options: {
     ready?: string,
   ) {
     // A claim on an image that cannot run would take the workspace from a machine that can.
-    yield* prepare(base.image, base.docker === true);
+    yield* prepare(base.image);
     const { workspace } = base;
     // The one that had this name here was deleted, perhaps on another machine. The new one gets nothing of its Docker.
     if (stored !== undefined && lease.current !== null && lease.current.workspace !== workspace)
@@ -514,7 +521,7 @@ const make = Effect.fn("WorkspaceHost.make")(function* (options: {
         Effect.onError(() => forget(name, state)),
       );
     }
-    const mine = { claim: yield* uuid, workspace, state, from: base.snapshot, disk: true, ...(from.disk === true ? {} : { made: from.state }) };
+    const mine = { claim: yield* uuid, workspace, state, from: base.snapshot, disk: true, docker: base.docker !== false, ...(from.disk === true ? {} : { made: from.state }) };
     const waiting = yield* keep(name, { ...lease, pending: [...lease.pending, mine] });
     const record: WorkspaceRecords.WorkspaceRecord = {
       version: 2,
@@ -525,7 +532,7 @@ const make = Effect.fn("WorkspaceHost.make")(function* (options: {
       machine: options.machine,
       state: "active",
       image: base.image,
-      ...(base.docker === true ? { docker: true } : {}),
+      ...(base.docker === false ? { docker: false } : {}),
       ...(base.devices === true ? { devices: true } : {}),
       ...(base.timeZone === undefined ? {} : { timeZone: base.timeZone }),
       snapshot: base.snapshot,
@@ -615,14 +622,14 @@ const make = Effect.fn("WorkspaceHost.make")(function* (options: {
               );
             // The deleted workspace may still run here. Its container must not pass for the new one.
             yield* containers.stop(lease.id);
-            yield* prepare(input.create.image, input.create.docker === true);
+            yield* prepare(input.create.image);
             const state = yield* furnish(name, lease, input.create.image);
             const disk = { state, disk: true };
             yield* local(fs.makeDirectory(homeDir(name, disk), { mode: 0o700 }));
             yield* claim(name, lease, disk, stored, {
               workspace: yield* uuid,
               image: input.create.image,
-              docker: input.create.docker === true,
+              docker: input.create.docker !== false,
               devices: input.create.devices === true,
               ...(input.create.timeZone === undefined ? {} : { timeZone: input.create.timeZone }),
               snapshot: null,
@@ -636,7 +643,7 @@ const make = Effect.fn("WorkspaceHost.make")(function* (options: {
             stored.record.state === "active" &&
             stored.record.epoch === 1 &&
             input.create?.image === stored.record.image &&
-            (input.create.docker === true) === (stored.record.docker === true) &&
+            (input.create.docker !== false) === (stored.record.docker !== false) &&
             (input.create.devices === true) === (stored.record.devices === true) &&
             input.create.timeZone === stored.record.timeZone;
           if (input.create !== undefined && !isRepeated)
@@ -645,7 +652,7 @@ const make = Effect.fn("WorkspaceHost.make")(function* (options: {
           const record = {
             ...stored.record,
             image: input.image ?? stored.record.image,
-            docker: input.docker ?? stored.record.docker === true,
+            docker: input.docker ?? stored.record.docker !== false,
             devices: input.devices ?? stored.record.devices === true,
             ...(input.timeZone === undefined ? {} : { timeZone: input.timeZone }),
           };
@@ -655,15 +662,17 @@ const make = Effect.fn("WorkspaceHost.make")(function* (options: {
             if (container === "paused") yield* containers.unpause(lease.id);
             let ready: string | undefined;
             if (container === "paused" || container === "running") {
+              // One of before 0.19.0 can run without, although its record now means that it has it.
+              const hasDocker = lease.current!.docker ?? stored.record.docker === true;
               if (
                 input.restart !== true &&
                 record.image === stored.record.image &&
-                record.docker === (stored.record.docker === true) &&
+                (input.docker ?? hasDocker) === hasDocker &&
                 record.devices === (stored.record.devices === true) &&
                 record.timeZone === stored.record.timeZone
               )
                 return { continuedFrom: null };
-              yield* prepare(record.image, record.docker);
+              yield* prepare(record.image);
               // Most of the work, while the workspace still runs.
               if (lease.current!.disk !== true) ready = yield* furnish(name, lease, record.image);
               yield* (
@@ -701,7 +710,7 @@ const make = Effect.fn("WorkspaceHost.make")(function* (options: {
               `${name} has never been saved, so it cannot continue here.`,
             );
 
-          yield* prepare(record.image, record.docker);
+          yield* prepare(record.image);
           if (mine !== undefined) lease = yield* keep(name, { ...lease, kept: [...new Set([...lease.kept, mine.state])] });
           // Something of ours may still run here after a takeover.
           yield* containers.stop(lease.id);
@@ -768,14 +777,7 @@ const make = Effect.fn("WorkspaceHost.make")(function* (options: {
             yield* keep(name, releasedAs(lease, stored.record));
             return "released" as const;
           }
-          if ((yield* containers.status(lease.id)) === "running") {
-            // One from before 0.18.0 has another Docker, until its first restart.
-            if (stored.record.docker !== true || lease.current!.disk !== true) return "running" as const;
-            const attached = yield* Effect.result(
-              containers.attachDocker(specOf(name, lease, stored.record)),
-            );
-            return attached._tag === "Success" ? ("running" as const) : ("no-docker" as const);
-          }
+          if ((yield* containers.status(lease.id)) === "running") return "running" as const;
           yield* mustHaveFiles(name, lease, stored);
           yield* claim(name, lease, lease.current!, stored, stored.record);
           return "started" as const;
@@ -783,6 +785,28 @@ const make = Effect.fn("WorkspaceHost.make")(function* (options: {
       );
     },
   );
+
+  /** Only what runs here can have Docker. The supervisor decides what runs here, so nothing is asked of the bucket. */
+  const withDocker = Effect.fn("WorkspaceHost.withDocker")(function* (name: string) {
+    const lease = yield* readLease(name);
+    // One from before 0.18.0 has another Docker, until its first restart.
+    if (lease?.phase !== "running" || lease.current?.disk !== true) return undefined;
+    return (lease.current.docker ?? (yield* containers.hasDocker(lease.id))) ? { id: lease.id, state: lease.current.state } : undefined;
+  });
+  const docker: WorkspaceHost["Service"]["docker"] = Effect.fn("WorkspaceHost.docker")(function* (name) {
+    if ((yield* withDocker(name)) === undefined) return "off" as const;
+    // Not under the lock: this can take minutes, and saves go on.
+    yield* containers.prepareDocker;
+    return yield* exclusively(
+      name,
+      Effect.gen(function* () {
+        const found = yield* withDocker(name);
+        if (found === undefined) return "off" as const;
+        if ((yield* containers.status(found.id)) !== "running") return "starting" as const;
+        return yield* containers.attachDocker({ id: found.id, directory: stateDir(name, found.state), tmp: tmpDir(name) });
+      }),
+    );
+  });
 
   const exists = (
     stored: WorkspaceRecords.StoredRecord | undefined,
@@ -1248,6 +1272,8 @@ const make = Effect.fn("WorkspaceHost.make")(function* (options: {
   return WorkspaceHost.of({
     fetch,
     prepare,
+    prepareDocker: containers.prepareDocker,
+    docker,
     devices: containers.devices,
     shareImage,
     start,
