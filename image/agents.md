@@ -45,7 +45,8 @@ It can stop between turns and continue on another machine.
 - **Updates:** Claude Code, Codex and the system update themselves, unless `/state/no-updates` exists.
 - **Your own screen:** the `screen` tools show programs with a window, on a screen that no other agent uses. Your shells
   find it by themselves. Before you start on it, show it to the user in T3 Code's preview, as `screen_info` says. They can watch there, and take control of
-  that tab, such as to sign in on a website. Its status says so. Then wait until they give it back. For tests of a web
+  that tab, such as to sign in on a website. Its status says so. Then wait until they give it back. If that takes long, end your
+  turn: the screen waits up to 30 minutes for you, with its programs. Then use a `screen` tool before a program from your shell. For tests of a web
   page, a headless browser is faster: `google-chrome`, or Playwright's `channel: "chrome"`.
   Show pages to the user with T3 Code's preview tools. The browser on your screen stays signed in to websites, also for later sessions.
 - **Docker, GPU and KVM** are there only if the user turned them on, on the machine itself: `roamspace start <workspace>
