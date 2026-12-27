@@ -42,6 +42,7 @@ It can be any file, wherever it is. Only what is in /tmp is in no save.
   --missing      after something was deleted by accident, and you do not know what: lists all that the save has and this
                  workspace has not. Without a path, that is everywhere. Without --save, it is the last save. That can be one
                  from after the accident: --list /state/home shows older ones
+                 What Git tidied up in a .git that is still there is not in the list, unless you name that folder
   --apply        with --missing: puts all of that back, and nothing else. Look at the list first, and name a path if you
                  only want a part. What is there stays as it is
 
