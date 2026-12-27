@@ -19,7 +19,8 @@ const read = (name: string) => fs.readFileSync(file(name), "utf8");
 
 type Environment = Record<string, string>;
 const env = { ...process.env, SCREENS_DIR: folder, BASH_ENV: file("bash-env"), CLAUDE_CONFIG_DIR: file("claude"), CODEX_HOME: file("codex"), CODEX_SQLITE_HOME: file("codex") } as Environment;
-for (const name of ["SHLVL", "DISPLAY", "CLAUDECODE", "CLAUDE_ENV_FILE", "ROAMSPACE_DISPLAY", "ROAMSPACE_SESSION", "ROAMSPACE_SESSIONS", "CLAUDE_CODE_SESSION_ID", "CODEX_THREAD_ID"]) delete env[name];
+// With those of SSH, as on a machine that lends, Bash reads other files at its start.
+for (const name of ["SSH_CLIENT", "SSH_CONNECTION", "SSH_TTY", "SHLVL", "DISPLAY", "CLAUDECODE", "CLAUDE_ENV_FILE", "ROAMSPACE_DISPLAY", "ROAMSPACE_SESSION", "ROAMSPACE_SESSIONS", "CLAUDE_CODE_SESSION_ID", "CODEX_THREAD_ID"]) delete env[name];
 
 /** Starts a model for these commands. Gives its port, and what the commands said once the agent is done. */
 const model = async (commands: string[]) => {
