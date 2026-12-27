@@ -8,31 +8,41 @@ here=$HOME/.local/state/roamspace
 # Whether a program from below this folder runs, however it was started.
 runs() { local exe; for exe in /proc/[0-9]*/exe; do [[ $(readlink "$exe" 2> /dev/null) != "$1"/* ]] || return 0; done; return 1; }
 
-# Only security fixes and Google Chrome are for this. What a fix needs comes from Ubuntu itself, and not from its backports.
-ours=(-o Dir::Etc::Preferences="$here/only-security" -o Dir::Etc::PreferencesParts=/dev/null)
-upgradable() { apt list --upgradable "$@" 2> /dev/null | awk '$3 ~ /^(amd64|all)$/'; }
-# Those that wait. Not what the user holds, or pins so that it stays. Not Chrome while it runs: it loads parts of itself later,
-# which must be of the same version.
-behind() {
-  comm -12 <(upgradable "${ours[@]}" | grep -E '^(google-chrome-stable/|[^ ]*resolute-security)' | cut -d/ -f1 | sort) <(upgradable | cut -d/ -f1 | sort) |
-    grep -vxF -f <(apt-mark showhold; ! runs /opt/google/chrome || echo google-chrome-stable)
+# As root, and at most until the end of this round. The rest is for the next one.
+root() { local left=$((end - SECONDS)); [ "$left" -gt 0 ] && sudo -n env LC_ALL=C DEBIAN_FRONTEND=noninteractive timeout -k 60 "$left" "$@"; }
+# What can be updated, as "name[:architecture]/suites".
+upgradable() {
+  local all
+  all=$(LC_ALL=C apt list --upgradable "$@" 2> /dev/null) || return 1
+  awk '/\[upgradable from: / {split($1, one, "/"); print one[1] ($3 ~ /^(amd64|all)$/ ? "" : ":" $3) "/" one[2]}' <<< "$all"
 }
-# Running programs keep their version.
-fix() { sudo -n apt-get -q -y "${ours[@]}" -o DPkg::Lock::Timeout=600 -o Dpkg::Options::=--force-confold --only-upgrade --no-remove --no-install-recommends install -- "$@"; }
+# Those that wait: with a fix from Ubuntu's security updates, or a new Chrome. The pins in only-security are only to find them.
+# The user's own pins and holds decide whether they come, and from where. A newer version of Ubuntu itself has the fix too.
+# Not Chrome while it runs: it loads parts of itself later, which must be of the same version.
+behind() {
+  local found theirs held
+  found=$(upgradable -o Dir::Etc::Preferences="$here/only-security" -o Dir::Etc::PreferencesParts=/dev/null) && theirs=$(upgradable) && held=$(apt-mark showhold) || return 1
+  ! runs /opt/google/chrome || held+=$'\ngoogle-chrome-stable'
+  comm -12 <(grep -E '^google-chrome-stable/|resolute-security' <<< "$found" | cut -d/ -f1 | sort) \
+    <(grep -E '^google-chrome-stable/|resolute-(security|updates)' <<< "$theirs" | cut -d/ -f1 | sort) | { grep -vxF "$held" || true; }
+}
+# Running programs keep their version. With --only-upgrade, apt also leaves alone what someone installed and what only came along.
+fix=(apt-get -q -y -o DPkg::Lock::Timeout=600 -o Dpkg::Options::=--force-confold --only-upgrade --no-remove --no-install-recommends)
 
 system() {
   [ -z "$(find "$here/updated" -mmin -1200 2> /dev/null)" ] || return 0
-  local fresh=1 names name said
+  local end=$((SECONDS + 3600)) bad='' names name said blocked=()
   # After a stop halfway, apt refuses everything until this is done. It does not wait for the lock itself.
   for _ in $(seq 300); do
-    said=$(sudo -n env DEBIAN_FRONTEND=noninteractive dpkg --force-confold --configure -a 2>&1 < /dev/null) || { [[ $said = *lock* ]] && sleep 1 && continue; }
-    break
+    said=$(root dpkg --force-confold --configure -a 2>&1 < /dev/null) && break
+    [[ $said = *' lock was locked by '* ]] || { bad=1; break; }
+    sleep 1
   done
   [ -z "$said" ] || echo "$said"
-  # Until 0.18.1, this held Chrome while it ran, and undid each hold. So one from then is not from the user.
-  [ -e "$here/no-hold" ] || { [ ! -e "$here/looked" ] || sudo -n apt-mark -q unhold google-chrome-stable; touch "$here/no-hold"; }
-  sudo -n apt-get -q -o APT::Update::Error-Mode=any update || fresh=''
+  said=$(root apt-get -q update 2>&1) || [ $? = 100 ] || bad=1
+  echo "$said"
   # Another source can be gone for good. That must not stop Ubuntu's.
+  awk '/^(Err|E|W):/ && (/ubuntu\.com|dl\.google\.com/ || !/^W/ && !/:\/\//) {bad = 1} END {exit bad}' <<< "$said" || bad=1
   compgen -G '/var/lib/apt/lists/*ubuntu.com*Packages*' > /dev/null || return 1
   cat > "$here/only-security" << 'P'
 Package: *
@@ -42,43 +52,38 @@ Pin-Priority: 990
 Package: google-chrome-stable
 Pin: origin dl.google.com
 Pin-Priority: 990
-
-Package: *
-Pin: release o=Ubuntu,a=resolute-updates
-Pin-Priority: 500
-
-Package: *
-Pin: release o=Ubuntu,a=resolute
-Pin-Priority: 500
-
-Package: *
-Pin: origin ?*
-Pin-Priority: -1
-
-Package: *
-Pin: origin ""
-Pin-Priority: -1
 P
-  mapfile -t names < <(behind)
-  if [ ${#names[@]} != 0 ]; then
-    # One of them can be impossible. That must not stop the others.
-    fix "${names[@]}" || for name in "${names[@]}"; do fix "$name"; done
-    mapfile -t names < <(behind)
-    [ ${#names[@]} = 0 ] || { echo "Still behind: ${names[*]}"; return 1; }
+  names=$(behind) || return 1
+  # What a fix needs can be held or pinned. Then it cannot come before the user changes that, and `waiting` says so.
+  # shellcheck disable=SC2086 # One word for each.
+  [ -z "$names" ] || "${fix[@]}" -s install -- $names > /dev/null || for name in $names; do "${fix[@]}" -s install -- "$name" > /dev/null || blocked+=("$name"); done
+  printf '%s\n' "${blocked[@]}" > "$here/blocked"
+  names=$(grep -vxF "$(cat "$here/blocked")" <<< "$names")
+  if [ -n "$names" ]; then
+    # shellcheck disable=SC2086
+    root "${fix[@]}" install -- $names || for name in $names; do root "${fix[@]}" install -- "$name"; done
+    names=$(behind) || return 1
+    names=$(grep -vxF "$(cat "$here/blocked")" <<< "$names")
+    [ -z "$names" ] || { echo "Still behind:" $names; return 1; }
   fi
-  # Offline, the lists are old ones. Then it tries again in an hour.
-  [ -n "$fresh" ] || curl -fsSI -m 20 -o /dev/null http://archive.ubuntu.com/ubuntu/dists/resolute/InRelease || return 1
+  [ -z "$bad" ] || return 1
   touch "$here/updated"
 }
 
 # The updates that are for the agent or the user to decide about, as text for news.sh. Empty if there are none.
 waiting() {
   local count all=() names=() tools=() name now newest
+  # Without an answer, it could hang.
+  mise() { timeout -k 1 20 mise "$@"; }
   count=$(apt-get -s upgrade --with-new-pkgs 2> /dev/null | grep -c '^Inst [^ ]* \[')
   [ "$count" = 0 ] || all+=("$count $([ "$count" = 1 ] && echo package || echo packages) (\`apt-get upgrade -y --with-new-pkgs\`)")
-  # Those that came with the image and not from Ubuntu. If mise has installed one since, that comes first in PATH. The image has
-  # the last six no more, but an older workspace does.
-  for name in gh glab uv node go bun yq just hyperfine cloudflared; do
+  name=$(paste -sd ' ' "$here/blocked" 2> /dev/null)
+  [ -z "$name" ] || all+=("security fixes that a hold or a pin of this workspace blocks (\`apt-get install -s $name\` says which)")
+  # Until 0.18.1, upkeep.sh held it itself while it ran, and a stop could leave that. Nobody knows anymore whose it is.
+  ! apt-mark showhold 2> /dev/null | grep -qx google-chrome-stable || all+=("Google Chrome, which is held (\`sudo apt-mark unhold google-chrome-stable\`)")
+  # Those that came with the image and not from Ubuntu. If mise has installed one since, that comes first in PATH. Only an older
+  # workspace has the last five.
+  for name in gh glab uv node cloudflared go bun yq just hyperfine; do
     [ "$(command -v $name)" = "/usr/local/bin/$name" ] && now=$({ $name --version || $name version; } 2> /dev/null | grep -oEm1 '[0-9]+(\.[0-9]+)+' | head -n 1) && [ -n "$now" ] || continue
     [ $name != node ] || name=node@${now%%.*}
     newest=$(mise latest "$name" 2> /dev/null) && [[ $newest =~ ^[0-9.]+$ ]] || continue
@@ -90,7 +95,7 @@ waiting() {
   [ -z "$newest" ] || [[ $(mise version) = "$newest "* ]] || all+=("mise itself (\`sudo HOME=/root XDG_CACHE_HOME=/root/.cache MISE_DATA_DIR=/root/.local/share/mise mise self-update -y --no-plugins\`)")
   count=$(mise -C "$HOME" outdated --json 2> /dev/null | jq length 2> /dev/null)
   [ "${count:-0}" = 0 ] || all+=("$count $([ "$count" = 1 ] && echo tool || echo tools) of mise (\`mise -C ~ upgrade\`)")
-  printf '%s, ' "${all[@]}" | sed 's/, $//' > "$here/waiting"
+  printf '%s, ' "${all[@]}" | sed 's/, $//' > "$here/waiting.new" && mv -f "$here/waiting.new" "$here/waiting"
 }
 
 # Only a workspace's own copy, and not while it runs.
@@ -136,13 +141,11 @@ once() {
   try claude "Claude Code" @anthropic-ai/claude-code
   try codex Codex @openai/codex
   try opencode OpenCode @opencode/cli
-  # Without an answer, mise could hang.
-  timeout -k 10 300 "$BASH" "$0" waiting
+  waiting
   touch "$here/looked"
 }
 
 mkdir -p "$here"
-[ "${1:-}" != waiting ] || { waiting; exit; }
 if [ "${1:-}" = always ]; then
   renice -n 15 $$ > /dev/null
   sleep 300

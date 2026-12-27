@@ -46,7 +46,7 @@ const listed = (packages: string[]) => packages.map((one) => `${one}Filename: ./
 /** What `apt-get update` would have fetched. */
 const source = (host: string, folder: string, origin: string, suite: string, packages: string[]) => {
   const list = `var/lib/apt/lists/${host}_${folder.replaceAll("/", "_")}_dists_${suite}`;
-  write(`${list}_InRelease`, `Origin: ${origin}\nLabel: ${origin}\nSuite: ${suite}\nCodename: resolute\nArchitectures: amd64\nComponents: main\nDate: Sat, 26 Dec 2026 00:00:00 UTC\n`);
+  write(`${list}_InRelease`, `Origin: ${origin}\nLabel: ${origin}\nSuite: ${suite}\nCodename: resolute\nArchitectures: amd64\n${suite.endsWith("backports") ? "NotAutomatic: yes\nButAutomaticUpgrades: yes\n" : ""}Components: main\nDate: Sat, 26 Dec 2026 00:00:00 UTC\n`);
   write(`${list}_main_binary-amd64_Packages`, listed(packages));
   fs.appendFileSync(at("sources.list"), `deb [trusted=yes arch=amd64] http://${host}/${folder} ${suite} main\n`);
 };
@@ -56,16 +56,16 @@ beforeEach(() => {
   home = fs.mkdtempSync(path.join(os.tmpdir(), "system-"));
   for (const one of ["etc", "var/lib/apt/lists/partial", "cache/archives/partial", "state/home", "image"]) fs.mkdirSync(at(one), { recursive: true });
   // Each package is from the image, where it was the newest one then.
-  const old = ["libfixed", "libold", "plain", "tool", "local", "google-chrome-stable"].map((name) => installed(name));
+  const old = ["libfixed", "libold", "plain", "tool", "local", "web", "google-chrome-stable"].map((name) => installed(name));
   write("var/lib/dpkg/status", [...old, installed("needy", "Depends: libold\n")].join("\n"));
-  const fixed = [pack("libfixed", "1.1", "Depends: libnew\n"), pack("needy", "1.1", "Depends: libold (>= 1.1)\n")];
+  const fixed = [pack("libfixed", "1.1", "Depends: libnew\n"), pack("needy", "1.1", "Depends: libold (>= 1.1)\n"), pack("web", "1.1")];
   source("security.ubuntu.com", "ubuntu", "Ubuntu", "resolute-security", fixed);
   source("archive.ubuntu.com", "ubuntu", "Ubuntu", "resolute-updates", [pack("libfixed", "1.2", "Depends: libnew\n"), pack("plain", "1.1"), pack("libnew", "1.0"), pack("libold", "1.1")]);
   source("archive.ubuntu.com", "ubuntu", "Ubuntu", "resolute-backports", [pack("libnew", "7.0"), pack("libold", "7.0")]);
   source("dl.google.com", "linux", "Google LLC", "stable", [pack("google-chrome-stable", "2.0")]);
-  source("example.org", "deb", "Someone", "main", [pack("tool", "3.0"), pack("libnew", "8.0"), pack("libold", "8.0")]);
+  source("example.org", "deb", "Someone", "main", [pack("tool", "3.0"), pack("web", "3.0")]);
   // A folder as a source, which says nothing about where it is from.
-  const folder = listed([pack("local", "4.0"), pack("libnew", "9.0")]);
+  const folder = listed([pack("local", "4.0")]);
   write("repo/Packages", folder);
   write(`var/lib/apt/lists/${at("repo").replaceAll("/", "_")}_._Packages`, folder);
   fs.appendFileSync(at("sources.list"), `deb [trusted=yes arch=amd64] file:${at("repo")} ./\n`);
@@ -78,18 +78,20 @@ const [lists, file] = ["${home}/var/lib/apt/lists", "${home}/var/lib/dpkg/status
 const known = fs.readdirSync(lists).filter((one) => one.endsWith("_Packages")).flatMap((one) => fs.readFileSync(lists + "/" + one, "utf8").split("\\n\\n"));
 let all = fs.readFileSync(file, "utf8").split(/\\n\\n+/u);
 const out = fs.readFileSync(0, "utf8");
-for (const [, name, version] of out.matchAll(/^Inst (\\S+) .*?\\((\\S+)/gmu)) {
+for (const [, name, version] of out.matchAll(/^Inst ([^\\s:]+)\\S* .*?\\((\\S+)/gmu)) {
   const entry = known.find((one) => one.startsWith("Package: " + name + "\\nVersion: " + version + "\\n"));
   all = [...all.filter((one) => !one.startsWith("Package: " + name + "\\n")), entry.trim() + "\\nStatus: install ok installed"];
 }
 fs.writeFileSync(file, all.map((one) => one.trim() + "\\n").join("\\n"));
 process.stdout.write(out);`);
-  program("apt-get", `echo "$*" >> "${home}/asked"; for word; do [ "$word" != update ] || exit "$(cat "${home}/offline" 2> /dev/null || echo 0)"; done
+  program("apt-get", `echo "$*" >> "${home}/asked"; for word; do [ "$word" != update ] || { cat "${home}/update" 2> /dev/null; exit 0; }; done
 case " $* " in *" -s "*) exec /usr/bin/apt-get "$@" ;; esac
+[ ! -e "${home}/hangs" ] || exec sleep 60
+[[ " $* " != *" $(cat "${home}/broken" 2> /dev/null || echo none) "* ]] || { echo "E: it does not work" >&2; exit 100; }
 [ ! -e "${home}/interrupted" ] || { echo "E: dpkg was interrupted" >&2; exit 100; }
 /usr/bin/apt-get "$@" > "${home}/out"; code=$?; [ $code != 0 ] || "${process.execPath}" "${home}/bin/install.mjs" < "${home}/out"; exit $code`);
   program("apt-mark", `echo "$*" >> "${home}/asked"; [ "$1" != showhold ] || cat "${home}/held" 2> /dev/null; true`);
-  program("dpkg", `echo "dpkg $*" >> "${home}/asked"; if [ -e "${home}/locked" ]; then rm "${home}/locked"; echo "dpkg: error: dpkg frontend lock was locked by another process with pid 1" >&2; exit 2; fi; rm -f "${home}/interrupted"`);
+  program("dpkg", `echo "dpkg $*" >> "${home}/asked"; [ "$LC_ALL" = C ] || exit 3; if [ -e "${home}/locked" ]; then cat "${home}/locked" >&2; rm "${home}/locked"; exit 2; fi; rm -f "${home}/interrupted"`);
   program("curl", `exit "$(cat "${home}/offline" 2> /dev/null || echo 0)"`);
   program("mise", "exit 1");
 });
@@ -104,39 +106,86 @@ const round = () => {
 const isDone = () => fs.existsSync(at(here, "updated")) && !fs.existsSync(at(here, "failed-system"));
 
 it.skipIf(!HAS_APT)("installs security fixes and Google Chrome by itself each day, and no other update", () => {
-  // A pin of the user must not let a package from another source update itself, or come along with a fix.
-  write("etc/preferences.d/tool", "Package: tool libnew libold\nPin: origin example.org\nPin-Priority: 900\n");
-  // A fix can need a new package, or a newer version of one that is there. Both only from Ubuntu, and not from its backports.
-  assert.deepStrictEqual(round(), ["google-chrome-stable 2.0", "libfixed 1.1", "libnew 1.0", "libold 1.1", "needy 1.1"]);
+  // A fix can need a new package, or a newer version of one that is there. Not from Ubuntu's backports, and the web server
+  // stays with the other source that its newest version is from.
+  assert.deepStrictEqual(round(), ["google-chrome-stable 2.0", "libfixed 1.2", "libnew 1.0", "libold 1.1", "needy 1.1"]);
   assert.isTrue(isDone());
   // Once a day.
   const asked = fs.readFileSync(at("asked"), "utf8");
   run("upkeep.sh", "try system 'the system'");
   assert.strictEqual(fs.readFileSync(at("asked"), "utf8"), asked);
+  // Another source can be gone for good.
+  write("update", "Err:3 https://example.org/deb main Release\nE: The repository 'https://example.org/deb main Release' no longer has a Release file.\n");
+  round();
+  assert.isTrue(isDone());
   // Offline, it tries again in an hour, and the doctor hears since when.
-  write("offline", "1");
+  write("update", "W: Failed to fetch http://security.ubuntu.com/ubuntu/dists/resolute-security/InRelease  Temporary failure resolving\n");
   round();
   assert.strictEqual(fs.readFileSync(at(here, "failed-system"), "utf8"), "the system\n");
   assert.isFalse(fs.existsSync(at(here, "updated")));
 });
 
-it.skipIf(!HAS_APT)("leaves what the user holds or pins, and a round in which a fix stays behind does not count", () => {
+it.skipIf(!HAS_APT)("leaves what the user holds or pins, also if a fix needs it, and says which fixes that blocks", () => {
   write("held", "libfixed\n");
-  write("etc/preferences.d/chrome", "Package: google-chrome-stable\nPin: version 1.0\nPin-Priority: 1001\n");
-  assert.deepStrictEqual(round(), ["libold 1.1", "needy 1.1"]);
+  write("etc/preferences.d/mine", "Package: google-chrome-stable\nPin: version 1.0\nPin-Priority: 1001\n\nPackage: libold\nPin: version 1.0\nPin-Priority: 1001\n");
+  assert.deepStrictEqual(round(), []);
+  // Or each round would fail, until the user changes that.
   assert.isTrue(isDone());
-  // One that needs what Ubuntu itself does not have, does not stop the others.
+  run("upkeep.sh", "waiting");
+  assert.include(fs.readFileSync(at(here, "waiting"), "utf8"), "security fixes that a hold or a pin of this workspace blocks (`apt-get install -s needy` says which)");
+  // It does not stop the others.
   fs.rmSync(at("held"));
-  fs.appendFileSync(at("var/lib/dpkg/status"), `\n${installed("stuck")}`);
-  const list = "var/lib/apt/lists/security.ubuntu.com_ubuntu_dists_resolute-security_main_binary-amd64_Packages";
-  fs.appendFileSync(at(list), `\n${listed([pack("stuck", "1.1", "Depends: libnew (>= 7)\n")])}`);
-  const { out } = run("upkeep.sh", "rm -f $here/updated; try system 'the system'");
-  assert.include(out, "Inst libfixed");
-  assert.include(out, "Still behind: stuck");
-  assert.isFalse(isDone());
+  assert.deepStrictEqual(round(), ["libfixed 1.2", "libnew 1.0"]);
+  fs.rmSync(at("etc/preferences.d/mine"));
+  assert.deepStrictEqual(round(), ["google-chrome-stable 2.0", "libold 1.1", "needy 1.1"]);
+  run("upkeep.sh", "waiting");
+  assert.notInclude(fs.readFileSync(at(here, "waiting"), "utf8"), "blocks");
 });
 
-it.skipIf(!HAS_APT)("leaves Chrome while it runs, and does not touch what the user holds", async () => {
+it.skipIf(!HAS_APT)("does not count a round in which something failed, and does the rest of it", () => {
+  // Apt thinks that it can come, and then it does not.
+  write("broken", "libfixed");
+  assert.deepStrictEqual(round(), ["google-chrome-stable 2.0", "libold 1.1", "needy 1.1"]);
+  assert.isFalse(isDone());
+  fs.rmSync(at("broken"));
+  // An error that only looks like the one of a lock.
+  write("locked", "dpkg: error: the clock is blocked\n");
+  fs.rmSync(at("asked"));
+  assert.deepStrictEqual(round(), ["libfixed 1.2", "libnew 1.0"]);
+  assert.isFalse(isDone());
+  assert.strictEqual(fs.readFileSync(at("asked"), "utf8").match(/^dpkg /gmu)?.length, 1);
+  // Without an answer from apt, nobody knows whether something waits.
+  program("apt", "exit 100");
+  round();
+  assert.isFalse(isDone());
+  fs.rmSync(at("bin/apt"));
+  round();
+  assert.isTrue(isDone());
+});
+
+it.skipIf(!HAS_APT)("has one limit for a whole round", () => {
+  write("hangs", "");
+  run("upkeep.sh", "eval \"$(declare -f system | sed 's/3600/5/')\"; try system 'the system'");
+  assert.isFalse(isDone());
+  // Not once more for each package.
+  assert.strictEqual(fs.readFileSync(at("asked"), "utf8").split("\n").filter((one) => / install /u.test(one) && !one.includes(" -s ")).length, 1);
+});
+
+it.skipIf(!HAS_APT)("also brings the fix of a package that is only there for another kind of processor", () => {
+  const only = (text: string) => text.replace("Architecture: amd64", "Architecture: i386");
+  fs.appendFileSync(at("apt.conf"), 'APT::Architectures { "amd64"; "i386"; };\n');
+  fs.appendFileSync(at("var/lib/dpkg/status"), `\n${only(installed("libgame"))}`);
+  const list = at("var/lib/apt/lists/security.ubuntu.com_ubuntu_dists_resolute-security");
+  fs.writeFileSync(`${list}_InRelease`, fs.readFileSync(`${list}_InRelease`, "utf8").replace("Architectures: amd64", "Architectures: amd64 i386"));
+  // Ubuntu has it for this one too, so its name alone means that one.
+  fs.appendFileSync(`${list}_main_binary-amd64_Packages`, `\n${listed([pack("libgame", "1.1")])}`);
+  fs.writeFileSync(`${list}_main_binary-i386_Packages`, only(listed([pack("libgame", "1.1")])));
+  fs.writeFileSync(at("sources.list"), fs.readFileSync(at("sources.list"), "utf8").replace("arch=amd64] http://security", "arch=amd64,i386] http://security"));
+  assert.include(round(), "libgame:i386 1.1");
+  assert.isTrue(isDone());
+});
+
+it.skipIf(!HAS_APT)("leaves Chrome while it runs or is held, and says that it is held", async () => {
   // Not a copy of `sleep`, see upkeep.test.ts.
   fs.mkdirSync(at("google/chrome"), { recursive: true });
   fs.copyFileSync("/bin/bash", at("google/chrome/chrome"));
@@ -148,21 +197,25 @@ it.skipIf(!HAS_APT)("leaves Chrome while it runs, and does not touch what the us
   assert.isTrue(isDone());
   chrome.stdin.end();
   await ended;
-  assert.deepStrictEqual(round(), ["google-chrome-stable 2.0"]);
-  assert.notMatch(fs.readFileSync(at("asked"), "utf8"), /hold google/u);
-  // Until 0.18.1, it held Chrome itself, and undid each hold. So one of then is not from the user.
-  fs.rmSync(at(here), { recursive: true });
+  // Until 0.18.1, it held Chrome itself. Whether the user did, is not known.
   write(`${here}/looked`, "");
-  for (const _ of [1, 2]) round();
-  assert.strictEqual(fs.readFileSync(at("asked"), "utf8").match(/unhold google-chrome-stable/gu)?.length, 1);
+  write("held", "google-chrome-stable\n");
+  assert.deepStrictEqual(round(), []);
+  assert.isTrue(isDone());
+  run("upkeep.sh", "waiting");
+  assert.include(fs.readFileSync(at(here, "waiting"), "utf8"), "Google Chrome, which is held (`sudo apt-mark unhold google-chrome-stable`)");
+  assert.notMatch(fs.readFileSync(at("asked"), "utf8"), /hold google/u);
+  fs.rmSync(at("held"));
+  assert.deepStrictEqual(round(), ["google-chrome-stable 2.0"]);
 });
 
 it.skipIf(!HAS_APT)("first ends what a stop left halfway, also if another one still has the lock", () => {
   write("interrupted", "");
-  write("locked", "");
-  assert.include(round(), "libfixed 1.1");
+  // Of a program that dpkg knows, it gives the name instead of "another process".
+  write("locked", "dpkg: error: dpkg frontend lock was locked by /usr/bin/python3.14 process with pid 1\n");
+  assert.include(round(), "libfixed 1.2");
   assert.isTrue(isDone());
-  assert.match(fs.readFileSync(at("asked"), "utf8"), /^(?:-.*\n|update\n)*dpkg --force-confold --configure -a\ndpkg --force-confold --configure -a\n/u);
+  assert.match(fs.readFileSync(at("asked"), "utf8"), /^dpkg --force-confold --configure -a\ndpkg --force-confold --configure -a\n/u);
 });
 
 it.skipIf(!HAS_APT)("tells an agent about the other updates, at most once a day, with how to install them", () => {
@@ -176,7 +229,7 @@ it.skipIf(!HAS_APT)("tells an agent about the other updates, at most once a day,
   const news = () => run("news.sh", "", [], '{"session_id":"00000000-0000-4000-8000-000000000001","source":"startup"}').out;
   // The security fix too: this workspace did not install it yet.
   const text = news();
-  assert.include(text, "7 packages (`apt-get upgrade -y --with-new-pkgs`), gh, node and go (`mise use -g gh@latest node@24 go@latest`), mise itself (`sudo HOME=/root XDG_CACHE_HOME=/root/.cache MISE_DATA_DIR=/root/.local/share/mise mise self-update -y --no-plugins`), 1 tool of mise (`mise -C ~ upgrade`)");
+  assert.include(text, "8 packages (`apt-get upgrade -y --with-new-pkgs`), gh, node and go (`mise use -g gh@latest node@24 go@latest`), mise itself (`sudo HOME=/root XDG_CACHE_HOME=/root/.cache MISE_DATA_DIR=/root/.local/share/mise mise self-update -y --no-plugins`), 1 tool of mise (`mise -C ~ upgrade`)");
   assert.include(text, "tell the user");
   assert.notInclude(text, "\n");
   assert.strictEqual(news(), "");
@@ -192,7 +245,7 @@ it.skipIf(!HAS_APT)("tells an agent about the other updates, at most once a day,
   write("state/no-updates", "");
   assert.strictEqual(news(), "");
   fs.rmSync(at("state/no-updates"));
-  assert.include(news(), "7 packages");
+  assert.include(news(), "8 packages");
 
   // Nothing waits.
   write("var/lib/dpkg/status", "");
@@ -205,15 +258,18 @@ it.skipIf(!HAS_APT)("tells an agent about the other updates, at most once a day,
 it("looks what waits in each round, and a mise that hangs does not stop the rest", () => {
   for (const name of ["npx", "npm"]) program(name, "exit 1");
   program("mise", "sleep 100");
-  write("fast.sh", script("upkeep.sh").replace("timeout -k 10 300", "timeout -k 10 2"), 0o755);
+  write("held", "google-chrome-stable\n");
+  write("fast.sh", script("upkeep.sh").replace("timeout -k 1 20", "timeout -k 1 0.2"), 0o755);
   const { status } = spawnSync("bash", [at("fast.sh")], { env: settings(), input: "", timeout: 100_000 });
   assert.strictEqual(status, 0);
   assert.isTrue(fs.existsSync(at(here, "looked")));
-  assert.isFalse(fs.existsSync(at(here, "waiting")));
+  // What does not need mise is known.
+  assert.include(fs.readFileSync(at(here, "waiting"), "utf8"), "Google Chrome, which is held");
+  fs.rmSync(at("held"));
   program("mise", "exit 1");
   write("whole.sh", script("upkeep.sh"), 0o755);
   spawnSync("bash", [at("whole.sh")], { env: settings(), input: "" });
-  assert.isTrue(fs.existsSync(at(here, "waiting")));
+  assert.notInclude(fs.readFileSync(at(here, "waiting"), "utf8"), "Chrome");
 });
 
 it("tells one agent of those that start at the same moment, and nothing if the user wants no updates", async () => {
@@ -230,8 +286,11 @@ it("tells one agent of those that start at the same moment, and nothing if the u
       child.stdout.on("data", (data) => (out += data));
       child.on("close", () => resolve(out));
     });
+  write("state/system-note", "Something is gone.");
+  // Without a lock, all of them look before the first one has marked what it says.
+  for (const name of ["touch", "rm"]) program(name, `[[ $* != *state/* ]] || sleep 0.5; exec /usr/bin/${name} "$@"`);
   const all = (await Promise.all(Array.from({ length: 10 }, news))).join("");
-  assert.deepStrictEqual([all.match(/3 packages/gu)?.length, all.match(/roamspace 99\.0\.0 is out/gu)?.length], [1, 1]);
+  assert.deepStrictEqual([/3 packages/gu, /roamspace 99\.0\.0 is out/gu, /Something is gone/gu].map((one) => all.match(one)?.length), [1, 1, 1]);
   fs.rmSync(at("state/home/.config/roamspace"), { recursive: true });
   write("state/no-updates", "");
   write("state/system-note", "Something is gone.");
