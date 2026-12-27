@@ -590,7 +590,12 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
         );
       if (storedKey !== undefined && invite.saveKey !== null && storedKey !== invite.saveKey)
         return yield* new WorkspaceSetupError({
-          detail: `${files.saveKey} holds another save key. Remove ${root} if this machine has no workspaces to keep.`,
+          detail: `${files.saveKey} holds another save key. Did setup never finish on this machine? Then remove that file, and try again.`,
+        });
+      // Only on a machine that never had these saves. A new key could not open them, and would be in the way of the right one.
+      if (storedKey === undefined && invite.saveKey === null && own !== undefined && kept !== undefined)
+        return yield* new WorkspaceSetupError({
+          detail: `The saves in ${files.ownStorage} only open with their own save key. Put it in a file, and try again with \`--save-key <file>\`.`,
         });
       const saveKey =
         storedKey ?? invite.saveKey ?? (yield* makeSaveKey.pipe(Effect.provideContext(context)));
