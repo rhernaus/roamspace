@@ -576,15 +576,19 @@ describe.skipIf(IMAGE === undefined || DISK === undefined)("a workspace", () => 
   it("gives the real OpenCode the note, the news, and a screen that its shells find", { timeout: 600_000 }, () => {
     const settings = (more: object) => JSON.stringify({ providers: { fake: { package: "@opencode/ai/providers/anthropic", env: ["FAKE_KEY"], settings: { baseURL: "http://127.0.0.1:PORT" }, models: { x: { name: "X" } } } }, model: "fake/x", ...more });
     // As if Claude Code started it, which has another screen.
-    const opencode = (more: object, ...commands: string[]) =>
-      withModel(`settings='${settings(more)}'; CLAUDE_CODE_SESSION_ID=parent FAKE_KEY=none OPENCODE_CONFIG_CONTENT="\${settings/PORT/$port}" opencode run --standalone --auto hi`, ...commands);
+    const opencode = (title: string, more: object, ...commands: string[]) =>
+      withModel(`settings='${settings(more)}'; CLAUDE_CODE_SESSION_ID=parent FAKE_KEY=none OPENCODE_CONFIG_CONTENT="\${settings/PORT/$port}" opencode run --standalone --auto --title "${title}" hi`, ...commands);
     /** What the model got with the first request of the session itself. */
     const first = () => {
       const { system, messages, tools } = sh("cat /tmp/asked").split("\n").map((line) => JSON.parse(line)).find((one) => one.tools?.length > 0);
       return { system: JSON.stringify(system), messages: JSON.stringify(messages), tools: tools.map(({ name }: { name: string }) => name) as string[] };
     };
     sh("echo 'Something is gone.' > /state/system-note");
-    const on = opencode({}, "screen_screen_info", FINDS);
+    // T3 Code has it write a commit message. The user never sees that session, so the news waits.
+    const text = opencode("T3 Code commit message", {}, "echo done");
+    assert.include(text.out, "done", text.errors);
+    assert.notInclude(first().messages, "Something is gone.");
+    const on = opencode("Test", {}, "screen_screen_info", FINDS);
     assert.match(on.out, /\[:1\d\d function\]/u, on.errors);
     assert.include(first().system, "# This machine is a roamspace workspace");
     assert.include(first().messages, "About this workspace: Something is gone.");
@@ -592,7 +596,7 @@ describe.skipIf(IMAGE === undefined || DISK === undefined)("a workspace", () => 
 
     // The user can turn it off, and the news waits for another agent.
     sh("echo 'Something else is gone.' > /state/system-note");
-    const off = opencode({ plugins: ["-roamspace"] }, "echo done");
+    const off = opencode("Test", { plugins: ["-roamspace"] }, "echo done");
     assert.include(off.out, "done", off.errors);
     assert.notInclude(first().system, "roamspace workspace");
     assert.notInclude(first().tools, "screen_screenshot");

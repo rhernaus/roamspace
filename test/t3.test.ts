@@ -139,6 +139,10 @@ it("away asks for the thread that T3 Code names", () => {
   assert.include(fs.readFileSync("image/away.mjs", "utf8"), `process.env.${T3.THREAD}`);
 });
 
+it("OpenCode's plugin knows the sessions in which T3 Code only wants a text", () => {
+  assert.include(fs.readFileSync("image/opencode.js", "utf8"), `title?.startsWith("${T3.TEXTS}")`);
+});
+
 it("the doctor and the check with a real T3 Code ask for the same address", () => {
   for (const file of ["image/doctor.sh", "test/compat.sh"]) assert.include(fs.readFileSync(file, "utf8"), T3.ABOUT);
 });

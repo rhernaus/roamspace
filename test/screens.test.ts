@@ -382,6 +382,12 @@ describe.skipIf(!able)("a screen whose agent is away", { timeout: 300_000 }, () 
     assert.notStrictEqual(one, two);
     assert.strictEqual(await display("ses_one"), one);
     assert.strictEqual(sh("echo $DISPLAY", { OPENCODE_SESSION_ID: "ses_two" }), two);
+    // The turn of one is over, and it goes on later. The other still works.
+    sh("screens away ses_one");
+    await until(() => list().split("\n").some((line) => line.includes("waits") && line.includes(one)), list);
+    assert.isFalse(list().split("\n").some((line) => line.includes("waits") && line.includes(two)));
+    assert.strictEqual(await display("ses_one"), one);
+    assert.isFalse(list().split("\n").some((line) => line.includes("waits") && line.includes(one)));
     await tools.end();
     await until(() => list().split("\n").filter((line) => line.includes("waits") && [one, two].some((its) => line.includes(its))).length === 2, list);
   });

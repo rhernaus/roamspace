@@ -42,6 +42,8 @@ export const THREAD = "T3CODE_THREAD_ID";
  * leaves out all variables that start with `T3CODE_`.
  */
 export const SESSION = "T3CODE_CLAUDE_CLI";
+/** So begins the title of a session in which OpenCode only writes a title or commit message for T3 Code. `image/opencode.js` looks for it. */
+export const TEXTS = "T3 Code ";
 /**
  * T3 Code decides what an ID looks like. That of a delegated thread has the ID of the call in it, with `%` for other
  * signs, and is up to a few thousand long. So this only keeps out what no ID can have.
