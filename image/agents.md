@@ -25,16 +25,18 @@ It can stop between turns and continue on another machine.
   prints is in `/state/logs/<name>.log`, and the last line says how it ended.
 - **Ports:** on Tailscale, every port here can be reached from the user's tailnet, also one on 127.0.0.1 only.
 - **Heavy commands:** put `away` in front of builds, tests, type-checks and installs: `away pnpm test`. It runs them on
-  another machine if this workspace has one, and here if not. The machine gets this Git project, without the files that
-  Git ignores, and only the output comes back. `--send <path>` sends ignored files too, and `--back <path>` brings back
-  what changed. `away --status` shows the machines, and `--on <machine>` chooses one. What you installed with
-  `apt-get` and `mise use -g` is installed there too, before the first command, but not what is from npm, pip or uv. More: `away --help`.
-- **Which data may leave:** a rented machine's provider can see the project and its history. So do not use `away` in a
-  project that must stay on the user's machines.
+  another machine of the user if this workspace uses one, and here if not. The machine gets this Git project, without the
+  files that Git ignores, and only the output comes back. `--send <path>` sends ignored files too, and `--back <path>`
+  brings back what changed. `away --status` shows the machines, and `--on <machine>` chooses one. Its last line says what
+  came of the command, and whether to run it again. What you installed with `apt-get` and `mise use -g` is
+  installed there too, before the first command, but not what is from npm, pip or uv. More: `away --help`.
+- **Which data may leave:** without `--on`, `away` only uses the user's own machines. With `--on rented-…`, a provider can
+  see the project and its history. So never do that with a project that must stay on the user's machines.
 - **Renting** costs money: `away --rent <size>`, within the owner's budget, for long and heavy work while the owner's
-  machines are busy. Over the budget, it rents nothing and gives you a text for a question card. Show it exactly as it is,
-  next to "No", and run the command again only if the user chose it. **Tell the user in your reply** which machines you
-  use, and what a rented one costs at most. Use `away --stop <machine>` only if the user asks.
+  machines are busy. Commands only go there with `away --on rented-<size>`. `away --rent` shows sizes and prices. Over
+  the budget, it rents nothing and gives you a text for a question card. Show it exactly as it is, next to "No", and run
+  the command again only if the user chose it. **Tell the user in your reply** which machines you use, and what a rented
+  one costs at most. Use `away --stop <machine>` only if the user asks.
 - **A machine that only the user can reach:** if they started `roamspace relay`, use
   `away --relay --why "<reason>" '<command>'`, with the real reason. Before you change something there, say in the thread
   what, and wait for their yes. Keep looking and changing in separate commands. If `away` says that a command **needs the
