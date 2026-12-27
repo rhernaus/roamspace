@@ -8,6 +8,7 @@ Agents look here too. Run `roamspace doctor` on the machine first. In a workspac
 | **"workspaces need Podman"**, or a disk with btrfs | Since 0.18.0, they do. [What to do](updates.md#to-0180) |
 | **"Podman uses runc here"** | `sudo apt-get install crun`. Docker brings its own `runc` along, and Podman then takes that |
 | **"Docker does not work in it"** in `roamspace list` | The workspace works without. The text says what the machine misses, and [the guide](guide.md#docker-in-a-workspace) what to do |
+| **"has volumes of Docker from before 0.19.0"** at a release or move | They are in no save yet. [What to do](updates.md#to-0190) |
 | **No GPU or KVM, although you used `--devices`** | `roamspace start demo --devices` says what is missing. With Podman, your user needs the groups `kvm` and `render` |
 | **A workspace does not start anymore** after an agent changed the system | [Get the files back](guide.md#get-a-file-or-folder-back) that you need, and put them in a new workspace |
 | **`psql` or a Python environment breaks** after an update from before 0.17.0 | The system is Ubuntu 26.04 now, with Postgres 18 and Python 3.14. [What to do](updates.md#notes-for-each-version) |
