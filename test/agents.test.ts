@@ -1157,6 +1157,7 @@ it.effect("above a budget or the maximum, only the user can say yes, and once", 
       // Nobody could answer that.
       yield* service.ask({ ...RENT, size: "big" });
       assert.include(last(world).text, "only for an agent in a thread");
+      assert.include(last(world).text, "T3CODE_THREAD_ID is not set");
       yield* service.ask(ask);
       assert.strictEqual(last(world).state, "refused");
       assert.include(last(world).text, isTotal ? "for all providers together" : "left of the budget");

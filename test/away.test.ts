@@ -1331,13 +1331,14 @@ it("rents, and tells why not", async () => {
   const more = serve([{ state: "ready", text: "small-2 is ready." }, { state: "done", text: "It is over." }, { state: "refused", text: "Over the budget. Ask:\n\n  Approve $1 for small (K7QF)" }]);
   await later(["--rent", "small", "--another", "--hours", "1"]);
   await later(["--stop", "small-2"]);
-  // What the user approves is in the thread of the agent that asks.
-  env.T3CODE_THREAD_ID = "thread-1";
+  // What the user approves is in the thread of the agent that asks. This is what T3 Code calls a delegated one.
+  const thread = "thread:delegated-task:command%3Amcp%3Abbc7b6dc-a866-4593-b968-fe0651af7b04%3Adelegate-task%3Abuild-1";
+  env.T3CODE_THREAD_ID = thread;
   const over = await later(["--rent", "small"]);
   delete env.T3CODE_THREAD_ID;
   assert.strictEqual(over.code, 75);
   assert.include(over.said, "\n  Approve $1 for small (K7QF)");
-  assert.deepInclude(more.asked[2], { ask: "rent", size: "small", thread: "thread-1" });
+  assert.deepInclude(more.asked[2], { ask: "rent", size: "small", thread });
   more.stop();
   assert.deepInclude(more.asked[0], { ask: "rent", size: "small", another: true, hours: 1 });
   assert.deepInclude(more.asked[1], { ask: "stop", size: "small-2" });

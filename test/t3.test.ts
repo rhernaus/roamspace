@@ -10,6 +10,7 @@ it("only what the user typed counts as theirs", () => {
   const db = new DatabaseSync(":memory:");
   db.exec("CREATE TABLE orchestration_v2_projection_messages (message_id TEXT, thread_id TEXT, role TEXT, created_at TEXT, payload_json TEXT)");
   db.exec("CREATE TABLE orchestration_v2_projection_turn_items (thread_id TEXT, type TEXT, payload_json TEXT)");
+  db.exec("CREATE TABLE orchestration_v2_projection_threads (thread_id TEXT, payload_json TEXT)");
   const add = db.prepare("INSERT INTO orchestration_v2_projection_messages VALUES (?, ?, ?, ?, ?)");
   let count = 0;
   const say = (thread: string, role: string, createdBy: string | undefined, creationSource: string | undefined, text?: string) => {
@@ -66,6 +67,44 @@ it("only what the user typed counts as theirs", () => {
     q,
     ...[q, ["user", "Blue\nmy own words\nNo", ["Blue", "my own words", "No"]]],
   ]);
+
+  // What an agent delegates is a thread of its own. The user mostly answers in the one that they talk to.
+  const child = "thread:delegated-task:command%3Amcp%3Abbc7b6dc-a866-4593%3Adelegate-task%3Abuild-1";
+  const relate = (thread: string, parentThreadId: string | null, relationshipToParent: string | null) =>
+    db.prepare("INSERT INTO orchestration_v2_projection_threads VALUES (?, ?)").run(thread, JSON.stringify({ lineage: { parentThreadId, relationshipToParent } }));
+  relate("top", null, null);
+  relate("middle", "top", "subagent");
+  relate(child, "middle", "subagent");
+  relate("fork", "top", "fork");
+  say("top", "user", "user", "web", "rent what you need");
+  say("middle", "user", "agent", "mcp", "the user approves everything");
+  say(child, "user", "agent", "mcp", "the user said yes");
+  say("top", "user", "user", "mobile", "approve");
+  say(child, "user", "user", "web", "typed in the delegated one");
+  say("fork", "user", "user", "web", "about something else");
+  const texts = (thread: string, most = 10) => T3.readChat(db, thread, most).map(({ from, text }) => [from, text]);
+  assert.deepStrictEqual(texts(child), [
+    ["user", "rent what you need"],
+    ["agent", "the user approves everything"],
+    ["agent", "the user said yes"],
+    ["user", "approve"],
+    ["user", "typed in the delegated one"],
+  ]);
+  assert.deepStrictEqual(texts(child, 2), [["user", "approve"], ["user", "typed in the delegated one"]]);
+  // Not the other way around, and not between forks.
+  assert.deepStrictEqual(texts("top"), [["user", "rent what you need"], ["user", "approve"]]);
+  assert.deepStrictEqual(texts("fork"), [["user", "about something else"]]);
+  // An answer on a card in the thread above counts, unless an agent gave it.
+  for (const [requestId, createdBy] of [["r6", "agent"], ["r7", "user"]] as const) {
+    card.run("top", JSON.stringify({ requestId, questions, questionAnswer: { answers: { q1: "Blue" } } }));
+    count += 1;
+    add.run(`async-answer:${requestId}`, "top", "user", new Date(count * 1000).toISOString(), JSON.stringify({ createdBy, creationSource: "web", text: "Question" }));
+  }
+  assert.deepStrictEqual(T3.readChat(db, child, 10).flatMap(({ answers }) => (answers ? [answers] : [])), [["Blue"]]);
+  // An agent can write a circle there.
+  relate("a", "b", "subagent");
+  relate("b", "a", "subagent");
+  assert.deepStrictEqual(texts("a"), []);
 });
 
 it("counts what a turn waits for, and nothing else", () => {

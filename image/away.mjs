@@ -180,7 +180,7 @@ const parseRelay = ([flag, ...rest]) => {
   // Only what the user sees exactly as it is.
   if (!/^(?=\s*\S)[\n\x20-\x7e]+$/u.test(command) || command.length > LONGEST)
     throw new Failure(`use at most ${LONGEST} plain characters: no tabs, accents or other signs, because the user has to see exactly what runs.`);
-  return { patience, question: { why: why.slice(0, 500), command, ...(/^[\w:.-]{1,200}$/u.test(THREAD ?? "") && { thread: THREAD }) } };
+  return { patience, question: { why: why.slice(0, 500), command, ...(THREAD && { thread: THREAD }) } };
 };
 
 /** The options that run no command. */
@@ -467,8 +467,7 @@ const rent = async ({ size, hours, another }) => {
   if (hours !== undefined && !(/^\d+$/u.test(hours) && Number(hours) >= 1 && Number(hours) <= 72)) throw new Failure("--hours needs a whole number from 1 to 72.");
   if (!(await findProject())) throw new Failure("this is not a project, so `away` could not use the machine here.");
   // The user can approve in this thread what goes over the budget.
-  const thread = /^[\w:.-]{1,200}$/u.test(THREAD ?? "") && { thread: THREAD };
-  const ready = await get({ ask: "rent", size, ...(hours && { hours: Number(hours) }), ...(another && { another }), ...thread });
+  const ready = await get({ ask: "rent", size, ...(hours && { hours: Number(hours) }), ...(another && { another }), ...(THREAD && { thread: THREAD }) });
   if (ready !== undefined) {
     say(`${ready} Commands go there with \`away --on\` and its name, in all projects of this workspace. Tell the user.`);
     return 0;

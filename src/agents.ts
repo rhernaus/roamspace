@@ -9,7 +9,7 @@ import { type Bill, type Budgets, BudgetError, CAP_CURRENCY, costOf, spentIn, wh
 import type { CloudError, Offer, Offers } from "./clouds.ts";
 import type { WorkspaceHost } from "./Host.ts";
 import { OWN, RENTED } from "./pool.ts";
-import type { Said } from "./t3.ts";
+import { type Said, THREAD } from "./t3.ts";
 import { billOf, isOver, isSame, labelOf, type Rental, type RentalPorts } from "./Rentals.ts";
 
 type Trouble = { readonly message: string };
@@ -396,11 +396,11 @@ export const answerAsk = Effect.fn("agents.answerAsk")(function* (
     const over = whyNot(budget, wish) ?? whyNotTotal(total, wish);
     if (over !== undefined) {
       if (thread === undefined)
-        return yield* refuse(`${over} The user can approve more, but only for an agent in a thread of T3 Code. If you are in one, this workspace has to be restarted once.`);
+        return yield* refuse(`${over} The user can approve more, but only for an agent in a thread of T3 Code, and this did not come from one: ${THREAD} is not set. Is it set? Then this workspace has an older \`away\`, and the user has to restart it once.`);
       const approval = ports.approvals.ask(wanted!, decidedAt);
       if (!isApproved(chat, approval))
         return yield* refuse(
-          `${over} So ask the user, in this thread. Use your tool for questions, with only this question. Say why you need it, and give two options: "No", and exactly this one:\n\n  ${labelFor(approval)}\n\nIf they choose that, run the same command once more. If they do not, do not ask again. Without such a tool, they can type: ${typedFor(approval)}`,
+          `${over} So ask the user, in this thread. Use your tool for questions, with only this question. Say why you need it, and give two options: "No", and exactly this one:\n\n  ${labelFor(approval)}\n\nIf they choose that, run the same command once more. If they do not, do not ask again. Without such a tool, they can type: ${typedFor(approval)}\n\nDid another thread delegate this to you? Then they can also answer there. Only their own answer counts, and not that of an agent.`,
         );
       approved = true;
     }
