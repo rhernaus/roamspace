@@ -106,6 +106,10 @@ it.live("the status of one workspace asks for that one only, and says until when
     assert.match(shown, /^demo: here \(\w+\), with .*\n {2}last save: work until \d/u);
     assert.deepStrictEqual([...new Set(asked)], ["/b/p/workspaces/demo.json"]);
     assert.include(yield* run(["status", "nobody"]), "refused: There is no workspace named nobody. See all");
+    // Elsewhere, and `list` shows it.
+    const unknown = yield* run(["status", "other"], { records: { other: { version: 99 } } });
+    assert.include(unknown, "refused: This machine cannot tell whether there is a workspace named other. ");
+    assert.include(unknown, "the ownership record of other is unreadable");
     assert.include(yield* run(["status", "../demo"]), "refused: Use 1 to 40 lowercase letters");
     assert.include(yield* run(["status", "demo"], { records: {} }), "demo: its record is missing from the storage");
     assert.include(yield* run(["status", "demo"], { records: { demo: { ...RECORD, state: "deleted" } } }), "demo: deleted, but this machine still has files of it");

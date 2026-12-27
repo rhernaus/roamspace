@@ -1252,9 +1252,9 @@ const make = Effect.fn("WorkspaceHost.make")(function* (options: {
   /** Not a name that was only used before. */
   const isThere = ({ record }: WorkspaceStatus) => record !== null && record?.state !== "deleted";
   const one: WorkspaceHost["Service"]["one"] = Effect.fn("WorkspaceHost.one")(function* (name) {
-    const here: ReadonlyArray<string> = yield* localNames;
+    const isHere = (yield* readLease(name)) !== undefined;
     const found = yield* status(name);
-    const isKnown = here.includes(name) || (found.record !== undefined && isThere(found));
+    const isKnown = isHere || (found.record !== undefined && isThere(found));
     return { workspaces: isKnown ? [found] : [], missing: found.silence ?? null };
   });
   const all = Effect.gen(function* () {
