@@ -1938,7 +1938,11 @@ it("goes to a rented machine only by name, and says how", async () => {
   await until(() => service.asked.length === 1);
   service.stop();
   assert.deepInclude(service.asked[0], { ask: "borrow" });
-  assert.include(away(["--on", "one", "no-such-program"]).said, "`away --on one mise install`");
+  // An older system here has a package that is not there.
+  installed(path.join(there, "apt"), ["git"]);
+  installed(env.AWAY_APT!, ["git", "cmake"]);
+  apt("");
+  assert.include(away(["--on", "one", "no-such-program"]).said, "not: cmake. If the command needs one: `away --on one sudo apt-get install -y <package>`");
 });
 
 it("says in its last line what came of it, and whether to run it again", async () => {
