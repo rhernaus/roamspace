@@ -125,6 +125,12 @@ describe.skipIf(IMAGE === undefined)("a lent container", () => {
     const tunnel = ssh([...to, "-o", "ExitOnForwardFailure=yes", "-R", "127.0.0.1:0:127.0.0.1:22"], "true");
     assert.notStrictEqual(tunnel.status, 0);
 
+    // It gets the packages of the workspace. What Ubuntu does not have, does not hold up the others.
+    const packages = Buffer.from(JSON.stringify({ packages: ["git", "ninja-build", "no-such-package"] })).toString("base64");
+    const installed = ssh(to, `mkdir -p /tmp/cache/away-there && away --there packages ${packages} && command -v ninja`);
+    assert.strictEqual(installed.stdout, "/usr/bin/ninja\n", installed.stderr);
+    assert.include(installed.stderr, "not installed there: no-such-package.");
+
     // Whatever is in it, all of it goes.
     ssh(to, "mkdir -p /state/a/b && touch /state/a/b/c && chmod -R a-w /state/a");
     await use((containers) => containers.endLent(MACHINE));

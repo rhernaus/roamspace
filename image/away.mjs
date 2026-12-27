@@ -34,8 +34,8 @@ In a folder without Git, only what you name with --send goes along, such as: awa
 Use quotes for more than one command: away 'pnpm build && pnpm test'
 Variables go behind it: away CI=1 pnpm test
 
-A copy gets the tools that you installed here with: mise use -g, and those that the project asks for. A new one also
-runs the project's Setup action from t3.json first.
+The machine gets what you installed here with: apt-get install, and: mise use -g. A copy also gets the tools that the
+project asks for, and a new one runs the project's Setup action from t3.json first.
 If there is none, or packages change, install them there with: away <install command>
 
   --status       show the CPUs, the load over 1, 5 and 15 minutes, and the memory of this machine and of the others,
@@ -1169,6 +1169,7 @@ const main = async (args) => {
     id,
     store,
     tools: await tools,
+    ...packagesHere(),
     root: project.root,
     cwd: fs.realpathSync(process.cwd()),
     ...(snapshot && { commit: snapshot.commit, head: snapshot.head, branch: snapshot.branch, upstream: snapshot.upstream }),
@@ -1207,7 +1208,7 @@ const main = async (args) => {
     });
   use();
   if (code === 127)
-    say(`${place} has the tools of the workspace image, and those from \`mise use -g\` here. Install others here in that way, or there with \`away mise install\`.`);
+    say(`${place} has the tools of the workspace image, and those from \`apt-get install\` and \`mise use -g\` here. So install others here.`);
   say(`ran on ${place} for ${Math.round((Date.now() - started) / 1000)} s, exit code ${code}.`);
   return code === 0 && !complete ? NOT_RUN : code;
 };
@@ -1276,6 +1277,56 @@ const takeTools = (tools) => {
   fs.writeFileSync(`${file}.${process.pid}`, tools);
   fs.renameSync(`${file}.${process.pid}`, file);
 };
+/** What apt keeps about this machine. */
+const APT = process.env.AWAY_APT ?? "/var/lib";
+/** The names in one of its files for which this line is there. Reading them takes a hundredth of what `apt-mark` needs. */
+const packagesWith = (file, line) => {
+  if (!fs.existsSync(path.join(APT, file))) return [];
+  const all = fs.readFileSync(path.join(APT, file), "utf8").split("\n\n").filter((one) => line.test(one) && /^Architecture: /mu.test(one));
+  return all.map((one) => {
+    const [, name, kind] = /^Package: (.+)$[^]*?^Architecture: (.+)$/mu.exec(one);
+    return kind === "amd64" || kind === "all" ? name : `${name}:${kind}`;
+  });
+};
+const installedPackages = () => new Set(packagesWith("dpkg/status", /^Status: \S+ ok installed$/mu));
+/** What the image had until 0.18.1, and has no more. A system from then still has it, and no list of its own. */
+const HAD = `autoconf bc bison bsdextrautils clang cloc cmake default-libmysqlclient-dev default-mysql-client
+  ffmpeg gdb gettext-base inotify-tools libbz2-dev libclang-dev libcurl4-openssl-dev libffi-dev libgmp-dev libicu-dev
+  liblzma-dev libonig-dev libpng-dev libpq-dev libreadline-dev libsecret-1-dev libsqlite3-dev libssl-dev libxml2-dev
+  libxslt1-dev libyaml-dev libzip-dev lld lsb-release mesa-utils ninja-build postgresql postgresql-common python3-dev
+  python3-pil python3-pyatspi python3-requests python3-tk python3-websockets python3-yaml re2c redis-server redis-tools
+  shellcheck socat sqlite3 strace time uuid-runtime vim-tiny vulkan-tools xclip xxd zlib1g-dev`;
+/**
+ * What someone installed here, on top of what the image had. What came along with it, does so there too. Of an older system,
+ * the rest is only `older`: installing all of that takes minutes on each machine, and most projects need none of it.
+ */
+const packagesHere = () => {
+  const list = path.join(APT, "roamspace/packages");
+  const others = new Set(packagesWith("apt/extended_states", /^Auto-Installed: 1$/mu));
+  // Which core commands there are, each system decides itself.
+  const chosen = [...installedPackages()].filter((name) => !others.has(name) && !name.startsWith("coreutils-from-"));
+  const had = (fs.existsSync(list) ? fs.readFileSync(list, "utf8") : HAD).split(/\s+/u);
+  return { packages: chosen.filter((name) => !had.includes(name)), older: chosen.filter((name) => had.includes(name)) };
+};
+/** Those of the workspace that are not on this machine. An older workspace does not say what it has. */
+const lackingPackages = (packages = []) => {
+  const installed = installedPackages();
+  return packages.filter((name) => !installed.has(name));
+};
+/** What could not be installed. Not again for each command. */
+const refusedPackages = () => (fs.existsSync(path.join(STORE, "packages-refused")) ? fs.readFileSync(path.join(STORE, "packages-refused"), "utf8").split("\n") : []);
+const newPackages = (packages) => {
+  const refused = refusedPackages();
+  return lackingPackages(packages).filter((name) => !refused.includes(name));
+};
+/** After a command that failed, because this can be why. The long list of an older system only once. */
+const tellLacking = ({ packages, older }) => {
+  const [refused, others, told] = [lackingPackages(packages), lackingPackages(older), path.join(STORE, "packages-told")];
+  if (refused.length > 0) say(`these packages of this workspace could not be installed there, if that is the reason: ${refused.join(" ")}.`);
+  if (others.length === 0 || fs.existsSync(told)) return;
+  fs.writeFileSync(told, "");
+  say(`this workspace has an older system, with packages that are not there: ${others.join(" ")}. If this command needs one: \`away sudo apt-get install -y <package>\`.`);
+};
 /** Runs it in a group of its own, so that all of it can be stopped. */
 const startGroup = (command, options) => {
   const child = spawn("bash", ["-c", command], { ...options, detached: true });
@@ -1333,6 +1384,25 @@ const setUp = async (root, log, steps, isNew) => {
 };
 
 const there = {
+  /** Installs what is new, for all projects here. Only one of them does this at a time, see `update`. */
+  packages: async ({ packages }) => {
+    let [left, why] = [newPackages(packages), ""];
+    while (left.length > 0) {
+      // Nothing here has to survive a loss of power, so this does not wait for the disk after each file.
+      const args = [SETUP_MS / 1000, "apt-get", "-q", "-y", "-o", "Dpkg::Options::=--force-unsafe-io", "install", "--", ...left];
+      const error = await call("timeout", args.map(String), { name: "apt-get" }).then(() => "", ({ message }) => message);
+      why ||= error;
+      // One can be from another source, for another kind of processor, or gone. Then apt installs none of them.
+      const known = left.filter((name) => !error.includes(`Unable to locate package ${name}\n`) && !error.endsWith(`Unable to locate package ${name}`) && !error.includes(`Package '${name}' has no installation candidate`));
+      if (known.length === left.length) break;
+      left = known;
+    }
+    const failed = newPackages(packages);
+    if (failed.length === 0) return 0;
+    fs.appendFileSync(path.join(STORE, "packages-refused"), `${failed.join("\n")}\n`);
+    say(`not installed there: ${failed.join(" ")}. Commands run without that. If one needs it, install it there with \`away\`, such as from its own source. ${why}`);
+    return 0;
+  },
   /** One for all worktrees of a project, so that history goes there once. */
   store: async ({ store }) => {
     if (fs.existsSync(store)) return 0;
@@ -1366,7 +1436,7 @@ const there = {
     return new Promise((resolve) => child.on("error", () => resolve(127)).on("exit", (code) => resolve(code ?? 1)));
   },
   /** Makes the copy equal to the project at home. Ignored files, such as installed packages, stay. */
-  update: async ({ id, store, tools, root: wanted, commit, head, branch, upstream, alone, direct, ignored: ignoredThere, runner }) => {
+  update: async ({ id, store, tools, packages, root: wanted, commit, head, branch, upstream, alone, direct, ignored: ignoredThere, runner }) => {
     const root = placed(wanted);
     const own = path.join(STORE, hash(wanted));
     const running = runningIn(wanted);
@@ -1432,6 +1502,7 @@ const there = {
       !alone &&
       arrived.length === 0 &&
       (tools === undefined || tools === workspaceTools()) &&
+      newPackages(packages).length === 0 &&
       !others().some((pid) => textOf(path.join(running, pid)) === "alone") &&
       (commit === undefined || textOf(current) === wants) &&
       // Two branches can be at the same commit, and the command that runs can have changed it there.
@@ -1480,6 +1551,11 @@ const there = {
     }
     const isNew = !fs.existsSync(ready);
     takeTools(tools);
+    // First, because the tools and the setup can need them.
+    if (newPackages(packages).length > 0) {
+      const payload = Buffer.from(JSON.stringify({ packages })).toString("base64");
+      await call("flock", ["--close", path.join(STORE, "packages.lock"), process.execPath, process.argv[1], "--there", "packages", payload], { tell: true, name: "installing packages" });
+    }
     // Not again for the same ones: some cannot be installed, and then every command would wait for that.
     const tried = path.join(own, "tools-tried");
     const missing = await missingTools(root);
@@ -1539,6 +1615,9 @@ const there = {
       return code;
     };
     if (fs.existsSync(path.join(own, "setup.log"))) say("this copy is still being set up, so this waits for that…");
+    // Also for who waits while another one does it.
+    const packages = newPackages(input.packages);
+    if (packages.length > 0) say(`this workspace has packages that are not there yet, so this installs them there first, once: ${packages.join(" ")}. If you stop waiting, it goes on.`);
     try {
       // It can go on without this one, so it must not hold the connection.
       const prepared = call("flock", updating, { tell: true, name: "preparing the copy" });
@@ -1570,6 +1649,7 @@ const there = {
     const cut = cancelled;
     await group.clear();
     if (cut) return end("cut off", NOT_RUN);
+    if (ended !== 0) tellLacking(input);
     if (input.back.length > 0 && signal === null) {
       const archive = `${result}.tar.gz`;
       const env = { GIT_INDEX_FILE: path.join(own, "index"), GIT_LITERAL_PATHSPECS: "1" };
