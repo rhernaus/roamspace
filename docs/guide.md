@@ -85,9 +85,11 @@ systemctl --user disable --now roamspace-storage &&
 
 ```sh
 mkdir -p -m 700 ~/.roamspace && mv -T ~/roamspace-storage-copy ~/.roamspace/storage &&
-  roamspace setup                   # a new machine also needs --save-key <file>
-roamspace machine add <machine>     # for each of your others
+  roamspace setup
+roamspace machine add <machine>
 ```
+
+A new machine also needs `--save-key <file>` for `setup`. Run `machine add` for each of your others.
 
 **After a breakdown, the copy is older than your work.** A workspace on another machine goes on and saves again. One that
 you created, moved or restarted after the copy cannot: it stops, or says that its record is gone. Its files stay on its
@@ -156,7 +158,8 @@ need another one to keep projects, sign-ins or budgets apart.
 ## Add a machine, move a workspace
 
 ```sh
-roamspace machine add my-server   # once, over SSH
+# Once, over SSH
+roamspace machine add my-server
 roamspace move demo my-server
 ```
 
@@ -266,8 +269,8 @@ that you have.
 2. **Set it up,** after `roamspace setup`. Choose a size that fits all workspaces, here 100 GB. It is taken from your disk at once.
 
    ```bash
-   (
-     set -e # Stops at the first error.
+   bash -ec ' # It stops at the first error.
+     PATH=$PATH:/usr/sbin:/sbin # For mkfs.btrfs on Debian.
      cd ~/.roamspace
      fallocate -l 100G workspaces.btrfs
      mkfs.btrfs workspaces.btrfs
@@ -286,7 +289,7 @@ that you have.
        cp "$lease" "workspaces/$name/"
      done
      systemctl --user start roamspace 2> /dev/null || true
-   )
+   '
    ```
 
 3. **Start** the workspaces that you released: `roamspace start demo`. Each comes back from its last save, as after a move.

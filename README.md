@@ -27,8 +27,10 @@ runs: `away --on my-server pnpm test`. That machine gets a copy of the project, 
 **Only commands go to the other machine. Your agents and their sign-ins stay in the workspace.**
 
 ```sh
-roamspace machine add my-server   # once, over SSH
-roamspace machine lend            # on my-server. Without Tailscale: --address <IPv4>
+# Once, over SSH
+roamspace machine add my-server
+# On my-server. Without Tailscale, name its IPv4 address with --address
+roamspace machine lend
 ```
 
 A machine that you add can read all your workspaces, so add only machines you trust.
@@ -45,7 +47,8 @@ go there. Agents can rent from [Boat](https://boat.dev), AWS and Google Cloud. Y
 DigitalOcean yourself.
 
 ```sh
-roamspace cloud add boat --key boat.key   # once
+# Once
+roamspace cloud add boat --key boat.key
 
 # Let agents in demo rent: at most $5 per calendar month, and two hours at a time. For more, they ask you in the chat
 roamspace cloud budget boat --month 5 --sizes small,default --hours 2 --for demo
@@ -64,7 +67,8 @@ You move it between two turns, and carry on in the same thread. In our tests, a 
 seconds.
 
 ```sh
-roamspace machine add my-server   # once. Add --share-login to copy your API keys
+# Once. Add --share-login to copy your API keys
+roamspace machine add my-server
 roamspace move demo my-server
 ```
 
@@ -83,7 +87,8 @@ an S3 bucket.
 ```sh
 # On another machine that you added
 roamspace start demo --continue-from-last-save
-roamspace connect demo --for you@example.com   # or --tailscale. First remove the old address
+# First remove the old address. Instead of --for, you can use --tailscale
+roamspace connect demo --for you@example.com
 ```
 
 **Was only a file or folder deleted?** Ask an agent to put it back from a save, or run `roamspace restore demo <path>`.
@@ -100,7 +105,8 @@ that you gave to `setup` are for all workspaces on a machine.
 
 ```sh
 roamspace create work
-roamspace connect work --for you@example.com   # or --tailscale
+# Or with --tailscale
+roamspace connect work --for you@example.com
 ```
 
 [Give a workspace an address](docs/guide.md#reach-a-workspace)
@@ -142,15 +148,20 @@ can have Docker instead. The first machine keeps the saves of all your workspace
 machines. You can also [use an S3 bucket](docs/guide.md#your-own-storage).
 
 ```sh
-mkdir -p ~/.local/bin && cd "$(mktemp -d)"
 base=https://github.com/rhernaus/roamspace/releases/latest/download
-curl -fsSLO $base/roamspace-linux-x64 -O $base/SHA256SUMS
-sha256sum --check SHA256SUMS && install -m 755 roamspace-linux-x64 ~/.local/bin/roamspace
+mkdir -p ~/.local/bin && new=$(mktemp -d) && cd "$new" &&
+  curl -fsSL --fail-early -O $base/roamspace-linux-x64 -O $base/SHA256SUMS &&
+  sha256sum --check SHA256SUMS && install -m 755 roamspace-linux-x64 ~/.local/bin/roamspace &&
+  export PATH="$HOME/.local/bin:$PATH"
+```
 
-roamspace setup --login ~/agents.env   # your API keys. With a subscription, leave out --login
+```sh
+# The file has your API keys. With a subscription, leave out --login
+roamspace setup --login ~/agents.env
 # Then make the disk with btrfs
 roamspace create demo
-roamspace connect demo --for you@example.com   # or --tailscale
+# Or with --tailscale
+roamspace connect demo --for you@example.com
 ```
 
 **Keep the save key that `setup` shows.** Without it, nobody can open your saves if you lose all your machines. [Every

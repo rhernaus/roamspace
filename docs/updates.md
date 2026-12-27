@@ -11,10 +11,10 @@ From 0.17.0 on, `roamspace update --all` does step 3 on all of them, after you r
 3. Install the new version. Your workspaces keep running.
 
    ```sh
-   cd "$(mktemp -d)"
    base=https://github.com/rhernaus/roamspace/releases/latest/download
-   curl -fsSLO $base/roamspace-linux-x64 -O $base/SHA256SUMS
-   sha256sum --check SHA256SUMS && install -m 755 roamspace-linux-x64 ~/.local/bin/roamspace &&
+   mkdir -p ~/.local/bin && new=$(mktemp -d) && cd "$new" &&
+     curl -fsSL --fail-early -O $base/roamspace-linux-x64 -O $base/SHA256SUMS &&
+     sha256sum --check SHA256SUMS && install -m 755 roamspace-linux-x64 ~/.local/bin/roamspace &&
      systemctl --user restart roamspace
    ```
 
