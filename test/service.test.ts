@@ -18,6 +18,12 @@ const NOW = Date.parse("2026-12-27T12:00:00Z");
 const HOUR = 3_600_000;
 const id = (name: string, i: number) => `${name === "demo" ? "d" : "e"}${String(i).padStart(63, "0")}`;
 
+/** On btrfs, the service closes the folder with the disks. */
+const clean = (home: string) => {
+  for (const name of NodeFS.readdirSync(NodePath.join(home, "workspaces"))) NodeFS.chmodSync(NodePath.join(home, "workspaces", name, "states"), 0o700);
+  NodeFS.rmSync(home, { recursive: true, force: true });
+};
+
 it.effect(
   "the service deletes the old saves that the owner does not want, of what runs here and of what rests here",
   () =>
@@ -137,7 +143,7 @@ it.effect(
         assert.isAbove(made, count, "and it is still saved after that");
         assert.strictEqual(overlaps, "");
       }).pipe(Effect.scoped, Effect.provide(WorkspaceMachine.layer({ home }).pipe(Layer.provideMerge(ports))));
-      NodeFS.rmSync(home, { recursive: true, force: true });
+      clean(home);
     }),
   60_000,
 );
