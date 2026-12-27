@@ -1245,7 +1245,8 @@ const make = Effect.fn("WorkspaceHost.make")(function* (options: {
   const localNames = Effect.gen(function* () {
     const names: string[] = [];
     for (const entry of yield* fs.readDirectory(options.directory))
-      if (yield* fs.exists(path.join(options.directory, entry, "lease.json"))) names.push(entry);
+      // One that cannot be read must not hide the others: the service would leave them all alone.
+      if (yield* Effect.orElseSucceed(fs.exists(path.join(options.directory, entry, "lease.json")), () => false)) names.push(entry);
     return names;
   }).pipe(Effect.orElseSucceed(() => []));
 

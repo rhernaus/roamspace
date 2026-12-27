@@ -1136,6 +1136,8 @@ it.effect("one workspace is looked up without the others, and nothing that all o
       yield* fs.symlink("loop", `${a.disk}/loop`);
       world.offline.add("a");
       assert.lengthOf((yield* a.one()).workspaces, 1);
+      // The service goes by this too.
+      assert.lengthOf((yield* a.all).workspaces, 1);
       world.offline.delete("a");
       yield* fs.remove(`${a.disk}/loop`);
       // Without an answer, only the machine that has it knows it, and both say why.

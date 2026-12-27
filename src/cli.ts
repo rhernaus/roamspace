@@ -1593,7 +1593,7 @@ const joinCommand = Command.make("join", homeFlag).pipe(
 
 const refreshCommand = Command.make("refresh", homeFlag).pipe(
   Command.unlisted,
-  Command.withHandler((flags) => 
+  Command.withHandler((flags) =>
     withMachine(flags, (machine) =>
       Effect.flatMap(machine.refresh, (off) => Effect.forEach(off, (name) => Console.log(`${name} is switched off here, so it stays off.`), { discard: true })),
     ),
