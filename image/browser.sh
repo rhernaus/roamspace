@@ -3,6 +3,9 @@
 # for all agents and later sessions. Only one browser can use that at a time, and would show the pages of all. So who comes
 # second gets a copy, with the sign-ins of now, until its screen ends.
 kept=/state/browser lock=/tmp/cache/roamspace/browser
+# With this bus, Chrome asks systemd to take it out of its screen's slice. Then the memory limit is not for it, and it does
+# not end with its screen.
+export DBUS_SESSION_BUS_ADDRESS=disabled:
 case " $* " in
   *" --headless"* | *" --user-data-dir"*) ;;
   *) n=${DISPLAY#:1} n=${n%.0}

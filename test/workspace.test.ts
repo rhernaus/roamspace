@@ -456,7 +456,14 @@ describe.skipIf(IMAGE === undefined || DISK === undefined)("a workspace", () => 
     await third.use("open_url", { url: "data:text/html,<title>Only of the third</title>" });
     await shows(third, "Only of the third");
     assert.notInclude((await second.use("windows")).text, "Only of the third");
-    for (const one of [third, second]) one.end();
+    // Chrome would leave the slice of its screen by itself, and with that also its memory limit.
+    assert.match(sh("cat /proc/$(pgrep -fo -- '--user-data-dir=/tmp/cache/screens/[0-9]+ ')/cgroup"), /\/screen-\d+\.slice\//u);
+    // One from an agent's own shell is not in a slice. Its copy goes too, also while it still writes.
+    const fourth = agent("fourth");
+    await fourth.use("screen_info");
+    sh(`CLAUDE_CODE_SESSION_ID=fourth bash -c 'setsid google-chrome "data:text/html,<title>Of the fourth</title>" > /dev/null 2>&1 &'`);
+    await shows(fourth, "Of the fourth");
+    for (const one of [fourth, third, second]) one.end();
     assert.isTrue(await gone());
     assert.strictEqual(sh("ls /tmp/cache/screens | wc -l; ls /state/browser | grep -c Default; pkill -f 4567"), "0\n1");
   });
