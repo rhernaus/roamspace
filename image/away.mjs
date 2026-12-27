@@ -1234,10 +1234,12 @@ const allDetached = () =>
 
 /** What is known about it, and whether it still runs. */
 const look = (id) => {
-  let isThere = false;
+  const { pid } = readRecord(id);
+  // It writes its number itself, as the first thing that it does.
+  let isThere = pid === undefined;
   try {
     // After a restart, the number can be of another program.
-    isThere = fs.readFileSync(`/proc/${readRecord(id).pid}/cmdline`, "utf8").includes(id);
+    isThere ||= fs.readFileSync(`/proc/${pid}/cmdline`, "utf8").includes(id);
   } catch {}
   // Read after that, because it can have ended in between.
   const known = readRecord(id);
@@ -1257,20 +1259,40 @@ const showDetached = () => {
   }
 };
 
-/** Starts the same `away` again, in a session of its own, so that it goes on when whoever called this is stopped. */
+/**
+ * Starts the same `away` again, as a job of the user's systemd. A process of its own is not enough: when a session of
+ * Claude Code closes, T3 Code ends all that it started. It also finds that by a variable of T3 Code, so those stay here.
+ * False if this systemd does not run. Then the job is only in a session of its own.
+ */
+const startJob = async (id, args) => {
+  const job = [process.execPath, process.argv[1], "--as", id, ...args];
+  // Only the names: the value for `--env` must not be in a list of processes.
+  const names = Object.keys(plainEnv).filter((name) => /^[a-z_]\w*$/iu.test(name) && !name.startsWith("T3CODE_"));
+  const output = ["Output", "Error"].flatMap((one) => ["-p", `Standard${one}=append:${logOf(id)}`]);
+  const how = ["--user", "--collect", "--same-dir", "--expand-environment=no", `--unit=away-${id}`, ...output];
+  try {
+    await call("systemd-run", [...how, ...names.flatMap((name) => ["-E", name]), "--", ...job]);
+    return true;
+  } catch {
+    const log = fs.openSync(logOf(id), "a");
+    spawn(job[0], job.slice(1), { detached: true, stdio: ["ignore", log, log] });
+    return false;
+  }
+};
+
 const detach = async (args, command) => {
   fs.mkdirSync(LOGS, { recursive: true });
   for (const old of allDetached().filter((one) => Date.now() - readRecord(one).started > KEEP_LOGS_MS))
     for (const file of [logOf(old), recordOf(old)]) fs.rmSync(file, { force: true });
   const id = randomUUID().slice(0, 8);
-  const log = fs.openSync(logOf(id), "w");
-  const child = spawn(process.execPath, [process.argv[1], "--as", id, ...args], { detached: true, stdio: ["ignore", log, log] });
-  record(id, { pid: child.pid, command, started: Date.now() });
+  fs.writeFileSync(logOf(id), "");
+  record(id, { command, started: Date.now() });
   print(id);
+  const isJob = await startJob(id, args);
   let now = look(id);
   for (; now.runs && !now.at; now = look(id)) await sleep(200);
   if (now.at) {
-    say(`this ${now.doing} now. Get its output and outcome with \`away --wait ${id}\`. A restart of this workspace ends it.`);
+    say(`this ${now.doing} now. Get its output and outcome with \`away --wait ${id}\`. A restart of this workspace${isJob ? "" : " or the end of your session"} ends it.`);
     return 0;
   }
   process.stderr.write(fs.readFileSync(logOf(id)));
@@ -1304,6 +1326,7 @@ const stopDetached = async (id) => {
 const main = async (args) => {
   if (args[0] === "--as") {
     own = args[1];
+    note({ pid: process.pid });
     process.on("exit", (code) => note({ code, ended: Date.now() }));
     args = args.slice(2);
   }

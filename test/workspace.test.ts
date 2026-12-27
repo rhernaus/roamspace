@@ -496,6 +496,12 @@ describe.skipIf(IMAGE === undefined || DISK === undefined)("a workspace", () => 
     assert.include(job.errors, "/state/logs/convert.log");
     assert.isTrue(await until(() => sh("grep -c Ended /state/logs/convert.log") === "1"));
     assert.match(sh("cat /state/logs/convert.log"), /^one\ntwo\nEnded: exit-code, exit code 4, at /u);
+    // A command of `away` in the background is a job too, with the variables from here, except those by which T3 Code finds it.
+    const away = inside("bash", "-c", `T3CODE_CLAUDE_CLI=x TOKEN='a $b %h' away --detach --env TOKEN 'echo "$TOKEN \${T3CODE_CLAUDE_CLI-gone}"; ps -o comm= -p $(ps -o ppid= -p $PPID); exit 4'`);
+    assert.strictEqual(away.status, 0, away.errors);
+    const waited = inside("bash", "-c", `away --wait ${away.out}`);
+    assert.strictEqual(waited.status, 4, waited.errors);
+    assert.include(waited.out, "\na $b %h gone\nsystemd\naway: ran here, exit code 4.");
     // The same name again, although that one failed, and one with a slash.
     assert.strictEqual(inside("bash", "-c", "systemd-run --user --unit=convert true && systemd-run --user --unit=a/b true").status, 0);
     assert.isTrue(await until(() => sh("grep -c 'Ended: success' /state/logs/convert.log /state/logs/a-b.log") === "/state/logs/convert.log:1\n/state/logs/a-b.log:1"));

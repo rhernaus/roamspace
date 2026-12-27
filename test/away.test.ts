@@ -63,6 +63,9 @@ while [ "$1" != there ]; do shift; done; shift; echo "$*" >> "${world}/calls"; e
   script("enter", `[[ "$1" = docker* ]] && exec bash -c "$1"; exec bash -c "docker exec -i away $1"`);
   script("docker", `shift 3; export AWAY_PREFIX="${there}"; exec "$@"`);
   script("away", `exec "${process.execPath}" "${AWAY}" "$@"`);
+  // A job of it has its own variables, and those that are named.
+  script("systemd-run", `given=(); while [ "$1" != -- ]; do case "$1" in -E) given+=("$2=\${!2}"); shift;; StandardOutput=append:*) log=\${1#*:};; esac; shift; done; shift
+env -i "\${given[@]}" setsid --fork "$@" < /dev/null >> "$log" 2>&1`);
   // Not with mkdir: the one of Ubuntu 26.04 lets two of them win.
   if (!HAS_FLOCK)
     script("flock", `[ "$1" = --close ] && shift; until (set -C; : > "$1.held") 2> /dev/null; do sleep 0.05; done; trap 'rm -f "$1.held"' EXIT; "\${@:2}"`);
@@ -2111,7 +2114,7 @@ const detach = (...args: string[]) => {
   const { code, out, said } = away(["--detach", ...args]);
   assert.strictEqual(code, 0, said);
   assert.match(out, /^[0-9a-f]{8}$/u);
-  assert.include(said, `Get its output and outcome with \`away --wait ${out}\`. A restart of this workspace ends it.`);
+  assert.include(said, `Get its output and outcome with \`away --wait ${out}\`. A restart of this workspace`);
   return { id: out, said };
 };
 
@@ -2125,7 +2128,7 @@ const statusAlone = () => {
 it("runs a command in the background, and gives its output and exit code to who asks later", () => {
   env.AWAY_READY_MS = "1000";
   const { id, said } = detach("--on", "one", "echo first; until [ -e go ]; do sleep 0.1; done; echo second; exit 3");
-  assert.match(said, /^away: this runs on one now\./u);
+  assert.match(said, /^away: this runs on one now\..* A restart of this workspace ends it\.$/u);
   const early = away(["--wait", id]);
   assert.strictEqual(early.code, 75);
   assert.match(early.said, new RegExp(`^away: it still runs on one, for \\d+ s\\. Go on with \`away --wait ${id}\`\\. Its last output:$`, "u"));
@@ -2143,13 +2146,19 @@ it("runs a command in the background, and gives its output and exit code to who 
   assert.include(nothing.said, "dist/none does not exist.\naway: nothing ran");
   assert.include(away(["--wait", "00000000"]).said, "there is no command 00000000");
   assert.strictEqual(away(["--wait"]).code, 64);
-  // Without another machine, it runs here.
+  // Without another machine, it runs here, with the variables from here. T3 Code ends what has its own ones.
   fs.rmSync(path.join(dir, "ssh_config"));
-  const here = detach("pwd; exit 4");
+  Object.assign(env, { MINE: "a  b", T3CODE_CLAUDE_CLI: "x" });
+  const here = detach('pwd; echo "$MINE ${T3CODE_CLAUDE_CLI-gone}"; exit 4');
   assert.match(here.said, /^away: this runs here now\./u);
   const ended = away(["--wait", here.id]);
   assert.strictEqual(ended.code, 4);
-  assert.include(ended.out, `\n${home}\naway: ran here, exit code 4.`);
+  assert.include(ended.out, `\n${home}\na  b gone\naway: ran here, exit code 4.`);
+  // Without the user's systemd, it can end with the session.
+  script("systemd-run", "exit 1");
+  const plain = detach("echo done");
+  assert.include(plain.said, "or the end of your session ends it.");
+  assert.match(away(["--wait", plain.id]).out, /\ndone$/u);
 });
 
 it("goes on in the background when who started it is killed, also before the project is sent", async () => {
