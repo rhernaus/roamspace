@@ -249,11 +249,13 @@ const VERDICT = {
   additionalProperties: false,
 };
 /**
- * Runs in the workspace, because that has the sign-in, and roamspace never copies one. It starts from the image's
- * own program, in no project, and reads no settings or notes that an agent can write.
+ * Runs in the workspace, because that has the sign-in, and roamspace never copies one. It starts from a program
+ * that the workspace can only read, in no project, and without the settings and notes of an agent. After an update of
+ * roamspace, a workspace only has that program once it restarted.
  */
 export const REVIEWER = [
-  "/usr/bin/env", "PATH=/usr/local/bin:/usr/bin:/bin", "CLAUDE_CODE_DISABLE_CLAUDE_MDS=1", "/usr/local/bin/claude", "-p", "--model", "sonnet", "--tools", "",
+  "/usr/bin/env", "PATH=/usr/local/bin:/usr/bin:/bin", "CLAUDE_CODE_DISABLE_CLAUDE_MDS=1", "ROAMSPACE_REVIEWER=1",
+  "/bin/sh", "-c", 'own=/opt/roamspace/lib/claude; [ -x "$own" ] || own=/usr/local/bin/claude; exec "$own" "$@"', "reviewer", "-p", "--model", "sonnet", "--tools", "",
   "--setting-sources", "", "--strict-mcp-config", "--disable-slash-commands", "--no-session-persistence",
   "--system-prompt", REVIEW, "--output-format", "json", "--json-schema", JSON.stringify(VERDICT),
 ];
