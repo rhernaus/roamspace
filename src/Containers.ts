@@ -66,33 +66,46 @@ const HELPER = `mkdir -p /tmp/run && grep ^nameserver /etc/resolv.conf > /tmp/dn
 ${ROOTLESSKIT} --port-driver=builtin sh -c "$1"`;
 /** Where Docker looks for volumes, and where the helper has the ones on the disk of the workspace. */
 const [IN_DOCKER, ON_DISK] = ["/images/volumes", "/volumes"];
+/** What has to stay free for the other workspaces, in kB. As ROOM_LEFT in Host.ts. */
+const ROOM_LEFT_KB = 1024 ** 2;
 /**
  * Before 0.19.0, volumes were beside the images, where no save had them. This takes them along to the disk, one by one, before
  * Docker starts. A stop at any moment loses nothing, and the next start goes on: a volume only goes once the disk has all of it.
- * It first notes under which name, because another machine can have made one with the same. Docker's own list has the labels, which
- * Compose needs. Volumes that are not in it work without.
+ * A name does not tell that, because another machine can have made one with the same. So each gets a mark, which its copy has too.
+ * Docker's own list has the labels, which Compose looks at. If the disk has a list already, the other one stays where it is:
+ * volumes work without.
  */
 export const takeAlong = (from: string, to: string) => `at=${from} new=${to}
+fail() { rm -rf $new/.next; echo "$1"; exit 1; }
 # An agent could put anything there.
-[ ! -L $at ] && [ -d $at ] || { rm -rf $at && mkdir $at; }
-cd $at
-rm -rf .gone $new/.next
-take() { cp -a --reflink=auto "$1" $new/.next && rm -f $new/.next/.as && sync -f $new/.next && mv -T $new/.next "$2" && sync -f $new; }
-for one in *; do
+[ ! -L $at ] && [ -d $at ] || { rm -rf $at && mkdir $at; } || exit 1
+cd $at && rm -rf .gone .try $new/.next || fail "The volumes from before 0.19.0 cannot be read."
+# On the same file system, a copy shares its room.
+shares=
+echo 1 > .try && cp --reflink=always .try $new/.next 2> /dev/null && shares=yes
+rm -rf .try $new/.next
+take() {
+  need=$(du -sk "$1" | cut -f1) free=$(df -k --output=avail $new | tail -n 1)
+  [ -n "$shares" ] || [ $((need + ${ROOM_LEFT_KB})) -le $((free)) ] ||
+    fail "The volume \${1#./} from before 0.19.0 needs $((need / 1024 + 1)) MB on the disk of the workspace, where ${ROOM_LEFT_KB / 1024} MB have to stay free, and only $((free / 1024)) MB are free now."
+  cp -a --reflink=auto "$1" $new/.next && sync -f $new/.next && mv -T $new/.next "$2" ||
+    fail "The volume \${1#./} from before 0.19.0 cannot be copied to the disk of the workspace. Is that full?"
+}
+for one in ./*; do
   [ ! -L "$one" ] && [ -d "$one/_data" ] || continue
-  if [ ! -s "$one/.as" ]; then
-    as=$one n=0
-    while [ -e "$new/$as" ]; do n=$((n + 1)) as=$one.old-$n; done
-    echo "$as" > "$one/.as-next" && mv "$one/.as-next" "$one/.as" || exit 1
+  # On the disk first, or a loss of power makes a second copy.
+  [ -s "$one/.roamspace" ] || { cat /proc/sys/kernel/random/uuid > "$one/.new" && mv -T "$one/.new" "$one/.roamspace" && sync -f .; } || fail "The volume \${one#./} cannot be marked. Is the disk of Podman full?"
+  copy=
+  for made in $new/*; do ! cmp -s "$one/.roamspace" "$made/.roamspace" || copy=$made; done
+  if [ -z "$copy" ]; then
+    copy=$new/\${one#./} n=0
+    while [ -e "$copy" ] || [ -L "$copy" ]; do n=$((n + 1)) copy=$new/\${one#./}.old-$n; done
+    take "$one" "$copy"
   fi
-  read -r as < "$one/.as"
-  [ -e "$new/$as" ] || take "$one" "$new/$as" || { echo "The volume $one cannot be copied to the disk of the workspace. Is that full?"; exit 1; }
-  mv -T "$one" .gone && rm -rf .gone || exit 1
+  # Also if an earlier try made the copy: only this says that it is there.
+  sync -f $new && mv -T "$one" .gone && rm -rf .gone "$copy/.roamspace" || fail "The volume \${one#./} cannot be moved to the disk of the workspace."
 done
-if [ ! -L metadata.db ] && [ -f metadata.db ]; then
-  [ -e $new/metadata.db ] || take metadata.db $new/metadata.db || exit 1
-  rm metadata.db
-fi`;
+[ -L metadata.db ] || [ ! -f metadata.db ] || [ -e $new/metadata.db ] || take ./metadata.db $new/metadata.db`;
 // Its own DNS relay only asks the first server, so the workspace's servers come before it.
 const DOCKERD = `{ cat /tmp/dns; grep -v ^nameserver /etc/resolv.conf; echo nameserver 10.0.2.3; } > /tmp/resolv
 cat /tmp/resolv > /etc/resolv.conf
