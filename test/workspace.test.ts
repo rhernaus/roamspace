@@ -439,6 +439,7 @@ describe.skipIf(IMAGE === undefined || DISK === undefined)("a workspace", () => 
   });
 
   it("keeps the sign-ins of the browser on a screen, and gives a second agent a copy", { timeout: 600_000 }, async () => {
+    await keepScreens(3);
     // A site that knows who was there before.
     const site = `require("http").createServer((asked, answer) => { const who = new URL(asked.url, "http://x").searchParams.get("who"); if (who) answer.setHeader("set-cookie", "who=" + who + "; Max-Age=99999"); answer.setHeader("content-type", "text/html"); answer.end("<title>Site knows " + (asked.headers.cookie || "nobody") + "</title>"); }).listen(4567)`;
     sh(`setsid node -e '${site}' > /dev/null 2>&1 &`);
@@ -508,7 +509,8 @@ describe.skipIf(IMAGE === undefined || DISK === undefined)("a workspace", () => 
     }
     assert.match(sh("cat /proc/$(cut -d' ' -f2 /tmp/cache/roamspace/browser)/cgroup"), /\/screen-\d+\.slice\//u);
     for (const one of [next, back]) one.end();
-    sh("pkill -f 4567; systemctl --user restart screens");
+    sh("systemctl --user restart screens");
+    sh("pkill -f 4567"); // this ends its own shell too
     assert.isTrue(await gone());
   });
 
@@ -516,8 +518,8 @@ describe.skipIf(IMAGE === undefined || DISK === undefined)("a workspace", () => 
     spawnSync(engine, [...prefix, "exec", "-i", NAME, "sh", "-c", "cat > /tmp/model.mjs"], { input: fs.readFileSync("test/model.mjs") });
     const asked = (id: string, start: string) => {
       const commands = [`mkdir -p /tmp/roamspace-screens/by-session; echo :177 > /tmp/roamspace-screens/by-session/$${id}`, 'echo "[$DISPLAY $(type -t command_not_found_handle)]"'];
-      const script = `node /tmp/model.mjs "$@" > /tmp/model.out & until [ -s /tmp/model.out ]; do kill -0 $! || exit; sleep 0.1; done
-        port=$(head -1 /tmp/model.out); ${start} > /tmp/agent.out 2>&1 < /dev/null; kill $!; tail -1 /tmp/model.out; cat /tmp/agent.out >&2`;
+      const script = `out=$(mktemp); node /tmp/model.mjs "$@" > "$out" & until [ -s "$out" ]; do kill -0 $! || exit; sleep 0.1; done
+        port=$(head -1 "$out"); ${start} > /tmp/agent.out 2>&1 < /dev/null; kill $!; tail -1 "$out"; cat /tmp/agent.out >&2`;
       return inside("timeout", "300", "bash", "-c", script, "bash", ...commands);
     };
     // Without SHLVL, as T3 Code starts them. That is when Bash can skip the file that says it.
