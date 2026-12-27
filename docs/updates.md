@@ -55,6 +55,17 @@ T3 Code then continues the turn by itself, and tells the agent that it was cut s
 - **Keep the setting on** in T3 Code, also for each project: **Settings → Maintenance → Continue threads after restarts**.
 - **Not for a move:** `roamspace move` and `roamspace release` refuse while an agent is busy.
 
+## To 0.19.0
+
+New workspaces have [only the basics](guide.md#what-agents-can-change), and agents install what a project needs.
+
+- **Your existing workspaces keep all their software.** Only one from before 0.18.0 gets a new system at its first start, which is
+  such a small one. Its agents hear what is gone and how to install it.
+- **Restart each workspace after the update.** An older `away` sends no packages along, so commands on other machines can miss a
+  program that they had before.
+- **Only security fixes, Google Chrome, and Claude Code, Codex and OpenCode are updated by themselves now.** For [all else](guide.md#automatic-updates), agents hear
+  what waits.
+
 ## To 0.18.0
 
 Workspaces now need Podman and [a disk with btrfs](guide.md#a-disk-with-btrfs), with 5 GB of room for each. A machine that only lends
@@ -85,6 +96,7 @@ can keep Docker, and needs no btrfs. So first look what each machine with worksp
 
 | From | What changes |
 | --- | --- |
+| **0.19.0** | **New workspaces are smaller, and agents install what a project needs.** [What that changes for yours](#to-0190). What was installed in a workspace with `apt-get`, [the other machines get too](guide.md#what-goes-along). Of the system, only security fixes and Google Chrome [are updated by themselves](guide.md#automatic-updates), besides the agents. An agent hears once a day what else waits. A command that is not there says how to get it, and nothing installs itself anymore |
 | **0.18.1** | The first start of an older workspace takes `/state/cache` along. 0.18.0 left it behind. On [the screens of agents](guide.md#screens-for-agents), you can now paste from a Mac and type characters with Option, and Command+D no longer hides all windows. The memory limit of a screen now counts for its browser too |
 | **0.18.0** | **A workspace is now like a computer: every file stays, wherever it is, except in `/tmp`.** It needs [some steps on each machine](#to-0180). [Files and folders come back from old saves](guide.md#get-a-file-or-folder-back): agents do it with `workspace-restore`, and you with `roamspace restore`. Agents can also make a save with `workspace-save`. [`roamspace thin`](guide.md#delete-old-saves) deletes old saves in all workspaces, if you choose that. The sign-in of Claude Code and Codex moves along too, and [the browser on the screens of agents stays signed in](guide.md#screens-for-agents). After a restart, an agent's own services run again, and it hears that all else has stopped. You need no S3 bucket anymore: the first machine that you set up can keep [the storage of all workspaces](guide.md#your-own-storage) itself. That is now the default of `roamspace setup` on a new machine. Nothing changes if you have a bucket, and you cannot change from one to the other |
 | **0.17.0** | The image is Ubuntu 26.04 instead of Debian 12, with Google Chrome instead of Chromium. Some things need a step from you. **Postgres** is version 18: write out a database in `/state` with `pg_dumpall` before the restart, and read it into a new one after. **Python** is 3.14: make virtual environments again that were made with the system's Python, and install `pip` packages again. The same goes for tools that `uv` installed with it: `uv tool upgrade --all --reinstall`. **The MySQL client** is that of MySQL, and not of MariaDB. **Your own image** must be made again. New: a workspace [updates itself](guide.md#automatic-updates), `roamspace update`, `roamspace doctor`, `roamspace status`, `roamspace screens` with a main screen, and `roamspace connect --ssh`. The screens of agents have a bar with a menu. `/tmp` is on the disk instead of in memory |

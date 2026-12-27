@@ -1,33 +1,31 @@
 #!/bin/bash
-# A command that is not there. Well-known tools are installed and run, by their exact name only. For what Ubuntu has, this
-# says how to get it.
-name=$1 tool=
+# A command that is not there. This only says how to get it.
+name=$1 tool=$1 lib=/opt/roamspace/lib where=
+# In the two of Postgres, there are only wrappers for the real programs.
+packages=$(awk -v name="$name" '$1 == name {print $2}' $lib/commands 2> /dev/null | head -n 4 | sed 's/^\(postgresql\(-client\)\?\)-common$/\1/')
+case $name:$packages in
+  # Ubuntu names no package for these, because they are not in PATH.
+  initdb: | postgres: | pg_*:) packages=postgresql where=". Then it is in /usr/lib/postgresql/18/bin" ;;
+esac
 case $name in
-  act | actionlint | age | ast-grep | btop | buf | consul | cosign | 'delta' | deno | dive | doctl | dotnet | duckdb | flyctl | gitleaks | gradle | hadolint | helm | \
-    java | julia | k3d | k9s | kind | kubectl | kustomize | minikube | nomad | osv-scanner | packer | pandoc | poetry | protoc | rclone | restic | \
-    ruff | semgrep | sops | terraform | tokei | trivy | usql | vault | watchexec | yt-dlp | zig) tool=$name ;;
+  # This one of Ubuntu is for telephones.
+  gsutil) tool=gcloud packages= ;;
+  # Where mise has another name for it.
+  gofmt) tool=go ;;
   javac | jar | keytool) tool=java ;;
   mvn) tool=maven ;;
   cargo | rustc | rustup | rustfmt) tool=rust ;;
-  aws) tool=awscli ;;
+  bunx) tool=bun ;;
   az) tool=azure-cli ;;
-  gcloud | gsutil) tool=gcloud ;;
   tofu) tool=opentofu ;;
 esac
-if [ -n "$tool" ] && [ -z "${ROAMSPACE_MISSING:-}" ]; then
-  export ROAMSPACE_MISSING=1 # Not again, if it is still not there afterwards.
-  echo "$name is not here yet. Installing it with: mise use -g $tool@latest" >&2
-  if flock "/tmp/missing-$(id -u).lock" mise use -g "$tool@latest" >&2 && command=$(mise which "$name" 2> /dev/null); then
-    unset ROAMSPACE_MISSING
-    shift
-    exec mise x -- "$command" "$@"
-  fi
-fi
+timeout 10 mise registry -- "$tool" > /dev/null 2>&1 || tool=
 echo "$name: command not found" >&2
-packages=$(awk -v name="$name" '$1 == name {print $2}' /opt/roamspace/lib/commands 2> /dev/null | head -n 4 | paste -sd' ')
+# With what Ubuntu says about it, because that can be another program with the same name.
+about() { awk -F '\t' -v name="$1" '$1 == name {print " (" $2 ")"}' $lib/descriptions 2> /dev/null; }
 case $packages in
-  '') echo "Ubuntu has no such command. Look for it with \`apt-cache search\` or \`mise registry\`, or use \`npx\` or \`uvx\`." >&2 ;;
-  *' '*) echo "It is in these packages: $packages. Install one with: apt-get install -y <package>" >&2 ;;
-  *) echo "Install it with: apt-get install -y $packages" >&2 ;;
-esac
+  '') if [ -n "$tool" ]; then echo "Install it with: mise use -g $tool"; else echo "Neither Ubuntu nor mise has a command with this name. Look for it with \`apt-cache search\` or \`mise search\`, or use \`npx\` or \`uvx\`."; fi ;;
+  *$'\n'*) echo "It is in these packages: $(for one in $packages; do printf '%s, ' "$one$(about "$one")"; done | sed 's/, $//'). Install one with: apt-get install -y <package>${tool:+, or: mise use -g $tool}" ;;
+  *) echo "Install it with: apt-get install -y $packages$(about "$packages")${tool:+, or: mise use -g $tool}$where" ;;
+esac >&2
 exit 127

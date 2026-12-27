@@ -2,35 +2,24 @@
 # `create` copies it to the disk of a workspace, where every file stays. From then on, that is a system of its own. Only what is
 # in /opt/roamspace comes from the newest image at each start, and cannot be changed there.
 FROM docker.io/library/ubuntu:26.04@sha256:a8417def3fc37c2d8cf513fe69ef871d415a45a27847779fae461c5047710edd
-# What agents often need. They add the rest with sudo, apt-get, mise, uv and npm. The last lines are what browsers and the
-# screens of agents need.
+# What roamspace, T3 Code and nearly every project need. Agents add what their own project needs, as agents.md tells them, and
+# `away` brings that along to other machines. Claude Code reads a PDF with poppler-utils. The last lines are what browsers and
+# the screens of agents need.
 ENV DEBIAN_FRONTEND=noninteractive
-RUN apt-get update && apt-get install -y --no-install-recommends postgresql-common \
-    && sed -i 's/^#\?create_main_cluster.*/create_main_cluster = false/' /etc/postgresql-common/createcluster.conf \
-    && apt-get install -y --no-install-recommends \
-    ca-certificates curl git git-lfs gnupg jq openssh-client openssh-server procps psmisc python3 ripgrep tini \
-    bc bind9-dnsutils bzip2 fd-find file gettext-base iproute2 less lsof nano netcat-openbsd patch poppler-utils \
-    python-is-python3 python3-dev python3-venv rsync shellcheck strace tmux tree unzip vim-tiny wget xz-utils zip zstd \
-    build-essential autoconf bison clang cmake libclang-dev lld ninja-build pkg-config re2c \
-    libbz2-dev libcurl4-openssl-dev libffi-dev libgmp-dev libicu-dev liblzma-dev libonig-dev libpng-dev \
-    libpq-dev default-libmysqlclient-dev libreadline-dev libsqlite3-dev libssl-dev libxml2-dev libxslt1-dev \
-    libyaml-dev libzip-dev zlib1g-dev \
-    default-mysql-client postgresql redis-server redis-tools sqlite3 ffmpeg imagemagick \
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    ca-certificates curl git git-lfs gnupg jq openssh-client openssh-server procps psmisc python3 ripgrep sudo tini \
+    bind9-dnsutils bzip2 fd-find file iproute2 iputils-ping less libcap2-bin lsof nano netcat-openbsd patch poppler-utils \
+    rsync tmux tree unzip wget xz-utils zip zstd \
+    build-essential pkg-config python-is-python3 python3-pip python3-venv \
     libnss3 libglib2.0-0t64 libatk1.0-0t64 libatk-bridge2.0-0t64 libatspi2.0-0t64 libdbus-1-3 libx11-6 libxcb1 \
     libxcomposite1 libxdamage1 libxext6 libxfixes3 libxrandr2 libxkbcommon0 libgbm1 libasound2t64 libexpat1 \
     libcairo2 libcups2t64 libdrm2 libgtk-3-0t64 libpango-1.0-0 xauth xvfb \
     fontconfig fonts-dejavu-core fonts-ipafont-gothic fonts-liberation fonts-noto-color-emoji fonts-noto-core \
     fonts-noto-mono fonts-unifont fonts-wqy-zenhei \
-    bsdextrautils cloc gdb inotify-tools iputils-ping libcap2-bin lsb-release socat sudo time uuid-runtime xclip xxd \
-    python3-pil python3-pip python3-requests python3-tk python3-websockets python3-yaml libsecret-1-dev \
-    at-spi2-core python3-pyatspi x11-xserver-utils \
-    libgl1-mesa-dri libvulkan1 mesa-utils mesa-vulkan-drivers vulkan-tools \
-    dbus-user-session feh openbox tigervnc-standalone-server tigervnc-tools tint2 x11-utils xdotool xterm \
-    && ln -s /usr/bin/fdfind /usr/local/bin/fd && ln -s /usr/lib/postgresql/*/bin/* /usr/local/bin/ 2> /dev/null; \
-    rm -rf /etc/ssh/ssh_host_* && initdb --version
-# Ubuntu's own core commands are new ones in Rust. Scripts expect GNU's. After all others, which would undo it.
-RUN apt-get install -y --allow-remove-essential coreutils-from-gnu coreutils-from-uutils- \
-    && stat --version | grep GNU && rm -rf /var/lib/apt/lists/*
+    libgl1-mesa-dri libvulkan1 mesa-vulkan-drivers \
+    at-spi2-core dbus-user-session feh imagemagick openbox tigervnc-standalone-server tigervnc-tools tint2 x11-utils \
+    x11-xserver-utils xdotool xterm \
+    && ln -s /usr/bin/fdfind /usr/local/bin/fd && rm -rf /etc/ssh/ssh_host_* /var/lib/apt/lists/*
 RUN get() { curl -fsSLo /tmp/dl "$1" && echo "$2  /tmp/dl" | sha256sum -c -; } \
     && get https://github.com/cli/cli/releases/download/v2.108.0/gh_2.108.0_linux_amd64.tar.gz \
        09e70fd99387e52be0194131aafbac111d3404970ccc0a936f77654bba5f691e \
@@ -41,9 +30,6 @@ RUN get() { curl -fsSLo /tmp/dl "$1" && echo "$2  /tmp/dl" | sha256sum -c -; } \
     && get https://github.com/astral-sh/uv/releases/download/0.14.0/uv-x86_64-unknown-linux-gnu.tar.gz \
        5ef099434875a9c9178db4c6d058b829f9b0619aaf9258ee38dec848acc216b9 \
     && tar xzf /tmp/dl -C /usr/local/bin --strip-components=1 \
-    && get https://github.com/mikefarah/yq/releases/download/v4.55.1/yq_linux_amd64 \
-       6e92be74575f4a03255b0aff9f7fcba37071a26c955387d4f62ca21ed4e190e9 \
-    && install -m 755 /tmp/dl /usr/local/bin/yq \
     && get https://github.com/jdx/mise/releases/download/v2026.12.15/mise-v2026.12.15-linux-x64 \
        4c77424757584f22625ded67881298f1a7131da2284ad60aab6b765f24c96b2d \
     && install -m 755 /tmp/dl /usr/local/bin/mise \
@@ -51,19 +37,6 @@ RUN get() { curl -fsSLo /tmp/dl "$1" && echo "$2  /tmp/dl" | sha256sum -c -; } \
        32689f18d6abe96bc6530828a6bd0b9ae33bda07c083a6575ed255b5a8f2e903 \
     && mkdir -p /opt/roamspace/share/novnc && tar xzf /tmp/dl -C /opt/roamspace/share/novnc --strip-components=1 && rm /tmp/dl
 # For projects that ask for no version. What mise installs for a project comes first in PATH.
-RUN get() { curl -fsSLo /tmp/dl "$1" && echo "$2  /tmp/dl" | sha256sum -c -; } \
-    && get https://go.dev/dl/go1.27.5.linux-amd64.tar.gz \
-       174b28eaedab04ef98bf14ee72d24122d14f66fcde618c76028b61d9f88fff91 \
-    && tar xzf /tmp/dl -C /usr/local && ln -s /usr/local/go/bin/go /usr/local/go/bin/gofmt /usr/local/bin/ \
-    && get https://github.com/oven-sh/bun/releases/download/bun-v1.5.0/bun-linux-x64-baseline.zip \
-       95e57eecbe15d4570b0353bad0e9eee33656c8a4e533aee867781adbe2da701d \
-    && unzip -qj /tmp/dl '*/bun' -d /usr/local/bin && ln -s bun /usr/local/bin/bunx \
-    && get https://github.com/casey/just/releases/download/1.60.0/just-1.60.0-x86_64-unknown-linux-musl.tar.gz \
-       c8f0c3c43a4ad4061857a491dce23427f2828f24cff2ebb6dd8d8024ba79a131 \
-    && tar xzf /tmp/dl -C /usr/local/bin just \
-    && get https://github.com/sharkdp/hyperfine/releases/download/v2.0.0/hyperfine-v2.0.0-x86_64-unknown-linux-musl.tar.gz \
-       38e59087bd65520930a13cf513d8a493b7043741e8ad62349a8a9929eb61bc5c \
-    && tar xzf /tmp/dl -C /usr/local/bin --strip-components=1 --wildcards '*/hyperfine' && rm /tmp/dl
 RUN curl -fsSLo /tmp/node https://nodejs.org/dist/v24.20.0/node-v24.20.0-linux-x64.tar.xz \
     && echo "2f2c0da162318f0de47665410c7c8c2ed3d36c8f3105de4bbc61176c70a7cbf2  /tmp/node" | sha256sum -c - \
     && tar xJf /tmp/node -C /usr/local --strip-components=1 --exclude='*.md' --exclude='*/LICENSE' && rm /tmp/node && node --version
@@ -151,6 +124,7 @@ COPY --chmod=755 session.sh /opt/roamspace/lib/session
 COPY --chmod=440 sudoers /etc/sudoers.d/roamspace
 # Links, so that a workspace gets the newest ones too. Claude Code reads the note besides the user's own file, and start.sh
 # gives Codex its copy. The commands are also where older versions had them, which some settings in /state name.
+# The list of packages is not a program of roamspace: it belongs to this system, and says to `away` what was installed later.
 RUN cd /opt/roamspace && mv lib/bash-env.sh lib/bash-env && cp /usr/bin/tini bin/tini \
     && ln -s workspace-save bin/workspace-restore && ln -s apt-get bin/apt && ln -s apt-get bin/apt-cache \
     && for name in service systemd-run journalctl; do ln -s systemctl bin/$name; done && ln -s /opt/roamspace/bin/* /usr/local/bin/ \
@@ -161,5 +135,9 @@ RUN cd /opt/roamspace && mv lib/bash-env.sh lib/bash-env && cp /usr/bin/tini bin
     && sed -i '1i [ -n "${CLAUDE_CONFIG_DIR:-}" ] || . /etc/profile.d/roamspace.sh # a command over SSH' /etc/bash.bashrc && visudo -cq \
     && for part in main universe; do curl -fsS http://archive.ubuntu.com/ubuntu/dists/resolute/$part/cnf/Commands-amd64.xz | xz -dc; done \
        | awk '/^name: / {name = $2} /^commands: / {n = split($2, all, ","); for (i = 1; i <= n; i++) print all[i], name}' > lib/commands \
-    && grep -qx 'xxd xxd' lib/commands
+    && grep -qx 'xxd xxd' lib/commands \
+    && for part in main universe; do curl -fsS http://archive.ubuntu.com/ubuntu/dists/resolute/$part/binary-amd64/Packages.xz | xz -dc; done \
+       | awk 'NR == FNR {known[$2]; next} /^Package: / {name = $2} /^Description: / && name in known {print name "\t" substr($0, 14)}' lib/commands - > lib/descriptions \
+    && grep -q '^xxd	' lib/descriptions \
+    && mkdir -p /var/lib/roamspace && apt-mark showmanual > /var/lib/roamspace/packages && grep -qx git /var/lib/roamspace/packages
 ENTRYPOINT ["/opt/roamspace/bin/tini", "--", "/opt/roamspace/bin/start-workspace"]

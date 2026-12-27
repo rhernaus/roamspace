@@ -106,7 +106,7 @@ describe.skipIf(IMAGE === undefined || DISK === undefined || RESTIC === undefine
     const ready = process.env.WORKSPACE_SYSTEM; // see workspace.test.ts
     if (ready === undefined) await a!.use((_host, containers) => Effect.andThen(containers.fetch(image), containers.furnish(image, "demo", master)));
     else execFileSync("podman", ["unshare", "cp", "-a", "--reflink=always", ready, master]);
-    const large = "rm -rf usr/lib/llvm* usr/lib/gcc usr/local/go usr/local/bin/bun usr/local/lib/node_modules/@openai usr/local/lib/node_modules/@opencode opt/google usr/share/fonts usr/share/icons usr/share/doc usr/lib/x86_64-linux-gnu/dri";
+    const large = "rm -rf usr/lib/llvm* usr/lib/gcc usr/local/lib/node_modules/@openai usr/local/lib/node_modules/@opencode opt/google usr/share/fonts usr/share/icons usr/share/doc usr/lib/x86_64-linux-gnu/dri";
     execFileSync("podman", ["unshare", "sh", "-c", `cd "$1" && ${large}`, "sh", path.join(master, "system")]);
   }, 600_000);
   afterAll(async () => {
@@ -120,7 +120,7 @@ describe.skipIf(IMAGE === undefined || DISK === undefined || RESTIC === undefine
     await a!.use((host) => host.start({ name: "one", create: { image } }));
     a!.inside("one", `sudo bash -ec '
       useradd -m bob; echo his > /home/bob/note; chown bob /home/bob/note; chmod 600 /home/bob/note
-      mkdir /data; echo mine > /data/file; ln /data/file /data/same; echo setting > /etc/my-setting; rm /usr/bin/bc; mkfifo /data/pipe'
+      mkdir /data; echo mine > /data/file; ln /data/file /data/same; echo setting > /etc/my-setting; rm /usr/bin/tree; mkfifo /data/pipe'
       echo cached > /tmp/cache/x; mkdir -p /state/workspaces/site; echo work > /state/workspaces/site/a`);
     // The first save is of a workspace that runs, and the second one has a change.
     const { id: first } = await a!.use((host) => host.save("one"));
@@ -138,7 +138,7 @@ describe.skipIf(IMAGE === undefined || DISK === undefined || RESTIC === undefine
     assert.deepStrictEqual([...was].filter((line) => !is.has(line) && !own.test(line)), []);
     assert.deepStrictEqual([...is].filter((line) => !was.has(line) && !own.test(line)), []);
     assert.isAbove(was.size, 10_000);
-    assert.strictEqual(b!.inside("one", "sudo cat /home/bob/note; sudo stat -c '%U %a %h' /home/bob/note /data/same; cat /etc/my-setting /state/workspaces/site/a; ls /tmp/cache/x /usr/bin/bc 2>/dev/null; ping -c1 -W2 127.0.0.1 | grep -c '1 received'; sudo id -u"), "his\nbob 600 1\nroot 644 2\nlater\nwork\nmore\n1\n0");
+    assert.strictEqual(b!.inside("one", "sudo cat /home/bob/note; sudo stat -c '%U %a %h' /home/bob/note /data/same; cat /etc/my-setting /state/workspaces/site/a; ls /tmp/cache/x /usr/bin/tree 2>/dev/null; ping -c1 -W2 127.0.0.1 | grep -c '1 received'; sudo id -u"), "his\nbob 600 1\nroot 644 2\nlater\nwork\nmore\n1\n0");
 
     // One file, for the owner of this machine, and one for the workspace.
     const [mine, theirs] = ["mine", "theirs"].map((name) => path.join(b!.home, name)) as [string, string];
@@ -177,7 +177,12 @@ describe.skipIf(IMAGE === undefined || DISK === undefined || RESTIC === undefine
     await a!.use((host) => host.start({ name: "old" }));
     assert.strictEqual(objects.get("old")!.record.version, 2);
     assert.strictEqual(a!.inside("old", "cat /state/workspaces/link/a /state/claude/note /state/cache/review/a.patch /state/workspaces/inner/b; ls -d /state/system 2> /dev/null; stat -c %U /state/workspaces/site/a"), "work\na note\na patch\nin a subvolumet3");
-    assert.strictEqual(a!.inside("old", "for i in $(seq 600); do [ -e /state/.packages-before-0.18.0 ] || break; sleep 0.5; done; ls /usr/games/cowsay /state/packages /state/.packages* 2> /dev/null; cat /state/system-note"), "/usr/games/cowsay\nIt has a new system since roamspace 0.18.0, and that does not have these packages: not-a-package-anymore.");
+    assert.strictEqual(a!.inside("old", "for i in $(seq 600); do [ -e /state/.packages-before-0.18.0 ] || break; sleep 0.5; done; ls /usr/games/cowsay /state/packages /state/.packages* 2> /dev/null; grep -o 'Gone are Go' /state/system-note; grep -o 'before: .*' /state/system-note"), "/usr/games/cowsay\nGone are Go\nbefore: not-a-package-anymore.");
+    // One in which nobody had installed something has no such list. Its agents hear about the new system too.
+    const [plain, state] = [path.join(root, "plain"), path.join(root, "plain-state")];
+    fs.mkdirSync(plain);
+    await a!.use((_host, containers) => containers.adopt(plain, state));
+    assert.deepStrictEqual(fs.readdirSync(state), [".packages-before-0.18.0"]);
     // The old files stay until a save has the new disk.
     assert.isTrue(fs.existsSync(`${directory}/workspaces/site/a`));
     await a!.use((host) => host.save("old"));

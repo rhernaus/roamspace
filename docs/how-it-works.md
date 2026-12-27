@@ -17,7 +17,7 @@ roamspace itself runs [on your first machine](guide.md#your-own-storage), or one
 | In the bucket | Encrypted |
 | --- | --- |
 | **Saves**, made with [restic](https://restic.net) | Yes, on your machine, with the save key |
-| **Workspace images**, the last three, of about 1.5 GB each | Yes, in the same way |
+| **Workspace images**, the last three, of about 1.6 GB each | Yes, in the same way |
 | **The last command and answer** of a `roamspace relay` session | Yes, with a secret of that session |
 | **Who runs which workspace** | No |
 | **Budgets**, and what agents rented | No |
