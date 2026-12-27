@@ -5,6 +5,8 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 [ -x node_modules/.bin/vitest ] || { echo "FAIL  roamspace's own packages are missing: run pnpm install first"; exit 1; }
 version=$1
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
 tag=roamspace-compat:$version
 ok() { echo "ok    $1"; }
 
@@ -30,12 +32,19 @@ if [ -n "${WORKSPACE_DISK:-}" ]; then
   id=$(podman create --pull=never --userns=keep-id:uid=1000,gid=1000 "localhost/$tag")
   podman rm "$id" > /dev/null
   ok "Podman prepared the image for the workspace's user"
-  LENT_IMAGE=localhost/$tag npx vitest run test/workspace.test.ts test/disk.test.ts
+  # Vitest exits successfully even when a whole suite was skipped.
+  suites=(test/workspace.test.ts test/disk.test.ts)
+  LENT_IMAGE=localhost/$tag npx vitest run "${suites[@]}" --reporter=default --reporter=json --outputFile.json="$work/results.json"
+  node -e '
+    const { testResults } = require(process.argv[1]);
+    for (const file of process.argv.slice(2)) {
+      const suite = testResults.find(one => one.name === require("node:path").resolve(file));
+      if (!suite?.assertionResults.some(test => test.status === "passed")) throw Error("No tests passed in " + file);
+    }' "$work/results.json" "${suites[@]}"
   [ "${2:-}" != podman ] || exit 0
 fi
 
 build docker "$tag"
-work=$(mktemp -d)
 name=roamspace-compat-$$
 fail() { echo "FAIL  $1"; docker logs "$name" 2>&1 | grep -E 'WARN|ERROR' | tail -n 20 || true; exit 1; }
 lent='' storage=''

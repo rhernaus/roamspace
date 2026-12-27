@@ -68,12 +68,17 @@ it("builds from scratch if the base is absent or changed, and always uses this c
   assert.strictEqual(read("env"), "");
 });
 
-it("reuses a base until the week changes", () => {
+it("reuses last week's base only until main has made a new one", () => {
   assert.strictEqual(run("publish", true), 0);
   fs.unlinkSync(file("base"));
   assert.strictEqual(run("publish", true), 0);
   assert.isFalse(fs.existsSync(file("base")));
-  fs.writeFileSync(file("date"), "#!/bin/bash\necho 2027-01\n");
+  fs.writeFileSync(file("date"), '#!/bin/bash\nif [ "$2" = -d ]; then echo 2026-52; else echo 2026-53; fi\n');
+  assert.strictEqual(run("docker"), 0);
+  assert.include(read("env"), "CI_DOCKERFILE=");
+  assert.strictEqual(run("publish", true), 0);
+  assert.include(read("registry"), ":2026-53-");
+  fs.writeFileSync(file("date"), "#!/bin/bash\necho 2027-02\n");
   assert.strictEqual(run("docker"), 0);
   assert.strictEqual(read("env"), "");
 });

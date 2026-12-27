@@ -87,8 +87,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with: { persist-credentials: false }
-      - run: test/ci-base.sh publish
-        continue-on-error: true
+      - run: test/ci-base.sh publish || echo "::warning::Could not refresh the CI base image"
         env: { GH_TOKEN: "${{ github.token }}" }
   # A rented Ubuntu machine sets itself up with this. It changes the machine, so it has one for itself.
   first-start:
