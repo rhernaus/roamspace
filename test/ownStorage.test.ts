@@ -80,8 +80,8 @@ const world = () => {
     const mine: Store = { isOn: false, objects: new Map() };
     /** This machine has Docker, and in one test Podman later. */
     const engines = { hasPodman: false, inDocker: "", images: "" };
-    /** What systemd has. `breaks` is a command that fails once, or at which this program is stopped. */
-    const systemd = { enabled: new Set<string>(), breaks: undefined as { at: string; how: "fails" | "stops" } | undefined };
+    /** What systemd has. `says` is its answer for each service, in place of the real one. `breaks` is a command that fails once, or at which this program is stopped. */
+    const systemd = { enabled: new Set<string>(), says: undefined as string | undefined, breaks: undefined as { at: string; how: "fails" | "stops" } | undefined };
     let served: { at: number; to: string } | undefined;
     const run = (input: ProcessRunner.ProcessInput) => {
       const line = [input.command, ...input.args].join(" ");
@@ -96,7 +96,11 @@ const world = () => {
         return how === "fails" ? done(1) : Effect.interrupt;
       }
       const [, what, service] = /^systemctl --user (is-enabled|enable --now|disable --now) (\S+)$/u.exec(line) ?? [];
-      if (what === "is-enabled") return systemd.enabled.has(service!) ? done(0, "enabled\n") : done(1, "disabled\n");
+      if (what === "is-enabled") {
+        if (systemd.says !== undefined) return done(1, systemd.says);
+        if (!fs.existsSync(path.join(path.dirname(unit), service!))) return done(4, "not-found\n");
+        return systemd.enabled.has(service!) ? done(0, "enabled\n") : done(1, "disabled\n");
+      }
       if (what === "enable --now") systemd.enabled.add(service!);
       if (what === "disable --now") systemd.enabled.delete(service!);
       if (input.command === "docker" && input.args[0] === "info") return done(0, engines.images);
@@ -295,10 +299,43 @@ it.live.skipIf(REAL !== undefined)("an update leaves off what the owner switched
       assert.strictEqual(one.mine.isOn, on.includes("roamspace-storage.service"));
       assert.deepStrictEqual(told, off);
     }
+    const starts = () => one.ran.filter((line) => / (?:restart|start|enable)\b/u.test(line));
+    one.systemd.says = "masked-runtime\n";
+    one.ran.length = 0;
+    assert.deepStrictEqual([yield* one.use((it) => it.refresh), starts()], [both, []]);
+    // Who does not know it starts nothing: no answer, an error, or something new.
+    one.systemd.enabled = new Set(both);
+    for (const [says, breaks] of [["", undefined], ["static\n", undefined], [undefined, "is-enabled roamspace-storage"], [undefined, "is-enabled roamspace.service"]] as const) {
+      one.systemd.says = says;
+      if (breaks !== undefined) one.systemd.breaks = { at: breaks, how: "fails" };
+      one.ran.length = 0;
+      const { message } = yield* Effect.flip(one.use((it) => it.refresh));
+      assert.match(message, /^Could not find out if roamspace(-storage)?\.service is switched off here, so nothing was started\./u);
+      assert.deepStrictEqual(starts(), []);
+    }
+    one.systemd.says = undefined;
     // Setting it up again switches it on.
     one.systemd.enabled.clear();
     yield* one.setup(null);
     assert.isTrue(one.systemd.enabled.has("roamspace-storage.service"));
+  }),
+);
+
+it.live.skipIf(REAL !== undefined)("an update installs the storage again if 0.18.1 removed its unit, which it did if that did not restart", () =>
+  Effect.gen(function* () {
+    const one = world().machine("one");
+    yield* one.setup(null);
+    const now = fs.readFileSync(one.unit, "utf8");
+    // Before version 253, systemd has no word for it.
+    for (const says of [undefined, ""]) {
+      fs.rmSync(one.unit);
+      one.systemd.enabled.clear();
+      one.systemd.says = says;
+      one.mine.isOn = false;
+      assert.deepStrictEqual(yield* one.use((it) => it.refresh), []);
+      assert.isTrue(one.mine.isOn);
+      assert.strictEqual(fs.readFileSync(one.unit, "utf8"), now);
+    }
   }),
 );
 

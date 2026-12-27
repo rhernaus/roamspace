@@ -761,28 +761,35 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
       yield* runStorage(own, Context.get(yield* built, WorkspaceContainers.WorkspaceContainers));
   });
   /**
-   * The owner switched it off, such as on a lost machine that came back: its old copies must not run next to the current
-   * ones. Without an answer of systemd, it is not off, and a restart then says what is wrong.
+   * Whether the owner switched it off, such as on a lost machine that came back: its old copies must not run next to the
+   * current ones. So whatever is not clear is an error, and starts nothing.
    */
-  const isOff = (name: string) =>
-    runner.run({ command: "systemctl", args: ["--user", "is-enabled", name], timeout: "20 seconds" }).pipe(
-      Effect.map(({ stdout }) => stdout.trim() !== "" && !stdout.startsWith("enabled")),
-      Effect.orElseSucceed(() => false),
+  const switchOf = Effect.fnUntraced(function* (name: string) {
+    const answer = yield* runner.run({ command: "systemctl", args: ["--user", "is-enabled", name], timeout: "20 seconds" }).pipe(
+      // Before version 253, systemd only says on stderr that there is no unit.
+      Effect.map(({ stdout }) => stdout.trim() || (NodeFS.existsSync(unitOf(name)) ? "" : "not-found")),
+      Effect.orElseSucceed(() => ""),
     );
+    if (answer.startsWith("enabled")) return "on";
+    if (answer === "disabled" || answer.startsWith("masked")) return "off";
+    if (answer === "not-found") return "gone";
+    return yield* new WorkspaceSetupError({
+      detail: `Could not find out if ${name} is switched off here, so nothing was started. See what \`systemctl --user is-enabled ${name}\` says.`,
+    });
+  });
   const refresh = Effect.gen(function* () {
     const off: string[] = [];
     const isSetUp = (yield* load(files.machine, Machine)) !== undefined;
-    // First the storage: the service saves all workspaces as soon as it starts.
-    if (isSetUp && (yield* keptHere) !== undefined) {
-      if (yield* isOff(STORAGE_SERVICE)) off.push(STORAGE_SERVICE);
-      else yield* ensureStorage;
-    }
+    const storage = isSetUp && (yield* keptHere) !== undefined ? yield* switchOf(STORAGE_SERVICE) : undefined;
     // A machine without workspaces may not have it.
-    if (NodeFS.existsSync(unitOf(SERVICE))) {
-      if (yield* isOff(SERVICE)) off.push(SERVICE);
-      else if (!(yield* succeeds(["systemctl", "--user", "restart", SERVICE])))
-        return yield* new WorkspaceSetupError({ detail: `The service did not restart. Run \`systemctl --user restart ${SERVICE}\`.` });
-    }
+    const service = NodeFS.existsSync(unitOf(SERVICE)) ? yield* switchOf(SERVICE) : undefined;
+    // First the storage: the service saves all workspaces as soon as it starts.
+    if (storage === "off") off.push(STORAGE_SERVICE);
+    // If it is gone, 0.18.1 removed it, because it did not restart.
+    else if (storage !== undefined) yield* ensureStorage;
+    if (service === "off") off.push(SERVICE);
+    else if (service !== undefined && !(yield* succeeds(["systemctl", "--user", "restart", SERVICE])))
+      return yield* new WorkspaceSetupError({ detail: `The service did not restart. Run \`systemctl --user restart ${SERVICE}\`.` });
     return off;
   });
   const ensureService = Effect.gen(function* () {
