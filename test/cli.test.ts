@@ -210,14 +210,18 @@ it.live("connecting on Tailscale shows no link to whoever is not in a terminal",
     assert.strictEqual(NodeFS.readFileSync(at("key"), "utf8"), KEY);
     // T3 Code gets its address by that.
     assert.isTrue(ran().some((line) => line.endsWith("t3 pair --tailscale")));
-    // What goes wrong can name them too.
-    program("bin/podman", `echo "invalid key ${KEY}, or visit https://login.tailscale.com/a/1234" >&2; exit 1`);
-    const failed = yield* connect("--auth-key", at("auth"));
-    assert.include(failed, "invalid key <key>, or visit <link>");
-    program("bin/podman", `case "$*" in *"t3 pair"*) echo "${LINK}" >&2; exit 1;; esac`);
-    const unpaired = yield* connect("--auth-key", at("auth"));
-    assert.include(unpaired, "demo joined your tailnet, but T3 Code has no address there yet");
-    assert.notInclude(unpaired, "secret");
+    // What goes wrong can name them too, also half of them at the start of what is left of a long error.
+    for (const [step, says, again] of [
+      ["workspace-join", "demo did not join your tailnet.", `--tailscale --auth-key '${at("auth")}'`],
+      ["t3 pair", "demo joined your tailnet, but T3 Code has no address there yet.", "--tailscale"],
+      ["tailscale set", "demo is on your tailnet, but its SSH did not change.", "--ssh"],
+    ] as const) {
+      program("bin/podman", `case "$*" in *"${step}"*) printf '%s %s %0390d' "${LINK}" "${KEY}" 0 >&2; exit 1;; esac`);
+      assert.strictEqual(
+        yield* connect("--auth-key", at("auth"), "--ssh"),
+        `refused: ${says} To see why, run this yourself, in a terminal:\n  roamspace connect demo ${again}`,
+      );
+    }
     // In a terminal, the owner gets the links.
     program("bin/podman", "");
     terminal(true);
