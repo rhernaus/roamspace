@@ -31,6 +31,7 @@ It can stop between turns and continue on another machine.
   brings back what changed. `away --status` shows the machines, and `--on <machine>` chooses one. Its last line says what
   came of the command, and whether to run it again. What you installed with `apt-get` and `mise use -g` is
   installed there too, before the first command, but not what is from npm, pip or uv. More: `away --help`.
+  Longer than your own time limit? `away --detach`, then `away --wait <id>`.
 - **Which data may leave:** without `--on`, `away` only uses the user's own machines. With `--on rented-…`, a provider can
   see the project and its history. So never do that with a project that must stay on the user's machines.
 - **Renting** costs money: `away --rent <size>`, within the owner's budget, for long and heavy work while the owner's

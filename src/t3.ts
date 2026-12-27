@@ -38,6 +38,11 @@ export const ABOUT = "/.well-known/t3/environment";
 /** Agents have the ID of their thread in this variable. `image/away.mjs` reads it. */
 export const THREAD = "T3CODE_THREAD_ID";
 /**
+ * When a session of Claude Code closes, T3 Code ends every process with this variable, wherever it is. So `away --detach`
+ * leaves out all variables that start with `T3CODE_`.
+ */
+export const SESSION = "T3CODE_CLAUDE_CLI";
+/**
  * T3 Code decides what an ID looks like. That of a delegated thread has the ID of the call in it, with `%` for other
  * signs, and is up to a few thousand long. So this only keeps out what no ID can have.
  */
