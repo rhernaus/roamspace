@@ -233,6 +233,7 @@ is done.
 | `workspace-restore docs` | Puts the folder `docs` back from the newest save that has it. Is it still there? Then the older one comes beside it, as `docs.from-1a2b3c4d` |
 | `workspace-restore --list notes.md` | Shows the versions of a file, or saves that can have a folder |
 | `workspace-restore --save 1a2b3c4d notes.md` | Gets the version of that save |
+| `workspace-restore --before "2026-12-20 15:00" notes.md` | Gets it from the newest save before that time that has it, in the time zone of the workspace. `yesterday` and `"3 hours ago"` work too |
 | `workspace-save` | Makes a save now, such as before something risky |
 
 **Or do it yourself,** on any machine that you added. This also works if the workspace runs elsewhere, or not at all:
@@ -240,7 +241,10 @@ is done.
 ```sh
 roamspace restore demo workspaces/site/notes.md                 # shows its versions
 roamspace restore demo workspaces/site/notes.md --to ~/restored # add --save <id> for an older one
+roamspace restore demo workspaces/site/notes.md --to ~/restored --before "2026-12-20 15:00" # in the time zone of this machine
 ```
+
+`yesterday` is this time yesterday. The output says which save it took.
 
 It can be any file, such as `/etc/hosts`. Without a slash at the start, a path is in `/state`. What came and went between two saves
 is in none. A save from before 0.18.0 only has `/state`.

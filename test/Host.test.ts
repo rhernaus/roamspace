@@ -391,8 +391,8 @@ const makeWorld = Effect.gen(function* () {
       release: use((host) => host.release(NAME)),
       save: use((host) => host.save(NAME)),
       history: (wanted?: string) => use((host) => host.history(NAME, wanted)),
-      bring: (wanted: string, to: string, save?: string) =>
-        use((host) => host.bring({ name: NAME, file: wanted, save, directory: to, for: "workspace" })),
+      bring: (wanted: string, to: string, save?: string, before?: number) =>
+        use((host) => host.bring({ name: NAME, file: wanted, save, before, directory: to, for: "workspace" })),
       check: use((host) => host.check(NAME, 3)),
       weighKeep: use((host) => host.weighKeep(NAME, KEEP)),
       thin: use((host) => host.thin(NAME, KEEP)),
@@ -2137,6 +2137,10 @@ it.effect("a file comes back from the newest save that has it, on any machine", 
       assert.include(yield* refusal(b.bring("/state/other", to)), "None of the last 11 saves");
       assert.include(yield* refusal(b.bring("/state/notes", to, saves[0]!.id)), "does not have /state/notes");
       assert.include(yield* refusal(b.bring("/state/notes", to, "f".repeat(64))), "has no save");
+      // By time: here, the third save is of 3 milliseconds after 1970.
+      assert.strictEqual((yield* b.bring("/state/notes", to, undefined, 3)).at, 3);
+      assert.include(yield* refusal(b.bring("/state/notes", to, undefined, 1)), "None of the last 1 saves of demo before that time");
+      assert.include(yield* refusal(b.bring("/state/notes", to, undefined, 0)), "demo has no save from before that time");
       world.grow(2 ** 60);
       assert.include(yield* refusal(b.bring("/state/notes", to)), "no room");
       // It goes to one disk, and the agent copies it to that of the workspace. Each needs room once.

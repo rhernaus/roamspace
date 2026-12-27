@@ -219,6 +219,8 @@ export class WorkspaceHost extends Context.Service<
       readonly name: string;
       readonly file: string;
       readonly save?: string | undefined;
+      /** Only saves until then, in milliseconds. */
+      readonly before?: number | undefined;
       readonly directory: string;
       readonly for: "workspace" | "owner";
     }) => Effect.Effect<WorkspaceSaves.Save & WorkspaceSaves.Entry, WorkspaceHostError>;
@@ -952,20 +954,30 @@ const make = Effect.fn("WorkspaceHost.make")(function* (options: {
     },
   );
 
+  /** The saves that someone means, the oldest first: that one, or the last ones, until `before` if there is one. Never none. */
+  const choose = Effect.fn("WorkspaceHost.choose")(function* (
+    name: string,
+    { save, before = Infinity }: { readonly save?: string | undefined; readonly before?: number | undefined },
+  ) {
+    const { workspace } = (yield* existing(name)).record;
+    const all = (yield* saves.all(workspace)).filter(({ at }) => at <= before);
+    const chosen = save === undefined ? all.slice(-MOST_SEARCHED) : all.filter(({ id }) => id.startsWith(save));
+    if (save !== undefined && chosen.length !== 1)
+      return yield* refuse("missing", `${name} has no save ${save}. It may be deleted by now.`);
+    if (chosen.length === 0) return yield* refuse("missing", `${name} has no save ${before === Infinity ? "yet" : "from before that time"}.`);
+    return { workspace, chosen };
+  });
+
   /** One at a time, so that each knows how much room there is. */
   const copying = yield* Semaphore.make(1);
   const bring: WorkspaceHost["Service"]["bring"] = Effect.fn("WorkspaceHost.bring")(
-    function* ({ name, file, save, directory, for: whom }) {
-      const { workspace } = (yield* existing(name)).record;
-      const all = yield* saves.all(workspace);
-      const chosen = save === undefined ? all.slice(-MOST_SEARCHED) : all.filter(({ id }) => id.startsWith(save));
-      if (save !== undefined && chosen.length !== 1)
-        return yield* refuse("missing", `${name} has no save ${save}. It may be deleted by now.`);
+    function* ({ name, file, save, before, directory, for: whom }) {
+      const { workspace, chosen } = yield* choose(name, { save, before });
       const found = yield* newestWith(workspace, chosen, file);
       if (found === undefined)
         return yield* refuse(
           "missing",
-          save === undefined ? `None of the last ${chosen.length} saves of ${name} has ${file}.` : `Save ${save} does not have ${file}.`,
+          save === undefined ? `None of the last ${chosen.length} saves of ${name}${before === undefined ? "" : " before that time"} has ${file}.` : `Save ${save} does not have ${file}.`,
         );
       return yield* copying.withPermits(1)(
         Effect.gen(function* () {

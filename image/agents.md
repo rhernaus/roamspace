@@ -11,8 +11,8 @@ It can stop between turns and continue on another machine.
 - **Do not break the workspace:** T3 Code itself runs here, on port 3773. Never kill programs by name, such as
   `pkill node`. Stop only what you started. Leave `/state/t3` alone.
 - **Something deleted by accident?** `workspace-restore <path>` puts any file or folder back from the last save
-  that has it. If it is still there, the older one comes beside it. `--list` shows older versions. `workspace-save` makes a save now: do that
-  before something risky that Git does not cover. There is one about every five minutes anyway.
+  that has it. If it is still there, the older one comes beside it. `--list` shows older versions, and
+  `--before yesterday` takes one of then. `workspace-save` makes a save now: do that before something risky that Git does not cover. There is one about every five minutes anyway.
 - **Installing:** only the basics are here: a C compiler, Python, Node and `git`. Does your work need something else, such as
   Go, `cmake`, a `-dev` package or a database? Install it, and do not work around it. `apt-get install -y <package>`: this
   is Ubuntu 26.04. `mise use -g <tool>@<version>` for languages and other tools, such as Go, Bun, Rust, Java and `kubectl`.
