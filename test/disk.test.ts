@@ -333,5 +333,15 @@ EOF
     assert.strictEqual(spawnSync("podman", ["container", "exists", there]).status, 1);
     assert.include(b!.inside("volumes", "docker ps 2>&1 || true"), "Docker is off in this workspace");
     assert.isTrue(fs.existsSync(path.join(b!.directory("volumes"), "volumes/old")));
+
+    // One that Docker cannot take along keeps it from starting, and says so.
+    asRoot('mkdir -p "$1/volumes/odd/_data" "$1/volumes/odd/.new/in"', podman("volume", "inspect", "-f", "{{.Mountpoint}}", there));
+    const cannot = await b!.use((host) => Effect.flip(Effect.andThen(host.start({ name: "volumes", docker: true }), Effect.gen(function* () {
+      for (const end = Date.now() + 300_000; Date.now() < end; yield* Effect.sleep("250 millis")) yield* host.docker("volumes");
+    }))));
+    assert.match(cannot.message, /it stopped\. [^\n]*\n?The volume odd cannot be marked\. Is the disk of Podman full\?$/u);
+    assert.include((await b!.use((host) => Effect.flip(host.release("volumes")))).message, "would stay on this machine: odd. Docker is taking them along");
+    await b!.use((host) => host.release("volumes", true));
+    assert.strictEqual(asRoot('ls "$1/volumes"', podman("volume", "inspect", "-f", "{{.Mountpoint}}", there)), "odd");
   });
 });

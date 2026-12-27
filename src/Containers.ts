@@ -63,8 +63,9 @@ const DOCKER_SOCKET = "docker.sock";
 const SHARED = "/shared";
 // Ubuntu lets rootlesskit make user namespaces only at this path, and only when a shell starts it.
 const ROOTLESSKIT = "exec rootlesskit --net=slirp4netns --mtu=65520 --disable-host-loopback --copy-up=/etc --copy-up=/run";
+// In a file, because rootlesskit names the command that failed, and the log then ends with all of the script.
 const HELPER = `mkdir -p /tmp/run && grep ^nameserver /etc/resolv.conf > /tmp/dns
-${ROOTLESSKIT} --port-driver=builtin sh -c "$1"`;
+printf %s "$1" > /tmp/start && ${ROOTLESSKIT} --port-driver=builtin sh /tmp/start`;
 /** Where Docker looks for volumes, and where the helper has the ones on the disk of the workspace. */
 const [IN_DOCKER, ON_DISK] = ["/images/volumes", "/volumes"];
 /** What has to stay free for the other workspaces, in kB. As ROOM_LEFT in Host.ts. */
@@ -489,7 +490,7 @@ const make = Effect.fn("WorkspaceContainers.make")(function* (options: Container
       }
       Object.assign(known, { startingSince: undefined, readySince: undefined });
       if (now < known.until) return yield* failed(known.detail!);
-      const ended = helper === "stopped" ? `it stopped. ${yield* logOf(name)}` : undefined;
+      const ended = helper === "stopped" ? `it stopped. ${(yield* logOf(name)).split("\n").filter((line) => !line.includes("[rootlesskit:")).join("\n")}` : undefined;
       yield* removeOne(id, "helper");
       yield* Effect.gen(function* () {
         // Also a folder, which a container makes that wants to mount the socket too early. `rm` follows no link.
@@ -992,7 +993,7 @@ const make = Effect.fn("WorkspaceContainers.make")(function* (options: Container
     runner
       .run({ command: command!, args: [...prefix, "logs", "--tail=5", name], timeout: "20 seconds" })
       .pipe(
-        Effect.map(({ stdout, stderr }) => `${stdout}${stderr}`.trim().slice(-300)),
+        Effect.map(({ stdout, stderr }) => `${stdout}${stderr}`.trim().slice(-600)),
         Effect.orElseSucceed(() => ""),
       );
   const lend: WorkspaceContainers["Service"]["lend"] = Effect.fn("WorkspaceContainers.lend")(

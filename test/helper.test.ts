@@ -353,8 +353,8 @@ it.effect("starts a Docker that ends again and again less and less often, until 
             assert.strictEqual(yield* attach(), "ready");
             yield* close;
           }
-          Object.assign(known, { helper: "exited", log: "no room" });
-          assert.include(yield* attach(), "no room");
+          Object.assign(known, { helper: "exited", log: "no room\n[rootlesskit:child ] error: command [sh /tmp/start] exited: exit status 1\n[rootlesskit:parent] error: child exited: exit status 1" });
+          assert.match(yield* attach(), /it stopped\. no room$/u);
         }
       });
       assert.strictEqual(yield* attach(), "starting");
