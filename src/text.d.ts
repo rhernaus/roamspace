@@ -22,6 +22,14 @@ declare module "*.py" {
   const text: string;
   export default text;
 }
+declare module "*.desktop" {
+  const text: string;
+  export default text;
+}
+declare module "*.list" {
+  const text: string;
+  export default text;
+}
 declare module "*.html" {
   const text: string;
   export default text;

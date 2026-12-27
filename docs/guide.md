@@ -639,11 +639,16 @@ printf 'fs.inotify.max_user_watches=524288\nfs.inotify.max_user_instances=1024\n
 ![Two agents in the workspace demo each use a screen of their own. You watch the second screen in T3 Code, and can take control.](images/feature-screens.svg)
 
 Claude Code and Codex have tools to look at a screen, click and type. Each session gets a screen of its own at its first
-use, with a browser. It goes away with all programs on it when the session ends.
+use, with a browser.
+
+**When the agent stops, its screen stays** for up to 30 minutes, with all programs on it. So you can take your time to sign in,
+and the agent goes on there when you tell it to. While you use the screen, it stays longer. At most three screens wait like this:
+with a fourth, the oldest one goes.
 
 **The browser stays signed in,** for all agents of the workspace, and also after a move. While one agent uses it, a second
-one gets a copy, with the sign-ins of that moment. What you sign in to in a copy is gone when that session ends, and the
-agent tells you so first.
+one gets a copy, with the sign-ins of that moment. What you sign in to in a copy is gone with that screen, and the
+agent tells you so first. A screen that waits gives the browser up if another agent needs it, but not in the five minutes after
+your last click or key there.
 
 **Ask for it in your own words:**
 
@@ -657,13 +662,13 @@ agent tells you so first.
 The bar at the bottom shows all windows, and has a menu with a browser and a terminal. Give control back when you are done. If the agent stopped meanwhile, tell it to go on.
 
 **To watch several agents:** `roamspace screens demo` shows the address of each screen, and of a main screen. The menu
-there opens the others. They open for watching only: press F8 to take over, or to go back.
+there opens the others. You can click and type there too, and that agent then waits.
 
 | | |
 | --- | --- |
 | **Outside T3 Code** | Ask the agent for the address of its screen. It opens in any browser on your tailnet. This needs a workspace [on Tailscale](#reach-a-workspace). There is also one for a VNC viewer, where you and the agent share one mouse |
 | **Who can see it** | Whoever has its address, which has a password in it. It is only for that screen. Agents in one workspace are not shielded from each other |
-| **Memory** | About 100 MB for each screen, and what runs on it, up to 6 GB |
+| **Memory** | About 100 MB for each screen, and what runs on it, up to 6 GB. Also for one that waits for its agent |
 | **With [`--devices`](#gpu-and-virtual-machines)** | They draw with the GPU of AMD and Intel. With NVIDIA, headless browsers, Vulkan and CUDA use it, but the processor draws OpenGL in windows |
 | **Your own background** | Save it as `~/.config/roamspace/wallpaper.png` in the workspace |
 | **A workspace from before 0.15.0** | Restart it once: `roamspace restart demo` |

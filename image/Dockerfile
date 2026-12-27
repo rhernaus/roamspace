@@ -82,9 +82,10 @@ COPY tint2rc /etc/xdg/tint2/tint2rc
 COPY xterm /opt/roamspace/lib/xterm
 # Someone who scrolls or pinches on an empty part of a screen would go to another desktop, and see all windows disappear.
 # So would who presses Command and D. With E, Openbox starts a file manager that is not there. Now both do nothing: without a
-# keybind, they would type a letter in the program there.
+# keybind, they would type a letter in the program there. Openbox also let go of all shortcuts for a moment each time that the keyboard
+# changed, such as for a character that is on no key. Then such a letter still got through.
 RUN rc=/opt/roamspace/lib/openbox.xml && cp /etc/xdg/openbox/rc.xml $rc \
-    && sed -i 's|<number>4</number>|<number>1</number>|; /<keybind key="W-[de]">/,/<\/keybind>/d' $rc && grep -q '<number>1</number>' $rc && ! grep -qE 'ToggleShowDesktop|kfmclient' $rc \
+    && sed -i 's|<number>4</number>|<number>1</number>|; s|<keyboard>|&<rebindOnMappingNotify>no</rebindOnMappingNotify>|; /<keybind key="W-[de]">/,/<\/keybind>/d' $rc && grep -q '<number>1</number>' $rc && grep -q '<keyboard><rebind' $rc && ! grep -qE 'ToggleShowDesktop|kfmclient' $rc \
     && cat /opt/roamspace/lib/xterm >> /etc/X11/app-defaults/XTerm \
     && printf '<?xml version="1.0" encoding="UTF-8"?>\n<openbox_menu xmlns="http://openbox.org/3.4/menu"><menu id="root-menu" label="Menu" execute="/opt/roamspace/bin/screens menu"/></openbox_menu>\n' > /etc/xdg/openbox/menu.xml \
     && sed -i 's|</keyboard>|<keybind key="W-a"><action name="ShowMenu"><menu>root-menu</menu><position><x>0</x><y>-28</y></position></action></keybind><keybind key="W-d"><action name="If"/></keybind><keybind key="W-e"><action name="If"/></keybind></keyboard>|' $rc && grep -q W-a $rc
@@ -119,6 +120,8 @@ COPY --chmod=755 docker.sh /opt/roamspace/bin/docker
 COPY --chmod=755 apt.sh /opt/roamspace/bin/apt-get
 COPY --chmod=755 systemctl.sh /opt/roamspace/bin/systemctl
 COPY screen.html /opt/roamspace/share/screen.html
+COPY chrome.desktop /opt/roamspace/share/applications/google-chrome.desktop
+COPY mimeapps.list /opt/roamspace/share/applications/
 COPY agents.md hooks profile.sh bash-env.sh /opt/roamspace/lib/
 COPY --chmod=755 missing.sh /opt/roamspace/lib/missing
 COPY --chmod=755 upkeep.sh /opt/roamspace/lib/upkeep
@@ -136,8 +139,8 @@ RUN cd /opt/roamspace && mv lib/bash-env.sh lib/bash-env && cp /usr/bin/tini bin
     && mkdir -p /etc/claude-code && ln -s /opt/roamspace/lib/agents.md /etc/claude-code/CLAUDE.md \
     && ln -s /opt/roamspace/lib/hooks /etc/claude-code/managed-settings.json && ln -s /opt/roamspace/lib/hooks /etc/codex/hooks.json \
     && ln -s /opt/roamspace/lib/profile.sh /etc/profile.d/roamspace.sh \
-    && echo '. /opt/roamspace/lib/bash-env' >> /etc/bash.bashrc \
-    && sed -i '1i [ -n "${CLAUDE_CONFIG_DIR:-}" ] || . /etc/profile.d/roamspace.sh # a command over SSH' /etc/bash.bashrc && visudo -cq \
+    && ln -s google-chrome.desktop share/applications/com.google.Chrome.desktop \
+    && sed -i '1i [ -n "${CLAUDE_CONFIG_DIR:-}" ] || . /etc/profile.d/roamspace.sh # a command over SSH\n. /opt/roamspace/lib/bash-env # also without a prompt, for which the next lines stop' /etc/bash.bashrc && visudo -cq \
     && for part in main universe; do curl -fsS http://archive.ubuntu.com/ubuntu/dists/resolute/$part/cnf/Commands-amd64.xz | xz -dc; done \
        | awk '/^name: / {name = $2} /^commands: / {n = split($2, all, ","); for (i = 1; i <= n; i++) print all[i], name}' > lib/commands \
     && grep -qx 'xxd xxd' lib/commands \
