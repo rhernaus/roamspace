@@ -28,15 +28,10 @@ behind() {
 }
 # Running programs keep their version. With --only-upgrade, apt also leaves alone what someone installed and what only came along.
 fix=(apt-get -q -y -o DPkg::Lock::Timeout=600 -o Dpkg::Options::=--force-confold --only-upgrade --no-remove --no-install-recommends)
-# Which of these cannot come, because of something that they need. By halves, because each look at them takes seconds.
-impossible() {
-  "${fix[@]}" -s install -- "$@" > /dev/null 2>&1 && return
-  if [ $# = 1 ]; then echo "$1"; else impossible "${@:1:$#/2}"; impossible "${@:$#/2+1}"; fi
-}
 
 system() {
   [ -z "$(find "$here/updated" -mmin -1200 2> /dev/null)" ] || return 0
-  local end=$((SECONDS + 3600)) bad='' names name said blocked=()
+  local end=$((SECONDS + 3600)) bad='' names name said
   # After a stop halfway, apt refuses everything until this is done. It does not wait for the lock itself.
   for _ in $(seq 300); do
     said=$(root dpkg --force-confold --configure -a 2>&1 < /dev/null) && break
@@ -59,16 +54,10 @@ Pin: origin dl.google.com
 Pin-Priority: 990
 P
   names=$(behind) || return 1
-  # What a fix needs can be held or pinned. Then it cannot come before the user changes that, and `waiting` says so.
-  # shellcheck disable=SC2086 # One word for each.
-  [ -z "$names" ] || mapfile -t blocked < <(impossible $names)
-  printf '%s\n' "${blocked[@]}" > "$here/blocked"
-  names=$(grep -vxF "$(cat "$here/blocked")" <<< "$names")
   if [ -n "$names" ]; then
-    # shellcheck disable=SC2086
+    # shellcheck disable=SC2086 # One word for each.
     root "${fix[@]}" install -- $names || for name in $names; do root "${fix[@]}" install -- "$name"; done
     names=$(behind) || return 1
-    names=$(grep -vxF "$(cat "$here/blocked")" <<< "$names")
     [ -z "$names" ] || { echo "Still behind:" $names; return 1; }
   fi
   [ -z "$bad" ] || return 1
@@ -82,10 +71,6 @@ waiting() {
   mise() { timeout -k 1 20 mise "$@"; }
   count=$(apt-get -s upgrade --with-new-pkgs 2> /dev/null | grep -c '^Inst [^ ]* \[')
   [ "$count" = 0 ] || all+=("$count $([ "$count" = 1 ] && echo package || echo packages) (\`apt-get upgrade -y --with-new-pkgs\`)")
-  name=$(paste -sd ' ' "$here/blocked" 2> /dev/null)
-  [ -z "$name" ] || all+=("security fixes that a hold or a pin of this workspace blocks (\`apt-get install -s $name\` says which)")
-  # Until 0.18.1, upkeep.sh held it itself while it ran, and a stop could leave that. Nobody knows anymore whose it is.
-  ! apt-mark showhold 2> /dev/null | grep -qx google-chrome-stable || all+=("Google Chrome, which is held (\`sudo apt-mark unhold google-chrome-stable\`)")
   # Those that came with the image and not from Ubuntu. If mise has installed one since, that comes first in PATH. Only an older
   # workspace has the last five.
   for name in gh glab uv node cloudflared go bun yq just hyperfine; do

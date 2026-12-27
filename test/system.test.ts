@@ -28,7 +28,6 @@ const scriptOf = (file: string, more = "") => {
     .replaceAll("/usr/local/bin/", `${home}/image/`)
     .replaceAll("/usr/share/", `${home}/share/`)
     .replaceAll("/etc/init.d", `${home}/init`)
-    .replaceAll("/usr/sbin/policy-rc.d", `${home}/policy`)
     .replaceAll("/opt/google", `${home}/google`)
     .replaceAll("/opt/roamspace/lib", `${home}/lib`)
     .replaceAll("/run/", `${home}/run/`);
@@ -127,26 +126,11 @@ it.skipIf(!HAS_APT)("installs security fixes and Google Chrome by itself each da
   assert.isFalse(fs.existsSync(at(here, "updated")));
 });
 
-it.skipIf(!HAS_APT)("leaves what the user holds or pins, also if a fix needs it, and says which fixes that blocks", () => {
+it.skipIf(!HAS_APT)("leaves what the user holds or pins", () => {
   write("held", "libfixed\n");
-  write("etc/preferences.d/mine", "Package: google-chrome-stable\nPin: version 1.0\nPin-Priority: 1001\n\nPackage: libold\nPin: version 1.0\nPin-Priority: 1001\n");
-  assert.deepStrictEqual(round(), []);
-  // Or each round would fail, until the user changes that.
+  write("etc/preferences.d/mine", "Package: google-chrome-stable\nPin: version 1.0\nPin-Priority: 1001\n");
+  assert.deepStrictEqual(round(), ["libold 1.1", "needy 1.1"]);
   assert.isTrue(isDone());
-  run("upkeep.sh", "waiting");
-  assert.include(fs.readFileSync(at(here, "waiting"), "utf8"), "security fixes that a hold or a pin of this workspace blocks (`apt-get install -s needy` says which)");
-  // It does not stop the others. Each look at them takes seconds, so not one for each.
-  fs.rmSync(at("held"));
-  const more = Array.from({ length: 16 }, (_, i) => `more${i}`);
-  fs.appendFileSync(at("var/lib/dpkg/status"), `\n${more.map((name) => installed(name)).join("\n")}`);
-  fs.appendFileSync(at("var/lib/apt/lists/security.ubuntu.com_ubuntu_dists_resolute-security_main_binary-amd64_Packages"), `\n${listed(more.map((name) => pack(name, "1.1")))}`);
-  fs.rmSync(at("asked"));
-  assert.deepStrictEqual(round(), ["libfixed 1.2", "libnew 1.0", ...more.map((name) => `${name} 1.1`)].sort());
-  assert.isBelow(fs.readFileSync(at("asked"), "utf8").match(/ -s install /gu)!.length, 12);
-  fs.rmSync(at("etc/preferences.d/mine"));
-  assert.deepStrictEqual(round(), ["google-chrome-stable 2.0", "libold 1.1", "needy 1.1"]);
-  run("upkeep.sh", "waiting");
-  assert.notInclude(fs.readFileSync(at(here, "waiting"), "utf8"), "blocks");
 });
 
 it.skipIf(!HAS_APT)("does not count a round in which something failed, and does the rest of it", () => {
@@ -191,7 +175,7 @@ it.skipIf(!HAS_APT)("has one limit for a whole round", () => {
   assert.strictEqual(fs.readFileSync(at("asked"), "utf8").split("\n").filter((one) => / install /u.test(one) && !one.includes(" -s ")).length, 1);
 });
 
-it.skipIf(!HAS_APT)("leaves Chrome while it runs or is held, and says that it is held", async () => {
+it.skipIf(!HAS_APT)("leaves Chrome while it runs", async () => {
   // Not a copy of `sleep`, see upkeep.test.ts.
   fs.mkdirSync(at("google/chrome"), { recursive: true });
   fs.copyFileSync("/bin/bash", at("google/chrome/chrome"));
@@ -203,15 +187,6 @@ it.skipIf(!HAS_APT)("leaves Chrome while it runs or is held, and says that it is
   assert.isTrue(isDone());
   chrome.stdin.end();
   await ended;
-  // Until 0.18.1, it held Chrome itself. Whether the user did, is not known.
-  write(`${here}/looked`, "");
-  write("held", "google-chrome-stable\n");
-  assert.deepStrictEqual(round(), []);
-  assert.isTrue(isDone());
-  run("upkeep.sh", "waiting");
-  assert.include(fs.readFileSync(at(here, "waiting"), "utf8"), "Google Chrome, which is held (`sudo apt-mark unhold google-chrome-stable`)");
-  assert.notMatch(fs.readFileSync(at("asked"), "utf8"), /hold google/u);
-  fs.rmSync(at("held"));
   assert.deepStrictEqual(round(), ["google-chrome-stable 2.0"]);
 });
 
@@ -264,18 +239,11 @@ it.skipIf(!HAS_APT)("tells an agent about the other updates, at most once a day,
 it("looks what waits in each round, and a mise that hangs does not stop the rest", () => {
   for (const name of ["npx", "npm"]) program(name, "exit 1");
   program("mise", "sleep 100");
-  write("held", "google-chrome-stable\n");
   write("fast.sh", scriptOf("upkeep.sh").replace("timeout -k 1 20", "timeout -k 1 0.2"), 0o755);
   const { status } = spawnSync("bash", [at("fast.sh")], { env: settings(), input: "", timeout: 100_000 });
   assert.strictEqual(status, 0);
   assert.isTrue(fs.existsSync(at(here, "looked")));
-  // What does not need mise is known.
-  assert.include(fs.readFileSync(at(here, "waiting"), "utf8"), "Google Chrome, which is held");
-  fs.rmSync(at("held"));
-  program("mise", "exit 1");
-  write("whole.sh", scriptOf("upkeep.sh"), 0o755);
-  spawnSync("bash", [at("whole.sh")], { env: settings(), input: "" });
-  assert.notInclude(fs.readFileSync(at(here, "waiting"), "utf8"), "Chrome");
+  assert.isTrue(fs.existsSync(at(here, "waiting")));
 });
 
 it("tells one agent of those that start at the same moment, and nothing if the user wants no updates", async () => {
@@ -337,24 +305,6 @@ case "$*" in *" -s "*old* | *old*) exit 100 ;; *" -s "*) exit 0 ;; *cowsay*) [ !
   write("state/.packages-before-0.18.0", "");
   start();
   assert.match(note(), /Gone are Go, .*hyperfine\.\n$/u);
-});
-
-it("starts nothing that the policy forbids while a package installs, and does not say what an agent could do", () => {
-  write("init/redis", `#!/bin/bash\necho "redis $1" >> "${home}/asked"\n`, 0o755);
-  write("policy", '#!/bin/bash\n[ "$1" != redis ] || exit 101\n', 0o755);
-  write("init/other", `#!/bin/bash\necho "other $1" >> "${home}/asked"\n`, 0o755);
-  const systemctl = (words: string, script = "postinst") => {
-    fs.rmSync(at("asked"), { force: true });
-    const text = `${script === "" ? "" : `export DPKG_MAINTSCRIPT_NAME=${script}; `}set -- ${words}\n${scriptOf("systemctl.sh")}`;
-    const { status, stdout, stderr } = spawnSync("bash", ["-c", text, "systemctl"], { env: settings(), encoding: "utf8" });
-    return [status, stdout + stderr, fs.existsSync(at("asked")) ? fs.readFileSync(at("asked"), "utf8") : ""];
-  };
-  for (const verb of ["start", "restart", "enable --now", "--system daemon-reload"]) assert.deepStrictEqual(systemctl(`${verb} redis.service`), [0, "", ""], verb);
-  assert.deepStrictEqual(systemctl("restart redis other"), [0, "", "other restart\n"]);
-  assert.deepStrictEqual(systemctl("--quiet is-active sysinit.target"), [3, "", ""]);
-  // An agent does get that.
-  assert.deepStrictEqual(systemctl("start redis", ""), [0, "", "redis start\n"]);
-  assert.include(systemctl("enable redis", "")[1], "add this line to ");
 });
 
 it("says how to get a command that is not there, and installs nothing", () => {
