@@ -22,5 +22,5 @@ elif [ "${waiting%.*}" -ge 25 ] 2> /dev/null && read -r load _ < /proc/loadavg &
 fi
 # `away` says it too, and writes the second file then.
 if [ -n "$now" ] && [ -z "$(find "$here/load-told" /tmp/cache/away-hint -mmin -30 2> /dev/null)" ]; then touch "$here/load-told"; news+=$now; fi
-[ -z "$news" ] || printf '{"hookSpecificOutput":{"hookEventName":"PostToolUse","additionalContext":"%s"}}\n' \
+[ -z "$news" ] || printf '{"hookSpecificOutput":{"hookEventName":"%s","additionalContext":"%s"}}\n' "$1" \
   "${news}Run heavy commands on another machine, with \`away\` in front of them. \`away --status\` shows which have room."

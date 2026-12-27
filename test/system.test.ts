@@ -511,12 +511,12 @@ it("tells an agent after a command that the memory was full or that the machine 
   const script = scriptOf("load.sh").replaceAll("/sys/fs/cgroup/memory.events", at("proc/events")).replaceAll("/proc/", `${at("proc")}/`).replaceAll(`${home}${home}`, home);
   const here = `run/user/${os.userInfo().uid}`;
   fs.mkdirSync(at(here), { recursive: true });
-  const hears = () => {
-    const { stdout, stderr, status } = spawnSync("bash", ["-c", script], { env: settings(), encoding: "utf8", input: '{"tool_name":"Bash"}' });
+  const hears = (event = "PostToolUse") => {
+    const { stdout, stderr, status } = spawnSync("bash", ["-c", script, "load", event], { env: settings(), encoding: "utf8", input: '{"tool_name":"Bash"}' });
     assert.deepStrictEqual([stderr, status], ["", 0]);
     if (stdout === "") return "";
     const { hookEventName, additionalContext } = JSON.parse(stdout).hookSpecificOutput;
-    assert.strictEqual(hookEventName, "PostToolUse");
+    assert.strictEqual(hookEventName, event);
     assert.match(additionalContext, / with `away` in front of them\. `away --status` shows which have room\.$/u);
     return String(additionalContext);
   };
@@ -529,8 +529,9 @@ it("tells an agent after a command that the memory was full or that the machine 
   assert.strictEqual(hears(), "");
   machine(0, 8, 90, cpus / 2);
   assert.strictEqual(hears(), "");
+  // A build that was ended has failed. Claude Code has another event for that, and can run both.
   machine(1, 8, 0, 0);
-  assert.match(hears(), /^The memory was full, so the system ended 1 of the programs in this workspace\. Run heavy/u);
+  assert.match(hears("PostToolUseFailure"), /^The memory was full, so the system ended 1 of the programs in this workspace\. Run heavy/u);
   assert.strictEqual(hears(), "");
   machine(3, 1.5, 0, 0);
   assert.match(hears(), /ended 2 of the programs in this workspace\. This machine is almost out of memory: less than 2 GB is free\. Run heavy/u);
