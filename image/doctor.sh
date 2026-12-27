@@ -20,8 +20,8 @@ if [ -e /state/no-updates ]; then echo "-     Automatic updates are off, because
 elif long=$(find /state/home/.local/state/roamspace -maxdepth 1 -name "failed-*" -mmin +1440 -exec cat {} + 2> /dev/null) && [ -n "$long" ]; then bad WARN "automatic updates" "For more than a day, they fail for: $(paste -sd, <<< "$long"). See /state/home/.local/state/roamspace/upkeep.log."
 elif [ -n "$(find /proc/1 -maxdepth 0 -mmin -90)" ] || [ -n "$(find $looked -mmin -180 2> /dev/null)" ]; then ok "automatic updates"
 else bad WARN "automatic updates" "They did not finish in the last three hours. See /state/home/.local/state/roamspace/upkeep.log."; fi
-memory=$(awk '/MemAvailable/ {print int($2 / 1048576)}' /proc/meminfo)
-if [ "$memory" -ge 2 ]; then ok "memory: $memory GB free"; else bad WARN "memory: $memory GB free" "Run less at the same time, or use \`away\`."; fi
+memory=$(awk '/MemTotal/ {total = $2} /MemAvailable/ {left = int(($2 - total / 10) / 1048576); print (left > 0 ? left : 0)}' /proc/meminfo) # See load.sh.
+if [ "$memory" -ge 2 ]; then ok "memory: $memory GB free for workspaces"; else bad WARN "memory: $memory GB free for workspaces" "Run less at the same time, or use \`away\`."; fi
 if [ "$(cat /proc/sys/fs/inotify/max_user_instances)" -ge 1024 ] && [ "$(cat /proc/sys/fs/inotify/max_user_watches)" -ge 524288 ]; then ok "file watchers"; else bad WARN "file watchers" "Dev servers can stop with \"too many open files\". \`roamspace doctor\` on the machine says what to do."; fi
 if timeout 10 docker info > /dev/null 2>&1; then ok "Docker"
 elif { read -r docker < /run/away/out/docker; } 2> /dev/null && [ "$docker" != off ]; then
