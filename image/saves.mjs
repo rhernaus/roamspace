@@ -180,6 +180,7 @@ const isIn = (file, folder) => file === folder || file.startsWith(folder === "/"
 /** What a save has in `top` and this workspace has not. A folder that is gone is one of them, and not all that is in it. */
 const goneFrom = async (names, top) => {
   const gone = [];
+  let isKnown = top === "/";
   // It names a folder before what is in it.
   for await (const line of createInterface({ input: fs.createReadStream(names).pipe(createGunzip()) })) {
     const { path: place, type, size = 0 } = JSON.parse(line);
@@ -187,6 +188,7 @@ const goneFrom = async (names, top) => {
     if (place === undefined || !/^\/(?:system|state)\//u.test(place)) continue;
     const file = place.replace(/^\/system/u, "");
     if (!isIn(file, top) || NOT_OURS.test(file)) continue;
+    isKnown = true;
     let last = gone.at(-1);
     if (last === undefined || !isIn(file, last.file)) {
       const real = file.startsWith("/state/") ? `${STATE}${file.slice("/state".length)}` : file;
@@ -196,6 +198,8 @@ const goneFrom = async (names, top) => {
     if (type !== "dir") last.files += 1;
     last.bytes += size;
   }
+  // Such as after a typing mistake. An empty list would say that nothing is gone.
+  if (!isKnown) throw new Failure(`That save has no ${top}. Is that where it was? Without a path, this lists all that is gone.`);
   return gone;
 };
 const amount = ({ files, bytes }) => {

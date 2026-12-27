@@ -215,6 +215,10 @@ Together 7 files, 18 bytes.
   assert.deepStrictEqual([fs.readdirSync(path.join(state, "shop")).sort(), fs.readdirSync(path.join(state, "shop/.git"))], [[".git", "data.db"], ["HEAD"]]);
   assert.match((await run("workspace-restore", ["--missing", "--before", "2026-12-27 15:00"])).out, /^All that the save of .* has is still here\./u);
   assert.deepStrictEqual(looked, [undefined, undefined, undefined, Date.parse("2026-12-27T15:00:00Z")]);
+  // Not "still here" about a folder that the save does not have, such as with a typing mistake.
+  const wrong = await run("workspace-restore", ["--missing", "sit"]);
+  assert.deepStrictEqual([wrong.code, wrong.out], [75, ""]);
+  assert.match(wrong.errors, /^That save has no \/state\/sit\. Is that where it was\?/u);
   assert.deepStrictEqual(leftovers(), []);
 }, 60_000);
 

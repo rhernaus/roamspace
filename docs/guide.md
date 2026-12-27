@@ -269,8 +269,8 @@ roamspace restore demo workspaces --to ~/restored
 tar -c -C ~/restored workspaces | roamspace exec new -- tar -x -C /state
 ```
 
-It can be any file, such as `/etc/hosts`. Without a slash at the start, a path is in `/state`. What came and went between two saves
-is in none. A save from before 0.18.0 only has `/state`.
+It can be any file, such as `/etc/hosts`. For `roamspace restore`, a path without a slash at the start is in `/state`. What came and
+went between two saves is in none. A save from before 0.18.0 only has `/state`.
 
 ### Delete old saves
 
