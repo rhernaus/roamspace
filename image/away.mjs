@@ -14,7 +14,8 @@ import * as path from "node:path";
 const LONGEST = 16_000;
 /** The ID of the thread that an agent works in. What the user wrote there says what they want. See src/t3.ts. */
 const THREAD = process.env.T3CODE_THREAD_ID;
-const USAGE = `Usage: away [--on <machine>] [--send <path>]... [--back <path>]... [--env <name>]... <command>
+const USAGE = `Usage: away [--on <machine>] [--send <path>]... [--back <path>]... [--env <name>]... [--detach] <command>
+       away --wait <id> [--minutes <n>] | --stop <id>
        away --status | --stop [<machine>] | --rent [<size>] [--hours <n>] [--another]
        away --relay [--minutes <n>] --why <reason> <command> | --relay [--minutes <n>] --wait
 
@@ -34,6 +35,8 @@ In a folder without Git, only what you name with --send goes along, such as: awa
                  too? Then that of the command comes beside it, as <path>.from-<machine>
   --env <name>   give the command this variable, with the value that it has here. Variables do not go along by
                  themselves. Use this for a key or token: nobody sees the value in a list of processes or a log
+  --detach       for a command that can take longer than your own tool lets it run. This shows an ID, and ends when the
+                 project is sent. The command goes on, until it ends or this workspace restarts
 
 Use quotes for more than one command: away 'pnpm build && pnpm test'
 Variables that anyone may see go behind it: away CI=1 pnpm test
@@ -45,8 +48,13 @@ The machine gets what you installed here with: apt-get install, and: mise use -g
 project asks for, and a new one runs the project's Setup action from t3.json first.
 If there is none, or packages change, install them there with: away <install command>
 
+  --wait <id>    wait for a command that was started with --detach, for a minute and a half, or for --minutes <n>, from 1
+                 to 60. When it has ended, this shows all its output, and ends with its exit code. You can ask again.
+                 If it still runs, the exit code is 75
+  --stop <id>    stop that command
+
   --status       show the CPUs, the load over 1, 5 and 15 minutes, and the memory of this machine and of the others,
-                 what is in use, and what is left to rent for
+                 what is in use, the commands of --detach, and what is left to rent for
   --stop         end what --on or --rent got, for everyone in this workspace: the one that you name, or all of them.
                  Without this, they end by themselves
   --rent <size>  rent a machine within the owner's budget, and call it rented-<size>. Tell the user when you do. All
@@ -74,6 +82,8 @@ const DOORS = process.env.AWAY_DOORS ?? path.join(ASKS, "out/doors");
 const USED = path.join(ASKS, "in/used");
 /** What this program keeps, in a folder for each machine. */
 const WORK = process.env.AWAY_DIR ?? "/tmp/cache/away";
+/** Of each command with `--detach`: its output, and a record of what is known about it. Next to the logs of `systemd-run`. */
+const LOGS = process.env.AWAY_LOGS ?? "/state/logs";
 /** When agents last heard that this machine is overloaded. */
 const HINTED = path.join(path.dirname(WORK), "away-hint");
 /** The next three are about the machine that this command goes to. */
@@ -97,6 +107,7 @@ const READY_MS = Number(process.env.AWAY_READY_MS ?? 90_000);
 const RELAY_MS = Number(process.env.AWAY_RELAY_MS ?? 100_000);
 const HINT_EVERY_MS = 10 * 60_000;
 const NOT_AGAIN_MS = 12 * 3_600_000;
+const KEEP_LOGS_MS = 7 * 24 * 3_600_000;
 
 const PROJECTS = process.env.AWAY_PROJECTS ?? "/state/workspaces";
 const RECONNECT_MS = 60_000;
@@ -169,6 +180,12 @@ const lines = (raw) => raw.toString().split("\0").filter(Boolean);
 /** Names of machines and sizes. */
 const NAME = /^\w[\w.-]{0,39}$/u;
 
+const patienceOf = (minutes) => {
+  if (minutes !== undefined && !(/^\d{1,2}$/u.test(minutes) && Number(minutes) >= 1 && Number(minutes) <= 60))
+    throw new Failure("--minutes needs a whole number from 1 to 60.");
+  return Number(minutes ?? 0) * 60_000;
+};
+
 /** `--relay` with what comes after it. Undefined for anything else. */
 const parseRelay = ([flag, ...rest]) => {
   if (flag !== "--relay") return undefined;
@@ -180,9 +197,7 @@ const parseRelay = ([flag, ...rest]) => {
     else throw new Failure(USAGE);
   }
   const { wait, why, minutes } = given;
-  if (minutes !== undefined && !(/^\d{1,2}$/u.test(minutes) && Number(minutes) >= 1 && Number(minutes) <= 60))
-    throw new Failure("--minutes needs a whole number from 1 to 60.");
-  const patience = Number(minutes ?? 0) * 60_000;
+  const patience = patienceOf(minutes);
   if (wait && why === undefined && rest.length === 0) return { patience };
   if (wait || !why || rest.length !== 1) throw new Failure(USAGE);
   const command = rest[0].replace(/\n+$/u, "");
@@ -190,6 +205,17 @@ const parseRelay = ([flag, ...rest]) => {
   if (!/^(?=\s*\S)[\n\x20-\x7e]+$/u.test(command) || command.length > LONGEST)
     throw new Failure(`use at most ${LONGEST} plain characters: no tabs, accents or other signs, because the user has to see exactly what runs.`);
   return { patience, question: { why: why.slice(0, 500), command, ...(THREAD && { thread: THREAD }) } };
+};
+
+/** `--wait` with an ID. Undefined for anything else. */
+const parseWait = (args) => {
+  if (!/^--(wait|minutes)(=|$)/u.test(args[0] ?? "")) return undefined;
+  const words = args.flatMap((arg) => arg.split(/=(.*)/su, 2));
+  const given = {};
+  for (let i = 0; i < words.length; i += 2) given[words[i]] = words[i + 1];
+  const { "--wait": id, "--minutes": minutes, ...others } = given;
+  if (!id || Object.keys(others).length > 0) throw new Failure(USAGE);
+  return { id, patience: patienceOf(minutes) };
 };
 
 /** The options that run no command. */
@@ -216,6 +242,10 @@ const parse = (args) => {
   let at = 0;
   for (; at < args.length; at += 1) {
     const [flag, value] = args[at].split(/=(.*)/su);
+    if (args[at] === "--detach") {
+      wanted.detached = true;
+      continue;
+    }
     if (!["--on", "--send", "--back", "--env"].includes(flag)) break;
     const given = value ?? args[(at += 1)];
     if (flag === "--env") {
@@ -379,6 +409,7 @@ const showStatus = async () => {
   const widths = [0, 1, 2, 3].map((i) => Math.max(...cells.map((one) => one[i].length)));
   for (const one of cells) print(one.map((text, i) => text.padEnd(widths[i] ?? 0)).join("  ").trimEnd());
   if (relayed) print(relayed);
+  showDetached();
   /** Commands of others get what the owner's own work leaves there. */
   const restOf = ({ cpus, busy = 0 }) => Math.max(Math.round(cpus - busy), 0);
   const { cpus } = load;
@@ -1176,7 +1207,7 @@ const conclude = (what, { at, code, stayed = 0, beside = 0 } = {}) => {
   const left = stayed === null ? "none of its files came back" : [...count(stayed, "stayed there"), ...count(beside, "came beside yours")].join(", and ");
   const [text, exit] = {
     nothing: ["nothing ran, and nothing here changed. Solve that and run it again, or run it without `away`.", NOT_RUN],
-    unknown: ["nobody knows how far the command got. Nothing here changed. Run it again only if doing it twice does no harm.", code ?? NOT_RUN],
+    unknown: [`nobody knows how far the command got.${at === "here" ? "" : " Nothing here changed."} Run it again only if doing it twice does no harm.`, code ?? NOT_RUN],
     ended: [`ran ${at}, exit code ${code}. ${code === 0 ? "" : "That is from the command itself."}${left && ` Also, ${left}: see above.`}`, code],
     worked: [`ran ${at}, exit code 0. The command worked and need not run again${stayed === null ? ", unless you need its files" : ""}, but ${left}: see above.`, NOT_RUN],
   }[what];
@@ -1184,18 +1215,109 @@ const conclude = (what, { at, code, stayed = 0, beside = 0 } = {}) => {
   return exit;
 };
 
+// ---------------------------------------------------------------- in the background
+
+/** The ID of this command, if it is the one that `--detach` started. */
+let own;
+const logOf = (id) => path.join(LOGS, `away-${id}.log`);
+const recordOf = (id) => path.join(LOGS, `away-${id}.json`);
+const readRecord = (id) => JSON.parse(fs.readFileSync(recordOf(id), "utf8"));
+const record = (id, known) => {
+  fs.writeFileSync(`${recordOf(id)}.new`, JSON.stringify(known));
+  fs.renameSync(`${recordOf(id)}.new`, recordOf(id));
+};
+/** Adds what this command now knows about itself. */
+const note = (more) => own && record(own, { ...readRecord(own), ...more });
+const isDetached = (id) => /^[0-9a-f]{8}$/u.test(id ?? "") && fs.existsSync(recordOf(id));
+const allDetached = () =>
+  (fs.existsSync(LOGS) ? fs.readdirSync(LOGS) : []).map((name) => name.replace(/^away-|\.json$/gu, "")).filter(isDetached);
+
+/** What is known about it, and whether it still runs. */
+const look = (id) => {
+  let isThere = false;
+  try {
+    // After a restart, the number can be of another program.
+    isThere = fs.readFileSync(`/proc/${readRecord(id).pid}/cmdline`, "utf8").includes(id);
+  } catch {}
+  // Read after that, because it can have ended in between.
+  const known = readRecord(id);
+  return { ...known, runs: isThere && known.code === undefined, doing: known.at ? `runs ${known.at}` : "gets ready" };
+};
+const lasted = (since) => {
+  const seconds = Math.round((Date.now() - since) / 1000);
+  return seconds < 120 ? `${seconds} s` : seconds < 7200 ? `${Math.round(seconds / 60)} min` : `${Math.round(seconds / 3600)} h`;
+};
+
+const showDetached = () => {
+  for (const [id, one] of allDetached().map((id) => [id, look(id)]).sort(([, a], [, b]) => a.started - b.started)) {
+    const ended = one.code === undefined ? "was cut off" : `ended ${lasted(one.ended)} ago, exit code ${one.code}`;
+    print(`${id}  ${one.runs ? `${one.doing} for ${lasted(one.started)}` : ended}  ${one.command.split("\n")[0].slice(0, 80)}`);
+  }
+};
+
+/** Starts the same `away` again, in a session of its own, so that it goes on when whoever called this is stopped. */
+const detach = async (args, command) => {
+  fs.mkdirSync(LOGS, { recursive: true });
+  for (const old of allDetached().filter((one) => Date.now() - readRecord(one).started > KEEP_LOGS_MS))
+    for (const file of [logOf(old), recordOf(old)]) fs.rmSync(file, { force: true });
+  const id = randomUUID().slice(0, 8);
+  const log = fs.openSync(logOf(id), "w");
+  const child = spawn(process.execPath, [process.argv[1], "--as", id, ...args], { detached: true, stdio: ["ignore", log, log] });
+  record(id, { pid: child.pid, command, project: process.cwd(), started: Date.now() });
+  print(id);
+  let now = look(id);
+  for (; now.runs && !now.at; now = look(id)) await sleep(200);
+  if (now.at) {
+    say(`this ${now.doing} now. Get its output and outcome with \`away --wait ${id}\`. A restart of this workspace ends it.`);
+    return 0;
+  }
+  process.stderr.write(fs.readFileSync(logOf(id)));
+  return now.code ?? conclude("nothing");
+};
+
+const waitFor = async ({ id, patience }) => {
+  if (!isDetached(id)) throw new Failure(`there is no command ${id}. \`away --status\` shows them.`);
+  let now = look(id);
+  for (const end = Date.now() + (patience || READY_MS); now.runs && Date.now() < end; now = look(id)) await sleep(200);
+  if (now.runs) {
+    const last = await call("tail", ["-n", "10", logOf(id)]);
+    say(`it still ${now.doing}, for ${lasted(now.started)}. Go on with \`away --wait ${id}\`.${last && " Its last output:"}`);
+    if (last) print(last);
+    return NOT_RUN;
+  }
+  await call("cat", [logOf(id)], { stdio: ["ignore", "inherit", "pipe"] });
+  return now.code ?? conclude(now.at ? "unknown" : "nothing", { at: now.at });
+};
+
+const stopDetached = async (id) => {
+  const { runs, pid } = look(id);
+  // All of it: at home, the shell does not pass the signal on.
+  if (runs) process.kill(-pid, "SIGTERM");
+  for (const end = Date.now() + READY_MS; look(id).runs && Date.now() < end; ) await sleep(200);
+  if (look(id).runs) throw new Failure(`${id} was told to stop, and still runs.`);
+  say(`${id} ${runs ? "is stopped" : "had ended already"}. See its output with \`away --wait ${id}\`.`);
+  return 0;
+};
+
 const main = async (args) => {
+  if (args[0] === "--as") {
+    own = args[1];
+    process.on("exit", (code) => note({ code, ended: Date.now() }));
+    args = args.slice(2);
+  }
   if (["--help", "-h", "help"].includes(args[0])) {
     console.log(USAGE);
     return 0;
   }
   const relayed = parseRelay(args);
   if (relayed !== undefined) return relay(relayed);
+  const waited = parseWait(args);
+  if (waited !== undefined) return waitFor(waited);
   const { flag, ...options } = parseQuestion(args);
   if (flag !== undefined) {
     if (flag === "--status") return showStatus();
     if (flag === "--rent") return rent(options);
-    return stopRenting(options.size);
+    return isDetached(options.size) ? stopDetached(options.size) : stopRenting(options.size);
   }
   try {
     return await runCommand(args);
@@ -1208,13 +1330,15 @@ const main = async (args) => {
 };
 
 const runCommand = async (args) => {
-  const { on, command, env, ...wanted } = parse(args);
+  const { on, command, env, detached, ...wanted } = parse(args);
+  if (detached && own === undefined) return detach(args, command);
   const project = await findProject();
   const canGo = project !== undefined && (project.common !== undefined || wanted.send.length > 0);
   const hint = project ? " Name what the command needs with --send." : "";
   if (!canGo && on !== undefined) throw new Failure(`this is not a Git project, so it cannot go to ${on}.${hint}`);
   const here = async (why) => {
     say(why);
+    note({ at: "here" });
     const code = await runHere(command);
     return code === 0 ? code : conclude("ended", { at: "here", code });
   };
@@ -1308,6 +1432,7 @@ const runCommand = async (args) => {
     // Another command would change what comes back, or see what is not for it.
     alone: back.length > 0 || known.length > 0,
   };
+  note({ at: `on ${place}` });
   let { code, stopped } = await runThere(input);
   if (stopped) return conclude("unknown", { code });
   if (code !== 0) {

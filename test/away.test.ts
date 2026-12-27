@@ -51,6 +51,7 @@ beforeEach(() => {
     AWAY_STORE: path.join(there, "store"),
     GIT_CONFIG_NOSYSTEM: "1",
     AWAY_ASKS: path.join(world, "asks"),
+    AWAY_LOGS: path.join(world, "logs"),
     AWAY_LOAD: "0",
     AWAY_READY_MS: "3000",
     AWAY_PRESSURE: path.join(world, "pressure"),
@@ -2097,4 +2098,125 @@ it("says once that a new copy without a setup may need packages", () => {
   fs.rmSync(path.join(dir, "own"));
   git("worktree", "add", "-q", "../rented", "-b", "rented");
   assert.include(away(["--on", "one", "true"], fs.realpathSync(path.join(home, "../rented"))).said, "with: away --on one <install command>");
+});
+
+const alive = (file: string) => {
+  try {
+    return process.kill(Number(fs.readFileSync(file, "utf8")), 0);
+  } catch {
+    return false;
+  }
+};
+const detach = (...args: string[]) => {
+  const { code, out, said } = away(["--detach", ...args]);
+  assert.strictEqual(code, 0, said);
+  assert.match(out, /^[0-9a-f]{8}$/u);
+  assert.include(said, `Get its output and outcome with \`away --wait ${out}\`. A restart of this workspace ends it.`);
+  return { id: out, said };
+};
+
+/** Without a service on the owner's machine, which it would wait for. */
+const statusAlone = () => {
+  const { AWAY_ASKS, ...others } = env;
+  const { stdout } = spawnSync(process.execPath, [AWAY, "--status"], { env: { ...others, AWAY_ASKS: `${AWAY_ASKS}-none` }, encoding: "utf8" });
+  return stdout;
+};
+
+it("runs a command in the background, and gives its output and exit code to who asks later", () => {
+  env.AWAY_READY_MS = "1000";
+  const { id, said } = detach("--on", "one", "echo first; until [ -e go ]; do sleep 0.1; done; echo second; exit 3");
+  assert.match(said, /^away: this runs on one now\./u);
+  const early = away(["--wait", id]);
+  assert.strictEqual(early.code, 75);
+  assert.match(early.said, new RegExp(`^away: it still runs on one, for \\d+ s\\. Go on with \`away --wait ${id}\`\\. Its last output:$`, "u"));
+  assert.include(early.out, "first");
+  assert.match(statusAlone(), new RegExp(`^${id}  runs on one for \\d+ s  echo first; until`, "mu"));
+  fs.writeFileSync(copy("go"), "");
+  const done = away(["--minutes", "1", "--wait", id]);
+  assert.strictEqual(done.code, 3);
+  assert.match(done.out, /first\nsecond\naway: ran on one for \d+ s, exit code 3\. That is from the command itself\.$/u);
+  assert.deepStrictEqual(away(["--wait", id]), done);
+  assert.match(statusAlone(), new RegExp(`^${id}  ended \\d+ s ago, exit code 3  echo first; until`, "mu"));
+  // If nothing can run, that is known at once.
+  const nothing = away(["--detach", "--send", "dist/none", "true"]);
+  assert.strictEqual(nothing.code, 75);
+  assert.include(nothing.said, "dist/none does not exist.\naway: nothing ran");
+  assert.include(away(["--wait", "00000000"]).said, "there is no command 00000000");
+  assert.strictEqual(away(["--wait"]).code, 64);
+  // Without another machine, it runs here.
+  fs.rmSync(path.join(dir, "ssh_config"));
+  const here = detach("pwd; exit 4");
+  assert.match(here.said, /^away: this runs here now\./u);
+  const ended = away(["--wait", here.id]);
+  assert.strictEqual(ended.code, 4);
+  assert.include(ended.out, `\n${home}\naway: ran here, exit code 4.`);
+});
+
+it("goes on in the background when who started it is killed, also before the project is sent", async () => {
+  script("ssh", `case "$*" in *git-receive-pack*) touch "${home}/../sending"; sleep 2;; esac
+while [ "$1" != there ]; do shift; done; shift; exec enter "$*"`);
+  for (const ready of [() => fs.existsSync(path.join(home, "../sending")), () => fs.existsSync(copy("up"))]) {
+    fs.rmSync(copy("up"), { force: true });
+    const child = spawn(process.execPath, [AWAY, "--detach", "touch up; sleep 2; echo done"], { cwd: home, env, detached: true });
+    const id = String(await new Promise((resolve) => child.stdout.once("data", resolve))).trim();
+    await until(ready);
+    try {
+      process.kill(-child.pid!, "SIGKILL");
+    } catch {
+      // The second one can have ended by itself.
+    }
+    const { code, out } = away(["--minutes=1", `--wait=${id}`]);
+    assert.strictEqual(code, 0, out);
+    assert.match(out, /done\naway: ran on one for \d+ s, exit code 0\.$/u);
+  }
+});
+
+it("sends, brings back and gives variables in the background too, and keeps no value of them", () => {
+  write("dist/in", "in\n");
+  env.TOKEN = "s3cret";
+  const { id } = detach("--send", "dist", "--back", "sub", "--env", "TOKEN", 'cat dist/in > sub/out; echo "${#TOKEN}" >> sub/out');
+  const { code, out } = away(["--minutes", "1", "--wait", id]);
+  assert.strictEqual(code, 0, out);
+  assert.include(out, "brought back 1 changed file.");
+  assert.strictEqual(read("sub/out"), "in\n6\n");
+  const kept = fs.readdirSync(env.AWAY_LOGS!);
+  assert.sameMembers(kept, [`away-${id}.json`, `away-${id}.log`]);
+  for (const file of kept) assert.notInclude(fs.readFileSync(path.join(env.AWAY_LOGS!, file), "utf8"), "s3cret");
+  // After a week, they go.
+  const record = path.join(env.AWAY_LOGS!, `away-${id}.json`);
+  fs.writeFileSync(record, JSON.stringify({ ...JSON.parse(fs.readFileSync(record, "utf8")), started: Date.now() - 8 * 24 * 3_600_000 }));
+  const next = detach("true").id;
+  assert.sameMembers(fs.readdirSync(env.AWAY_LOGS!), [`away-${next}.json`, `away-${next}.log`]);
+});
+
+it("stops a command in the background, there and here", async () => {
+  const command = "sleep 300 & echo $! > pid; wait";
+  for (const file of [copy("pid"), path.join(home, "pid")]) {
+    const { id } = detach(command);
+    await until(() => alive(file));
+    const { code, said } = away(["--stop", id]);
+    assert.deepStrictEqual([code, said], [0, `away: ${id} is stopped. See its output with \`away --wait ${id}\`.`]);
+    await until(() => !alive(file));
+    assert.strictEqual(away(["--wait", id]).code, 143);
+    assert.include(away(["--stop", id]).said, "had ended already");
+    // The next one runs here.
+    fs.rmSync(path.join(dir, "ssh_config"), { force: true });
+  }
+});
+
+it("says that nobody knows how far a command in the background got after a restart", async () => {
+  const { id } = detach("echo $$ > pid; echo up; sleep 300");
+  await until(() => alive(copy("pid")));
+  const record = path.join(env.AWAY_LOGS!, `away-${id}.json`);
+  process.kill(-JSON.parse(fs.readFileSync(record, "utf8")).pid, "SIGKILL");
+  // Another program can have its number now.
+  fs.writeFileSync(record, JSON.stringify({ ...JSON.parse(fs.readFileSync(record, "utf8")), pid: process.pid }));
+  const { code, out, said } = away(["--wait", id]);
+  assert.strictEqual(code, 75);
+  assert.include(out, "up");
+  assert.match(said, /^away: nobody knows how far the command got\. Nothing here changed\./u);
+  assert.match(statusAlone(), new RegExp(`^${id}  was cut off  echo`, "mu"));
+  // One that ran here can have changed things.
+  fs.writeFileSync(record, JSON.stringify({ ...JSON.parse(fs.readFileSync(record, "utf8")), at: "here" }));
+  assert.notInclude(away(["--wait", id]).said, "Nothing here changed");
 });

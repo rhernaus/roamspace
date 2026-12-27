@@ -351,6 +351,9 @@ Agents put `away` in front of heavy commands. You can do the same in a T3 Code t
 | `away --send data python train.py` | Also sends `data`, which Git ignores |
 | `away --env NPM_TOKEN pnpm publish` | Gives the command this variable from home. Nobody sees its value in a list of processes or a log |
 | `away 'pnpm build && pnpm test'` | Use quotes for more than one command |
+| `away --detach pnpm build` | Shows an ID, and goes on when whoever started it stops waiting. For commands that take longer than an agent's own time limit |
+| `away --wait 3f9a1c2e` | Waits for that command, and gives all its output and its exit code. `--status` shows these commands too |
+| `away --stop 3f9a1c2e` | Stops that command, and leaves the machine |
 
 Agents can use several machines at the same time, and several workspaces can use the same machine:
 
@@ -362,7 +365,7 @@ no such line. The exit code alone does not say it:
 | Exit code | What the last line says |
 | --- | --- |
 | 0 | It worked |
-| 75 | Nothing ran, or nobody knows how far it got, or it worked and not all files came back as asked |
+| 75 | Nothing ran, or nobody knows how far it got, or it worked and not all files came back as asked. With `--wait`, also: it still runs |
 | Any, also 75 | The command itself ended with it |
 
 This is what happens with one command:
@@ -678,7 +681,7 @@ packages, change files in `/etc` and start services, as on a computer of their o
 | **An agent's own services**, with `systemctl --user enable` | Run again |
 | **`/state/startup.sh`**, for all else | Runs as root at each start |
 | **Other running programs** | Gone. An agent hears that when you go on with its thread |
-| **Long jobs** with `systemd-run --user` | Gone too, but what they printed is in `/state/logs` |
+| **Long jobs** with `systemd-run --user` or `away --detach` | Gone too, but what they printed is in `/state/logs` |
 
 - **The image has only the basics.** Agents install what your project needs, such as Go, `cmake` or Postgres, and it stays. A
   command that is not there says how to get it.
