@@ -7,7 +7,7 @@
 | Change machines | [Move](#add-a-machine-move-a-workspace) · [Bring projects and threads](#bring-projects-and-threads-along) · [Bring a large project](import.md) · [After a breakdown](#when-a-machine-is-lost) |
 | Work elsewhere | [Commands where only you can log in](#run-commands-where-only-you-can-log-in) |
 | Change a workspace | [Agents](#other-agents-and-accounts) · [Screens](#screens-for-agents) · [What agents can change](#what-agents-can-change) · [GPU](#gpu-and-virtual-machines) · [Automatic updates](#automatic-updates) · [Docker](#docker-in-a-workspace) · [Your own image](#your-own-image) |
-| Look after it | [Update](updates.md) · [Check](#check-your-machines) · [Delete](#delete) · [Remove roamspace](#remove-roamspace) |
+| Look after it | [Update](updates.md) · [Check](#check-your-machines) · [Make room](#make-room-on-a-machine) · [Delete](#delete) · [Remove roamspace](#remove-roamspace) |
 
 ## Set up the first machine
 
@@ -373,8 +373,8 @@ Nothing takes over by itself, because a silent machine may still be working. If 
 3. Run `roamspace connect demo` again, with the option you used before. If a device still shows the workspace as
    offline, press **Reconnect**.
 
-If the lost machine returns, it stops its copy and keeps the files. `roamspace list` there shows where. If it also had the
-storage, it [needs your help for that](#another-machine-for-the-storage).
+If the lost machine returns, it stops its copy and keeps the files. `roamspace list` there shows where, and [this deletes
+them](#make-room-on-a-machine). If it also had the storage, it [needs your help for that](#another-machine-for-the-storage).
 
 **Was it stolen, or do you not use it anymore?** Then take away its access to your saves. On the machine that keeps the storage now, or
 on any if you have an S3 bucket:
@@ -838,6 +838,27 @@ can go [to another machine](#run-commands-on-other-machines). See also the [know
 The service `roamspace` on each machine runs `roamspace run`, which keeps the workspaces running and saves them. Its log is in
 `journalctl --user -u roamspace`.
 
+**When memory is full:** all workspaces on a machine together can use 90% of its memory, with their Docker and [what the machine
+lends](#lend-your-own-machines). The rest is for the machine itself. At that limit, the system ends the program that takes the most,
+such as a build. The workspace and T3 Code go on.
+
+## Make room on a machine
+
+**Old copies of workspaces** stay when one moves away or is [continued elsewhere](#when-a-machine-is-lost). `roamspace list` shows
+them. On that machine:
+
+```sh
+roamspace delete demo --old-copies
+```
+
+It says how much room that gives and whether the saves have all the work, and asks. The workspace itself and its saves stay. If it
+comes back later, the machine downloads it again. In a script, add `--yes`, and also `--force` for a copy with work that can be in no save.
+What [its Docker](#docker-in-a-workspace) has on the machine stays until you delete the workspace: images, and volumes from before
+0.20.0 that did not come along yet.
+
+**Images of older versions,** of 4 to 6 GB each, go by themselves within an hour. roamspace keeps the ones that it needs and the
+version before, so that you can go back to that. It never deletes images that you made or downloaded yourself.
+
 ## Time zone
 
 A new workspace has the time zone of the machine where you created it. For a server, that is often UTC. An older one stays
@@ -886,7 +907,8 @@ roamspace delete demo
 
 This deletes its threads, its code and all its saves, and cannot be undone. Run it on the machine that has the
 workspace, or on any if it is released. With `--force`, it also works if that machine is lost. Its entry in T3 Connect
-or Tailscale stays, and so do old files on other machines that ran it: run the same command there.
+or Tailscale stays, and so do old files on other machines that ran it: run the same command there. To delete only those, and keep the
+workspace, use [`--old-copies`](#make-room-on-a-machine).
 
 ## Remove roamspace
 
@@ -898,7 +920,7 @@ Otherwise, first run `podman unshare rm -rf ~/.roamspace/workspaces`, because it
 
 ```sh
 systemctl --user disable --now roamspace
-rm -r ~/.roamspace ~/.local/bin/roamspace ~/.config/systemd/user/roamspace.service
+rm -r ~/.roamspace ~/.local/bin/roamspace ~/.config/systemd/user/roamspace.{service,slice}
 ```
 
 **Does this machine keep the storage?** Then this also deletes the saves of all your workspaces, so first

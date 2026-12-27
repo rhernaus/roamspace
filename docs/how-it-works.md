@@ -4,7 +4,7 @@ This is what happens inside. To use roamspace, you only need the [guide](guide.m
 
 [Parts](#the-parts) · [The disk](#the-disk-of-a-workspace) · [Docker](#docker-beside-a-workspace) · [Ownership](#one-owner-at-a-time) · [Old saves](#restoring-and-deleting-old-saves) ·
 [Moving](#moving) · [Extra machines](#extra-machines) ·
-[Relay](#commands-where-only-you-can-log-in) · [Root and screens](#root-and-screens) · [Limits](#limits) · [Security](#security)
+[Relay](#commands-where-only-you-can-log-in) · [Root and screens](#root-and-screens) · [Memory](#memory) · [Limits](#limits) · [Security](#security)
 
 ## The parts
 
@@ -40,7 +40,8 @@ Each one is a btrfs subvolume of your user, with three folders:
   has less than 10 GB left, roamspace deletes whole folders in `/tmp/cache` in which nothing was written for a day and that no
   program uses, the oldest first. The store of pnpm is in the home folder, because what `pnpm add -g` installs are links into it.
 - **The programs of roamspace and T3 Code** are in `/opt/roamspace`. Each machine has them once per version, and a workspace can
-  only read them. So a new version arrives with a restart, whatever an agent changed.
+  only read them. So a new version arrives with a restart, whatever an agent changed. Older ones go with [their
+  image](guide.md#make-room-on-a-machine), but not while a container uses them.
 - **The numbers of users** mean the same on each machine. The workspace's user is always 1000 inside, and your own user outside.
 - **A save** is a snapshot, which restic then uploads while the workspace goes on. It is as if the machine had lost power at that
   moment, and databases are made for that. restic runs as the root of your containers, who can read the files of all users in them,
@@ -79,7 +80,8 @@ Docker runs in a second container, the helper, with the network and `/state` of 
 - **Every start needs a new claim.** Without the bucket, running work goes on, but nothing new starts.
 - **A copy older than the last save is refused**, also from a restored backup. Of two copies made *after* that save, the
   first to start wins, because they look the same.
-- **A copy that lost ownership is stopped, never deleted.** Its later work stays on that machine.
+- **A copy that lost ownership is stopped, never deleted.** Its later work stays on that machine, until you [delete
+  it](guide.md#make-room-on-a-machine).
 - **A deletion leaves a mark.** So a machine that was away does not bring the workspace back.
 
 After [a lost machine](guide.md#when-a-machine-is-lost), two more rules hold for the new copy:
@@ -266,6 +268,14 @@ Agents are root in the container, and nothing on your machine:
   session for 30 minutes, because T3 Code ends an agent that does nothing for two minutes. Meanwhile, new shells do not get
   it. Then the browser gets time to write down its sign-ins, and what the agent's shell showed on the screen ends too. Other
   agents, tmux and programs without a window there are left alone.
+
+## Memory
+
+- **One limit for all.** The containers of roamspace on a machine are in one group of `systemd`, `roamspace.slice`, with 90% of the memory.
+  With a limit for each workspace, two of them could still fill the machine.
+- **At the limit, one program ends, and not its container.** T3 Code gives its agents, and all that they start, a higher score for that
+  than it has itself. The Docker of a workspace gets the same one, and a container that the machine lends a higher one. So those go first.
+- **Another limit?** `systemctl --user edit roamspace.slice`, with `MemoryMax=` under `[Slice]`. roamspace leaves that alone.
 
 ## Limits
 
