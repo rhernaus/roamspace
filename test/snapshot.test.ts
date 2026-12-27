@@ -3,12 +3,15 @@ import { execFileSync, spawn, spawnSync } from "node:child_process";
 import * as NodeFS from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
+import * as NodeHttpClient from "@effect/platform-node/NodeHttpClient";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 
 import * as WorkspaceContents from "../src/Contents.ts";
+import * as WorkspaceMachine from "../src/Machine.ts";
 import * as ProcessRunner from "../src/ProcessRunner.ts";
 import * as T3 from "../src/t3.ts";
 
@@ -94,6 +97,21 @@ it.live.skipIf(strict === undefined)("where this user cannot delete a snapshot, 
     assert.include((yield* Effect.flip(contents.canCreate(parent))).message, "user_subvol_rm_allowed is missing");
     assert.deepStrictEqual(NodeFS.readdirSync(parent), []);
   }).pipe(Effect.provide(live)),
+);
+
+it.live.skipIf(strict === undefined)("roamspace doctor sees the missing option too, and names the disk", () =>
+  Effect.gen(function* () {
+    const home = NodeFS.mkdtempSync(`${strict}/home-`);
+    NodeFS.mkdirSync(`${home}/workspaces`);
+    NodeFS.writeFileSync(`${home}/machine.json`, JSON.stringify({ name: "here", engine: ["true"], dns: [] }));
+    NodeFS.writeFileSync(`${home}/storage.json`, JSON.stringify({ endpoint: "https://s3.example.com", bucket: "b", prefix: "p", region: "auto", accessKeyId: "id", secretAccessKey: "secret" }));
+    const { noDisk, disks } = yield* WorkspaceMachine.WorkspaceMachine.pipe(
+      Effect.flatMap(({ facts }) => facts),
+      Effect.provide(WorkspaceMachine.layer({ home }).pipe(Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, NodeHttpClient.layerFetch, ProcessRunner.layer)))),
+    );
+    assert.include(noDisk, "user_subvol_rm_allowed is missing");
+    assert.deepInclude(disks[0], { at: strict!, has: ["workspaces", "settings"] });
+  }),
 );
 
 onDisk("notices a subvolume inside, which a snapshot leaves out", (contents, state, stage) =>

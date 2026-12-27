@@ -49,6 +49,7 @@ export const WorkspaceRecord = Schema.Struct({
    */
   state: Schema.Literals(["active", "saved", "deleting", "deleted"]),
   snapshot: Schema.NullOr(plain(/^[0-9a-f]{64}$/u)),
+  /** The save has the work until then. Before 0.19.0, it was when the upload was done. */
   savedAt: Schema.NullOr(Schema.String),
   /** How many saves were published. Missing in a record of before 0.18.0. */
   saves: Schema.optionalKey(Schema.Int),
@@ -94,7 +95,7 @@ export class WorkspaceRecords extends Context.Service<
     readonly read: (
       name: string,
     ) => Effect.Effect<StoredRecord | undefined, StorageUnavailableError>;
-    /** Of all workspaces in the bucket, also deleted ones. The first 1,000. */
+    /** Of all workspaces in the bucket, also deleted ones. */
     readonly names: Effect.Effect<ReadonlyArray<string>, StorageUnavailableError>;
     /** Replaces the version `etag` names, or creates it when null. False when another write won. */
     readonly write: (
@@ -232,11 +233,25 @@ const make = Effect.fn("WorkspaceRecords.make")(function* (storage: WorkspaceSto
   });
 
   const names = Effect.gen(function* () {
-    const url = new URL(`${storage.endpoint}/${storage.bucket}`);
-    url.search = new URLSearchParams({ "list-type": "2", delimiter: "/", prefix: `${storage.prefix}/workspaces/` }).toString();
-    const { status, text } = yield* request("GET", "", { url: url.toString() });
-    if (status !== 200) return yield* new StorageUnavailableError({ detail: `HTTP ${status}`, rejected: false });
-    return [...text.matchAll(/\/workspaces\/([a-z0-9-]+)\.json<\/Key>/gu)].map(([, name]) => name!);
+    const found: string[] = [];
+    // A bucket gives 1,000 at a time.
+    for (let token: string | undefined; ; ) {
+      const url = new URL(`${storage.endpoint}/${storage.bucket}`);
+      url.search = new URLSearchParams({
+        ...{ "list-type": "2", delimiter: "/", prefix: `${storage.prefix}/workspaces/` },
+        ...(token === undefined ? {} : { "continuation-token": token }),
+      }).toString();
+      const { status, text } = yield* request("GET", "", { url: url.toString() });
+      if (status !== 200) return yield* new StorageUnavailableError({ detail: `HTTP ${status}`, rejected: false });
+      found.push(...[...text.matchAll(/\/workspaces\/([a-z0-9-]+)\.json<\/Key>/gu)].map(([, name]) => name!));
+      if (!/<IsTruncated>\s*true\s*</u.test(text)) return found;
+      const next = /<NextContinuationToken>([^<]+)</u.exec(text)?.[1]?.replace(/&(amp|lt|gt|quot|apos|#\d+|#x[0-9a-f]+);/giu, (_, code: string) =>
+        code.startsWith("#") ? String.fromCodePoint(Number(code.slice(1).replace(/^x/iu, "0x"))) : { amp: "&", lt: "<", gt: ">", quot: '"', apos: "'" }[code.toLowerCase()]!,
+      );
+      // Half a list would hide workspaces without a word.
+      if (next === undefined || next === token) return yield* new StorageUnavailableError({ detail: "its list of workspaces breaks off", rejected: false });
+      token = next;
+    }
   });
 
   const write = Effect.fn("WorkspaceRecords.write")(function* (

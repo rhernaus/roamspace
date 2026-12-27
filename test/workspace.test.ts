@@ -501,9 +501,9 @@ describe.skipIf(IMAGE === undefined || DISK === undefined)("a workspace", () => 
       fs.writeFileSync(path.join(asks.folders("demo").out, "save"), `${Math.floor(Date.now() / 1000) - at}\n${problem}\n`);
       return sh("workspace-doctor");
     };
-    assert.include(doctor(125, ""), "ok    the last save: 2 minutes ago");
-    assert.include(doctor(125, "The bucket cannot be reached."), "WARN  the last save: 2 minutes ago\n      The bucket cannot be reached.");
-    assert.include(doctor(3000, ""), "WARN  the last save: 50 minutes ago");
+    assert.include(doctor(125, ""), "ok    the last save: work until 2 minutes ago");
+    assert.include(doctor(125, "The bucket cannot be reached."), "WARN  the last save: work until 2 minutes ago\n      The bucket cannot be reached.");
+    assert.include(doctor(3000, ""), "WARN  the last save: work until 50 minutes ago");
   });
 
   it("still has an apt-get for an image that is made from it", { timeout: 600_000 }, () => {

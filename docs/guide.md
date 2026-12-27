@@ -145,7 +145,7 @@ does not.
 | Works | From anywhere | From your own tailnet, without a T3 account |
 | Notifications on your phone | Yes | No |
 | Run | `roamspace connect demo --for you@example.com` | `roamspace connect demo --tailscale` |
-| Then | In T3 Code: **Settings → your account picture → Manage account → T3 Connect**. Check the code and add it | Sign in with the first link, or pass `--auth-key <file>`. Then open the second link, to pair T3 Code |
+| Then | In T3 Code: **Settings → your account picture → Manage account → T3 Connect**. Check the code and add it | Sign in with the first link, or pass `--auth-key <file>`. Then open the second link, to pair T3 Code. It only shows links in a terminal, so that they do not end up in the chat of an agent |
 | Know | Each workspace counts as one machine in your T3 Connect plan | Needs [MagicDNS and HTTPS](https://tailscale.com/docs/how-to/set-up-https-certificates). Not with an *ephemeral* key. If its key expires, run the command again |
 
 **From T3 Connect to Tailscale:** run the Tailscale command as well. Then open **Settings → Environments → demo → Add
@@ -168,7 +168,7 @@ roamspace move demo my-server
 ```
 
 - `my-server` is a host from your SSH config, with its own hostname, that asks for no password. `machine add` shows the
-  name to use with `move`.
+  name to use with `move`. If the machine can only lend, it says what is missing.
 - **The new machine can read and change all your workspaces**, because it gets the storage's keys and the save key. With
   `--share-login`, it also gets your agents' API keys.
 - A move is refused while an agent works or waits for your answer. Running programs stop.
@@ -212,8 +212,8 @@ tar -c notes | ssh my-server '~/.local/bin/roamspace exec demo -- tar -x -C /sta
 
 Work goes on during a save: roamspace takes a snapshot of the workspace's disk, and uploads what changed.
 
-`roamspace save demo` shows the last save and any problem. If the storage cannot be reached, work goes on and saves resume
-later. Old saves stay there, so you can [get a file back](#get-a-file-or-folder-back). To limit how many, [delete old
+`roamspace save demo` shows until when the last save has your work, and any problem. If the storage cannot be reached, work goes
+on and saves resume later. Old saves stay there, so you can [get a file back](#get-a-file-or-folder-back). To limit how many, [delete old
 ones](#delete-old-saves).
 
 **Every file is saved and moves,** wherever it is in the workspace, also sign-ins. Only `/tmp` is not. Most caches are there, so
@@ -739,8 +739,8 @@ roamspace status    # where each workspace runs, its last save and any problem. 
 roamspace doctor
 ```
 
-`doctor` checks this machine and the workspaces on it, changes nothing, and says what to do about each problem. Agents can run
-`workspace-doctor`. See also the [known problems](known-problems.md).
+`doctor` checks this machine, each disk that roamspace uses, and the workspaces on it. It changes nothing, and says what to do
+about each problem. Agents can run `workspace-doctor`. See also the [known problems](known-problems.md).
 
 The service `roamspace` on each machine runs `roamspace run`, which keeps the workspaces running and saves them. Its log is in
 `journalctl --user -u roamspace`.

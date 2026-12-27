@@ -288,10 +288,12 @@ export class WorkspaceMachine extends Context.Service<
     readonly policy: Effect.Effect<ReturnType<typeof makePolicy>, WorkspaceSetupError>;
     /** The command that runs this same program with this same home. */
     readonly command: string;
+    /** What this machine needs before it can run workspaces. Empty if it can. */
+    readonly lacks: Effect.Effect<ReadonlyArray<string>, WorkspaceSetupError>;
     /** For `roamspace doctor`. */
     readonly facts: Effect.Effect<Facts, WorkspaceSetupError>;
-    /** Lets the service run the program that is there now. Workspaces go on. */
-    readonly restartService: Effect.Effect<boolean>;
+    /** After an update: lets the service, and the storage if it is here, run what came with it. Workspaces go on. */
+    readonly refresh: Effect.Effect<void, WorkspaceSetupError>;
     /** This program as one file that another machine can run, if it is one. */
     readonly executable: string | null;
     readonly saveKeyFile: string;
@@ -301,6 +303,7 @@ export class WorkspaceMachine extends Context.Service<
 export interface SaveProgress {
   /** Runs in the last save that no running turn was part of. */
   savedRuns: number;
+  /** When that was done, and not until when it has the work: a slow upload must not lead to one after another. */
   savedAt: number;
 }
 
@@ -746,10 +749,21 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
     return own !== undefined && storage.endpoint === storageOf(own).endpoint ? own : undefined;
   });
 
-  const ensureService = Effect.gen(function* () {
+  const ensureStorage = Effect.gen(function* () {
     const own = yield* keptHere;
     if (own !== undefined)
       yield* runStorage(own, Context.get(yield* built, WorkspaceContainers.WorkspaceContainers));
+  });
+  const refresh = Effect.gen(function* () {
+    // First the storage: the service saves all workspaces as soon as it starts.
+    if ((yield* load(files.machine, Machine)) !== undefined) yield* ensureStorage;
+    // A machine without workspaces may not have it.
+    const has = NodeFS.existsSync(path.join(NodeOS.homedir(), ".config/systemd/user", SERVICE));
+    if (has && !(yield* succeeds(["systemctl", "--user", "restart", SERVICE])))
+      return yield* new WorkspaceSetupError({ detail: `The service did not restart. Run \`systemctl --user restart ${SERVICE}\`.` });
+  });
+  const ensureService = Effect.gen(function* () {
+    yield* ensureStorage;
     yield* keepRunning({
       name: SERVICE,
       mark: quoteUnit(`ROAMSPACE_HOME=${options.home}`),
@@ -1323,7 +1337,7 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
       savingSince: number | null;
       /** Why old saves are still there. */
       old: string | null;
-      lastSave: string | undefined;
+      lastSave: WorkspaceHost.Saved | undefined;
       failures: number;
       retryAt: number;
       reported: string | null | undefined;
@@ -1356,7 +1370,7 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
       yield* saveAsks.answer(name, yield* saveAsks.pending(name), { until: 0, problem });
     });
 
-    /** Says why it failed, or null. */
+    /** What to tell whoever waits for it. */
     const save = Effect.fn("WorkspaceMachine.save")(function* (
       name: string,
       state: Progress,
@@ -1370,18 +1384,18 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
           result.failure._tag === "WorkspaceRefusedError" &&
           result.failure.reason !== "local-state"
         )
-          return result.failure.message;
+          return { until: 0, problem: result.failure.message };
         state.failures += 1;
         state.retryAt = now + Math.min(SAVE_RETRY_MAX_MS, 10_000 * 2 ** state.failures);
         yield* report(name, state, result.failure.message);
-        return result.failure.message;
+        return { until: 0, problem: result.failure.message };
       }
       Object.assign(state, { savedAt: now, failures: 0, retryAt: 0, lastSave: result.success });
       // A turn that was running is saved again when it ends.
       if (runs.busy === 0) state.savedRuns = runs.total;
-      yield* Effect.logInfo("Workspace saved", { name, snapshot: result.success.slice(0, 12) });
+      yield* Effect.logInfo("Workspace saved", { name, snapshot: result.success.id.slice(0, 12) });
       yield* report(name, state, trouble(state));
-      return null;
+      return { until: result.success.at, problem: null, save: result.success.id };
     });
 
     /** What each workspace knows of this service. */
@@ -1395,8 +1409,8 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
       const now = yield* Clock.currentTimeMillis;
       const supervised = yield* workspaces.supervise(name);
       yield* tell(name, "version", packageJson.version);
-      // The time in seconds, and what is wrong.
-      if (state.savedAt > 0 || state.reported) yield* tell(name, "save", `${Math.floor(state.savedAt / 1000)}\n${state.reported ?? ""}`);
+      // Until when the last save has the work, in seconds, and what is wrong.
+      if (state.lastSave !== undefined || state.reported) yield* tell(name, "save", `${Math.floor((state.lastSave?.at ?? 0) / 1000)}\n${state.reported ?? ""}`);
       const cannot = (detail: string) =>
         Effect.andThen(cannotSave(name, state, detail), report(name, state, detail));
       if (supervised === "offline")
@@ -1411,6 +1425,7 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
         return yield* cannot("Its ownership record is gone from the storage.");
       if (supervised === "fenced" || supervised === "released" || supervised === "not-here") {
         state.savedAt = 0;
+        state.lastSave = undefined;
         state.savedRuns = -1;
         yield* cannotSave(name, state, "It does not run here anymore.");
         return yield* report(name, state, state.old);
@@ -1429,7 +1444,6 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
       }
       const asked = yield* saveAsks.pending(name);
       if (now < state.retryAt && asked.length === 0) return;
-      const until = yield* Clock.currentTimeMillis;
       const runs = yield* workspaces.runs(name);
       if (asked.length === 0 && !isSaveDue(state, runs, now)) return;
       // Deleting old saves can have begun meanwhile.
@@ -1437,11 +1451,7 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
       state.savingSince = now;
       yield* Effect.forkDetach(
         save(name, state, runs).pipe(
-          Effect.flatMap((problem) => saveAsks.answer(name, asked, {
-              ...{ until, problem },
-              ...(problem === null && state.lastSave !== undefined ? { save: state.lastSave } : {}),
-            }),
-          ),
+          Effect.flatMap((answer) => saveAsks.answer(name, asked, answer)),
           Effect.ensuring(
             Effect.sync(() => {
               state.savingSince = null;
@@ -1673,6 +1683,20 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
     }).pipe(Effect.forever);
   });
 
+  /** In the words of a start, which looks at the same. */
+  const noDisk = Effect.flatMap(built, (ports) =>
+    Effect.match(Context.get(ports, WorkspaceContents.WorkspaceContents).canCreate(files.workspaces), {
+      onSuccess: () => null,
+      onFailure: ({ message }) => message,
+    }),
+  );
+  const lacks = Effect.gen(function* () {
+    const { canRun } = Context.get(yield* built, WorkspaceContainers.WorkspaceContainers);
+    const hasPodman = (yield* Effect.result(canRun))._tag === "Success";
+    const problem = yield* noDisk;
+    return [...(hasPodman ? [] : ["Podman and `crun`, for a user who is not root."]), ...(problem === null ? [] : [problem])];
+  });
+
   const facts = Effect.gen(function* () {
     const { machine } = yield* configured;
     const says = (command: string, ...args: ReadonlyArray<string>) =>
@@ -1684,14 +1708,18 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
     const isDocker = machine.engine.at(-1) === "docker";
     // Images, and what containers write outside their workspace, can be on another disk.
     const store = yield* says(engine!, ...prefix, "info", "-f", isDocker ? "{{.DockerRootDir}}" : "{{.Store.GraphRoot}}");
-    const room = (folder: string) => {
-      try {
-        const { bavail, bsize } = NodeFS.statfsSync(folder);
-        return bavail * bsize;
-      } catch {
-        return Number.POSITIVE_INFINITY; // this user may not look there
-      }
-    };
+    const contents = Context.get(yield* built, WorkspaceContents.WorkspaceContents);
+    const disks = new Map<string, { at: string; free: number; has: Array<"workspaces" | "images" | "settings"> }>();
+    for (const [folder, what] of [[files.workspaces, "workspaces"], [store, "images"], [root, "settings"]] as const) {
+      if (folder === "") continue;
+      const found = yield* Effect.option(contents.disk(folder));
+      if (found._tag === "None") continue; // this user may not look there
+      const { id, at, free } = found.value;
+      const known = disks.get(id);
+      if (known === undefined) disks.set(id, { at, free, has: [what] });
+      else known.has.push(what);
+    }
+    const runs = (yield* Effect.flatMap(host, (workspaces) => workspaces.local)).length > 0 || (yield* lending) === undefined;
     const clock = yield* Effect.tryPromise(async () => {
       const began = Date.now();
       const { headers } = await fetch("https://www.cloudflare.com", { method: "HEAD", signal: AbortSignal.timeout(10_000) });
@@ -1708,11 +1736,11 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
       instances: numberIn("/proc/sys/fs/inotify/max_user_instances"),
       // Docker's own daemon divides them.
       controllers: isDocker ? "memory" : textIn(`/sys/fs/cgroup/user.slice/user-${user}.slice/user@${user}.service/cgroup.controllers`),
-      freeDisk: Math.min(room(root), room(store || root)),
+      disks: [...disks.values()],
       ...memory(),
       clock: clock === undefined || Number.isNaN(clock) ? undefined : clock,
-      btrfs: (yield* says("stat", "-f", "-c", "%T", files.workspaces)) === "btrfs",
-      runs: (yield* Effect.flatMap(host, (workspaces) => workspaces.local)).length > 0 || (yield* lending) === undefined,
+      noDisk: runs ? yield* noDisk : null,
+      runs,
     };
   });
 
@@ -1748,11 +1776,9 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
     policy: Effect.map(built, policyOf),
     rentals: rentalFiles.all,
     command,
+    lacks,
     facts,
-    // A machine without workspaces may not have it.
-    restartService: Effect.flatMap(Effect.sync(() => NodeFS.existsSync(path.join(NodeOS.homedir(), ".config/systemd/user", SERVICE))), (has) =>
-      has ? succeeds(["systemctl", "--user", "restart", SERVICE]) : Effect.succeed(true),
-    ),
+    refresh,
     executable: isSea() ? process.execPath : null,
     saveKeyFile: files.saveKey,
   });

@@ -123,9 +123,9 @@ describe.skipIf(IMAGE === undefined || DISK === undefined || RESTIC === undefine
       mkdir /data; echo mine > /data/file; ln /data/file /data/same; echo setting > /etc/my-setting; rm /usr/bin/bc; mkfifo /data/pipe'
       echo cached > /tmp/cache/x; mkdir -p /state/workspaces/site; echo work > /state/workspaces/site/a`);
     // The first save is of a workspace that runs, and the second one has a change.
-    const first = await a!.use((host) => host.save("one"));
+    const { id: first } = await a!.use((host) => host.save("one"));
     a!.inside("one", "sudo sh -c 'echo later > /etc/my-setting'; echo more >> /state/workspaces/site/a");
-    assert.notStrictEqual(await a!.use((host) => host.save("one")), first);
+    assert.notStrictEqual((await a!.use((host) => host.save("one"))).id, first);
     const before = listing(a!.directory("one"));
     await a!.use((host) => host.release("one"));
     assert.isFalse(fs.existsSync(path.join(a!.home, "workspaces/one/stage")));

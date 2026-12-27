@@ -55,6 +55,8 @@ export class WorkspaceSaves extends Context.Service<
       readonly parent: string | null;
       /** See `Save`. */
       readonly whole: boolean;
+      /** In milliseconds. The work until then is in it, and the save gets this time. */
+      readonly at: number;
     }) => Effect.Effect<string, SaveError>;
     /** `directory` is empty. Tells whether it is a whole disk now. */
     readonly restore: (
@@ -394,7 +396,7 @@ const make = Effect.fn("WorkspaceSaves.make")(function* (options: {
     return known.get(snapshot);
   });
   const backup: WorkspaceSaves["Service"]["backup"] = Effect.fn("WorkspaceSaves.backup")(
-    function* ({ name, workspace, directory, parent: before, whole }) {
+    function* ({ name, workspace, directory, parent: before, whole, at }) {
       if (!opened.has(workspace)) {
         yield* open({ workspace });
         opened.add(workspace);
@@ -413,12 +415,15 @@ const make = Effect.fn("WorkspaceSaves.make")(function* (options: {
           name,
           "--tag",
           whole ? `${workspace},${WHOLE}` : workspace,
+          // Otherwise it takes the moment at which it starts itself.
+          "--time",
+          new Date(at).toISOString().replace("T", " ").replace("Z", ""),
           ...(parent === null ? ["--force"] : ["--parent", parent, "--skip-if-unchanged"]),
           // Until its first restart with 0.18.0, a workspace can have gigabytes there that no save ever had.
           ...(whole ? [] : [`--exclude=${directory}/cache`]),
           ".",
         ],
-        { cwd: directory, asRoot: true },
+        { cwd: directory, asRoot: true, env: { TZ: "UTC" } },
       );
       const summary = yield* parse("save", summaryLine(output.trim().split("\n").at(-1)));
       const saved = summary.snapshot_id || parent;
