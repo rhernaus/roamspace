@@ -184,6 +184,8 @@ export class WorkspaceMachine extends Context.Service<
       name: string,
       peer: WorkspacePeer,
     ) => Effect.Effect<void, WorkspaceSetupError>;
+    /** Whether this machine has API keys for the agents in new workspaces. */
+    readonly hasApiKeys: Effect.Effect<boolean>;
     /** Null if machines outside the owner's network can reach the storage, and otherwise how to change that. */
     readonly notPublic: Effect.Effect<string | null, WorkspaceSetupError>;
     /** Installs and starts the user service that supervises this machine's workspaces. */
@@ -1753,6 +1755,10 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
     prepareImage,
     peers,
     addPeer,
+    hasApiKeys: fs.readFileString(files.login).pipe(
+      Effect.map((login) => /^\s*\w+\s*=\s*\S/mu.test(login)),
+      Effect.orElseSucceed(() => false),
+    ),
     notPublic,
     ensureService,
     run,

@@ -22,6 +22,14 @@ vi.mock("../src/update.ts", async (real) => ({
   newest: async () => release.newest,
   install: async (version: string) => void release.installed.push(version),
 }));
+/** Takes the place of all that runs workspaces, for a test that is not about that. */
+const stand = { host: undefined as object | undefined };
+vi.mock("../src/Host.ts", async (real) => {
+  const actual = await real<typeof import("../src/Host.ts")>();
+  const layer: typeof actual.layer = (options) =>
+    stand.host === undefined ? actual.layer(options) : Layer.succeed(actual.WorkspaceHost, stand.host as never);
+  return { ...actual, layer };
+});
 const { command, version } = await import("../src/cli.ts");
 
 const before = { path: process.env.PATH, home: process.env.HOME, execPath: process.execPath };
@@ -43,6 +51,7 @@ const LINK = "https://demo.example.ts.net/pair#token=secret";
 beforeEach(() => {
   root = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "cli-"));
   Object.assign(release, { newest: "99.0.0", installed: [] });
+  stand.host = undefined;
   put("home/machine.json", JSON.stringify({ name: "home", engine: ["podman"], dns: [] }));
   put("home/storage.json", JSON.stringify({ endpoint: "https://s3.example.com", bucket: "b", prefix: "p", region: "auto", accessKeyId: "id", secretAccessKey: "secret" }));
   put("home/save.key", "key");
@@ -183,6 +192,26 @@ it.live("adding a machine says what it can do, and what it needs for the rest", 
     const old = yield* add({});
     assert.include(old, "does not say if it can run workspaces");
     assert.notInclude(old, "roamspace move");
+  }),
+);
+
+/** A systemd that does all, and where nothing runs yet. */
+const services = () => {
+  program("bin/systemctl", `case "$*" in *is-active*) exit 3;; esac`);
+  program("bin/loginctl", "echo yes");
+};
+it.live("a new workspace says where to sign in, unless this machine has API keys for the agents", () =>
+  Effect.gen(function* () {
+    services();
+    stand.host = { start: () => Effect.succeed({ continuedFrom: null }) };
+    const hint = "\n\nThen sign in to your agents in T3 Code, under Settings → Providers.";
+    assert.isTrue((yield* run(["create", "site"])).endsWith(hint));
+    put("home/login.env", "# ANTHROPIC_API_KEY=\n");
+    assert.isTrue((yield* run(["create", "site"])).endsWith(hint));
+    put("home/login.env", "ANTHROPIC_API_KEY=key\n");
+    const shown = yield* run(["create", "site"]);
+    assert.include(shown, "✓ site is running here");
+    assert.notInclude(shown, "sign in");
   }),
 );
 

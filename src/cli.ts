@@ -225,7 +225,7 @@ const createCommand = Command.make("create", {
         const image = Option.getOrElse(flags.image, () => imageForT3(flags.t3));
         yield* host.start({ name: flags.name, create: { image, docker: flags.docker, devices: flags.devices, ...(timeZone === undefined ? {} : { timeZone }) } });
         yield* Console.log(
-          `✓ ${flags.name} is running here, with ${describeImage(image)}.${flags.devices ? `\n${yield* tellDevices(host, flags.name)}` : ""}\n\nReach it from your devices with:\n  roamspace connect ${flags.name} --for you@example.com   (T3 Connect)\n  roamspace connect ${flags.name} --tailscale             (your tailnet)`,
+          `✓ ${flags.name} is running here, with ${describeImage(image)}.${flags.devices ? `\n${yield* tellDevices(host, flags.name)}` : ""}\n\nReach it from your devices with:\n  roamspace connect ${flags.name} --for you@example.com   (T3 Connect)\n  roamspace connect ${flags.name} --tailscale             (your tailnet)${(yield* machine.hasApiKeys) ? "" : "\n\nThen sign in to your agents in T3 Code, under Settings → Providers."}`,
         );
       }),
     ),
