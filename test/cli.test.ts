@@ -373,7 +373,7 @@ it.live("with a bucket, removing a machine needs a new key, and the owner delete
 it.live("a new workspace says where to sign in, unless this machine has API keys for the agents", () =>
   Effect.gen(function* () {
     services();
-    stand.host = { start: () => Effect.succeed({ continuedFrom: null }) };
+    stand.host = { start: () => Effect.succeed({ continuedFrom: null }), docker: () => Effect.succeed("on") };
     const hint = "\n\nThen sign in to your agents in T3 Code, under Settings → Providers.";
     assert.isTrue((yield* run(["create", "site"])).endsWith(hint));
     put("home/login.env", "# ANTHROPIC_API_KEY=\n");
