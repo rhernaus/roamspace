@@ -350,6 +350,10 @@ it("the reviewer judges by what the user wrote until now, and by nothing that an
   threads.both = [{ at, from: "user", text: "Old" }, { at: at + 1, from: "user", text: "Yes" }];
   review = (input) => Effect.tap(quiet(input), () => Effect.sync(() => (threads.both = [threads.both!.at(-1)!, { at: at + 2, from: "agent", text: "Busy" }])));
   assert.isFalse((await ask("both")).needsApproval);
+  // But if none of theirs is left, nobody knows whether there was a new one.
+  threads.both = [{ at, from: "user", text: "Yes" }];
+  review = (input) => Effect.tap(quiet(input), () => Effect.sync(() => (threads.both = [{ at: at + 2, from: "agent", text: "Busy" }])));
+  assert.isTrue((await ask("both")).needsApproval);
   review = quiet;
   // The newest ones, and it shows where something is missing.
   threads.long = Array.from({ length: 100 }, (_, i) => ({ at: at + i, from: "user" as const, text: `${i} ${"x".repeat(9000)} end` }));

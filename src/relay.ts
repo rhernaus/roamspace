@@ -295,12 +295,13 @@ const newest = (chat: ReadonlyArray<Said>) => {
 };
 /**
  * Whether the user said nothing else in the second look. Not by the time of the last message: one in another thread can
- * have an earlier time and still be new. The second look can begin later, if agents said much meanwhile.
+ * have an earlier time and still be new. The second look can begin later, if agents said much meanwhile. If nothing of
+ * the user is left in it, nobody knows.
  */
 const isSameWish = (before: ReadonlyArray<Said>, after: ReadonlyArray<Said>) => {
   const wishes = (chat: ReadonlyArray<Said>) =>
     JSON.stringify(chat.filter(({ from, at }) => from === "user" && at >= after[0]!.at).map(({ at, above, text }) => [at, above, text]));
-  return after.length > 0 && wishes(before) === wishes(after);
+  return after.some(({ from }) => from === "user") && wishes(before) === wishes(after);
 };
 
 /** For `RelayPorts.workspace`. Each start of a workspace has a new epoch. */
