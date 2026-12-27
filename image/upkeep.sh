@@ -10,11 +10,11 @@ runs() { local exe; for exe in /proc/[0-9]*/exe; do [[ $(readlink "$exe" 2> /dev
 
 # As root, and at most until the end of this round. The rest is for the next one.
 root() { local left=$((end - SECONDS)); [ "$left" -gt 0 ] && sudo -n env LC_ALL=C DEBIAN_FRONTEND=noninteractive timeout -k 60 "$left" "$@"; }
-# What can be updated, as "name[:architecture]/suites".
+# What can be updated, as "name/suites".
 upgradable() {
   local all
   all=$(LC_ALL=C apt list --upgradable "$@" 2> /dev/null) || return 1
-  awk '/\[upgradable from: / {split($1, one, "/"); print one[1] ($3 ~ /^(amd64|all)$/ ? "" : ":" $3) "/" one[2]}' <<< "$all"
+  awk '$3 ~ /^(amd64|all)$/ {print $1}' <<< "$all"
 }
 # Those that wait: with a fix from Ubuntu's security updates, or a new Chrome. The pins in only-security are only to find them.
 # The user's own pins and holds decide whether they come, and from where. A newer version of Ubuntu itself has the fix too.

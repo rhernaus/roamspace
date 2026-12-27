@@ -191,20 +191,6 @@ it.skipIf(!HAS_APT)("has one limit for a whole round", () => {
   assert.strictEqual(fs.readFileSync(at("asked"), "utf8").split("\n").filter((one) => / install /u.test(one) && !one.includes(" -s ")).length, 1);
 });
 
-it.skipIf(!HAS_APT)("also brings the fix of a package that is only there for another kind of processor", () => {
-  const only = (text: string) => text.replace("Architecture: amd64", "Architecture: i386");
-  fs.appendFileSync(at("apt.conf"), 'APT::Architectures { "amd64"; "i386"; };\n');
-  fs.appendFileSync(at("var/lib/dpkg/status"), `\n${only(installed("libgame"))}`);
-  const list = at("var/lib/apt/lists/security.ubuntu.com_ubuntu_dists_resolute-security");
-  fs.writeFileSync(`${list}_InRelease`, fs.readFileSync(`${list}_InRelease`, "utf8").replace("Architectures: amd64", "Architectures: amd64 i386"));
-  // Ubuntu has it for this one too, so its name alone means that one.
-  fs.appendFileSync(`${list}_main_binary-amd64_Packages`, `\n${listed([pack("libgame", "1.1")])}`);
-  fs.writeFileSync(`${list}_main_binary-i386_Packages`, only(listed([pack("libgame", "1.1")])));
-  fs.writeFileSync(at("sources.list"), fs.readFileSync(at("sources.list"), "utf8").replace("arch=amd64] http://security", "arch=amd64,i386] http://security"));
-  assert.include(round(), "libgame:i386 1.1");
-  assert.isTrue(isDone());
-});
-
 it.skipIf(!HAS_APT)("leaves Chrome while it runs or is held, and says that it is held", async () => {
   // Not a copy of `sleep`, see upkeep.test.ts.
   fs.mkdirSync(at("google/chrome"), { recursive: true });

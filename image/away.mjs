@@ -1411,10 +1411,8 @@ const setUp = async (root, log, steps, isNew) => {
 
 const there = {
   packages: async ({ name }) => {
-    const list = fs.readFileSync(0);
-    if (hash(list) !== name) throw new Failure("the list of packages did not arrive whole.");
     fs.mkdirSync(STORE, { recursive: true });
-    fs.writeFileSync(`${listFile(name)}.${process.pid}`, list);
+    fs.writeFileSync(`${listFile(name)}.${process.pid}`, fs.readFileSync(0));
     fs.renameSync(`${listFile(name)}.${process.pid}`, listFile(name));
     return 0;
   },
@@ -1430,8 +1428,7 @@ const there = {
       const left = Math.ceil((end - Date.now()) / 1000);
       if (left <= 0) return undefined;
       return call("timeout", ["-k", "10", String(left), ...command], { name: command[0] }).catch(({ message, status }) => {
-        // It ends itself with the same signal if the program needed the last one.
-        why = status === 124 || status === null ? "It did not end in time." : message;
+        why = status === 124 ? "It did not end in time." : message;
       });
     };
     let hasNew;

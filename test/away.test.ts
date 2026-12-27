@@ -1632,20 +1632,18 @@ it("sends a list of packages that is too long for an argument, and does without 
   const calls = () => fs.readFileSync(path.join(home, "../calls"), "utf8").match(/--there packages/gu)?.length;
   away(["true"]);
   assert.strictEqual(calls(), 1);
-  // An older version there, or a list that arrives only partly.
-  for (const [i, broken] of ['echo "TypeError: there[mode] is not a function" >&2; exit 1', `head -c 20 | "${process.execPath}" "${AWAY}" "$@"; exit`].entries()) {
-    installed(env.AWAY_APT!, ["git", "cmake", `other${i}`]);
-    script("away", `[ "$2" != packages ] || { ${broken}; }; exec "${process.execPath}" "${AWAY}" "$@"`);
-    const one = away(["cat a.txt"]);
-    assert.deepStrictEqual([one.code, one.out], [0, "one"], one.said);
-    assert.notInclude(one.said, "cmake");
-    const none = away(["no-such-program"]);
-    assert.strictEqual(none.code, 127);
-    assert.include(none.said, "one takes no packages of this workspace, because its roamspace is older or the list did not get there.");
-    assert.include(none.said, "`away sudo apt-get install -y <package>`");
-  }
+  // An older version there.
+  installed(env.AWAY_APT!, ["git", "cmake"]);
+  script("away", `[ "$2" != packages ] || { echo "TypeError: there[mode] is not a function" >&2; exit 1; }; exec "${process.execPath}" "${AWAY}" "$@"`);
+  const one = away(["cat a.txt"]);
+  assert.deepStrictEqual([one.code, one.out], [0, "one"], one.said);
+  assert.notInclude(one.said, "cmake");
+  const none = away(["no-such-program"]);
+  assert.strictEqual(none.code, 127);
+  assert.include(none.said, "one takes no packages of this workspace, because its roamspace is older or the list did not get there.");
+  assert.include(none.said, "`away sudo apt-get install -y <package>`");
   script("away", `exec "${process.execPath}" "${AWAY}" "$@"`);
-  assert.include(away(["true"]).said, "once: cmake other1.");
+  assert.include(away(["true"]).said, "once: cmake.");
 });
 
 it("asks only for exact names, and again after an hour for one that Ubuntu does not have", () => {
@@ -1730,10 +1728,6 @@ it("stops an installation that does not end, says meanwhile that it goes on, and
   assert.include(said, "It did not end in time.");
   // The limit is for all of them together.
   assert.strictEqual(asked(), `${REPAIR}cmake meson\n`);
-  // Also if it only ends with a signal that nothing can refuse.
-  hourLater();
-  script("timeout", 'kill -KILL $$');
-  assert.include(away(["true"]).said, "It did not end in time.");
 });
 
 it("does not install all that an older system has, and says so once, and each time that a command is not there", () => {
