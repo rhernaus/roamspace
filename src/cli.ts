@@ -1425,7 +1425,12 @@ const DECISIONS = {
 const encodeInvite = Schema.encodeEffect(Schema.fromJsonString(WorkspaceMachine.MachineInvite));
 const decodeInvite = Schema.decodeEffect(Schema.fromJsonString(WorkspaceMachine.MachineInvite));
 const JoinReply = Schema.fromJsonString(
-  Schema.Struct({ name: Schema.NonEmptyString, command: Schema.NonEmptyString }),
+  Schema.Struct({
+    name: Schema.NonEmptyString,
+    command: Schema.NonEmptyString,
+    /** What it needs before it can run workspaces. Missing from a roamspace of before 0.19.0. */
+    lacks: Schema.optionalKey(Schema.Array(Schema.String)),
+  }),
 );
 
 const decodeJoinReply = Schema.decodeEffect(JoinReply);
@@ -1489,6 +1494,13 @@ const machineAddCommand = Command.make("add", {
         const reply = yield* runOn(flags.target, `${command} join`, invite);
         const joined = yield* decodeJoinReply(reply.split("\n").at(-1) ?? "");
         yield* machine.addPeer(joined.name, { target: flags.target, command: joined.command });
+        const { lacks } = joined;
+        if (lacks === undefined)
+          return yield* Console.log(`✓ ${joined.name} is added. Its roamspace is older, and does not say if it can run workspaces. \`roamspace doctor\` there does.`);
+        if (lacks.length > 0)
+          return yield* Console.log(
+            `✓ ${joined.name} is added. It can lend its free compute: run \`roamspace machine lend\` there.\n\nIt cannot run workspaces yet. For that:\n${lacks.map((one) => `  - ${one}`).join("\n")}\nThen add it again.`,
+          );
         yield* Console.log(
           `✓ ${joined.name} can run your workspaces.${flags.shareLogin ? "" : "\n  If its agents are not signed in yet, add --share-login to copy this machine's sign-in file."}\n\nMove one there with:\n  roamspace move <name> ${joined.name}`,
         );
@@ -1561,7 +1573,7 @@ const joinCommand = Command.make("join", homeFlag).pipe(
         );
         const { name } = yield* machine.setup(invite);
         if (invite.rented !== true) yield* machine.ensureService;
-        yield* Console.log(yield* encodeJoinReply({ name, command: machine.command }));
+        yield* Console.log(yield* encodeJoinReply({ name, command: machine.command, ...(invite.rented === true ? {} : { lacks: yield* machine.lacks }) }));
       }),
     ),
   ),

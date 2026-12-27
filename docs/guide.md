@@ -161,7 +161,7 @@ roamspace move demo my-server
 ```
 
 - `my-server` is a host from your SSH config, with its own hostname, that asks for no password. `machine add` shows the
-  name to use with `move`.
+  name to use with `move`. If the machine can only lend, it says what is missing.
 - **The new machine can read and change all your workspaces**, because it gets the storage's keys and the save key. With
   `--share-login`, it also gets your agents' API keys.
 - A move is refused while an agent works or waits for your answer. Running programs stop.

@@ -162,3 +162,23 @@ it.live("an update lets the new program restart what runs, here and on the other
     assert.include(yield* run(["update"]), `refused: This machine has ${version}, but does not use it yet.`);
   }),
 );
+
+it.live("adding a machine says what it can do, and what it needs for the rest", () =>
+  Effect.gen(function* () {
+    const add = (reply: object) => {
+      put("reply", JSON.stringify({ name: "server", command: "roamspace", ...reply }));
+      return run(["machine", "add", "server"]);
+    };
+    const can = yield* add({ lacks: [] });
+    assert.include(can, "✓ server can run your workspaces.");
+    assert.include(can, "roamspace move <name> server");
+    const lends = yield* add({ lacks: ["Podman", "A disk"] });
+    assert.include(lends, "It can lend its free compute");
+    assert.include(lends, "It cannot run workspaces yet. For that:\n  - Podman\n  - A disk\n");
+    assert.notInclude(lends, "roamspace move");
+    // Such as one that runs with --command.
+    const old = yield* add({});
+    assert.include(old, "does not say if it can run workspaces");
+    assert.notInclude(old, "roamspace move");
+  }),
+);

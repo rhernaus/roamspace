@@ -288,6 +288,8 @@ export class WorkspaceMachine extends Context.Service<
     readonly policy: Effect.Effect<ReturnType<typeof makePolicy>, WorkspaceSetupError>;
     /** The command that runs this same program with this same home. */
     readonly command: string;
+    /** What this machine needs before it can run workspaces. Empty if it can. */
+    readonly lacks: Effect.Effect<ReadonlyArray<string>, WorkspaceSetupError>;
     /** For `roamspace doctor`. */
     readonly facts: Effect.Effect<Facts, WorkspaceSetupError>;
     /** After an update: lets the service, and the storage if it is here, run what came with it. Workspaces go on. */
@@ -1777,6 +1779,7 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
     policy: Effect.map(built, policyOf),
     rentals: rentalFiles.all,
     command,
+    lacks,
     facts,
     refresh,
     executable: isSea() ? process.execPath : null,
