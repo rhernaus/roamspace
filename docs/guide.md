@@ -357,7 +357,7 @@ Agents can use several machines at the same time, and several workspaces can use
 ![Two workspaces on your machine. Agents in demo run a part of the tests on my-server, a part on old-pc and a build on a rented machine, all at the same time. Agents in site use my-server too. Each workspace has its own container there.](images/machines.svg)
 
 **The last line of `away` says what came of a command**, and whether to run it again. Only a command that ran at home and
-worked has no such line, or one with `--relay` that worked. The exit code alone does not say it:
+worked has no such line. With `--relay`, only one that failed has it. The exit code alone does not say it:
 
 | Exit code | What the last line says |
 | --- | --- |
