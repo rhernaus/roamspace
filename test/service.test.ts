@@ -7,6 +7,7 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import { HttpClient, HttpClientResponse } from "effect/http";
 import * as TestClock from "effect/testing/TestClock";
@@ -62,6 +63,8 @@ it.effect(
         }),
       );
       let isLocked = true;
+      let isBroken = false;
+      let isGone = false;
       let made = 0;
       /** What restic does now. A save fails during a prune, and two at once use the same folder. */
       const busy = new Set<string>();
@@ -84,7 +87,8 @@ it.effect(
         Effect.sync(() => {
           const answer = (stdout: string, code = 0, stderr = "") => ({ code, stdout, stderr });
           if (!command.endsWith("/restic")) {
-            if (args.includes("ps")) return answer(args.includes("label=roamspace=c-demo") ? "roamspace-c-demo\trunning\n" : "");
+            if (args.includes("rm") && args.some((one) => one.endsWith("c-demo"))) isGone = true;
+            if (args.includes("ps")) return answer(!isGone && args.includes("label=roamspace=c-demo") ? "roamspace-c-demo\trunning\n" : "");
             if (command === "du") return answer("4\t");
             return answer("");
           }
@@ -94,6 +98,7 @@ it.effect(
           if (plain[0] === "snapshots") return answer(JSON.stringify(mine));
           if (plain[0] === "prune" && isLocked) return answer("", 1, "Fatal: no room");
           if (plain[0] === "forget") saves.set(workspace, mine.filter((one) => !plain.includes(one.id)));
+          if (plain[0] === "backup" && isBroken) return answer("", 1, "Fatal: no bucket");
           if (plain[0] === "backup") {
             const time = new Date(`${plain[plain.indexOf("--time") + 1]!.replace(" ", "T")}Z`).toISOString();
             const one = { id: `f${String((made += 1)).padStart(63, "0")}`, time, tags: [workspace] };
@@ -102,8 +107,19 @@ it.effect(
           }
           return answer("");
         });
+      /** What happens just before the problem of a workspace is removed, which is after a save. */
+      let beforeAllIsWell: Effect.Effect<void> = Effect.void;
+      const files = Layer.effect(
+        FileSystem.FileSystem,
+        Effect.map(FileSystem.FileSystem, (real) => ({
+          ...real,
+          remove: (file, options) =>
+            Effect.andThen(Effect.suspend(() => (file.endsWith("/demo/problem.json") ? beforeAllIsWell : Effect.void)), real.remove(file, options)),
+        }) satisfies FileSystem.FileSystem),
+      ).pipe(Layer.provide(NodeServices.layer));
       const ports = Layer.mergeAll(
         NodeServices.layer,
+        files,
         NodeCrypto.layer,
         Layer.succeed(HttpClient.HttpClient, http),
         Layer.succeed(ProcessRunner.ProcessRunner, { run, show: () => Effect.succeed(0) }),
@@ -155,6 +171,28 @@ it.effect(
         yield* pass(15);
         assert.isAbove(made, count, "and it is still saved after that");
         assert.strictEqual(overlaps, "");
+
+        // Another machine takes over while the service still notes that this save went well. Whoever asked for it hears of that save.
+        isBroken = true;
+        yield* pass(60, () => NodeFS.existsSync(NodePath.join(home, "workspaces/demo/problem.json")));
+        assert.include(yield* machine.problem("demo"), "no bucket");
+        const lease = () => NodeFS.readFileSync(NodePath.join(home, "workspaces/demo/lease.json"), "utf8");
+        beforeAllIsWell = Effect.promise(async () => {
+          put("workspaces/demo", { ...JSON.parse(bucket.get("workspaces/demo")!.text), claim: "other", machine: "there" });
+          for (let i = 0; i < 1000 && !lease().includes("fenced"); i += 1) await new Promise((resolve) => setTimeout(resolve, 5));
+          // The rest of that step.
+          await new Promise((resolve) => setTimeout(resolve, 100));
+        });
+        const late = yield* machine.saveNow("demo");
+        isBroken = false;
+        answer = undefined;
+        for (let step = 0; step < 60 && answer === undefined; step += 1) {
+          yield* pass(1);
+          answer = yield* late.hear;
+        }
+        assert.include(lease(), "fenced");
+        const one = saves.get(workspaceOf.demo)!.at(-1)!;
+        assert.deepStrictEqual(answer, { until: Date.parse(one.time), problem: null, save: one.id });
       }).pipe(Effect.scoped, Effect.provide(WorkspaceMachine.layer({ home }).pipe(Layer.provideMerge(ports))));
       NodeFS.rmSync(home, { recursive: true, force: true });
     }).pipe(Effect.scoped),

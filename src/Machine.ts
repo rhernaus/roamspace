@@ -1393,12 +1393,13 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
       yield* saveAsks.answer(name, yield* saveAsks.pending(name), { until: 0, problem });
     });
 
-    /** Says why it failed, or null. */
+    /** What to tell whoever waits for it. Not from `state`, which can be of a later moment by then. */
     const save = Effect.fn("WorkspaceMachine.save")(function* (
       name: string,
       state: Progress,
       runs: WorkspaceRuns,
     ) {
+      const failed = (problem: string): SaveAnswer => ({ until: 0, problem });
       const result = yield* Effect.result(workspaces.save(name));
       const now = yield* Clock.currentTimeMillis;
       if (result._tag === "Failure") {
@@ -1407,18 +1408,18 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
           result.failure._tag === "WorkspaceRefusedError" &&
           result.failure.reason !== "local-state"
         )
-          return result.failure.message;
+          return failed(result.failure.message);
         state.failures += 1;
         state.retryAt = now + Math.min(SAVE_RETRY_MAX_MS, 10_000 * 2 ** state.failures);
         yield* report(name, state, result.failure.message);
-        return result.failure.message;
+        return failed(result.failure.message);
       }
       Object.assign(state, { savedAt: now, failures: 0, retryAt: 0, lastSave: result.success });
       // A turn that was running is saved again when it ends.
       if (runs.busy === 0) state.savedRuns = runs.total;
       yield* Effect.logInfo("Workspace saved", { name, snapshot: result.success.id.slice(0, 12) });
       yield* report(name, state, trouble(state));
-      return null;
+      return { until: result.success.at, problem: null, save: result.success.id };
     });
 
     /** What each workspace knows of this service. */
@@ -1474,11 +1475,7 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
       state.savingSince = now;
       yield* Effect.forkDetach(
         save(name, state, runs).pipe(
-          Effect.flatMap((problem) => saveAsks.answer(name, asked, {
-              ...{ until: state.lastSave?.at ?? 0, problem },
-              ...(problem === null && state.lastSave !== undefined ? { save: state.lastSave.id } : {}),
-            }),
-          ),
+          Effect.flatMap((answer) => saveAsks.answer(name, asked, answer)),
           Effect.ensuring(
             Effect.sync(() => {
               state.savingSince = null;
