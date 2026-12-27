@@ -65,10 +65,14 @@ along.
 - **Restart it before you move it.** At that restart, Docker takes along the volumes that it already has. Until it has them all, `roamspace
   release` and `move` refuse, and name them. That can take minutes for large ones. The workspace works meanwhile, and `docker` waits. The
   first save after it is larger, once.
-- **That needs room.** Podman's volumes are mostly on another disk than the workspaces. Then the largest volume has to fit on the disk of the
-  workspaces, with 1 GB to spare. If it does not, Docker does not start, `roamspace list` says how much it needs, and the volume stays where it is.
-- **Can Docker not work on that machine, or do you not need them?** Then release or move it with `--leave-volumes`. They stay on that machine, and
-  come along after the next start there. Only `roamspace delete` there deletes them.
+- **That needs room.** Podman's volumes are mostly on another disk than the workspaces. Then all volumes together have to fit on the disk of
+  the workspaces, with 1 GB to spare. If one does not fit, Docker does not start, `roamspace list` says how much that one and all that are
+  left need, and they stay where they are.
+- **Can Docker not work on that machine, or do you not need them?** Then release or move it with `--leave-volumes`. They stay on that machine,
+  and only `roamspace delete` there deletes them. They come along later, when the workspace starts there again with a Docker that works.
+- **Does that machine run its workspaces with Docker, not Podman?** That was possible before 0.18.0. roamspace cannot take volumes along from
+  there, now or later. First let an agent copy what you need to `/state`, and then release it with `--leave-volumes`. See also [To
+  0.18.0](#to-0180).
 - **Were there volumes on several machines?** Each machine takes its own along when the workspace starts there. If two have the same
   name, the older one becomes `<name>.old-1`. The labels of the ones that come later stay behind. Compose then uses such a volume, but
   warns each time that it did not create it, and `docker compose down -v` does not delete it.
