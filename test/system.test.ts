@@ -22,7 +22,11 @@ const program = (name: string, text: string) => write(`bin/${name}`, `#!/bin/bas
 const scriptOf = (file: string, more = "") => {
   const text = fs
     .readFileSync(`image/${file}`, "utf8")
+    // First of all: upkeep.sh deletes there.
+    .replaceAll("/tmp/cache", `${home}/tmp-cache`)
     .replace(/(?<![\w/])\/state\//gu, `${home}/state/`)
+    .replaceAll("/dev/dri/", `${home}/dri/`)
+    .replaceAll("/dev/nvidiactl", `${home}/nvidiactl`)
     .replaceAll("/etc/apt/", `${home}/etc/`)
     .replaceAll("/var/lib/", `${home}/var/lib/`)
     .replaceAll("/usr/local/bin/", `${home}/image/`)
@@ -98,6 +102,15 @@ case " $* " in *" -s "*) exec /usr/bin/apt-get "$@" ;; esac
   program("mise", "exit 1");
 });
 afterEach(() => fs.rmSync(home, { recursive: true, force: true }));
+
+/** What the service wrote about the last save, and how many GB are free. */
+const health = (save: string | undefined, free: number) => {
+  write("lib/health", scriptOf("health.sh"), 0o755);
+  if (save !== undefined) write("run/away/out/save", save);
+  write("free", `${free}`);
+  program("df", `printf ' Avail\\n  %sG\\n' "$(cat "${home}/free")"`);
+};
+const minutesAgo = (minutes: number) => Math.floor(Date.now() / 1000) - minutes * 60;
 
 /** One round, and which packages it brought. */
 const round = () => {
@@ -385,4 +398,35 @@ it("says how to get a command that is not there, and installs nothing", () => {
   assert.include(missing("nosuchcommand"), "Neither Ubuntu nor mise has a command with this name");
   assert.include(missing("--help"), "Neither Ubuntu nor mise has a command with this name");
   assert.isFalse(fs.existsSync(at("installed")));
+});
+
+it("tells each session what is wrong with the saves and the disk, for as long as it is, and the doctor says the same", () => {
+  const news = () => run("news.sh", "", [], '{"session_id":"00000000-0000-4000-8000-000000000001","source":"startup"}').out;
+  const doctor = () => run("doctor.sh").out;
+  // Not known yet, such as just after a restart.
+  health(undefined, 50);
+  assert.strictEqual(news(), "");
+  assert.include(doctor(), "-     When it was last saved is not known yet");
+  health(`${minutesAgo(4)}\n\n`, 50);
+  assert.strictEqual(news(), "");
+  assert.match(doctor(), /^ok {4}the last save: work until 4 minutes ago\nok {4}disk for \/: 50 GB free\nok {4}disk for \/tmp: 50 GB free$/mu);
+
+  // Also if the user wants no updates.
+  write("state/no-updates", "");
+  health(`${minutesAgo(4)}\nThe storage cannot be reached. Work continues, but nothing is saved.\n`, 50);
+  for (const _ of [1, 2]) assert.match(news(), /^Something is wrong with this workspace\. the last save: work until 4 minutes ago\. The storage cannot be reached\. .*`roamspace doctor`.* tell the user in one line, with what to do\.$/u);
+  assert.match(doctor(), /^WARN {2}the last save: work until 4 minutes ago\n {6}The storage cannot be reached\./mu);
+  health("0\nThe storage cannot be reached.\n", 50);
+  assert.include(news(), "not since the service started. The storage cannot be reached.");
+  // The service does not run anymore, or an upload takes long.
+  health(`${minutesAgo(21)}\n\n`, 50);
+  assert.match(news(), /work until 21 minutes ago\. No newer save is done yet.*`roamspace list`/u);
+  health(`${minutesAgo(4)}\n\n`, 9);
+  assert.match(news(), /disk for \/: 9 GB free\. .*du -xhd2 \/ .*\n.*disk for \/tmp: 9 GB free/u);
+  assert.include(doctor(), "WARN  disk for /tmp: 9 GB free");
+  health(`${minutesAgo(4)}\n\n`, 1);
+  assert.include(doctor(), "FAIL  disk for /: 1 GB free");
+  assert.strictEqual(run("doctor.sh").status, 1);
+  health(`${minutesAgo(4)}\n\n`, 50);
+  assert.strictEqual(news(), "");
 });

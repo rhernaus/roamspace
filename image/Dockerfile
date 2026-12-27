@@ -118,6 +118,7 @@ COPY screen.html /opt/roamspace/share/screen.html
 COPY agents.md hooks profile.sh bash-env.sh /opt/roamspace/lib/
 COPY --chmod=755 missing.sh /opt/roamspace/lib/missing
 COPY --chmod=755 upkeep.sh /opt/roamspace/lib/upkeep
+COPY --chmod=755 health.sh /opt/roamspace/lib/health
 COPY --chmod=755 news.sh /opt/roamspace/lib/news
 COPY --chmod=755 as-root.sh /opt/roamspace/lib/as-root
 COPY --chmod=755 session.sh /opt/roamspace/lib/session
