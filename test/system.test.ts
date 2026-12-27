@@ -441,6 +441,16 @@ it("tells the relay's reviewer nothing, and keeps the news for an agent", () => 
   assert.isTrue(fs.existsSync(at("state/system-note")));
 });
 
+it("says whether there is a GPU", () => {
+  health(undefined, 50);
+  assert.match(run("doctor.sh").out, /^- {5}A GPU is not there\. .*--devices`$/mu);
+  write("dri/renderD128", "");
+  assert.match(run("doctor.sh").out, /^ok {4}GPU$/mu);
+  fs.rmSync(at("dri"), { recursive: true });
+  write("nvidiactl", "");
+  assert.match(run("doctor.sh").out, /^ok {4}GPU$/mu);
+});
+
 it("deletes old caches only while the disk is almost full, and only whole folders that nobody uses", async () => {
   const cache = (...names: string[]) => at("tmp-cache", ...names);
   /** A day is two seconds here. Each folder that it deletes makes 4 GB free. */

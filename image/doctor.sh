@@ -6,11 +6,11 @@ bad() { echo "$1  $2"; echo "      $3"; [ "$1" = WARN ] || failed=1; }
 check() { local name=$1 state=$2 todo=$3; shift 3; if timeout 20 "$@" > /dev/null 2>&1; then ok "$name"; else bad "$state" "$name" "$todo"; fi; }
 
 check "T3 Code answers" FAIL "Ask the user to run \`roamspace restart\` for this workspace." curl -fsS http://127.0.0.1:3773/.well-known/t3/environment
-check "sudo" FAIL "The workspace needs a restart with the newest roamspace." sudo -n /usr/bin/true
-check "the internet" FAIL "Is the machine online?" curl -fsSI https://github.com
+check "sudo" FAIL "Agents cannot install anything. The user can solve it on the machine: \`roamspace update\`, and then \`roamspace restart\` for this workspace." sudo -n /usr/bin/true
+check "the internet" FAIL "Agents and downloads do not work without it. Ask the user whether the machine is online." curl -fsSI https://github.com
 check "screens" WARN "See /tmp/session.log and /var/log/roamspace.log." screens list
 check "the browser's own sandbox" WARN "Chrome starts without it here." unshare -Ur chroot / true
-check "its own systemd" WARN "See /tmp/session.log." systemctl --user is-active screens.service
+check "its own systemd" WARN "Services and jobs with \`systemctl --user\` do not run. /tmp/session.log says why." systemctl --user is-active screens.service
 [ -e /run/roamspace/installed ] || echo "-     Packages are still being installed again, or /state/startup.sh is not done. See /var/log/roamspace.log"
 while IFS=$'\t' read -r state about todo; do
   case $state in ok) ok "$about" ;; -) echo "-     $about" ;; *) bad "$state" "$about" "$todo" ;; esac
@@ -25,4 +25,5 @@ if [ "$memory" -ge 2 ]; then ok "memory: $memory GB free"; else bad WARN "memory
 if [ "$(cat /proc/sys/fs/inotify/max_user_instances)" -ge 1024 ] && [ "$(cat /proc/sys/fs/inotify/max_user_watches)" -ge 524288 ]; then ok "file watchers"; else bad WARN "file watchers" "Dev servers can stop with \"too many open files\". \`roamspace doctor\` on the machine says what to do."; fi
 timeout 10 docker info > /dev/null 2>&1 && ok "Docker" || echo "-     Docker is off. The user can turn it on with \`roamspace start <workspace> --docker\`"
 [ -w /dev/kvm ] && ok "KVM" || echo "-     KVM is not there. The user can turn it on with \`roamspace start <workspace> --devices\`"
+compgen -G "/dev/dri/renderD*" > /dev/null || [ -e /dev/nvidiactl ] && ok "GPU" || echo "-     A GPU is not there. If the machine has one, the user can turn it on with \`roamspace start <workspace> --devices\`"
 exit $failed
