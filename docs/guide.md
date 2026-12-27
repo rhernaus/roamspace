@@ -797,8 +797,9 @@ roamspace doctor
 
 `doctor` checks this machine, each disk that roamspace uses, and the workspaces on it. It changes nothing, and says what to do
 about each problem. Agents can run `workspace-doctor`. If saves fail, the last one is more than 20 minutes old, or the disk has less than
-10 GB left, each agent hears that at the start of a session, and tells you. If the memory was full or the machine is overloaded, an
-agent hears that after its next command, and that heavy work can go [to another machine](#run-commands-on-other-machines). See also the [known problems](known-problems.md).
+10 GB left, each agent hears that at the start of a session, and tells you. So does it in the last two weeks before Tailscale wants
+a new sign-in. If the memory was full or the machine is overloaded, an agent hears that after its next command, and that heavy work
+can go [to another machine](#run-commands-on-other-machines). See also the [known problems](known-problems.md).
 
 The service `roamspace` on each machine runs `roamspace run`, which keeps the workspaces running and saves them. Its log is in
 `journalctl --user -u roamspace`.
