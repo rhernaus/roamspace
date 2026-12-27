@@ -359,17 +359,17 @@ describe.skipIf(IMAGE === undefined || DISK === undefined)("a workspace", () => 
       await run("document.activeElement.blur()"); // they were somewhere else before
       for (const type of ["mousePressed", "mouseReleased"]) await ask("Input.dispatchMouseEvent", { type, x, y, button: "left", clickCount: 1 });
       await wait(500);
+      // T3 Code's preview sends a paste without the V. Command with D or E does nothing, so with Command down
+      // these letters of the text would be missing. This comes first: a new character changes the screen's keyboard, and until
+      // Openbox knows that, which takes a moment on a busy machine, it does not stop these keys.
+      await ask("Input.dispatchKeyEvent", { type: "rawKeyDown", key: "Meta", code: "MetaLeft", windowsVirtualKeyCode: 91, modifiers: 4, location: 1 });
+      for (const [one, code] of [["d", 68], ["e", 69]]) await key(one, "Key" + one.toUpperCase(), code, { modifiers: 4 });
       await ask("Input.insertText", { text: "typed é " });
-      await run('navigator.clipboard.writeText("p\u00e4ss{}$ 1")');
+      await ask("Input.dispatchKeyEvent", { type: "keyUp", key: "Meta", code: "MetaLeft", windowsVirtualKeyCode: 91, location: 1 });
+      await run('navigator.clipboard.writeText("p\u00e4ss{}$ 1 done")');
       await ask("Input.dispatchKeyEvent", { type: "rawKeyDown", key: "Control", code: "ControlLeft", windowsVirtualKeyCode: 17, modifiers: 2, location: 1 });
       await key("v", "KeyV", 86, { modifiers: 2, commands: ["paste"] });
       await ask("Input.dispatchKeyEvent", { type: "keyUp", key: "Control", code: "ControlLeft", windowsVirtualKeyCode: 17, location: 1 });
-      // T3 Code's preview sends a paste without the V. Command with D or E does nothing, so with Command down
-      // these letters of the text would be missing.
-      await ask("Input.dispatchKeyEvent", { type: "rawKeyDown", key: "Meta", code: "MetaLeft", windowsVirtualKeyCode: 91, modifiers: 4, location: 1 });
-      for (const [one, code] of [["d", 68], ["e", 69]]) await key(one, "Key" + one.toUpperCase(), code, { modifiers: 4 });
-      await ask("Input.insertText", { text: " done" });
-      await ask("Input.dispatchKeyEvent", { type: "keyUp", key: "Meta", code: "MetaLeft", windowsVirtualKeyCode: 91, location: 1 });
       // On a German Mac, Option and L make an @.
       await ask("Input.dispatchKeyEvent", { type: "rawKeyDown", key: "Alt", code: "AltLeft", windowsVirtualKeyCode: 18, modifiers: 1, location: 1 });
       await key("@", "KeyL", 76, { modifiers: 1 });
