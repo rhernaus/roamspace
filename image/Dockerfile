@@ -63,11 +63,12 @@ ARG T3_SHA256=
 RUN curl -fsSLo /tmp/t3.tgz "https://github.com/pingdotgg/t3code/releases/download/v${T3_VERSION}/t3-${T3_VERSION}-linux-x64.tar.gz" \
     && { [ -z "$T3_SHA256" ] || echo "$T3_SHA256  /tmp/t3.tgz" | sha256sum -c -; } \
     && tar xzf /tmp/t3.tgz -C /tmp && rm /tmp/t3.tgz && mkdir -p /opt/roamspace/bin && mv /tmp/t3-* /opt/roamspace/t3 && ln -s ../t3/t3 /opt/roamspace/bin/t3
-# Only the commands. What they talk to runs beside the workspace, if its owner turned that on.
+# Only the commands. What they talk to runs beside the workspace, in the same version: see HELPER_RECIPE. A workspace from before
+# 0.20.0 has older ones in /usr/local. Those come later in PATH, and as-root.sh puts these plugins before the older ones.
 COPY --from=docker.io/library/docker:29.10.2-cli@sha256:cc8dfc3346c62e18fef4a763004e6a4a09edbe23c2796b5a531bc416fea27439 \
-    /usr/local/bin/docker /usr/local/bin/docker
+    /usr/local/bin/docker /opt/roamspace/docker/docker
 COPY --from=docker.io/library/docker:29.10.2-cli@sha256:cc8dfc3346c62e18fef4a763004e6a4a09edbe23c2796b5a531bc416fea27439 \
-    /usr/local/libexec/docker/cli-plugins /usr/local/libexec/docker/cli-plugins
+    /usr/local/libexec/docker/cli-plugins /opt/roamspace/docker/cli-plugins
 # See screens.py. A program that uses too much memory ends on its own screen, and leaves the workspace alone.
 RUN cd /etc/systemd/user && mkdir -p screen-.slice.d default.target.wants /etc/codex \
     && ln -s ../screens.service default.target.wants/ \
@@ -115,6 +116,7 @@ COPY --chmod=755 away.mjs /opt/roamspace/bin/away
 COPY --chmod=755 saves.mjs /opt/roamspace/bin/workspace-save
 COPY --chmod=755 screens.py /opt/roamspace/bin/screens
 COPY --chmod=755 doctor.sh /opt/roamspace/bin/workspace-doctor
+COPY --chmod=755 docker.sh /opt/roamspace/bin/docker
 COPY --chmod=755 apt.sh /opt/roamspace/bin/apt-get
 COPY --chmod=755 systemctl.sh /opt/roamspace/bin/systemctl
 COPY screen.html /opt/roamspace/share/screen.html

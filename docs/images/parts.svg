@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="720" height="765" viewBox="0 0 720 765" role="img" aria-labelledby="title desc">
   <title id="title">The parts of roamspace</title>
-  <desc id="desc">Your devices reach a workspace through T3 Connect or Tailscale. The workspace is a container on one of your machines, with an unmodified T3 Code server and one disk. The disk holds all threads, your code, the agents&#x27; own sessions, the keys and address, and the whole system. It is saved and moves as a whole. Caches are not saved. Beside it run an optional Docker helper and the roamspace service, which works with your storage. The bucket holds the ownership records, the saves, the workspace image, the budgets, and the list of machines that lend. Heavy commands can run on an extra machine, on a copy of the project.</desc>
+  <desc id="desc">Your devices reach a workspace through T3 Connect or Tailscale. The workspace is a container on one of your machines, with an unmodified T3 Code server and one disk. The disk holds all threads, your code, the agents&#x27; own sessions, the keys and address, and the whole system. It is saved and moves as a whole. Caches are not saved. Beside it run a Docker helper and the roamspace service, which works with your storage. The bucket holds the ownership records, the saves, the workspace image, the budgets, and the list of machines that lend. Heavy commands can run on an extra machine, on a copy of the project.</desc>
   <style>
     text { font-family: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", system-ui, sans-serif; fill: #f5f5f5; }
     .label { font-size: 16px; font-weight: 600; }
@@ -60,9 +60,9 @@
   <rect x="46.5" y="558.5" width="356" height="64" rx="10" class="off"/>
   <text x="60" y="584.5" class="label">Stays on this machine</text>
   <text x="60" y="604.5" class="note">Caches</text>
-  <rect x="32.5" y="668.5" width="184" height="64" rx="10" class="off"/>
+  <rect x="32.5" y="668.5" width="184" height="64" rx="10" class="card"/>
   <text x="46" y="694.5" class="label">Docker helper</text>
-  <text x="46" y="714.5" class="note">Only if you turn it on</text>
+  <text x="46" y="714.5" class="note">Its volumes: on the disk</text>
   <rect x="232.5" y="668.5" width="184" height="64" rx="10" class="card"/>
   <text x="246" y="694.5" class="label">roamspace</text>
   <text x="246" y="714.5" class="note">Starts, saves, restarts</text>

@@ -2,7 +2,7 @@
 
 This is what happens inside. To use roamspace, you only need the [guide](guide.md).
 
-[Parts](#the-parts) · [The disk](#the-disk-of-a-workspace) · [Ownership](#one-owner-at-a-time) · [Old saves](#restoring-and-deleting-old-saves) ·
+[Parts](#the-parts) · [The disk](#the-disk-of-a-workspace) · [Docker](#docker-beside-a-workspace) · [Ownership](#one-owner-at-a-time) · [Old saves](#restoring-and-deleting-old-saves) ·
 [Moving](#moving) · [Extra machines](#extra-machines) ·
 [Relay](#commands-where-only-you-can-log-in) · [Root and screens](#root-and-screens) · [Limits](#limits) · [Security](#security)
 
@@ -12,7 +12,7 @@ A workspace is an ordinary T3 Code server in a container, on a disk of its own. 
 decides which machine runs that disk, and copies it to your storage, which is always an S3 bucket: by default one that
 roamspace itself runs [on your first machine](guide.md#your-own-storage), or one of a provider.
 
-![A workspace is a container on one of your machines, with an unmodified T3 Code server and one disk that is saved and moves as a whole: threads, code, agent memory, identity and the system. Caches stay on the machine. Beside it run an optional Docker helper and the roamspace service, which works with your storage. Heavy commands can go to extra machines.](images/parts.svg)
+![A workspace is a container on one of your machines, with an unmodified T3 Code server and one disk that is saved and moves as a whole: threads, code, agent memory, identity and the system. Caches stay on the machine. Beside it run a Docker helper and the roamspace service, which works with your storage. Heavy commands can go to extra machines.](images/parts.svg)
 
 | In the bucket | Encrypted |
 | --- | --- |
@@ -26,15 +26,16 @@ roamspace itself runs [on your first machine](guide.md#your-own-storage), or one
 
 ## The disk of a workspace
 
-Each one is a btrfs subvolume of your user, with two folders:
+Each one is a btrfs subvolume of your user, with three folders:
 
 | Folder | In the workspace | What is in it |
 | --- | --- | --- |
 | `system` | `/` | A complete Ubuntu. `roamspace create` copies it from the image, and from then on it is the workspace's own |
 | `state` | `/state` | Threads, projects, the home folder, sign-ins and the memory of agents |
+| `volumes` | Not there. Its Docker has it | [The volumes of Docker](#docker-beside-a-workspace) |
 
-- **Why two?** The service reads and writes in `state`. If that were a folder in `system`, an agent could replace it with a link to
-  files of your machine.
+- **Why three?** The service reads and writes in `state`, and makes `volumes`. If those were folders in `system`, an agent could replace
+  them with a link to files of your machine.
 - **`/tmp`** is a folder of the machine. It is empty at each start, and in no save. Most caches are there. If the disk
   has less than 10 GB left, roamspace deletes whole folders in `/tmp/cache` in which nothing was written for a day and that no
   program uses, the oldest first. The store of pnpm is in the home folder, because what `pnpm add -g` installs are links into it.
@@ -49,6 +50,23 @@ Each one is a btrfs subvolume of your user, with two folders:
   only when a save has the new disk. So a stop at any moment loses nothing. Restored old saves take the same way.
 - **An older roamspace refuses such a workspace,** because it cannot read its record. It never starts it empty. But if you continue
   elsewhere from the last save, a machine with an older version does not notice that, and its copy goes on. So first update or stop it.
+
+## Docker beside a workspace
+
+Docker runs in a second container, the helper, with the network and `/state` of the workspace.
+
+- **Its volumes are on the workspace's disk**, so each snapshot has them. Images, layers and containers are in a Podman volume
+  of the machine, which no save has.
+- **Users in a container keep their numbers.** User 999 in a container is the same one in each workspace, on each machine, whatever
+  number your machine gives it outside. So a Postgres finds its files as it left them. restic can read them for the same reason: it
+  runs as the root of your containers.
+- **Docker's list of volumes is in that folder too**, with their labels. So a new Docker on another machine knows them all, and
+  Compose does as well.
+- **Volumes from before 0.20.0** were in the Podman volume. The helper takes them along before Docker starts, one by one. Each is
+  copied, written to the disk and given its name, and only then is the old one deleted. So a stop at any moment loses nothing.
+- **T3 Code does not wait for the helper.** The service looks at it every ten seconds. If it ends again and again, the service tries less
+  often, up to every five minutes.
+- **An older roamspace starts such a workspace without Docker**, and leaves the volumes on the disk. It also forgets `--no-docker`.
 
 ## One owner at a time
 
@@ -280,8 +298,8 @@ Agents are root in the container, and nothing on your machine:
 - **Agents are root in their container**, and can ask almost anything of the kernel. A bug in the kernel is easier to reach from
   there than from an ordinary container. That root has no rights outside, because workspaces only run with rootless Podman.
 - **The Docker helper is less locked down:** the same wide filter for system calls, no AppArmor profile, and the two capabilities that
-  map users. It is not privileged, and sees only the workspace's `/state`, `/tmp` and network. But a bug in the kernel is easier
-  to reach from there.
+  map users. It is not privileged, and sees only the workspace's `/state`, `/tmp`, Docker's own files and the network. But a bug in the kernel is easier
+  to reach from there. Without Docker, with `--no-docker`, a workspace has no helper.
 - **With `--devices`**, agents reach KVM and the driver of the GPU in the machine's kernel, and so do bugs in those. The
   device that controls the monitors stays out, unless NVIDIA's description of its GPU includes it.
 - **Browsers use their own sandbox.** On a machine where that does not work, they start without it.

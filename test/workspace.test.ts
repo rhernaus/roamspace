@@ -114,13 +114,13 @@ describe.skipIf(IMAGE === undefined || DISK === undefined)("a workspace", () => 
   beforeAll(async () => {
     fs.mkdirSync(path.join(disk, "state"), { recursive: true });
     fs.writeFileSync(path.join(folder, "login.env"), "");
-    await use((containers) => containers.prepare(IMAGE!, false));
+    await use((containers) => containers.prepare(IMAGE!));
     if (SYSTEM === undefined) await use((containers) => containers.furnish(IMAGE!, "demo", disk));
     else execFileSync("podman", ["unshare", "cp", "-a", "--reflink=always", SYSTEM, path.join(disk, "system")]);
     await launch();
   }, 600_000);
   afterAll(async () => {
-    await use((containers) => Effect.andThen(containers.stop(ID), containers.erase(folder)));
+    await use((containers) => Effect.andThen(containers.stop(ID), Effect.andThen(containers.forgetDocker(ID), containers.erase(folder))));
   }, 600_000);
 
   it("lets an agent do what it can on a computer of its own", { timeout: 600_000 }, () => {
@@ -247,9 +247,10 @@ describe.skipIf(IMAGE === undefined || DISK === undefined)("a workspace", () => 
       echo secret > /state/of-root; chmod 600 /state/of-root; echo gone > /tmp/gone; echo gone > /run/lost`;
     const changed = inside("sudo", "bash", "-ec", change);
     assert.strictEqual(changed.status, 0, `${changed.out.slice(-500)}\n${changed.errors.slice(-500)}`);
-    sh("echo 'touch /run/started' > /state/startup.sh");
+    // It finds the commands of roamspace before older ones that are in the workspace itself.
+    sh("echo 'command -v docker > /run/started' > /state/startup.sh");
     await launch();
-    assert.strictEqual(sh("cat /etc/my-setting /data/file; getent hosts my.test | wc -l; sudo stat -c '%U %a' /home/bob/note /state/of-root; ls /run/started"), "setting\nmine\n1\nbob 600\nroot 600\n/run/started");
+    assert.strictEqual(sh("cat /etc/my-setting /data/file; getent hosts my.test | wc -l; sudo stat -c '%U %a' /home/bob/note /state/of-root; cat /run/started"), "setting\nmine\n1\nbob 600\nroot 600\n/opt/roamspace/bin/docker");
     assert.strictEqual(sh("ls /tmp/gone /run/lost /usr/bin/tree 2> /dev/null; tail -1 /usr/local/lib/node_modules/npm/README.md; command -v figlet"), "# mine\n/usr/bin/figlet");
     // The programs of roamspace come from this machine, whatever someone puts in their place.
     assert.notStrictEqual(inside("sudo", "sh", "-c", "echo x > /opt/roamspace/bin/away").status, 0);
@@ -269,6 +270,31 @@ describe.skipIf(IMAGE === undefined || DISK === undefined)("a workspace", () => 
     assert.include(refused.message, "/dev is not a folder");
     assert.deepStrictEqual(fs.readdirSync(outside), []);
     swap('rm "$1/dev" && mv "$1/dev.own" "$1/dev"');
+    await launch();
+  });
+
+  it("gives the Docker beside it no more of the machine than it needs, also if an agent uses that", { timeout: 600_000 }, async () => {
+    await use((containers) => containers.prepareDocker);
+    // One runner for all, as in the service.
+    assert.isTrue(
+      await use((containers) =>
+        Effect.gen(function* () {
+          for (const end = Date.now() + 300_000; Date.now() < end; yield* Effect.sleep("250 millis"))
+            if ((yield* containers.attachDocker({ id: ID, directory: disk, tmp })) === "ready") return true;
+          return false;
+        }),
+      ),
+    );
+    const [known] = JSON.parse(execFileSync("podman", ["inspect", `${NAME}-docker`], { encoding: "utf8" }));
+    assert.isFalse(known.HostConfig.Privileged);
+    assert.sameMembers(known.BoundingCaps, ["CAP_SETUID", "CAP_SETGID"]);
+    const mounts = known.Mounts.filter(({ Type }: { Type: string }) => Type === "bind").map(({ Source, Destination }: { Source: string; Destination: string }) => `${Destination} ${Source}`);
+    assert.sameMembers(mounts, [`/volumes ${disk}/volumes`, `/state ${disk}/state`, `/shared ${tmp}`, ...["passwd", "group", "subuid", "subgid"].map((name) => `/etc/${name} ${folder}/${name}`)]);
+
+    // The most that a container in it can get. `/` is that of the helper there.
+    const most = "docker run --rm --cap-add=ALL --security-opt seccomp=unconfined --security-opt apparmor=unconfined --pid=host -v /:/all docker.io/library/busybox:stable sh -c";
+    assert.strictEqual(sh(`${most} 'ls -d /all${folder} /all${os.homedir()} 2> /dev/null; echo end' 2> /dev/null`), "end");
+    await use((containers) => Effect.andThen(containers.stop(ID), containers.forgetDocker(ID)));
     await launch();
   });
 
@@ -559,6 +585,12 @@ describe.skipIf(IMAGE === undefined || DISK === undefined)("a workspace", () => 
     assert.include(job.errors, "/state/logs/convert.log");
     assert.isTrue(await until(() => sh("grep -c Ended /state/logs/convert.log") === "1"));
     assert.match(sh("cat /state/logs/convert.log"), /^one\ntwo\nEnded: exit-code, exit code 4, at /u);
+    // A command of `away` in the background is a job too, with the variables from here, except those by which T3 Code finds it.
+    const away = inside("bash", "-c", `T3CODE_CLAUDE_CLI=x TOKEN='a $b %h' away --detach --env TOKEN 'echo "$TOKEN \${T3CODE_CLAUDE_CLI-gone}"; ps -o comm= -p $(ps -o ppid= -p $PPID); exit 4'`);
+    assert.strictEqual(away.status, 0, away.errors);
+    const waited = inside("bash", "-c", `away --wait ${away.out}`);
+    assert.strictEqual(waited.status, 4, waited.errors);
+    assert.include(waited.out, "\na $b %h gone\nsystemd\naway: ran here, exit code 4.");
     // The same name again, although that one failed, and one with a slash.
     assert.strictEqual(inside("bash", "-c", "systemd-run --user --unit=convert true && systemd-run --user --unit=a/b true").status, 0);
     assert.isTrue(await until(() => sh("grep -c 'Ended: success' /state/logs/convert.log /state/logs/a-b.log") === "/state/logs/convert.log:1\n/state/logs/a-b.log:1"));

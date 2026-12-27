@@ -7,6 +7,7 @@ import asRoot from "../image/as-root.sh" with { type: "text" };
 import bashEnv from "../image/bash-env.sh" with { type: "text" };
 import browser from "../image/browser.sh" with { type: "text" };
 import chrome from "../image/chrome.desktop" with { type: "text" };
+import docker from "../image/docker.sh" with { type: "text" };
 import doctor from "../image/doctor.sh" with { type: "text" };
 import dockerfile from "../image/Dockerfile" with { type: "text" };
 import gitconfig from "../image/gitconfig" with { type: "text" };
@@ -40,6 +41,7 @@ export const RECIPE: Readonly<Record<string, string>> = {
   "bash-env.sh": bashEnv,
   "browser.sh": browser,
   "chrome.desktop": chrome,
+  "docker.sh": docker,
   "doctor.sh": doctor,
   gitconfig,
   "health.sh": health,
@@ -73,11 +75,13 @@ export const imageForT3 = (version: string) => `${PREFIX}${version}`;
 export const describeImage = (image: string) =>
   image.startsWith(PREFIX) ? `T3 Code ${image.slice(PREFIX.length)}` : `the image ${image}`;
 
-/** Docker's own rootless engine, for workspaces that may run containers. */
+/** Docker's own rootless engine, for containers in a workspace. The version of its commands in the Dockerfile has to fit. */
 export const HELPER_RECIPE = {
   Dockerfile: `FROM docker.io/library/docker:29.10.2-dind-rootless@sha256:e56c5ebc87cf108b571f65b11955793eeeda593c7ef40565e368a222c28f9ad9
 USER root
 RUN mv /usr/local/bin/rootlesskit /usr/bin/rootlesskit
+# Its own cp leaves out the attributes of files. A new volume gets its user from the folder.
+RUN apk add --no-cache coreutils && mkdir /images && chown 1000:1000 /images
 ENTRYPOINT []
 CMD ["sh"]
 `,

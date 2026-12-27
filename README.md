@@ -79,7 +79,7 @@ roamspace move demo my-server
 ![Machine A saved the workspace demo in your storage, and then died. Machine B restores it from the last save.](docs/images/feature-restore.svg)
 
 roamspace saves a workspace when its agents are done, and about every five minutes. You decide when to continue
-elsewhere: nothing takes over by itself. Work after the last save is missing, and Docker's volumes are too.
+elsewhere: nothing takes over by itself. Work after the last save is missing.
 
 The saves are on one of your machines. For when that one dies, [keep a second copy](docs/guide.md#a-second-copy) or use
 an S3 bucket.
@@ -177,7 +177,7 @@ step in the guide](docs/guide.md#set-up-the-first-machine)
   too](docs/guide.md#other-agents-and-accounts).
 - **Tools:** the basics, such as a C compiler, Python, Node, `git`, `gh`, `glab` and Chrome. Agents are root in it, install
   what your project needs, and [every file stays](docs/guide.md#what-agents-can-change), as on any computer.
-- **Docker:** with `--docker`, a workspace gets [a Docker of its own](docs/guide.md#docker-in-a-workspace).
+- **Docker:** each workspace has [a Docker of its own](docs/guide.md#docker-in-a-workspace). Its volumes are saved and move along.
 - **GPU and Android emulators:** with `--devices`, it can use [the GPU and KVM](docs/guide.md#gpu-and-virtual-machines) of
   its machine.
 
