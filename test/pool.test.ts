@@ -520,7 +520,7 @@ it.effect("a request without an answer keeps nobody waiting", () =>
       const running = yield* begin(world);
       world.lose = lose;
       yield* Effect.forkDetach(running.home.ask(RENT));
-      yield* pass(world, running, 4 * MINUTE);
+      yield* pass(world, running, ASKED_WITHIN_MS + 2 * MINUTE);
       assert.deepStrictEqual([world.loan(), world.file, world.containers.size], [null, undefined, 0], lose);
       assert.strictEqual(last(world).state, "refused", lose);
     }
