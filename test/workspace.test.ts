@@ -463,7 +463,7 @@ describe.skipIf(IMAGE === undefined || DISK === undefined)("a workspace", () => 
     // It counts as active before it has written anything.
     assert.isTrue(await until(() => sh("systemctl --user is-active mine; grep -c began /state/logs/mine.log") === "active\n1"));
     // Its command is cut off, and the job is not.
-    const job = inside("bash", "-c", "timeout 1 bash -c 'systemd-run --user --unit=convert -d -E PATH bash -c \"echo one; sleep 3; echo two >&2; exit 4\"; sleep 9'");
+    const job = inside("bash", "-c", "bash -c 'systemd-run --user --unit=convert -d -E PATH bash -c \"echo one; sleep 3; echo two >&2; exit 4\"; touch /tmp/given; sleep 999' & until [ -e /tmp/given ]; do sleep 0.1; done; pkill -P $!; kill $!");
     assert.include(job.errors, "/state/logs/convert.log");
     assert.isTrue(await until(() => sh("grep -c Ended /state/logs/convert.log") === "1"));
     assert.match(sh("cat /state/logs/convert.log"), /^one\ntwo\nEnded: exit-code, exit code 4, at /u);

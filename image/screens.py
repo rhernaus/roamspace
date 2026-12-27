@@ -69,13 +69,16 @@ def port(n: int) -> int:
 # ---------------------------------------------------------------- the service
 
 
-def start_on(n: int, *argv: str, cwd: str = "/state/workspaces", log: str = "/dev/null") -> None:
+def start_on(n: int, *argv: str, cwd: str = "/state/workspaces", log: str = "/dev/null") -> str:
+    """Gives the name that systemd knows it by, as long as it runs."""
+    unit = f"screen-{n}-{secrets.token_hex(6)}.service"
     subprocess.run(
-        ["systemd-run", "--user", "--quiet", "--collect", f"--slice=screen-{n}.slice",
+        ["systemd-run", "--user", "--quiet", "--collect", f"--unit={unit}", f"--slice=screen-{n}.slice",
          f"--setenv=DISPLAY={display(n)}", f"--working-directory={cwd}",
          f"--property=StandardOutput=append:{log}", f"--property=StandardError=append:{log}", "--",
          *(one.replace("$", "$$") for one in argv)],  # systemd would fill in variables itself
-        check=True, capture_output=True, text=True, timeout=20)
+        check=True, capture_output=True, text=True, timeout=300)
+    return unit
 
 
 def answers(n: int) -> bool:
@@ -136,10 +139,11 @@ class Screens:
         self.used: dict[int, float] = {}  # until when it counts as in use by the user
         self.has_page = False
         self.main: dict = {}
+        self.main_lock = threading.Lock()  # of its own, so that the others do not wait for it
 
     def open_main(self) -> dict:
         """Stays until the workspace stops."""
-        with self.lock:
+        with self.main_lock:
             if not self.main or not answers(MAIN):
                 try:
                     self.main = self.start(MAIN)
@@ -184,13 +188,13 @@ class Screens:
             file.write(hidden.stdout)
         gpu = [one for one in sorted(glob.glob("/dev/dri/renderD*")) if os.access(one, os.R_OK | os.W_OK)][:1]
         def serve_x(seconds: float, *drawn: str) -> None:
-            start_on(n, "Xtigervnc", display(n), "-geometry", SIZE, "-depth", "24", "-localhost", "-rfbport", str(port(n)),
+            unit = start_on(n, "Xtigervnc", display(n), "-geometry", SIZE, "-depth", "24", "-localhost", "-rfbport", str(port(n)),
                      "-SecurityTypes", "VncAuth", "-PasswordFile", f"{folder}/password", "-AlwaysShared",
                      # To the server, everyone comes from this machine. Some wrong passwords would keep the user out too.
                      "-UseBlacklist=0",
                      "-desktop", f"{os.uname().nodename}, {'main screen' if n == MAIN else f'screen {n}'}",
                      *drawn, log=f"{folder}/x.log")
-            self.until(lambda: answers(n), f"{folder}/x.log", seconds)
+            self.until(lambda: answers(n), unit, f"{folder}/x.log", seconds)
 
         try:
             # With a GPU that it cannot use, it can also go on without.
@@ -201,8 +205,8 @@ class Screens:
             subprocess.run(["systemctl", "--user", "stop", f"screen-{n}.slice"], capture_output=True)
             serve_x(300)
         # It would miss the window of a program that starts before it is ready.
-        start_on(n, "openbox", "--startup", f"touch {folder}/ready", log=f"{folder}/openbox.log")
-        self.until(lambda: os.path.exists(f"{folder}/ready"), f"{folder}/openbox.log")
+        unit = start_on(n, "openbox", "--startup", f"touch {folder}/ready", log=f"{folder}/openbox.log")
+        self.until(lambda: os.path.exists(f"{folder}/ready"), unit, f"{folder}/openbox.log")
         threading.Thread(target=keep_awake, args=(n, password), daemon=True).start()
         # For whoever takes over the screen.
         start_on(n, *(["feh", "--no-fehbg", "--bg-fill", WALLPAPER] if os.path.exists(WALLPAPER) else ["xsetroot", "-solid", "#26262c"]))
@@ -211,11 +215,14 @@ class Screens:
         return {"n": n, "display": display(n), "password": password, "has_page": self.has_page}
 
     @staticmethod
-    def until(is_ready, log: str, seconds: float = 300) -> None:
+    def until(is_ready, unit: str, log: str, seconds: float = 300) -> None:
         end = time.monotonic() + seconds
         while time.monotonic() < end:
+            runs = subprocess.run(["systemctl", "--user", "is-active", "--quiet", unit]).returncode == 0
             if is_ready():
                 return
+            if not runs:
+                break
             time.sleep(0.05)
         with open(log, errors="replace") as file:
             raise RuntimeError(f"The screen did not start. {file.read()[-1500:]}")

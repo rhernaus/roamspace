@@ -53,6 +53,7 @@ start() {
     --env-file "$work/login.env" -v "$work/state:/state" "$tag" > /dev/null
   for _ in $(seq 600); do
     [ -e "$work/state/t3/userdata/server-runtime.json" ] && return
+    [ "$(docker inspect -f '{{.State.Running}}' "$name")" = true ] || break
     sleep 0.5
   done
   fail "the server reports that it is ready"
@@ -104,6 +105,7 @@ shell "$(token)" "?resumeFrom=$head" | grep -q '"resumable":true' || fail "a cur
 ok "a device resumes from the server's own position"
 
 for _ in $(seq 600); do probe delivered && break; sleep 0.5; done
+probe delivered || fail "the agent gets the message"
 docker stop -t 30 "$name" > /dev/null
 probe continue
 mkdir -p "$work/state/home/.local/share/opencode"
