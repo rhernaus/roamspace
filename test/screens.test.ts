@@ -212,6 +212,9 @@ describe.skipIf(!able)("a screen", { timeout: 300_000 }, () => {
     const { isError, content } = await one.ask("key", { keys: "F55 ctrl+nosuchkey" });
     assert.isTrue(isError);
     assert.include(content[0]!.text, "nosuchkey");
+    for (const wrong of ["ctrl++", "x 42"]) assert.include((await one.ask("key", { keys: wrong })).content[0]!.text, "Nothing is pressed.");
+    await one.use("key", { keys: "ctrl+plus y" });
+    assert.match(await heard("keys", "\ny "), /^plus 0x[45] /mu);
     await one.end();
   });
 

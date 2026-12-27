@@ -1025,8 +1025,8 @@ def drag(x1: int, y1: int, x2: int, y2: int) -> str:
         with lock:
             shown = screen()["display"]
         before = dragged_by(shown)
+        act("mousemove", str(x1), str(y1), "mousedown", "1", "sleep", "0.1", "mousemove", str((x1 + x2) // 2), str((y1 + y2) // 2))
         try:
-            act("mousemove", str(x1), str(y1), "mousedown", "1", "sleep", "0.1", "mousemove", str((x1 + x2) // 2), str((y1 + y2) // 2))
             # A browser takes a moment to start the drag, and would miss the drop before that. It then says so to the X server.
             # Nothing says that a window or a slider moves, so no longer than this.
             end = time.monotonic() + 1
@@ -1092,6 +1092,9 @@ def type_text(text: str) -> str:
 @tool
 def key(keys: str) -> str:
     """Press keys, such as "Return", "ctrl+l" or "alt+Tab". With spaces, one after the other: "ctrl+a BackSpace"."""
+    # xdotool leaves out what is empty, and takes such a number for that of a key on the keyboard.
+    if wrong := [each for each in keys.split() if any(not one or re.fullmatch(r"\d{2,}", one) for one in each.split("+"))]:
+        raise RuntimeError(f"Not a key: {' '.join(wrong)}. A plus is ctrl+plus, and digits go one by one. Nothing is pressed.")
     with input_lock:
         # By name, xdotool presses Alt too for F5 and for + of the keypad, and Num Lock for its digits: the keyboard has them more
         # than once. By number, it does not.
