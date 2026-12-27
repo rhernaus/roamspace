@@ -134,9 +134,10 @@ describe.skipIf(IMAGE === undefined || DISK === undefined)("a workspace", () => 
     const { status, out } = inside("bash", "-c", `
       at=/sys/fs/cgroup/main; [ -d $at ] || exit 1
       echo $(($(cat $at/memory.current) + 1000000000)) | sudo tee $at/memory.max > /dev/null
+      echo 0 | sudo tee $at/memory.swap.max > /dev/null # GitHub has 4 GB of it.
       { echo 300 > /proc/self/oom_score_adj; } 2> /dev/null # GitHub gives everything a higher one.
       python3 -c 'a = [bytearray(b"x") * 1000000 for _ in range(4000)]'; echo $?
-      echo max | sudo tee $at/memory.max`);
+      echo max | sudo tee $at/memory.swap.max $at/memory.max`);
     assert.deepStrictEqual([status, out], [0, "137\nmax"]);
     assert.strictEqual(sh("pgrep -of 't3 serve'"), server);
   });
