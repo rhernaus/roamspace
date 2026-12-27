@@ -17,6 +17,7 @@ import { makeAsks } from "../src/asks.ts";
 import * as WorkspaceContainers from "../src/Containers.ts";
 import * as WorkspaceContents from "../src/Contents.ts";
 import * as WorkspaceHost from "../src/Host.ts";
+import { HELPER_IMAGE } from "../src/image.ts";
 import * as ProcessRunner from "../src/ProcessRunner.ts";
 import * as WorkspaceRecords from "../src/Records.ts";
 import * as WorkspaceSaves from "../src/Saves.ts";
@@ -291,7 +292,7 @@ EOF
     objects.set("volumes", { record: { ...record, docker: true }, etag: JSON.stringify({ ...record, docker: true }) });
     // It cannot leave without them, and that needs no Docker. This also starts it again.
     const refused = await a!.use((host) => Effect.flip(host.release("volumes")));
-    assert.include(refused.message, "would stay on this machine: old, shop_db. Docker takes them along when the workspace starts: run `roamspace start volumes`");
+    assert.include(refused.message, "would stay on this machine: old, shop_db. Docker takes them along when the workspace starts, which it does again now");
     const left = () => a!.use((_host, containers) => containers.leftVolumes(id));
     assert.strictEqual(await a!.docker("volumes"), "ready");
     assert.deepStrictEqual(await left(), []);
@@ -334,14 +335,49 @@ EOF
     assert.include(b!.inside("volumes", "docker ps 2>&1 || true"), "Docker is off in this workspace");
     assert.isTrue(fs.existsSync(path.join(b!.directory("volumes"), "volumes/old")));
 
+    // This Docker makes its socket, and fails right after that. It is never ready, and its problem stays known at each try.
+    const images = podman("volume", "inspect", "-f", "{{.Mountpoint}}", there);
+    asRoot('mv "$1/containerd" "$1/containerd.away"; echo x > "$1/containerd"', images);
+    await b!.use((host) => host.start({ name: "volumes", docker: true }));
+    const seen = await b!.use((host) =>
+      Effect.gen(function* () {
+        const all: string[] = [];
+        for (const end = Date.now() + 60_000; Date.now() < end; yield* Effect.sleep("100 millis"))
+          all.push(yield* host.docker("volumes").pipe(Effect.catch(({ message }) => Effect.succeed(message.replaceAll("\n", " ")))));
+        return all;
+      }),
+    );
+    assert.isTrue(fs.lstatSync(path.join(b!.home, "workspaces/volumes/tmp/docker.sock")).isSocket(), "it leaves one behind");
+    const first = seen.findIndex((how) => how !== "starting");
+    assert.isAbove(first, 0);
+    for (const how of seen.slice(first)) assert.match(how, /containerd root directory: mkdir \/images\/containerd: not a directory/u);
+    asRoot('rm "$1/containerd"; mv "$1/containerd.away" "$1/containerd"', images);
+    await b!.use((host) => host.start({ name: "volumes", docker: false }));
+
     // One that Docker cannot take along keeps it from starting, and says so.
-    asRoot('mkdir -p "$1/volumes/odd/_data" "$1/volumes/odd/.new/in"', podman("volume", "inspect", "-f", "{{.Mountpoint}}", there));
+    asRoot('mkdir -p "$1/volumes/odd/_data" "$1/volumes/odd/.new/in"', images);
     const cannot = await b!.use((host) => Effect.flip(Effect.andThen(host.start({ name: "volumes", docker: true }), Effect.gen(function* () {
       for (const end = Date.now() + 300_000; Date.now() < end; yield* Effect.sleep("250 millis")) yield* host.docker("volumes");
     }))));
     assert.match(cannot.message, /it stopped\. The volume odd cannot be marked\. Is the disk of Podman full\?\n[^\n]*Is a directory$/u);
     assert.include((await b!.use((host) => Effect.flip(host.release("volumes")))).message, "would stay on this machine: odd. Docker is taking them along");
     await b!.use((host) => host.release("volumes", true));
-    assert.strictEqual(asRoot('ls "$1/volumes"', podman("volume", "inspect", "-f", "{{.Mountpoint}}", there)), "odd");
+    assert.strictEqual(asRoot('ls "$1/volumes"', images), "odd");
+  });
+
+  it("takes volumes along with the commands that the helper has, and between two disks", { timeout: 300_000 }, async () => {
+    await a!.use((_host, containers) => containers.prepareDocker);
+    /** With this much room on the disk of the workspace. */
+    const run = (room: string, before: string, after: string) => {
+      const script = `mkdir -p /images/volumes; cd /images/volumes; ${before}\n(${WorkspaceContainers.takeAlong("/images/volumes", "/volumes")}\n)\necho "$?"; ${after}`;
+      const { stdout, stderr } = spawnSync("podman", ["run", "--rm", "--network=none", "--tmpfs=/images:rw,size=64m", `--tmpfs=/volumes:rw,size=${room}`, "--user=0:0", HELPER_IMAGE, "sh", "-c", script], { encoding: "utf8" });
+      return `${stdout}${stderr}`.trim();
+    };
+    const make = `mkdir -p db/_data ./-rf/_data "$(printf 'a\\n5 b')/_data"; dd if=/dev/zero of=db/_data/large bs=1M count=5 2> /dev/null; for one in ./*; do echo "$one" > "$one/_data/name"; done; chown 999:70 db/_data/name; echo labels > metadata.db`;
+    assert.strictEqual(
+      run("2g", make, "ls -A; cd /volumes; ls -Ab; cat metadata.db -- -rf/_data/name; stat -c '%u:%g %s' db/_data/name db/_data/large; ls -A db"),
+      "0\nmetadata.db\n-rf\na\\n5\\ b\ndb\nmetadata.db\nlabels\n./-rf\n999:70 5\n0:0 5242880\n_data",
+    );
+    assert.match(run("1026m", make, "ls -A /volumes; ls -A db"), /^The volume db from before 0\.19\.0 needs 6 MB on the disk of the workspace, and all that are left need 6 MB\. There, 1024 MB have to stay free, and only 102\d MB are free now\.\n1\n[^]*metadata\.db\n\.roamspace\n_data$/u);
   });
 });
