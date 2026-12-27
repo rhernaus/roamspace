@@ -9,12 +9,17 @@ if [[ $session =~ ^[A-Za-z0-9-]{8,64}$ ]]; then
   fi
   mkdir -p "$here" && touch "$here/$session"
 fi
-# Is there a newer roamspace? upkeep.sh looked. At most once a day for each version.
-said=/state/home/.config/roamspace
 if [ -s /state/system-note ]; then
   echo "About this workspace: $(cat /state/system-note) Tell the user, and put back what your work needs."
   rm -f /state/system-note
 fi
+# Which updates wait? upkeep.sh looked. If someone installed packages since, it first has to look again. At most once a day.
+said=/state/home/.config/roamspace waiting=/state/home/.local/state/roamspace/waiting
+if [ -s $waiting ] && [ $waiting -nt /var/lib/dpkg/status ] && [ ! -e /state/no-updates ] && [ -z "$(find $said/told-updates -mmin -1440 2> /dev/null)" ]; then
+  mkdir -p $said && touch $said/told-updates
+  echo "Updates wait in this workspace: $(cat $waiting). Only security fixes, Google Chrome and the agents themselves are updated automatically. Install these if that suits your work now, or tell the user that you can."
+fi
+# Is there a newer roamspace? upkeep.sh looked. At most once a day for each version.
 version=$(cat /state/home/.local/state/roamspace/newest 2> /dev/null) || exit 0
 mine=$(cat /run/away/out/version 2> /dev/null) || exit 0
 [ -n "$version" ] && [ "$version" != "$mine" ] && [ "$(printf '%s\n' "$mine" "$version" | sort -V | tail -1)" = "$version" ] || exit 0

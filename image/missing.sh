@@ -1,33 +1,22 @@
 #!/bin/bash
-# A command that is not there. Well-known tools are installed and run, by their exact name only. For what Ubuntu has, this
-# says how to get it.
-name=$1 tool=
+# A command that is not there. This only says how to get it.
+name=$1 tool=$1
+# Where mise has another name for it.
 case $name in
-  act | actionlint | age | ast-grep | btop | buf | consul | cosign | 'delta' | deno | dive | doctl | dotnet | duckdb | flyctl | gitleaks | gradle | hadolint | helm | \
-    java | julia | k3d | k9s | kind | kubectl | kustomize | minikube | nomad | osv-scanner | packer | pandoc | poetry | protoc | rclone | restic | \
-    ruff | semgrep | sops | terraform | tokei | trivy | usql | vault | watchexec | yt-dlp | zig) tool=$name ;;
   javac | jar | keytool) tool=java ;;
   mvn) tool=maven ;;
-  cargo | rustc | rustup | rustfmt) tool=rust ;;
-  aws) tool=awscli ;;
+  cargo | rustc | rustup) tool=rust ;;
+  bunx) tool=bun ;;
   az) tool=azure-cli ;;
-  gcloud | gsutil) tool=gcloud ;;
   tofu) tool=opentofu ;;
 esac
-if [ -n "$tool" ] && [ -z "${ROAMSPACE_MISSING:-}" ]; then
-  export ROAMSPACE_MISSING=1 # Not again, if it is still not there afterwards.
-  echo "$name is not here yet. Installing it with: mise use -g $tool@latest" >&2
-  if flock "/tmp/missing-$(id -u).lock" mise use -g "$tool@latest" >&2 && command=$(mise which "$name" 2> /dev/null); then
-    unset ROAMSPACE_MISSING
-    shift
-    exec mise x -- "$command" "$@"
-  fi
-fi
+mise registry "$tool" > /dev/null 2>&1 || tool=
+packages=$(awk -v name="$name" '$1 == name {print $2}' /opt/roamspace/lib/commands 2> /dev/null | head -n 4 | paste -sd' ' -)
 echo "$name: command not found" >&2
-packages=$(awk -v name="$name" '$1 == name {print $2}' /opt/roamspace/lib/commands 2> /dev/null | head -n 4 | paste -sd' ')
+# Both, because Ubuntu can have another program with the same name, or an older one.
 case $packages in
-  '') echo "Ubuntu has no such command. Look for it with \`apt-cache search\` or \`mise registry\`, or use \`npx\` or \`uvx\`." >&2 ;;
-  *' '*) echo "It is in these packages: $packages. Install one with: apt-get install -y <package>" >&2 ;;
-  *) echo "Install it with: apt-get install -y $packages" >&2 ;;
-esac
+  '') if [ -n "$tool" ]; then echo "Install it with: mise use -g $tool"; else echo "Neither Ubuntu nor mise has a command with this name. Look for it with \`apt-cache search\` or \`mise search\`, or use \`npx\` or \`uvx\`."; fi ;;
+  *' '*) echo "It is in these packages: $packages. Install one with: apt-get install -y <package>${tool:+, or: mise use -g $tool}" ;;
+  *) echo "Install it with: apt-get install -y $packages${tool:+, or: mise use -g $tool}" ;;
+esac >&2
 exit 127

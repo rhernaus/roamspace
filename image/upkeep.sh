@@ -1,6 +1,7 @@
 #!/bin/bash
-# While the workspace runs: security updates, and the newest Claude Code, Codex and OpenCode. /state/no-updates turns it
-# off. start.sh starts it, and not the systemd that runs the screens, because not every machine has that.
+# While the workspace runs: security updates of Ubuntu, Google Chrome, and the newest Claude Code, Codex and OpenCode. For all
+# other updates it only looks, and news.sh tells the agent. /state/no-updates turns it off. start.sh starts it, and not the
+# systemd that runs the screens, because not every machine has that.
 set -uo pipefail
 here=$HOME/.local/state/roamspace
 
@@ -15,11 +16,46 @@ system() {
   compgen -G '/var/lib/apt/lists/*ubuntu.com*Packages*' > /dev/null || return 1
   # Chrome loads parts of itself later, which must be of the same version.
   if runs /opt/google/chrome; then sudo -n apt-mark -q hold google-chrome-stable; else sudo -n apt-mark -q unhold google-chrome-stable; fi
+  # What is installed has priority 100. So all else in the lists is only for a new package that a fix needs.
+  cat > "$here/only-security" << 'P'
+Package: *
+Pin: release o=Ubuntu,a=resolute-security
+Pin-Priority: 500
+
+Package: google-chrome-stable
+Pin: origin dl.google.com
+Pin-Priority: 500
+
+Package: *
+Pin: origin ?*
+Pin-Priority: 50
+P
   # Running programs keep their version.
-  sudo -n apt-get -q -y -o DPkg::Lock::Timeout=600 -o Dpkg::Options::=--force-confold upgrade --with-new-pkgs || return 1
+  sudo -n apt-get -q -y -o Dir::Etc::Preferences="$here/only-security" -o DPkg::Lock::Timeout=600 -o Dpkg::Options::=--force-confold upgrade --with-new-pkgs || return 1
   # Offline, the lists are old ones. Then it tries again in an hour.
   [ -n "$fresh" ] || curl -fsSI -m 20 -o /dev/null http://archive.ubuntu.com/ubuntu/dists/resolute/InRelease || return 1
   touch "$here/updated"
+}
+
+# The updates that are for the agent or the user to decide about, as text for news.sh. Empty if there are none.
+waiting() {
+  local count all=() names=() tools=() name now newest
+  count=$(apt-get -s upgrade --with-new-pkgs 2> /dev/null | grep -c '^Inst [^ ]* \[')
+  [ "$count" = 0 ] || all+=("$count $([ "$count" = 1 ] && echo package || echo packages) (\`apt-get upgrade -y --with-new-pkgs\`)")
+  # Those that came with the image and not from Ubuntu. If mise has installed one since, that comes first in PATH.
+  for name in gh glab uv node; do
+    [ "$(command -v $name)" = "/usr/local/bin/$name" ] && now=$($name --version | grep -oEm1 '[0-9]+(\.[0-9]+)+' | head -n 1) && [ -n "$now" ] || continue
+    [ $name != node ] || name=node@${now%%.*}
+    newest=$(mise latest "$name" 2> /dev/null) && [[ $newest =~ ^[0-9.]+$ ]] || continue
+    [ "$(printf '%s\n' "$now" "$newest" | sort -V | tail -n 1)" = "$now" ] || { names+=("${name%@*}"); tools+=("$name"); }
+  done
+  [ ${#tools[@]} = 0 ] || all+=("$(printf '%s, ' "${names[@]}" | sed 's/, $//; s/\(.*\), /\1 and /') (\`mise use -g ${tools[*]}\`)")
+  newest=$(mise version --json 2> /dev/null | jq -r '.latest // empty' 2> /dev/null)
+  # Not with the cache of this user, who could not write there anymore.
+  [ -z "$newest" ] || [[ $(mise version) = "$newest "* ]] || all+=("mise itself (\`sudo XDG_CACHE_HOME=/root/.cache mise self-update -y\`)")
+  count=$(mise -C "$HOME" outdated --json 2> /dev/null | jq length 2> /dev/null)
+  [ "${count:-0}" = 0 ] || all+=("$count $([ "$count" = 1 ] && echo tool || echo tools) of mise (\`mise -C ~ upgrade\`)")
+  printf '%s, ' "${all[@]}" | sed 's/, $//' > "$here/waiting"
 }
 
 # Only a workspace's own copy, and not while it runs.
@@ -65,6 +101,7 @@ once() {
   try claude "Claude Code" @anthropic-ai/claude-code
   try codex Codex @openai/codex
   try opencode OpenCode @opencode/cli
+  waiting
   touch "$here/looked"
 }
 
