@@ -19,6 +19,12 @@ daemon() {
   tail -n 3 /tmp/tailscaled.log >&2
   return 1
 }
+# T3 Code has port 443, and `serve` and `funnel` take that one if they get no other. What T3 Code itself runs is in src/t3.ts.
+keeps_t3() {
+  case "${2:-help}" in status | get-config | set-config | drain | clear | advertise | help) return ;; esac
+  case "$*" in "serve "*[\ :]3773 | "serve --https=443 --set-path=/ off" | "serve --tcp=443 off") return ;; esac
+  [[ " $* " =~ \ --?(help|h|service)[\ =] ]] || [[ " $* " =~ \ --?(https?|tcp|tls-terminated-tcp)[\ =]([0-9]+)\  && ${BASH_REMATCH[2]} != 443 ]]
+}
 case "${1:-}" in
   workspace-daemon) daemon ;;
   # workspace-join <device name>, with an auth key on standard input or nothing to sign in by link.
@@ -34,6 +40,10 @@ case "${1:-}" in
     else
       /opt/roamspace/tailscale/tailscale --socket="$socket" up --ssh="$ssh" --hostname="$2"
     fi
+    ;;
+  serve | funnel)
+    keeps_t3 "$@" || { echo "Port 443 is the address of T3 Code here, so name another one: \`tailscale $1 --bg --https=8443 <port>\`, and to end that: \`tailscale $1 --https=8443 off\`." >&2; exit 1; }
+    exec /opt/roamspace/tailscale/tailscale --socket="$socket" "$@"
     ;;
   *) exec /opt/roamspace/tailscale/tailscale --socket="$socket" "$@" ;;
 esac

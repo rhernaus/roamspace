@@ -35,6 +35,12 @@ export const CONNECT_SECRETS = [
 
 /** Answers without a sign-in. `image/doctor.sh` asks for it, and `test/compat.sh` checks it. */
 export const ABOUT = "/.well-known/t3/environment";
+/** How it takes port 443 on Tailscale and gives it back. `image/tailscale.sh` lets only these through for that port. */
+export const SERVES = [
+  ["serve", "--bg", "--https=443", "http://127.0.0.1:3773"],
+  ["serve", "--https=443", "--set-path=/", "off"],
+  ["serve", "--tcp=443", "off"],
+];
 /** Agents have the ID of their thread in this variable. `image/away.mjs` reads it. */
 export const THREAD = "T3CODE_THREAD_ID";
 /**

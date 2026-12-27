@@ -9,6 +9,8 @@ import * as path from "node:path";
 
 import { afterEach, assert, beforeEach, it } from "@effect/vitest";
 
+import * as T3 from "../src/t3.ts";
+
 /** Apt itself decides here, so only where it is. */
 const HAS_APT = spawnSync("sh", ["-c", "command -v apt-get dpkg jq"]).status === 0;
 let home = "";
@@ -446,4 +448,27 @@ it("deletes old caches only while the disk is almost full, and only whole folder
   assert.deepStrictEqual(left(), ["a-link", "fresh", "open", "runs"]);
   for (const one of users) one.stdin!.end();
   assert.strictEqual(fs.readFileSync(at("outside/work"), "utf8"), "mine");
+});
+
+/** Tailscale's own programs, which only write down what they are asked. */
+const tailscale = () => {
+  for (const name of ["tailscale", "tailscaled"]) write(`tailscale/${name}`, `#!/bin/bash\necho "${name} $*" >> "${home}/tailscale/asked"\n`, 0o755);
+  write("state/tailscale/tailscaled.state", "");
+  return scriptOf("tailscale.sh").replaceAll("/opt/roamspace/tailscale", at("tailscale")).replaceAll("/tmp/tailscaled", at("tailscaled")).replaceAll("/state/tailscale ", at("state/tailscale "));
+};
+const asked = () => (fs.existsSync(at("tailscale/asked")) ? fs.readFileSync(at("tailscale/asked"), "utf8").trim().split("\n") : []);
+
+it("keeps port 443 on Tailscale for T3 Code", () => {
+  const script = tailscale();
+  const call = (args: ReadonlyArray<string>) => spawnSync("bash", ["-c", script, "tailscale", ...args], { env: settings(), encoding: "utf8" });
+  const words = (lines: string[]) => lines.map((line) => line.split(" "));
+  for (const args of words(["serve 3000", "serve --bg 3000", "serve --bg --https=443 localhost:3000", "serve --bg --set-path=/app 3000", "serve reset", "serve --https=443 off", "funnel 3000", "funnel --bg 3773", "funnel --https 443 3773", "funnel reset"])) {
+    const { status, stderr } = call(args);
+    assert.strictEqual(status, 1, args.join(" "));
+    assert.match(stderr, /^Port 443 is the address of T3 Code here, .*`tailscale (serve|funnel) --bg --https=8443 <port>`.*\n$/u);
+  }
+  assert.deepStrictEqual(asked(), []);
+  const fine = [...T3.SERVES, ...words(["serve status", "serve status --json", "serve --help", "serve --bg 3773", "serve --bg --https=8443 3000", "serve --https 8443 off", "serve --tcp=5432 tcp://localhost:5432", "funnel --bg --https=8443 3000", "funnel status", "status --json"])];
+  for (const args of fine) assert.strictEqual(call(args).status, 0, args.join(" "));
+  assert.deepStrictEqual(asked(), fine.map((args) => `tailscale --socket=${at("tailscaled.sock")} ${args.join(" ")}`));
 });
