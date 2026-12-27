@@ -193,8 +193,11 @@ export const makeAsks = (root: string) => {
           return [];
         }
       }),
-    /** Which roamspace runs this workspace, for `image/news.sh`, and how its last save went, for `image/doctor.sh`. */
-    tell: (name: string, what: "version" | "save", text: string) =>
+    /**
+     * Which roamspace runs this workspace, for `image/news.sh`, how its last save went, for `image/doctor.sh`, and how its Docker
+     * is, for both that and `image/docker.sh`: `off`, `starting`, `ready`, or else what is wrong.
+     */
+    tell: (name: string, what: "version" | "save" | "docker", text: string) =>
       Effect.sync(() => {
         const file = NodePath.join(at(name, "out"), what);
         if (!NodeFS.existsSync(at(name, "out"))) return;

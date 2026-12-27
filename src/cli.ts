@@ -187,6 +187,13 @@ const tellDevices = Effect.fn("cli.tellDevices")(function* (host: WorkspaceHost[
   ].join("\n");
 });
 
+/** Only who asks for it by name gets an error, and then before anything changes. */
+const mustHaveDocker = (host: WorkspaceHost["Service"], flag: Option.Option<boolean>) =>
+  Option.getOrElse(flag, () => false) ? host.prepareDocker : Effect.void;
+/** The workspace works already. What goes wrong later is in `roamspace list`. */
+const tellDocker = (host: WorkspaceHost["Service"], name: string) =>
+  Effect.catch(Effect.asVoid(host.docker(name)), ({ message }) => Console.log(`\nWarning: Docker does not work in it, and all else does. ${message}`));
+
 const createCommand = Command.make("create", {
   ...homeFlag,
   name: nameArgument,
@@ -201,8 +208,8 @@ const createCommand = Command.make("create", {
     Flag.optional,
   ),
   docker: dockerFlag.pipe(
-    Flag.withDescription("Let agents run containers in it, with docker and docker compose."),
-    Flag.withDefault(false),
+    Flag.withDescription("Let agents run containers in it, with docker and docker compose. This is the default. --no-docker leaves it out."),
+    Flag.optional,
   ),
   devices: devicesFlag.pipe(
     Flag.withDescription("Let agents use KVM and the GPU of the machine where it runs, for Android emulators and VMs."),
@@ -224,10 +231,12 @@ const createCommand = Command.make("create", {
         yield* machine.ensureService;
         const host = yield* machine.host;
         const image = Option.getOrElse(flags.image, () => imageForT3(flags.t3));
-        yield* host.start({ name: flags.name, create: { image, docker: flags.docker, devices: flags.devices, ...(timeZone === undefined ? {} : { timeZone }) } });
+        yield* mustHaveDocker(host, flags.docker);
+        yield* host.start({ name: flags.name, create: { image, docker: Option.getOrElse(flags.docker, () => true), devices: flags.devices, ...(timeZone === undefined ? {} : { timeZone }) } });
         yield* Console.log(
           `✓ ${flags.name} is running here, with ${describeImage(image)}.${flags.devices ? `\n${yield* tellDevices(host, flags.name)}` : ""}\n\nReach it from your devices with:\n  roamspace connect ${flags.name} --for you@example.com   (T3 Connect)\n  roamspace connect ${flags.name} --tailscale             (your tailnet)${(yield* machine.hasApiKeys) ? "" : "\n\nThen sign in to your agents in T3 Code, under Settings → Providers."}`,
         );
+        yield* tellDocker(host, flags.name);
       }),
     ),
   ),
@@ -265,7 +274,7 @@ const startCommand = Command.make("start", {
     Flag.optional,
   ),
   docker: dockerFlag.pipe(
-    Flag.withDescription("Turn containers inside it on, or off with --no-docker."),
+    Flag.withDescription("Turn containers inside it off with --no-docker, or on again."),
     Flag.optional,
   ),
   devices: devicesFlag.pipe(
@@ -294,6 +303,7 @@ const startCommand = Command.make("start", {
           return yield* Console.log(
             `${flags.name} runs here already. To restart it:\n  roamspace restart ${flags.name}`,
           );
+        yield* mustHaveDocker(host, flags.docker);
         const started = yield* host.start({
           name: flags.name,
           continueFromLastSave: flags.continueFromLastSave,
@@ -310,6 +320,7 @@ const startCommand = Command.make("start", {
           yield* Console.log(
             `\nIt continues from the last save. If ${started.continuedFrom} comes back, it stops its copy and keeps that copy's files. Only if it also had the storage of all, first do what the guide says under Another machine for the storage.\n\nThis copy has no address yet, because the old one may still answer there. To give it one:\n  1. Remove ${flags.name} from T3 Connect in the app, or from your Tailscale machines. Skipping this leaves both copies reachable.\n  2. Run \`roamspace connect ${flags.name}\` again with --for or --tailscale.\n  3. If a device still shows it as offline, press Reconnect.`,
           );
+        yield* tellDocker(host, flags.name);
       }),
     ),
   ),
@@ -362,6 +373,7 @@ const restartCommand = Command.make("restart", {
           return yield* usage(`${name} is not running. Start it with \`roamspace start ${name}\`.`);
         yield* host.start({ name, restart: true, interrupt: flags.interrupt });
         yield* tellRunning(host, name);
+        yield* tellDocker(host, name);
       }),
     ),
   ),
@@ -468,7 +480,7 @@ const moveCommand = Command.make("move", {
         const host = yield* machine.host;
         const { record } = yield* host.status(flags.name);
         // Building an image takes minutes. Do it while the workspace still runs here.
-        if (record) yield* runOn(peer.target, `${peer.command} prepare ${record.docker === true ? "--docker " : ""}${quote(record.image)}`);
+        if (record) yield* runOn(peer.target, `${peer.command} prepare ${quote(record.image)}`);
         const extra = yield* extraOf(machine, flags.name);
         yield* host.release(flags.name);
         yield* Console.log(`✓ Saved. Starting on ${flags.machine}…`);
@@ -495,13 +507,14 @@ const isGone = (record: WorkspaceStatus["record"]): record is null =>
   record === null || record?.state === "deleted" || record?.state === "deleting";
 const lastSave = (record: WorkspaceStatus["record"]) =>
   record?.savedAt ? `work until ${clockTime(Date.parse(record.savedAt))}` : "never";
+/** What is wrong with its saves. */
 const problemOf = Effect.fnUntraced(function* (
   machine: WorkspaceMachine.WorkspaceMachine["Service"],
   { name, record, owned, container }: WorkspaceStatus,
 ) {
   const now = yield* Clock.currentTimeMillis;
   return (
-    (yield* machine.problem(name)) ??
+    (yield* machine.problem(name)).saves ??
     // Seen from here, so it also shows when the service is dead or the disk is full.
     (owned && container === "running" && now - Date.parse(record?.savedAt ?? "") > OVERDUE_MS
       ? "No newer save is done yet: it takes long, or it fails. See `journalctl --user -u roamspace`."
@@ -784,7 +797,7 @@ const listCommand = Command.make("list", {
         else if (workspaces.length === 0 && rentals.length === 0) yield* Console.log("No workspaces yet.");
         for (const workspace of workspaces) {
           const { name, record, owned, container, kept } = workspace;
-          const problem = yield* problemOf(machine, workspace);
+          const problems = [yield* problemOf(machine, workspace), (yield* machine.problem(name)).docker];
           const where =
             record === undefined
               ? `the storage does not answer. Here: ${container}`
@@ -807,7 +820,7 @@ const listCommand = Command.make("list", {
               record?.state === "deleted"
                 ? []
                 : [`  last save: ${lastSave(record)}`]),
-              ...(problem === undefined ? [] : [`  problem: ${problem}`]),
+              ...problems.flatMap((problem) => (problem === undefined ? [] : [`  problem: ${problem}`])),
               ...kept.map((directory) => `  unsaved work: ${directory}`),
             ].join("\n"),
           );
@@ -1776,11 +1789,10 @@ const refreshCommand = Command.make("refresh", homeFlag).pipe(
 const prepareCommand = Command.make("prepare", {
   ...homeFlag,
   image: Argument.String("image"),
-  docker: dockerFlag.pipe(Flag.withDefault(false)),
 }).pipe(
   Command.unlisted,
   Command.withHandler((flags) =>
-    withMachine(flags, (machine) => machine.prepareImage(flags.image, flags.docker)),
+    withMachine(flags, (machine) => machine.prepareImage(flags.image)),
   ),
 );
 

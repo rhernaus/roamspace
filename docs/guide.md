@@ -178,7 +178,7 @@ roamspace move demo my-server
   `roamspace setup --storage bucket.json --save-key <file>`. Then
   run `roamspace release demo` on the first, and `roamspace start demo` on the other.
 
-![Threads, code, agent memory, tools and the address move from machine A to machine B as a whole. Caches, Docker's images and running programs stay behind.](images/moving.svg)
+![Threads, code, agent memory, tools and the address move from machine A to machine B as a whole. Caches, Docker's images and containers, and running programs stay behind.](images/moving.svg)
 
 ## Bring projects and threads along
 
@@ -364,6 +364,9 @@ Agents put `away` in front of heavy commands. You can do the same in a T3 Code t
 | `away --send data python train.py` | Also sends `data`, which Git ignores |
 | `away --env NPM_TOKEN pnpm publish` | Gives the command this variable from home. Nobody sees its value in a list of processes or a log |
 | `away 'pnpm build && pnpm test'` | Use quotes for more than one command |
+| `away --detach pnpm build` | Shows an ID, and goes on when whoever started it stops waiting. For commands that take longer than an agent's own time limit |
+| `away --wait 3f9a1c2e` | Waits for that command, and gives all its output and its exit code. `--status` shows these commands too |
+| `away --stop 3f9a1c2e` | Stops that command, and leaves the machine |
 
 Agents can use several machines at the same time, and several workspaces can use the same machine:
 
@@ -375,7 +378,7 @@ no such line. The exit code alone does not say it:
 | Exit code | What the last line says |
 | --- | --- |
 | 0 | It worked |
-| 75 | Nothing ran, or nobody knows how far it got, or it worked and not all files came back as asked |
+| 75 | Nothing ran, or nobody knows how far it got, or it worked and not all files came back as asked. With `--wait`, also: it still runs |
 | Any, also 75 | The command itself ended with it |
 
 This is what happens with one command:
@@ -691,7 +694,7 @@ packages, change files in `/etc` and start services, as on a computer of their o
 | **An agent's own services**, with `systemctl --user enable` | Run again |
 | **`/state/startup.sh`**, for all else | Runs as root at each start |
 | **Other running programs** | Gone. An agent hears that when you go on with its thread |
-| **Long jobs** with `systemd-run --user` | Gone too, but what they printed is in `/state/logs` |
+| **Long jobs** with `systemd-run --user` or `away --detach` | Gone too, but what they printed is in `/state/logs` |
 
 - **The image has only the basics.** Agents install what your project needs, such as Go, `cmake` or Postgres, and it stays. A
   command that is not there says how to get it.
@@ -702,19 +705,35 @@ packages, change files in `/etc` and start services, as on a computer of their o
 
 ## Docker in a workspace
 
-```sh
-roamspace start demo --docker      # it restarts. With --no-docker, it is off again
-```
+Agents can use `docker` and `docker compose`. Each workspace has a [rootless
+Docker](https://docs.docker.com/engine/security/rootless/) of its own, in a second container, and cannot reach the one
+of your machine. Published ports are on the workspace's `localhost`. Mount only folders in `/state`.
 
-Agents can then use `docker` and `docker compose`. They get a [rootless
-Docker](https://docs.docker.com/engine/security/rootless/) of their own, in a second container, and cannot reach the one
-of your machine. Published ports are on the workspace's `localhost`.
+| | In saves, and after a move |
+| --- | --- |
+| **Volumes with a name** | Yes, with their labels, users and rights. A database continues as after a loss of power |
+| **Volumes without a name** | Yes, but a new container does not use them. So give each volume with data a name, as `db:` in a Compose file |
+| **Images and containers** | No. `docker compose up` gets and makes them again, with the same named volumes |
 
-**Images, containers and volumes do not move, and are not saved.** So do not keep a database in one that you care about.
-A Postgres in the workspace itself does move along. Mount only folders in `/state`.
+- **After a move, no container uses the volumes without a name**, and `docker volume prune` then deletes them. First look with
+  `docker volume ls` if you need one. Before a move, it deletes what containers no longer use, which makes saves smaller.
+- **A volume as it was before:** `roamspace restore demo /images/volumes/<volume> --to <folder>`. An agent can do that with
+  `workspace-restore /images/volumes/<volume>`. That puts the files in the workspace, and not in Docker.
+- **T3 Code does not wait for it.** Docker is ready a few seconds after a start, and `docker` waits for that.
+- **`docker run --privileged` does not work**, because that would need more rights on your machine. `--cap-add` does.
+- **It costs** about 120 MB of memory for each workspace, and 400 MB of disk once per machine.
 
-It needs `/dev/net/tun`, unprivileged user namespaces and the package `crun`, which roamspace checks. The second container is [less locked
-down](how-it-works.md#security) than the workspace, so turn it on only where you need it.
+**To turn it off:** `roamspace start demo --no-docker`, which restarts it. That moves along. The volumes stay, for when you turn it on
+again with `--docker`. The second container is [less locked down](how-it-works.md#security) than the workspace.
+
+**Does a machine miss something for it?** Then a workspace starts there without Docker, and says what to do. So does
+`roamspace list`. When you did that, Docker starts by itself within five minutes:
+
+| It needs | What to do |
+| --- | --- |
+| **`crun`** | `sudo apt-get install crun` |
+| **`/dev/net/tun`** | `sudo modprobe tun`, and for after a restart `echo tun \| sudo tee /etc/modules-load.d/tun.conf` |
+| **User namespaces** without rights | Look if `sysctl kernel.unprivileged_userns_clone user.max_user_namespaces` shows a 0, and set that higher |
 
 ## GPU and virtual machines
 

@@ -145,7 +145,8 @@ export interface KnownMachines {
 const LendingFile = Schema.Struct({ address: Schema.NonEmptyString });
 
 /** What the supervisor last ran into, for `roamspace list`. */
-const Problem = Schema.Struct({ detail: Schema.String });
+/** An older version only wrote `detail`, with all in it. */
+const Problem = Schema.Struct({ detail: Schema.optionalKey(Schema.String), docker: Schema.optionalKey(Schema.String) });
 
 const SERVICE = "roamspace.service";
 const STORAGE_SERVICE = "roamspace-storage.service";
@@ -198,10 +199,7 @@ export class WorkspaceMachine extends Context.Service<
     /** The workspace host of a machine that is set up. */
     readonly host: Effect.Effect<WorkspaceHost.WorkspaceHost["Service"], WorkspaceSetupError>;
     /** Gets an image ahead of time. */
-    readonly prepareImage: (
-      image: string,
-      docker: boolean,
-    ) => Effect.Effect<void, WorkspaceSetupError | WorkspaceHost.WorkspaceHostError>;
+    readonly prepareImage: (image: string) => Effect.Effect<void, WorkspaceSetupError | WorkspaceHost.WorkspaceHostError>;
     readonly peers: Effect.Effect<typeof Peers.Type, WorkspaceSetupError>;
     readonly addPeer: (
       name: string,
@@ -229,7 +227,7 @@ export class WorkspaceMachine extends Context.Service<
     readonly ensureService: Effect.Effect<void, WorkspaceSetupError>;
     /** Keeps this machine's workspaces running and saved. Never returns. */
     readonly run: Effect.Effect<never, WorkspaceSetupError>;
-    readonly problem: (name: string) => Effect.Effect<string | undefined>;
+    readonly problem: (name: string) => Effect.Effect<{ readonly saves?: string; readonly docker?: string }>;
     /** Asks the service for a save that begins after this. `hear` has the answer once it is over. */
     readonly saveNow: (name: string) => Effect.Effect<
       {
@@ -493,10 +491,10 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
   });
   const host = Effect.map(built, Context.get(WorkspaceHost.WorkspaceHost));
 
-  const prepareImage = (image: string, docker: boolean) =>
+  const prepareImage = (image: string) =>
     Effect.flatMap(Effect.all([host, configured]), ([workspaces, { machine }]) =>
       // A rented one only runs commands.
-      machine.rented === true ? workspaces.fetch(image) : workspaces.prepare(image, docker),
+      machine.rented === true ? workspaces.fetch(image) : workspaces.prepare(image),
     );
 
   /** Anthropic does not allow others to pass on the sign-in of a Claude subscription. One in a workspace stays in that. */
@@ -1401,8 +1399,8 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
   const problemFile = (name: string) => path.join(files.workspaces, name, "problem.json");
   const problem = (name: string) =>
     load(problemFile(name), Problem).pipe(
-      Effect.map((stored) => stored?.detail),
-      Effect.orElseSucceed(() => undefined),
+      Effect.map((stored) => ({ ...(stored?.detail === undefined ? {} : { saves: stored.detail }), ...(stored?.docker === undefined ? {} : { docker: stored.docker }) })),
+      Effect.orElseSucceed(() => ({})),
     );
 
   const saveNow = Effect.fn("WorkspaceMachine.saveNow")(function* (name: string) {
@@ -1423,23 +1421,28 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
       failures: number;
       retryAt: number;
       reported: string | null | undefined;
+      /** What is wrong with its saves. The workspace itself hears that apart from what is wrong with its Docker. */
+      saves: string | null;
       /** The workspace works, but not all of it. */
       docker: string | null;
+      tendingDocker: boolean;
     }
-    const trouble = (state: Progress) =>
-      [state.docker, state.old].filter((text) => text !== null).join(" ") || null;
+    const together = (...problems: ReadonlyArray<string | null>) => problems.filter((text) => text !== null).join(" ") || null;
     const progress = new Map<string, Progress>();
 
     const report = Effect.fn("WorkspaceMachine.report")(function* (
       name: string,
       state: Progress,
-      detail: string | null,
+      problem: string | null,
     ) {
+      const { docker } = state;
+      const saves = (state.saves = together(problem, state.old));
+      const detail = together(saves, docker);
       if (state.reported === detail) return;
       state.reported = detail;
       if (detail === null) return yield* Effect.ignore(fs.remove(problemFile(name)));
       yield* Effect.logWarning("Workspace needs attention", { name, detail });
-      yield* Effect.ignore(store(problemFile(name), Problem, { detail }));
+      yield* Effect.ignore(store(problemFile(name), Problem, { ...(saves === null ? {} : { detail: saves }), ...(docker === null ? {} : { docker }) }));
     });
 
     /** For whoever waits for a save, unless one is under way: that one answers. */
@@ -1476,7 +1479,7 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
       // A turn that was running is saved again when it ends.
       if (runs.busy === 0) state.savedRuns = runs.total;
       yield* Effect.logInfo("Workspace saved", { name, snapshot: result.success.id.slice(0, 12) });
-      yield* report(name, state, trouble(state));
+      yield* report(name, state, null);
       return { until: result.success.at, problem: null, save: result.success.id };
     });
 
@@ -1487,12 +1490,22 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
       yield* Effect.ignore(asks.tell(name, what, text));
       told.set(`${name} ${what}`, text);
     });
+    /** Apart from a step, because getting Docker can take minutes. Work and saves go on meanwhile. */
+    const tendDocker = (name: string, state: Progress) =>
+      Effect.match(workspaces.docker(name), { onSuccess: (how) => ({ how, problem: null }), onFailure: ({ message }) => ({ how: "", problem: message.replaceAll("\n", " ") }) }).pipe(
+        Effect.flatMap(({ how, problem }) => {
+          state.docker = problem === null ? null : `Docker does not work in it. ${problem}`;
+          return Effect.ignore(asks.tell(name, "docker", problem === null ? how : `Docker does not work in this workspace. ${problem}`));
+        }),
+        Effect.catchCause((cause) => Effect.logWarning(cause)),
+        Effect.ensuring(Effect.sync(() => (state.tendingDocker = false))),
+      );
     const step = Effect.fn("WorkspaceMachine.step")(function* (name: string, state: Progress) {
       const now = yield* Clock.currentTimeMillis;
       const supervised = yield* workspaces.supervise(name);
       yield* tell(name, "version", packageJson.version);
-      // Until when the last save has the work, in seconds, and what is wrong.
-      if (state.lastSave !== undefined || state.reported) yield* tell(name, "save", `${Math.floor((state.lastSave?.at ?? 0) / 1000)}\n${state.reported ?? ""}`);
+      // Until when the last save has the work, in seconds, and what is wrong with its saves.
+      if (state.lastSave !== undefined || state.saves) yield* tell(name, "save", `${Math.floor((state.lastSave?.at ?? 0) / 1000)}\n${state.saves ?? ""}`);
       const cannot = (detail: string) =>
         Effect.andThen(cannotSave(name, state, detail), report(name, state, detail));
       if (supervised === "offline")
@@ -1509,16 +1522,17 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
         state.savedAt = 0;
         state.lastSave = undefined;
         state.savedRuns = -1;
+        state.docker = null;
         yield* cannotSave(name, state, "It does not run here anymore.");
-        return yield* report(name, state, state.old);
+        return yield* report(name, state, null);
       }
       if (supervised === "started") yield* Effect.logInfo("Workspace started", { name });
-      state.docker =
-        supervised === "no-docker"
-          ? "Docker does not start in it. See `journalctl --user -u roamspace`."
-          : null;
+      if (!state.tendingDocker) {
+        state.tendingDocker = true;
+        yield* Effect.forkDetach(tendDocker(name, state));
+      }
       if (state.savingSince === null && state.failures === 0)
-        yield* report(name, state, trouble(state));
+        yield* report(name, state, null);
       if (state.savingSince !== null) {
         if (now - state.savingSince > SLOW_SAVE_MS)
           yield* report(name, state, "A save, or deleting old ones, has taken more than 15 minutes.");
@@ -1741,7 +1755,9 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
           failures: 0,
           retryAt: 0,
           reported: undefined,
+          saves: null,
           docker: null,
+          tendingDocker: false,
         };
         progress.set(name, state);
         // A start or a stop can outlast the interval.

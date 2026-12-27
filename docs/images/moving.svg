@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="720" height="330" viewBox="0 0 720 330" role="img" aria-labelledby="title desc">
   <title id="title">What moves with a workspace, and what stays</title>
-  <desc id="desc">A workspace moves from machine A to machine B as a whole: your threads with their history, your code with uncommitted work, the agents&#x27; memory, the system with all sign-ins, and its address. On machine A stay caches, Docker&#x27;s images and volumes, and running programs. On machine B, caches fill again, and Docker pulls its images again.</desc>
+  <desc id="desc">A workspace moves from machine A to machine B as a whole: your threads with their history, your code with uncommitted work, the agents&#x27; memory, the system with all sign-ins, and its address. Docker&#x27;s volumes move along too. On machine A stay caches, Docker&#x27;s images and containers, and running programs. On machine B, caches fill again, and Docker pulls its images again.</desc>
   <style>
     text { font-family: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", system-ui, sans-serif; fill: #f5f5f5; }
     .label { font-size: 16px; font-weight: 600; }

@@ -243,7 +243,7 @@ def feature_relay():
 
 def parts():
     f = Fig("parts", 765, "The parts of roamspace",
-            "Your devices reach a workspace through T3 Connect or Tailscale. The workspace is a container on one of your machines, with an unmodified T3 Code server and one disk. The disk holds all threads, your code, the agents' own sessions, the keys and address, and the whole system. It is saved and moves as a whole. Caches are not saved. Beside it run an optional Docker helper and the roamspace service, which works with your storage. The bucket holds the ownership records, the saves, the workspace image, the budgets, and the list of machines that lend. Heavy commands can run on an extra machine, on a copy of the project.")
+            "Your devices reach a workspace through T3 Connect or Tailscale. The workspace is a container on one of your machines, with an unmodified T3 Code server and one disk. The disk holds all threads, your code, the agents' own sessions, the keys and address, and the whole system. It is saved and moves as a whole. Caches are not saved. Beside it run a Docker helper and the roamspace service, which works with your storage. The bucket holds the ownership records, the saves, the workspace image, the budgets, and the list of machines that lend. Heavy commands can run on an extra machine, on a copy of the project.")
     f.card("Your devices", "Phone, web and desktop show the threads", 16.5, 16.5, 432.5)
     f.host("One of your machines", 16.5, 122.5, 432.5, 748.5)
     f.card("Workspace", "A container. You can have several", 32.5, 162.5, 416.5, 636.5, "space")
@@ -255,7 +255,7 @@ def parts():
         ("Threads", "with their full history"), ("Your code", "with uncommitted work"), ("Agent memory", "their own sessions"),
         ("Identity", "keys and address"), ("System", "with all that was installed")])
     f.card("Stays on this machine", "Caches", 46.5, 558.5, 402.5, cls="off")
-    f.card("Docker helper", "Only if you turn it on", 32.5, 668.5, 216.5, cls="off")
+    f.card("Docker helper", "Its volumes: on the disk", 32.5, 668.5, 216.5)
     f.card("roamspace", "Starts, saves, restarts", 232.5, 668.5, 416.5)
     f.host("Extra machines, if needed", 480.5, 180.5, 703.5, 300.5, "lost")
     f.card("Copy of a project", "Builds, tests, installs", 496.5, 220.5, 687.5, cls="next")
@@ -326,7 +326,7 @@ def lost():
 
 def moving():
     f = Fig("moving", 330, "What moves with a workspace, and what stays",
-            "A workspace moves from machine A to machine B as a whole: your threads with their history, your code with uncommitted work, the agents' memory, the system with all sign-ins, and its address. On machine A stay caches, Docker's images and volumes, and running programs. On machine B, caches fill again, and Docker pulls its images again.")
+            "A workspace moves from machine A to machine B as a whole: your threads with their history, your code with uncommitted work, the agents' memory, the system with all sign-ins, and its address. Docker's volumes move along too. On machine A stay caches, Docker's images and containers, and running programs. On machine B, caches fill again, and Docker pulls its images again.")
     f.host("Machine A", 16.5, 16.5, 212.5, 313.5)
     f.card("Workspace", "Stopped", 32.5, 56.5, 196.5, cls="off")
     f.card("Does not move", None, 32.5, 144.5, 196.5, 297.5, "off")
