@@ -156,6 +156,17 @@ a T3 Code terminal of the workspace, and deregister it in your T3 account.
 tailnet](https://tailscale.com/kb/1193/tailscale-ssh) allow. Start `tmux` there if work has to go on after you leave.
 `--no-ssh` turns it off.
 
+**To open a dev server** on your phone or another computer, ask the agent for a link. Each workspace on Tailscale has a name
+of its own, and all its ports can be reached there, only from your tailnet:
+
+| Link | For |
+| --- | --- |
+| `http://demo.<your tailnet>.ts.net:3000` | Whatever runs on port 3000. Nothing to set up |
+| `https://demo.<your tailnet>.ts.net:8443` | What a browser only allows with HTTPS, such as the camera. The agent runs `tailscale serve --bg --https=8443 3000` |
+| `https://demo.<your tailnet>.ts.net` | T3 Code itself. In a workspace, `tailscale serve` refuses to give this address to something else |
+
+A link for the whole internet, with `tailscale funnel`, is only made after your yes.
+
 The address belongs to the workspace, and stays the same after a move. One workspace can hold many projects. You only
 need another one to keep projects, sign-ins or budgets apart.
 
@@ -745,7 +756,8 @@ roamspace doctor
 
 `doctor` checks this machine, each disk that roamspace uses, and the workspaces on it. It changes nothing, and says what to do
 about each problem. Agents can run `workspace-doctor`. If saves fail, the last one is more than 20 minutes old, or the disk has less than
-10 GB left, each agent hears that at the start of a session, and tells you. See also the [known problems](known-problems.md).
+10 GB left, each agent hears that at the start of a session, and tells you. If the memory was full or the machine is overloaded, an
+agent hears that after its next command, and that heavy work can go [to another machine](#run-commands-on-other-machines). See also the [known problems](known-problems.md).
 
 The service `roamspace` on each machine runs `roamspace run`, which keeps the workspaces running and saves them. Its log is in
 `journalctl --user -u roamspace`.
