@@ -866,9 +866,25 @@ const connectCommand = Command.make("connect", {
         if (Option.isSome(flags.for))
           return yield* Console.log(yield* host.exec(name, ["t3", "connect", "--for", flags.for.value]));
         const key = Option.isSome(flags.authKey) ? (yield* readFile(flags.authKey.value)).trim() : "";
-        yield* host.exec(name, ["tailscale", "workspace-join", name], { stdin: key, show: true });
-        yield* host.exec(name, ["t3", "pair", "--tailscale"], { show: true });
+        const join = ["tailscale", "workspace-join", name];
+        const pair = ["t3", "pair", "--tailscale"];
+        const show = isTerminal();
+        if (!show && key === "")
+          return yield* usage("Run this yourself, in a terminal. It shows links that only you may have. A script can use --auth-key.");
+        if (show) {
+          yield* host.exec(name, join, { stdin: key, show });
+          yield* host.exec(name, pair, { show });
+        } else {
+          yield* host.exec(name, join, { stdin: key }).pipe(
+            Effect.mapError(({ message }) => new Error(message.replaceAll(key, "<key>").replace(/https?:\/\/\S+/gu, "<link>"))),
+          );
+          // It also gives T3 Code its address there. The link to pair, which it prints, stays here.
+          yield* host.exec(name, pair).pipe(
+            Effect.mapError(() => new Error(`${name} joined your tailnet, but T3 Code has no address there yet. To see why, run \`roamspace connect ${name} --tailscale\` in a terminal.`)),
+          );
+        }
         if (Option.isSome(flags.ssh)) yield* host.exec(name, ["tailscale", "set", `--ssh=${flags.ssh.value}`]);
+        if (!show) yield* Console.log(`✓ ${name} is on your tailnet. To pair T3 Code with it, run this yourself, in a terminal:\n  roamspace connect ${name} --tailscale`);
       }),
     ),
   ),

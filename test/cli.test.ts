@@ -182,3 +182,30 @@ it.live("adding a machine says what it can do, and what it needs for the rest", 
     assert.notInclude(old, "roamspace move");
   }),
 );
+
+it.live("connecting on Tailscale shows no link to whoever is not in a terminal", () =>
+  Effect.gen(function* () {
+    const connect = (...more: string[]) => run(["connect", "demo", "--tailscale", ...more]);
+    assert.include(yield* connect(), "refused: Run this yourself, in a terminal.");
+    assert.deepStrictEqual(ran(), []);
+    put("auth", `${KEY}\n`);
+    const shown = yield* connect("--auth-key", at("auth"));
+    assert.strictEqual(shown, "✓ demo is on your tailnet. To pair T3 Code with it, run this yourself, in a terminal:\n  roamspace connect demo --tailscale");
+    assert.strictEqual(NodeFS.readFileSync(at("key"), "utf8"), KEY);
+    // T3 Code gets its address by that.
+    assert.isTrue(ran().some((line) => line.endsWith("t3 pair --tailscale")));
+    // What goes wrong can name them too.
+    program("bin/podman", `echo "invalid key ${KEY}, or visit https://login.tailscale.com/a/1234" >&2; exit 1`);
+    const failed = yield* connect("--auth-key", at("auth"));
+    assert.include(failed, "invalid key <key>, or visit <link>");
+    program("bin/podman", `case "$*" in *"t3 pair"*) echo "${LINK}" >&2; exit 1;; esac`);
+    const unpaired = yield* connect("--auth-key", at("auth"));
+    assert.include(unpaired, "demo joined your tailnet, but T3 Code has no address there yet");
+    assert.notInclude(unpaired, "secret");
+    // In a terminal, the owner gets the links.
+    program("bin/podman", "");
+    terminal(true);
+    assert.strictEqual(yield* connect(), "");
+    assert.isTrue(ran().some((line) => line.endsWith("t3 pair --tailscale")));
+  }),
+);

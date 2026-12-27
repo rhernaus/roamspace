@@ -139,7 +139,7 @@ does not.
 | Works | From anywhere | From your own tailnet, without a T3 account |
 | Notifications on your phone | Yes | No |
 | Run | `roamspace connect demo --for you@example.com` | `roamspace connect demo --tailscale` |
-| Then | In T3 Code: **Settings → your account picture → Manage account → T3 Connect**. Check the code and add it | Sign in with the first link, or pass `--auth-key <file>`. Then open the second link, to pair T3 Code |
+| Then | In T3 Code: **Settings → your account picture → Manage account → T3 Connect**. Check the code and add it | Sign in with the first link, or pass `--auth-key <file>`. Then open the second link, to pair T3 Code. It only shows links in a terminal, so that they do not end up in the chat of an agent |
 | Know | Each workspace counts as one machine in your T3 Connect plan | Needs [MagicDNS and HTTPS](https://tailscale.com/docs/how-to/set-up-https-certificates). Not with an *ephemeral* key. If its key expires, run the command again |
 
 **From T3 Connect to Tailscale:** run the Tailscale command as well. Then open **Settings → Environments → demo → Add

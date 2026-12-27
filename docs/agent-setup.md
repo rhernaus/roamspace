@@ -93,7 +93,7 @@ show the user the commands and the size first, and wait for their OK.
   code it prints. They approve it in T3 Code under **Settings → account picture → Manage account →
   T3 Connect**.
 - **Tailscale:** ask the user to run `~/.local/bin/roamspace connect <name> --tailscale` in their own
-  terminal. It prints a sign-in link and a pairing link that should not be in a chat.
+  terminal. It prints a sign-in link and a pairing link that should not be in a chat, so it refuses to run for you.
 
 ## 7. Check and hand over
 
