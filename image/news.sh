@@ -9,14 +9,15 @@ if [[ $session =~ ^[A-Za-z0-9-]{8,64}$ ]]; then
   fi
   mkdir -p "$here" && touch "$here/$session"
 fi
+# Of sessions that start at the same moment, only one hears the rest.
+said=/state/home/.config/roamspace waiting=/state/home/.local/state/roamspace/waiting
+mkdir -p $said && exec 9> $said/lock && flock 9 || exit 0
 if [ -s /state/system-note ]; then
   echo "About this workspace: $(cat /state/system-note) Tell the user, and put back what your work needs."
   rm -f /state/system-note
 fi
-# The rest is about updates, at most once a day. Of sessions that start at the same moment, only one hears it.
+# From here on it is about updates, at most once a day.
 [ ! -e /state/no-updates ] || exit 0
-said=/state/home/.config/roamspace waiting=/state/home/.local/state/roamspace/waiting
-mkdir -p $said && exec 9> $said/lock && flock 9 || exit 0
 # Which ones wait? upkeep.sh looked. If someone installed packages since, it first has to look again.
 if [ -s $waiting ] && [ $waiting -nt /var/lib/dpkg/status ] && [ -z "$(find $said/told-updates -mmin -1440 2> /dev/null)" ]; then
   touch $said/told-updates
