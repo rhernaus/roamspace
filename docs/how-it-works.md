@@ -105,6 +105,8 @@ After [a lost machine](guide.md#when-a-machine-is-lost), two more rules hold for
 - **Each day, it packs at most 500 MB again.** So with many saves, it can take some days until all room is free.
 - **A new setup begins with a choice.** `setup` only writes one with a new save key. So a machine that joins changes nothing, and neither
   does one that was set up before.
+- **The weekly check takes no lock,** so saves go on. It never runs while this machine deletes old saves. The week decides which part of the data
+  it reads, also after a move. If something is damaged, it reads the same part again each day, until that is fine.
 - **Files keep their owner.** What you restore to your own machine is all yours.
 - **Was a machine lost while it did this?** The next one can start the workspace at once, but its first new save can take
   half an hour. Until then, restic respects the lock of the lost machine.

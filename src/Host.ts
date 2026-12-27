@@ -231,6 +231,11 @@ export class WorkspaceHost extends Context.Service<
     ) => Effect.Effect<{ readonly saves: number; readonly surplus: number }, WorkspaceHostError>;
     /** Deletes the old saves that `keep` does not need, and says how many. Null if that is not up to this machine now. */
     readonly thin: (name: string, keep: Keep) => Effect.Effect<number | null, WorkspaceHostError>;
+    /**
+     * Checks its saves, and reads one part of their data. Says what is damaged, or null. "elsewhere" if this machine does not have the
+     * workspace, and "later" while an agent works or the storage does not answer.
+     */
+    readonly check: (name: string, part: number) => Effect.Effect<"elsewhere" | "later" | { readonly damage: string | null }, WorkspaceHostError>;
     /** What `remove` would delete, or why it would refuse. Changes nothing. */
     readonly planRemoval: (input: RemovalInput) => Effect.Effect<Removal, WorkspaceHostError>;
     /** Carries out `planned`, or refuses if it would now do more. Repeat it after an interruption. */
@@ -1026,6 +1031,17 @@ const make = Effect.fn("WorkspaceHost.make")(function* (options: {
     return chosen.surplus.length;
   });
 
+  const check: WorkspaceHost["Service"]["check"] = Effect.fn("WorkspaceHost.check")(function* (name, part) {
+    const stored = yield* Effect.orElseSucceed(records.read(name), () => null);
+    if (stored === null) return "later";
+    const lease = yield* readLease(name);
+    if (!exists(stored) || !owns(stored, lease) || stored.record.state !== "active") return "elsewhere";
+    if ((yield* runs(name)).busy > 0) return "later";
+    const { workspace } = stored.record;
+    const found = yield* saves.check(workspace, part);
+    return { damage: found === null ? null : `${WorkspaceSaves.savesPrefix(workspace).slice(0, -1)}: ${found}` };
+  });
+
   const release = Effect.fn("WorkspaceHost.release")(function* (name: string) {
     const releasing = Effect.gen(function* () {
       const { stored, lease } = yield* owned(name);
@@ -1132,7 +1148,7 @@ const make = Effect.fn("WorkspaceHost.make")(function* (options: {
           const lease = yield* readLease(name);
           if (lease?.deleting !== workspace || lease.pending.length > 0) return;
           yield* removeUnused(name, lease);
-          for (const entry of ["states", "problem.json", "lease.json"])
+          for (const entry of ["states", "problem.json", "checked.json", "lease.json"])
             yield* local(discard(path.join(root(name), entry)));
         }),
       );
@@ -1298,6 +1314,7 @@ const make = Effect.fn("WorkspaceHost.make")(function* (options: {
     erase: (directory) => Effect.ignore(containers.erase(directory)),
     weighKeep,
     thin,
+    check,
     planRemoval,
     remove,
     supervise,

@@ -266,6 +266,34 @@ every hour. `roamspace thin --off` keeps all saves again.
 - **A workspace that you released** loses its old saves too, from a day later. The machine that had it last does that.
 - **Each machine needs roamspace 0.18.0 or newer.** One that is off, or lost, deletes nothing.
 
+### Damaged saves
+
+**Once a week, roamspace checks the saves of each workspace,** on the machine that has it, while no agent works. New saves do not wait for
+that. It looks if everything is there, and reads a 26th of the data, so all of it in half a year. With 100 GB of saves, that is about 4 GB each week,
+and the lists of all files. Does your provider ask money for reading? At $0.09 per GB, those 4 GB cost about $0.35.
+
+**Is something damaged?** Then `roamspace list` says so, and agents tell you. The workspace itself still works, but it may not start on
+another machine. So leave it where it is, and make new saves:
+
+1. Do you still need something from an older save? [Get it back](#get-a-file-or-folder-back) first. Most of it mostly still works.
+2. On the machine that has the workspace, stop the service. Work goes on: `systemctl --user stop roamspace`
+3. Set the damaged saves aside. The message names their folder, such as `saves-1a2b…`. If one of your machines keeps the storage, do this there:
+
+   ```sh
+   mv ~/.roamspace/storage/data/*/*/saves-1a2b… ~/damaged-saves
+   ```
+
+   In an S3 bucket, rename or delete that folder with the tools of your provider.
+4. Start the service again, and make a save. It uploads everything once:
+
+   ```sh
+   systemctl --user start roamspace
+   roamspace save demo --now
+   ```
+
+About ten minutes after its start, the service checks again as soon as no agent works, and the message goes. You can then delete the damaged saves. Damage often comes from a disk
+that is failing, so look at that too.
+
 ### A disk with btrfs
 
 Each workspace has a disk of its own, with a system of about 4.5 GB. For that, `~/.roamspace/workspaces` has to be on btrfs. You set
