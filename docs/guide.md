@@ -95,7 +95,7 @@ machine, and `roamspace list` there shows where.
 
 If the old one broke, now [continue its workspaces](#when-a-machine-is-lost). **Does it come back later?** It then starts
 its old copies of them, with its old storage. So first run `systemctl --user disable --now roamspace roamspace-storage`
-there, and then `roamspace machine add` for it, on the machine that has the storage now.
+there, and then `roamspace machine add` for it, on the machine that has the storage now. An update leaves off what you switched off.
 
 ### An address on the internet
 

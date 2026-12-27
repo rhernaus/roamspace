@@ -78,7 +78,9 @@ const world = () => {
     const ran: string[] = [];
     const mine: Store = { isOn: false, objects: new Map() };
     /** This machine has Docker, and in one test Podman later. */
-    const engines = { hasPodman: false, inDocker: "" };
+    const engines = { hasPodman: false, inDocker: "", images: "" };
+    /** What systemd has. `breaks` is a command that fails once, or at which this program is stopped. */
+    const systemd = { enabled: new Set<string>(), breaks: undefined as { at: string; how: "fails" | "stops" } | undefined };
     let served: { at: number; to: string } | undefined;
     const run = (input: ProcessRunner.ProcessInput) => {
       const line = [input.command, ...input.args].join(" ");
@@ -87,6 +89,16 @@ const world = () => {
       if (input.command === "podman" && !engines.hasPodman) return done(127);
       // What `setup` asks before it changes the engine, with a shell that looks at the answer.
       if (input.command === "sh" && input.args.includes("label=roamspace")) return done(engines.inDocker === "" ? 0 : 1);
+      if (systemd.breaks !== undefined && line.includes(systemd.breaks.at)) {
+        const { how } = systemd.breaks;
+        systemd.breaks = undefined;
+        return how === "fails" ? done(1) : Effect.interrupt;
+      }
+      const [, what, service] = /^systemctl --user (is-enabled|enable --now|disable --now) (\S+)$/u.exec(line) ?? [];
+      if (what === "is-enabled") return systemd.enabled.has(service!) ? done(0, "enabled\n") : done(1, "disabled\n");
+      if (what === "enable --now") systemd.enabled.add(service!);
+      if (what === "disable --now") systemd.enabled.delete(service!);
+      if (input.command === "docker" && input.args[0] === "info") return done(0, engines.images);
       if (input.command === "docker" && input.args[0] === "create") return done(0, "id");
       if (input.command === "docker" && input.args[0] === "cp") {
         const [from, to] = [path.basename(input.args[1]!), input.args[2]!];
@@ -142,7 +154,7 @@ const world = () => {
     const setup = (storage: typeof WorkspaceStorage.Type | null, saveKey: string | null = null) =>
       use((one) => one.setup({ storage, saveKey, login: "", dns: [], taken: [] }));
     const read = (file: string) => JSON.parse(fs.readFileSync(path.join(home, file), "utf8"));
-    return { web, home, unit, ran, engines, use, setup, read, mine, isServed: () => served !== undefined };
+    return { web, home, unit, ran, engines, systemd, use, setup, read, mine, isServed: () => served !== undefined };
   };
   return { machine };
 };
@@ -252,11 +264,68 @@ it.live.skipIf(REAL !== undefined)("after an update, the storage goes on with th
     // Nothing changes, so saves do not wait for it again.
     yield* one.use((it) => it.refresh);
     assert.lengthOf(restarts(), 1);
+    // The service saves everything as soon as it starts, so the storage goes first.
     fs.writeFileSync(path.join(path.dirname(one.unit), "roamspace.service"), "");
+    one.systemd.enabled.add("roamspace.service");
+    fs.writeFileSync(one.unit, old);
+    one.ran.length = 0;
     yield* one.use((it) => it.refresh);
-    assert.strictEqual(restarts().at(-1), "systemctl --user restart roamspace.service");
+    assert.deepStrictEqual(restarts(), ["systemctl --user restart roamspace-storage.service", "systemctl --user restart roamspace.service"]);
     // A machine that is not set up has nothing to change.
     yield* world().machine("new").use((it) => it.refresh);
+  }),
+);
+
+it.live.skipIf(REAL !== undefined)("an update leaves off what the owner switched off, such as on a lost machine that came back", () =>
+  Effect.gen(function* () {
+    const one = world().machine("one");
+    yield* one.setup(null);
+    const old = fs.readFileSync(one.unit, "utf8").replace(/versitygw-[\d.]+/u, "versitygw-0.0.1");
+    fs.writeFileSync(one.unit, old);
+    fs.writeFileSync(path.join(path.dirname(one.unit), "roamspace.service"), "");
+    const both = ["roamspace-storage.service", "roamspace.service"];
+    for (const on of [[], ["roamspace.service"], ["roamspace-storage.service"]]) {
+      one.systemd.enabled = new Set(on);
+      one.mine.isOn = false;
+      one.ran.length = 0;
+      const told = yield* one.use((it) => it.refresh);
+      const off = both.filter((name) => !on.includes(name));
+      assert.deepStrictEqual(one.ran.filter((line) => / (?:restart|start|enable)\b/u.test(line) && off.some((name) => line.endsWith(` ${name}`))), []);
+      assert.strictEqual(one.mine.isOn, on.includes("roamspace-storage.service"));
+      assert.deepStrictEqual(told, off);
+    }
+    // Setting it up again switches it on.
+    one.systemd.enabled.clear();
+    yield* one.setup(null);
+    assert.isTrue(one.systemd.enabled.has("roamspace-storage.service"));
+  }),
+);
+
+it.live.skipIf(REAL !== undefined)("an update of the storage that broke off is finished by the next one", () =>
+  Effect.gen(function* () {
+    const one = world().machine("one");
+    yield* one.setup(null);
+    const now = fs.readFileSync(one.unit, "utf8");
+    const settings = path.join(one.home, "storage/server.env");
+    const restart = "systemctl --user restart roamspace-storage.service";
+    const changes = {
+      "a new server": () => fs.writeFileSync(one.unit, now.replace(/versitygw-[\d.]+/u, "versitygw-0.0.1")),
+      "new settings": () => fs.writeFileSync(settings, "old"),
+    };
+    for (const [what, change] of Object.entries(changes))
+      for (const [at, how] of [["daemon-reload", "stops"], ["daemon-reload", "fails"], [restart, "fails"], [restart, "stops"]] as const) {
+        change();
+        one.systemd.breaks = { at, how };
+        yield* Effect.exit(one.use((it) => it.refresh));
+        assert.isUndefined(one.systemd.breaks, "it got that far");
+        one.ran.length = 0;
+        yield* one.use((it) => it.refresh);
+        assert.include(one.ran, restart, `${what}, and ${at} ${how}`);
+        assert.strictEqual(fs.readFileSync(one.unit, "utf8"), now);
+        one.ran.length = 0;
+        yield* one.use((it) => it.refresh);
+        assert.notInclude(one.ran, restart, "that was enough");
+      }
   }),
 );
 
