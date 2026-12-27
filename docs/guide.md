@@ -74,6 +74,8 @@ Stopping it makes the copy whole. Work goes on meanwhile, and saves wait. Run no
 done, because they can start the storage again. `-X` is needed: it copies the details that the server keeps with each
 file. Keep [the save key](#set-up-the-first-machine) somewhere else too.
 
+Make a new copy after each `roamspace machine remove`. In the old one, the removed machine still has access.
+
 ### Another machine for the storage
 
 **Only one copy may be in use,** or two machines can run the same workspace. So does the old machine still work? Then stop
@@ -316,7 +318,8 @@ delete its snapshots.
 
 ![You continue from the last save on machine B and give the new copy an address. If machine A returns, its service sees that it lost ownership and stops the old copy, keeping its files.](images/lost-machine.svg)
 
-Nothing takes over by itself, because a silent machine may still be working. If it is really gone:
+Nothing takes over by itself, because a silent machine may still be working. If it is really gone, and it kept the storage, first
+[let another machine keep that](#another-machine-for-the-storage). Then:
 
 1. On another machine, run `roamspace start demo --continue-from-last-save`.
 2. Remove the old address. T3 Connect: **Settings → your account picture → Manage account → T3 Connect → Deregister**.
@@ -325,17 +328,27 @@ Nothing takes over by itself, because a silent machine may still be working. If 
    offline, press **Reconnect**.
 
 If the lost machine returns, it stops its copy and keeps the files. `roamspace list` there shows where. If it also had the
-storage, it [needs your help for that](#another-machine-for-the-storage). **Was it
-stolen?** Then also replace the storage's keys, the key of your cloud provider and your agents' sign-in, and revoke its
-devices under **Settings → Sharing & access**.
+storage, it [needs your help for that](#another-machine-for-the-storage).
 
-**New keys for [your own storage](#your-own-storage):** first remove the stolen machine from your tailnet. Then, on the
-machine with the storage, run this, and `roamspace machine add` for each of your others:
+**Was it stolen, or do you not use it anymore?** Then take away its access to your saves. On the machine that keeps the storage now, or
+on any if you have an S3 bucket:
 
 ```sh
-sed -i -E "s/(\"secretAccessKey\":\")[0-9a-f]+/\\1$(openssl rand -hex 32)/" ~/.roamspace/storage/keys.json
-roamspace setup
+roamspace machine remove my-server
 ```
+
+- **The storage gets new keys,** and so do your other machines, over SSH. If one is off, or was not added from here, this says
+  what to run for it. Until then it goes on working, but saves nothing.
+- **With [an S3 bucket](#an-s3-bucket-instead),** only your provider can make keys. Make a second key for the same bucket, put it
+  in a file such as `bucket.json`, and add `--storage bucket.json`. Delete the old key at your provider when this says so.
+- **It can be a machine that is not in `roamspace machine list`,** such as the one that added all others. This then asks if the
+  name is right.
+- **It deletes nothing on that machine.** If you still have it, first run `roamspace release` there for each workspace, and then
+  [remove roamspace](#remove-roamspace).
+
+**If it was stolen,** also remove it from your tailnet, replace your agents' API keys and sign-ins and the key of your cloud
+provider, and revoke its devices under **Settings → Sharing & access**. The save key stays the same: it opens the saves, but
+nobody can get those without the storage's keys.
 
 ## Run commands on other machines
 
@@ -764,6 +777,7 @@ To turn this off for a workspace, run `touch /state/no-updates` in it.
 
 ```sh
 roamspace status    # where each workspace runs, its last save and any problem. The same as `roamspace list`
+roamspace machine list    # what each machine can do, who uses it, and which workspaces it has
 roamspace doctor
 ```
 

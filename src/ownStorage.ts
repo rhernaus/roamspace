@@ -32,12 +32,15 @@ export const OwnStorage = Schema.Struct({
 });
 export type OwnStorage = typeof OwnStorage.Type;
 
+const makeSecret = () => NodeCrypto.randomBytes(32).toString("hex");
 export const makeOwnStorage = (port: number): OwnStorage => ({
   bucket: `roamspace-${NodeCrypto.randomBytes(8).toString("hex")}`,
   port,
   accessKeyId: "roamspace",
-  secretAccessKey: NodeCrypto.randomBytes(32).toString("hex"),
+  secretAccessKey: makeSecret(),
 });
+/** Whoever has the old key is refused as soon as the server has this one. */
+export const withNewKey = (own: OwnStorage): OwnStorage => ({ ...own, secretAccessKey: makeSecret() });
 
 const localOf = (port: number) => `http://127.0.0.1:${port}`;
 
