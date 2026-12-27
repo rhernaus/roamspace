@@ -205,8 +205,8 @@ tar -c notes | ssh my-server '~/.local/bin/roamspace exec demo -- tar -x -C /sta
 
 Work goes on during a save: roamspace takes a snapshot of the workspace's disk, and uploads what changed.
 
-`roamspace save demo` shows the last save and any problem. If the storage cannot be reached, work goes on and saves resume
-later. Old saves stay there, so you can [get a file back](#get-a-file-or-folder-back). To limit how many, [delete old
+`roamspace save demo` shows until when the last save has your work, and any problem. If the storage cannot be reached, work goes
+on and saves resume later. Old saves stay there, so you can [get a file back](#get-a-file-or-folder-back). To limit how many, [delete old
 ones](#delete-old-saves).
 
 **Every file is saved and moves,** wherever it is in the workspace, also sign-ins. Only `/tmp` is not. All caches are there, so

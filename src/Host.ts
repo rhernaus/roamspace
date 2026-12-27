@@ -3,7 +3,6 @@ import * as NodeFS from "node:fs";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
-import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
@@ -137,6 +136,12 @@ export interface StartResult {
   readonly continuedFrom: string | null;
 }
 
+export interface Saved {
+  readonly id: string;
+  /** It has the work until then. In milliseconds. */
+  readonly at: number;
+}
+
 export interface History {
   /** The oldest first. */
   readonly saves: ReadonlyArray<WorkspaceSaves.Save>;
@@ -176,6 +181,8 @@ export interface WorkspaceStatus {
 const MOST_SEARCHED = 1000;
 /** Then nobody starts a released workspace just now. */
 const RESTS_MS = 24 * 3_600_000;
+/** What the last save has, for a message. */
+const untilOf = ({ savedAt }: Pick<WorkspaceRecords.WorkspaceRecord, "savedAt">) => (savedAt === null ? "none" : `work until ${savedAt}`);
 /** For everything else on the disk. */
 const ROOM_LEFT = 1024 ** 3;
 
@@ -196,7 +203,7 @@ export class WorkspaceHost extends Context.Service<
     /** Saves it, and lets another machine continue with it. */
     readonly release: (name: string) => Effect.Effect<void, WorkspaceHostError>;
     /** Saves without stopping. A running turn is saved as if the machine had lost power. */
-    readonly save: (name: string) => Effect.Effect<string, WorkspaceHostError>;
+    readonly save: (name: string) => Effect.Effect<Saved, WorkspaceHostError>;
     /** What its saves have at `file`, or all of them without one. Also of a workspace on another machine. */
     readonly history: (name: string, file?: string) => Effect.Effect<History, WorkspaceHostError>;
     /**
@@ -686,14 +693,14 @@ const make = Effect.fn("WorkspaceHost.make")(function* (options: {
           if (mine !== undefined && input.continueFromLastSave !== true)
             return yield* refuse(
               "owned-elsewhere",
-              `The storage has an older state of ${name} than this machine. The newest files can be here, in ${homeDir(name, mine)}, or on a machine that ran it later. If no other machine has it, continue from the last save (${record.savedAt ?? "none"}) with --continue-from-last-save. These files then stay here.`,
+              `The storage has an older state of ${name} than this machine. The newest files can be here, in ${homeDir(name, mine)}, or on a machine that ran it later. If no other machine has it, continue from the last save (${untilOf(record)}) with --continue-from-last-save. These files then stay here.`,
             );
           if (record.state === "active" && input.continueFromLastSave !== true)
             return yield* refuse(
               "owned-elsewhere",
               record.machine === options.machine
-                ? `This machine's files of ${name} are not its latest, as after restoring a disk. If no other machine runs it, continue from the last save (${record.savedAt ?? "none"}) with --continue-from-last-save.`
-                : `${name} belongs to ${record.machine}. Release it there first. If that machine is lost, continue from the last save (${record.savedAt ?? "none"}) with --continue-from-last-save.`,
+                ? `This machine's files of ${name} are not its latest, as after restoring a disk. If no other machine runs it, continue from the last save (${untilOf(record)}) with --continue-from-last-save.`
+                : `${name} belongs to ${record.machine}. Release it there first. If that machine is lost, continue from the last save (${untilOf(record)}) with --continue-from-last-save.`,
             );
           if (record.snapshot === null)
             return yield* refuse(
@@ -806,11 +813,11 @@ const make = Effect.fn("WorkspaceHost.make")(function* (options: {
   const publish = Effect.fn("WorkspaceHost.publish")(function* (
     name: string,
     state: "active" | "saved",
-    snapshot: string,
+    { id: snapshot, at }: Saved,
     /** The claim whose files were saved. */
     from: string,
   ) {
-    const savedAt = DateTime.formatIso(yield* DateTime.now);
+    const savedAt = new Date(at).toISOString();
     const { stored, lease } = yield* owned(name);
     // Higher than both, also if the storage went back.
     const count = Math.max(stored.record.saves ?? 0, lease.saves ?? 0) + 1;
@@ -841,11 +848,13 @@ const make = Effect.fn("WorkspaceHost.make")(function* (options: {
 
   const save = Effect.fn("WorkspaceHost.save")(function* (name: string) {
     const stage = stageDir(name);
-    const { record, whole } = yield* exclusively(
+    const { record, whole, at } = yield* exclusively(
       name,
       Effect.gen(function* () {
         const { record, whole, directory } = yield* saveable(name);
         yield* local(discard(stage));
+        // Not when the upload is done: what came meanwhile is not in it.
+        const at = yield* Clock.currentTimeMillis;
         yield* contents.snapshot(directory, stage).pipe(
           // Only before 0.18.0 could an agent make one.
           Effect.andThen(whole ? Effect.void : contents.mustBeWhole(stage, containers.asRoot)),
@@ -854,23 +863,23 @@ const make = Effect.fn("WorkspaceHost.make")(function* (options: {
             whole ? error : refuse("local-state", `Since the update, it cannot be saved while it runs. Restart it once with \`roamspace restart ${name}\`, or, if that says that it needs something, save it with \`roamspace release ${name}\`. ${error.message}`),
           ),
         );
-        return { record, whole };
+        return { record, whole, at };
       }),
     );
     // Not under the lock: a slow upload must not delay the ownership check.
-    const snapshot = yield* saves
-      .backup({ name, workspace: record.workspace, directory: stage, parent: record.snapshot, whole })
+    const id = yield* saves
+      .backup({ name, workspace: record.workspace, directory: stage, parent: record.snapshot, whole, at })
       .pipe(Effect.ensuring(Effect.ignore(discard(stage))));
     yield* exclusively(
       name,
       Effect.gen(function* () {
-        const lease = yield* publish(name, "active", snapshot, record.claim);
+        const lease = yield* publish(name, "active", { id, at }, record.claim);
         // Now a save has the new disk, so what it was made from can go. Not later: a restart could have made another one then,
         // which this lease does not know.
         yield* Effect.ignore(removeUnused(name, lease));
       }),
     );
-    return snapshot;
+    return { id, at };
   });
 
   const existing = Effect.fn("WorkspaceHost.existing")(function* (name: string) {
@@ -1013,14 +1022,17 @@ const make = Effect.fn("WorkspaceHost.make")(function* (options: {
       // If it died during a turn and cannot start here again, that turn never ends.
       if (["running", "paused"].includes(yield* containers.status(lease.id))) yield* stopIdle(name, lease);
       else yield* containers.stop(lease.id);
-      const snapshot = yield* saves.backup({
+      // From here on, nothing changes in it.
+      const at = yield* Clock.currentTimeMillis;
+      const id = yield* saves.backup({
         name,
         workspace: stored.record.workspace,
         directory: stateDir(name, lease.current!.state),
         parent: stored.record.snapshot,
         whole: lease.current!.disk === true,
+        at,
       });
-      const noted = yield* publish(name, "saved", snapshot, stored.record.claim);
+      const noted = yield* publish(name, "saved", { id, at }, stored.record.claim);
       yield* keep(name, { ...noted, phase: "released" });
     });
     return yield* exclusively(name, releasing).pipe(

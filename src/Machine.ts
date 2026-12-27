@@ -301,6 +301,7 @@ export class WorkspaceMachine extends Context.Service<
 export interface SaveProgress {
   /** Runs in the last save that no running turn was part of. */
   savedRuns: number;
+  /** When that was done, and not until when it has the work: a slow upload must not lead to one after another. */
   savedAt: number;
 }
 
@@ -1323,7 +1324,7 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
       savingSince: number | null;
       /** Why old saves are still there. */
       old: string | null;
-      lastSave: string | undefined;
+      lastSave: WorkspaceHost.Saved | undefined;
       failures: number;
       retryAt: number;
       reported: string | null | undefined;
@@ -1379,7 +1380,7 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
       Object.assign(state, { savedAt: now, failures: 0, retryAt: 0, lastSave: result.success });
       // A turn that was running is saved again when it ends.
       if (runs.busy === 0) state.savedRuns = runs.total;
-      yield* Effect.logInfo("Workspace saved", { name, snapshot: result.success.slice(0, 12) });
+      yield* Effect.logInfo("Workspace saved", { name, snapshot: result.success.id.slice(0, 12) });
       yield* report(name, state, trouble(state));
       return null;
     });
@@ -1395,8 +1396,8 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
       const now = yield* Clock.currentTimeMillis;
       const supervised = yield* workspaces.supervise(name);
       yield* tell(name, "version", packageJson.version);
-      // The time in seconds, and what is wrong.
-      if (state.savedAt > 0 || state.reported) yield* tell(name, "save", `${Math.floor(state.savedAt / 1000)}\n${state.reported ?? ""}`);
+      // Until when the last save has the work, in seconds, and what is wrong.
+      if (state.lastSave !== undefined || state.reported) yield* tell(name, "save", `${Math.floor((state.lastSave?.at ?? 0) / 1000)}\n${state.reported ?? ""}`);
       const cannot = (detail: string) =>
         Effect.andThen(cannotSave(name, state, detail), report(name, state, detail));
       if (supervised === "offline")
@@ -1411,6 +1412,7 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
         return yield* cannot("Its ownership record is gone from the storage.");
       if (supervised === "fenced" || supervised === "released" || supervised === "not-here") {
         state.savedAt = 0;
+        state.lastSave = undefined;
         state.savedRuns = -1;
         yield* cannotSave(name, state, "It does not run here anymore.");
         return yield* report(name, state, state.old);
@@ -1429,7 +1431,6 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
       }
       const asked = yield* saveAsks.pending(name);
       if (now < state.retryAt && asked.length === 0) return;
-      const until = yield* Clock.currentTimeMillis;
       const runs = yield* workspaces.runs(name);
       if (asked.length === 0 && !isSaveDue(state, runs, now)) return;
       // Deleting old saves can have begun meanwhile.
@@ -1438,8 +1439,8 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
       yield* Effect.forkDetach(
         save(name, state, runs).pipe(
           Effect.flatMap((problem) => saveAsks.answer(name, asked, {
-              ...{ until, problem },
-              ...(problem === null && state.lastSave !== undefined ? { save: state.lastSave } : {}),
+              ...{ until: state.lastSave?.at ?? 0, problem },
+              ...(problem === null && state.lastSave !== undefined ? { save: state.lastSave.id } : {}),
             }),
           ),
           Effect.ensuring(

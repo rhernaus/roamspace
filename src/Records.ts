@@ -49,6 +49,7 @@ export const WorkspaceRecord = Schema.Struct({
    */
   state: Schema.Literals(["active", "saved", "deleting", "deleted"]),
   snapshot: Schema.NullOr(plain(/^[0-9a-f]{64}$/u)),
+  /** The save has the work until then. Before 0.19.0, it was when the upload was done. */
   savedAt: Schema.NullOr(Schema.String),
   /** How many saves were published. Missing in a record of before 0.18.0. */
   saves: Schema.optionalKey(Schema.Int),

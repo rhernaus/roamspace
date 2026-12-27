@@ -42,6 +42,7 @@ Each one is a btrfs subvolume of your user, with two folders:
 - **A save** is a snapshot, which restic then uploads while the workspace goes on. It is as if the machine had lost power at that
   moment, and databases are made for that. restic runs as the root of your containers, who can read the files of all users in them,
   and has no rights on your machine.
+- **The time of a save** is that of its snapshot. So work from during the upload, which can take long, is not in it.
 - **A workspace from before 0.18.0** gets such a disk at its first start. roamspace makes it beside the old files, and deletes those
   only when a save has the new disk. So a stop at any moment loses nothing. Restored old saves take the same way.
 - **An older roamspace refuses such a workspace,** because it cannot read its record. It never starts it empty. But if you continue

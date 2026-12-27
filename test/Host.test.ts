@@ -4,6 +4,7 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import * as SecureRandom from "effect/crypto/SecureRandom";
+import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
@@ -34,10 +35,14 @@ const makeWorld = Effect.gen(function* () {
   let backups = 0;
   let messageDuringStop = false;
   let size = 1;
+  /** What goes on during an upload, which can take long. */
+  let meanwhileUploading: Effect.Effect<void> = Effect.void;
+  /** The disk of each machine's workspaces, and the one with all other folders. */
+  const room = { workspaces: 2 ** 40, other: 2 ** 40, isOne: false };
   /** What this machine cannot do. */
   let cannot: "run" | "snapshot" | "see a subvolume" | undefined;
   /** Each upload, and whether it was of a whole disk. */
-  const uploads: Array<{ directory: string; whole: boolean }> = [];
+  const uploads: Array<{ directory: string; whole: boolean; at: number }> = [];
   const open = new Set<string>();
   const subvolumes = new Set<string>();
   const docker = new Set<string>();
@@ -203,11 +208,11 @@ const makeWorld = Effect.gen(function* () {
           external(
             Effect.map(readWork(input.directory), (work) => {
               backups += 1;
-              uploads.push({ directory: input.directory, whole: input.whole });
+              uploads.push({ directory: input.directory, whole: input.whole, at: input.at });
               const id = String(backups).padStart(64, "0");
               snapshots.set(id, { workspace: input.workspace, work, whole: input.whole });
               return id;
-            }),
+            }).pipe(Effect.tap(() => meanwhileUploading)),
           ),
         restore: (_workspace, snapshot, target) =>
           external(
@@ -434,6 +439,10 @@ const makeWorld = Effect.gen(function* () {
     subvolumes,
     makeUnable: (what: typeof cannot) => {
       cannot = what;
+    },
+    room,
+    onUpload: (what: Effect.Effect<void>) => {
+      meanwhileUploading = what;
     },
     grow: (bytes: number) => {
       size = bytes;
@@ -739,7 +748,7 @@ it.effect("a save is of a snapshot of the whole disk, which goes after it", () =
     const a = world.machine("a");
     yield* a.start({ create: { image } });
     yield* a.save;
-    assert.deepStrictEqual(world.uploads, [{ directory: stageOf(a), whole: true }]);
+    assert.deepStrictEqual(world.uploads, [{ directory: stageOf(a), whole: true, at: 0 }]);
     assert.isFalse(yield* fs.exists(stageOf(a)));
   }).pipe(Effect.scoped, provide),
 );
@@ -1095,6 +1104,45 @@ it.effect("every machine sees all workspaces, also after the one that ran them i
       yield* a.remove();
       assert.deepStrictEqual(yield* seen, []);
     }),
+  ).pipe(provide),
+);
+
+it.effect("the time of a save says which work is in it, also with a slow upload and a crash at any step", () =>
+  atEveryStep((at, when) =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const world = yield* makeWorld;
+        const a = world.machine("a");
+        yield* a.start({ create: { image } });
+        const written: number[] = [];
+        /** One line of work, with its time. */
+        const work = Effect.gen(function* () {
+          yield* TestClock.adjust("1 minute");
+          const now = yield* Clock.currentTimeMillis;
+          if ((yield* a.running).length === 0) return;
+          written.push(now);
+          yield* a.write(`at ${now}`);
+        }).pipe(Effect.orDie);
+        const check = Effect.sync(() => {
+          const { snapshot, savedAt } = world.objects.get(NAME)!.record;
+          if (snapshot === null) return assert.isNull(savedAt);
+          const until = Date.parse(savedAt!);
+          // What it promises is there, and what came later is not promised.
+          const lines = world.snapshots.get(snapshot)!.work;
+          assert.deepStrictEqual(written.filter((one) => !lines.includes(`at ${one}`) && one <= until), [], `${when} step ${at}`);
+          assert.strictEqual(world.uploads[Number(snapshot) - 1]!.at, until, "and restic says the same");
+        });
+        yield* work;
+        world.onUpload(Effect.andThen(TestClock.adjust("20 minutes"), work));
+        const more = yield* world.crashing(at, when, Effect.andThen(a.save, a.release));
+        yield* check;
+        yield* a.supervise;
+        yield* check;
+        if ((yield* a.running).length > 0) assert.strictEqual((yield* a.save).at, Date.parse(world.objects.get(NAME)!.record.savedAt!));
+        yield* check;
+        return more;
+      }),
+    ),
   ).pipe(provide),
 );
 

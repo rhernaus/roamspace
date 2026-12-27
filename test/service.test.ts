@@ -24,6 +24,10 @@ it.effect(
     Effect.gen(function* () {
       yield* TestClock.setTime(NOW);
       const home = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "roamspace-service-"));
+      // `saveNow` writes the unit of the service there.
+      const { HOME } = process.env;
+      process.env.HOME = home;
+      yield* Effect.addFinalizer(() => Effect.sync(() => void (process.env.HOME = HOME)));
       const write = (file: string, value: unknown) => {
         NodeFS.mkdirSync(NodePath.dirname(NodePath.join(home, file)), { recursive: true });
         NodeFS.writeFileSync(NodePath.join(home, file), typeof value === "string" ? value : JSON.stringify(value));
@@ -91,7 +95,8 @@ it.effect(
           if (plain[0] === "prune" && isLocked) return answer("", 1, "Fatal: no room");
           if (plain[0] === "forget") saves.set(workspace, mine.filter((one) => !plain.includes(one.id)));
           if (plain[0] === "backup") {
-            const one = { id: `f${String((made += 1)).padStart(63, "0")}`, time: new Date(NOW + made).toISOString(), tags: [workspace] };
+            const time = new Date(`${plain[plain.indexOf("--time") + 1]!.replace(" ", "T")}Z`).toISOString();
+            const one = { id: `f${String((made += 1)).padStart(63, "0")}`, time, tags: [workspace] };
             mine.push(one);
             return answer(JSON.stringify({ message_type: "summary", snapshot_id: one.id }));
           }
@@ -132,12 +137,26 @@ it.effect(
         yield* pass(100);
         assert.isUndefined(yield* machine.problem("demo"));
         assert.match(heard(), /^\d{10}\n\n$/u);
+        // All that tell when it was saved say the same: the workspace, its record, the save itself, and whoever waited for it.
+        const asked = yield* machine.saveNow("demo");
+        let answer: Effect.Success<typeof asked.hear>;
+        for (let step = 0; step < 60 && answer === undefined; step += 1) {
+          yield* pass(1);
+          answer = yield* asked.hear;
+        }
+        const told = () => Number(heard().split("\n")[0]);
+        yield* pass(1);
+        const { savedAt } = JSON.parse(bucket.get("workspaces/demo")!.text);
+        const last = saves.get(workspaceOf.demo)!.at(-1)!;
+        assert.deepStrictEqual([told(), last.time], [Math.floor(Date.parse(savedAt) / 1000), savedAt]);
+        const { until, save } = answer!;
+        assert.strictEqual(new Date(until).toISOString(), saves.get(workspaceOf.demo)!.find(({ id }) => id === save)!.time);
         const count = made;
         yield* pass(15);
         assert.isAbove(made, count, "and it is still saved after that");
         assert.strictEqual(overlaps, "");
       }).pipe(Effect.scoped, Effect.provide(WorkspaceMachine.layer({ home }).pipe(Layer.provideMerge(ports))));
       NodeFS.rmSync(home, { recursive: true, force: true });
-    }),
+    }).pipe(Effect.scoped),
   60_000,
 );

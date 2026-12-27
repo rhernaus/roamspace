@@ -396,7 +396,7 @@ const deleteCommand = Command.make("delete", {
         const what = {
           files: `This removes only the old files that this machine still has of a deleted ${name}.`,
           rest: `The deletion of ${name} was interrupted. This finishes it.`,
-          everything: `This deletes ${name} for good: its threads, its code, uncommitted work included, and all its saves.\n${record.state === "active" ? `It is on ${record.machine}.` : "It is not running."} Last save: ${record.savedAt ?? "never"}`,
+          everything: `This deletes ${name} for good: its threads, its code, uncommitted work included, and all its saves.\n${record.state === "active" ? `It is on ${record.machine}.` : "It is not running."} Last save: ${lastSave(record)}.`,
         }[scope];
         const unsaved = kept.map(
           (directory) => `It also deletes work here that is in no save: ${directory}`,
@@ -492,7 +492,7 @@ const moveCommand = Command.make("move", {
 const isGone = (record: WorkspaceStatus["record"]): record is null =>
   record === null || record?.state === "deleted" || record?.state === "deleting";
 const lastSave = (record: WorkspaceStatus["record"]) =>
-  record?.savedAt ? clockTime(Date.parse(record.savedAt)) : "never";
+  record?.savedAt ? `work until ${clockTime(Date.parse(record.savedAt))}` : "never";
 const problemOf = Effect.fnUntraced(function* (
   machine: WorkspaceMachine.WorkspaceMachine["Service"],
   { name, record, owned, container }: WorkspaceStatus,
@@ -502,7 +502,7 @@ const problemOf = Effect.fnUntraced(function* (
     (yield* machine.problem(name)) ??
     // Seen from here, so it also shows when the service is dead or the disk is full.
     (owned && container === "running" && now - Date.parse(record?.savedAt ?? "") > OVERDUE_MS
-      ? "It is saved every five minutes, but not lately. See `journalctl --user -u roamspace`."
+      ? "No newer save is done yet: it takes long, or it fails. See `journalctl --user -u roamspace`."
       : undefined)
   );
 });
