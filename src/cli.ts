@@ -934,6 +934,8 @@ const doctorCommand = Command.make("doctor", homeFlag).pipe(
   ),
 );
 
+/** What an agent or a script runs ends up in a transcript, and nobody can answer it. */
+const isTerminal = () => process.stdin.isTTY === true && process.stdout.isTTY === true;
 const reasonOf = (error: { readonly message: string }) => ("userMessage" in error ? String(error.userMessage) : error.message);
 
 const updateCommand = Command.make("update", {
@@ -951,6 +953,15 @@ const updateCommand = Command.make("update", {
       Effect.fnUntraced(function* (machine) {
         const { executable } = machine;
         if (executable === null) return yield* usage("This runs from its source, so there is nothing to update. Use `git pull`.");
+        const confirm = (message: string, refusal: string) =>
+          flags.yes
+            ? Effect.succeed(true)
+            : !isTerminal()
+              ? usage(`${refusal} Confirm with --yes.`)
+              : Prompt.run(Prompt.Confirm({ message, initial: false })).pipe(
+                  Effect.catchTags({ QuitError: () => Effect.succeed(false) }),
+                  Effect.tap((yes) => (yes ? Effect.void : Console.log("Left as is."))),
+                );
         const attempt = <A>(run: () => Promise<A>) =>
           Effect.tryPromise({ try: run, catch: (cause) => cause as Error }).pipe(
             Effect.catch((error) => usage(`Not updated. ${error.message}`)),
@@ -967,24 +978,27 @@ const updateCommand = Command.make("update", {
         const isOut = isNewer(wanted, version);
         if (isOut) {
           yield* Console.log(`roamspace ${wanted} is out. Here is ${version}.\nWhat changes, and what to do first: ${NOTES}`);
-          if (!flags.yes && !(yield* Prompt.run(Prompt.Confirm({ message: "Update now?", initial: false })))) return;
+          if (!(yield* confirm("Update now?", "Not a terminal, so nothing was updated."))) return;
           yield* attempt(() => install(wanted, executable));
         }
         // Also if it is the newest already: an earlier attempt can have stopped here.
-        if (!(yield* machine.restartService))
-          return yield* usage("The new version is there, but the service did not restart. Run `systemctl --user restart roamspace`, and then this again.");
         const now = isOut ? wanted : version;
+        // The new program, because only that knows what it needs, such as a newer server for the storage.
+        const runner = yield* ProcessRunner.ProcessRunner;
+        const refreshed = yield* runner.run({ command: "sh", args: ["-c", `${machine.command} refresh`], timeout: "1 hour" });
+        if (refreshed.code !== 0)
+          return yield* usage(`This machine has ${now}, but does not use it yet. ${(refreshed.stderr.trim() || refreshed.stdout.trim()).slice(-600)}\nSolve that, and run this again.`);
         yield* Console.log(`✓ This machine has ${now}${isOut ? "" : ", the newest"}.`);
         if (!flags.all && peers.length > 0)
           return yield* Console.log(`\nYour other machines need the same version. For ${peers.map(([name]) => name).join(", ")}: roamspace update --all`);
-        if (flags.all && !isOut && !flags.yes && peers.length > 0 && !(yield* Prompt.run(Prompt.Confirm({ message: `Copy it to ${peers.map(([name]) => name).join(", ")}?`, initial: false })))) return;
+        if (flags.all && !isOut && peers.length > 0 && !(yield* confirm(`Copy it to ${peers.map(([name]) => name).join(", ")}?`, "Not a terminal, so your other machines did not change."))) return;
         let failed = 0;
         for (const [name, peer] of peers)
           // Exactly this program, which also works for a machine that cannot update itself yet.
           yield* copyTo(peer.target, executable).pipe(
-            Effect.andThen(runOn(peer.target, `sh -c ${quote("[ ! -e ~/.config/systemd/user/roamspace.service ] || systemctl --user restart roamspace")}`)),
             Effect.andThen(versionOf(peer)),
-            Effect.flatMap((there) => (there === now ? Console.log(`✓ ${name} too.`) : usage(`it still has ${there}, in another place than ~/.local/bin`))),
+            Effect.flatMap((there) => (there === now ? runOn(peer.target, `${peer.command} refresh`) : usage(`it still has ${there}, in another place than ~/.local/bin`))),
+            Effect.andThen(Console.log(`✓ ${name} too.`)),
             Effect.catch((error) => {
               failed += 1;
               return Console.log(`✗ ${name}: ${reasonOf(error).slice(-300)}`);
@@ -1553,6 +1567,11 @@ const joinCommand = Command.make("join", homeFlag).pipe(
   ),
 );
 
+const refreshCommand = Command.make("refresh", homeFlag).pipe(
+  Command.unlisted,
+  Command.withHandler((flags) => withMachine(flags, (machine) => machine.refresh)),
+);
+
 const prepareCommand = Command.make("prepare", {
   ...homeFlag,
   image: Argument.String("image"),
@@ -1598,6 +1617,7 @@ export const command = Command.make("roamspace").pipe(
     cloudCommand,
     joinCommand,
     prepareCommand,
+    refreshCommand,
     runCommand,
   ]),
 );

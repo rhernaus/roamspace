@@ -115,3 +115,50 @@ it.live("the status of one workspace asks for that one only, and says until when
     assert.include(silent, "demo: the storage does not answer. Here: ");
   }),
 );
+
+it.live("an update never waits for an answer that nobody can give", () =>
+  Effect.gen(function* () {
+    assert.include(yield* run(["update"]), "refused: Not a terminal, so nothing was updated. Confirm with --yes.");
+    assert.deepStrictEqual([release.installed, ran()], [[], []]);
+    // Someone who presses Ctrl-C.
+    terminal(true);
+    const gone = Layer.succeed(
+      Terminal.Terminal,
+      Terminal.make({
+        ...{ columns: Effect.succeed(80), rows: Effect.succeed(24), readLine: Effect.fail(new Terminal.QuitError({})), display: () => Effect.void },
+        size: Effect.gen(function* () {
+          const queue = yield* Queue.unbounded<Terminal.Size, any>();
+          yield* Queue.offer(queue, { columns: 80, rows: 24 });
+          return queue;
+        }),
+        readInput: Effect.gen(function* () {
+          const queue = yield* Queue.unbounded<Terminal.UserInput, any>();
+          yield* Queue.end(queue);
+          return queue;
+        }),
+      }),
+    );
+    assert.match(yield* run(["update"], { platform: Layer.mergeAll(NodeServices.layer, gone) }), /Left as is\.$/u);
+    assert.deepStrictEqual([release.installed, ran()], [[], []]);
+  }),
+);
+
+it.live("an update lets the new program restart what runs, here and on the others", () =>
+  Effect.gen(function* () {
+    put("home/machines.json", JSON.stringify({ server: { target: "server", command: '"$HOME/.local/bin/roamspace"' } }));
+    NodeFS.mkdirSync(at("there/.local/bin"), { recursive: true });
+    NodeFS.copyFileSync(at("roamspace"), at("there/.local/bin/roamspace"));
+    const refreshes = () => ran().filter((line) => line === "roamspace refresh").length;
+    assert.include(yield* run(["update", "--yes"]), "✓ This machine has 99.0.0.");
+    assert.deepStrictEqual([release.installed, refreshes()], [["99.0.0"], 1]);
+    assert.include(yield* run(["update", "--yes", "--all"]), "✓ server too.");
+    assert.strictEqual(refreshes(), 3);
+    // This one is the newest, and the question is about the others.
+    release.newest = version;
+    process.env.FAKE_VERSION = version;
+    assert.include(yield* run(["update", "--all"]), "refused: Not a terminal, so your other machines did not change. Confirm with --yes.");
+    assert.strictEqual(refreshes(), 4);
+    process.env.FAKE_CODE = "1";
+    assert.include(yield* run(["update"]), `refused: This machine has ${version}, but does not use it yet.`);
+  }),
+);

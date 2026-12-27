@@ -4,7 +4,7 @@
 
 Do this on all machines at the same time. They all need the same version.
 
-From 0.17.0 on, `roamspace update --all` does step 3 on all of them, after you read the notes and did step 2.
+From 0.17.0 on, `roamspace update --all` does step 3 on all of them, after you read the notes and did step 2. In a script, add `--yes`.
 
 1. Read [the notes](#notes-for-each-version) between your version and the new one. Some need a step before the update.
 2. End what is in use on other machines: `roamspace burst demo --stop`. Wait until `roamspace list` shows none.

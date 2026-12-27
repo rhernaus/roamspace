@@ -290,8 +290,8 @@ export class WorkspaceMachine extends Context.Service<
     readonly command: string;
     /** For `roamspace doctor`. */
     readonly facts: Effect.Effect<Facts, WorkspaceSetupError>;
-    /** Lets the service run the program that is there now. Workspaces go on. */
-    readonly restartService: Effect.Effect<boolean>;
+    /** After an update: lets the service, and the storage if it is here, run what came with it. Workspaces go on. */
+    readonly refresh: Effect.Effect<void, WorkspaceSetupError>;
     /** This program as one file that another machine can run, if it is one. */
     readonly executable: string | null;
     readonly saveKeyFile: string;
@@ -747,10 +747,20 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
     return own !== undefined && storage.endpoint === storageOf(own).endpoint ? own : undefined;
   });
 
-  const ensureService = Effect.gen(function* () {
+  const ensureStorage = Effect.gen(function* () {
     const own = yield* keptHere;
     if (own !== undefined)
       yield* runStorage(own, Context.get(yield* built, WorkspaceContainers.WorkspaceContainers));
+  });
+  const refresh = Effect.gen(function* () {
+    // A machine without workspaces may not have it.
+    const has = NodeFS.existsSync(path.join(NodeOS.homedir(), ".config/systemd/user", SERVICE));
+    if (has && !(yield* succeeds(["systemctl", "--user", "restart", SERVICE])))
+      return yield* new WorkspaceSetupError({ detail: `The service did not restart. Run \`systemctl --user restart ${SERVICE}\`.` });
+    if ((yield* load(files.machine, Machine)) !== undefined) yield* ensureStorage;
+  });
+  const ensureService = Effect.gen(function* () {
+    yield* ensureStorage;
     yield* keepRunning({
       name: SERVICE,
       mark: quoteUnit(`ROAMSPACE_HOME=${options.home}`),
@@ -1768,10 +1778,7 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
     rentals: rentalFiles.all,
     command,
     facts,
-    // A machine without workspaces may not have it.
-    restartService: Effect.flatMap(Effect.sync(() => NodeFS.existsSync(path.join(NodeOS.homedir(), ".config/systemd/user", SERVICE))), (has) =>
-      has ? succeeds(["systemctl", "--user", "restart", SERVICE]) : Effect.succeed(true),
-    ),
+    refresh,
     executable: isSea() ? process.execPath : null,
     saveKeyFile: files.saveKey,
   });
