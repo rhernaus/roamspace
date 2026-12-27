@@ -277,7 +277,7 @@ describe.skipIf(IMAGE === undefined || DISK === undefined)("a workspace", () => 
       await use((containers) =>
         Effect.gen(function* () {
           for (const end = Date.now() + 300_000; Date.now() < end; yield* Effect.sleep("250 millis"))
-            if ((yield* containers.attachDocker({ id: ID, claim: "one", directory: disk, tmp })) === "ready") return true;
+            if ((yield* containers.attachDocker({ id: ID, directory: disk, tmp })) === "ready") return true;
           return false;
         }),
       ),
@@ -293,8 +293,6 @@ describe.skipIf(IMAGE === undefined || DISK === undefined)("a workspace", () => 
     const outside = path.join(folder, "outside-docker");
     fs.mkdirSync(outside);
     assert.strictEqual(sh(`${most} 'ls -d /all${folder} /all${os.homedir()} 2> /dev/null; echo end' 2> /dev/null`), "end");
-    // A subvolume would be missing in a save.
-    assert.include(sh("docker run --rm --cap-add=ALL --security-opt seccomp=unconfined -v inner:/v docker.io/library/alpine:3 sh -c 'apk add -q btrfs-progs && btrfs subvolume create /v/sub 2>&1' 2> /dev/null"), "Operation not permitted");
     // In its own folder, an agent can put a link in place of the one for the volumes. That leads nowhere outside.
     execFileSync("podman", ["kill", `${NAME}-docker`]);
     const images = execFileSync("podman", ["volume", "inspect", "-f", "{{.Mountpoint}}", `${NAME}-docker`], { encoding: "utf8" }).trim();
@@ -302,26 +300,11 @@ describe.skipIf(IMAGE === undefined || DISK === undefined)("a workspace", () => 
     await use((containers) =>
       Effect.gen(function* () {
         for (const end = Date.now() + 300_000; Date.now() < end; yield* Effect.sleep("250 millis"))
-          if ((yield* Effect.orElseSucceed(containers.attachDocker({ id: ID, claim: "one", directory: disk, tmp }), () => "starting")) === "ready") return;
+          if ((yield* Effect.orElseSucceed(containers.attachDocker({ id: ID, directory: disk, tmp }), () => "starting")) === "ready") return;
       }),
     );
-    assert.strictEqual(sh("docker volume ls -q"), "inner");
+    assert.strictEqual(sh("docker volume ls -q"), "");
     assert.deepStrictEqual(fs.readdirSync(outside), []);
-
-    // Someone emptied `/tmp`, and a container made a folder in place of the socket. Docker comes back.
-    await use((containers) =>
-      Effect.gen(function* () {
-        const until = Effect.fnUntraced(function* (wanted: string) {
-          for (const end = Date.now() + 300_000; Date.now() < end; yield* Effect.sleep("250 millis"))
-            if ((yield* containers.attachDocker({ id: ID, claim: "one", directory: disk, tmp })) === wanted) return;
-        });
-        yield* until("ready");
-        sh("rm -rf /tmp/docker.sock; mkdir -p /tmp/docker.sock/in");
-        yield* until("starting");
-        yield* until("ready");
-      }),
-    );
-    assert.strictEqual(sh("docker volume ls -q"), "inner");
     await use((containers) => Effect.andThen(containers.stop(ID), containers.forgetDocker(ID)));
     await launch();
   });

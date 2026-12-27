@@ -231,9 +231,6 @@ it.effect(
         record = JSON.stringify({ ...JSON.parse(record), state: "saved" });
         yield* until(() => read("workspaces/demo/problem.json") === "");
         assert.deepStrictEqual(yield* machine.problem("demo"), {});
-        // As an older version wrote it.
-        write("workspaces/demo/problem.json", { detail: "The storage cannot be reached." });
-        assert.deepStrictEqual(yield* machine.problem("demo"), { saves: "The storage cannot be reached." });
       }).pipe(Effect.scoped, Effect.provide(WorkspaceMachine.layer({ home }).pipe(Layer.provideMerge(ports))));
       clean(home);
     }),

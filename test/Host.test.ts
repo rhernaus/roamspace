@@ -42,20 +42,13 @@ const makeWorld = Effect.gen(function* () {
   /** What this machine cannot do. */
   let cannot: "run" | "snapshot" | "see a subvolume" | "run Docker" | undefined;
   /** Each upload, and whether it was of a whole disk. */
-  const uploads: Array<{ directory: string; whole: boolean; at: number; volumes: ReadonlyArray<string> }> = [];
+  const uploads: Array<{ directory: string; whole: boolean; at: number }> = [];
   const open = new Set<string>();
   const subvolumes = new Set<string>();
   /** The helpers that run. */
   const docker = new Set<string>();
   /** The images and containers of Docker in a workspace, for each container. No save has them. */
   const volumes = new Set<string>();
-  /** The volumes from before 0.19.0 that are still beside those. */
-  const left = new Map<string, string[]>();
-  /** What the service heard of Docker. */
-  const told: string[] = [];
-  /** What happens while Docker is being fetched. */
-  let whileFetching: Effect.Effect<unknown, unknown> = Effect.void;
-  let whileStopping: () => unknown = () => {};
   // Writes that left this machine without an answer and may still arrive.
   let holdWrites = false;
   const held: Array<() => boolean> = [];
@@ -181,20 +174,9 @@ const makeWorld = Effect.gen(function* () {
             }),
           ),
         devices: Effect.succeed({ flags: [], found: [], problems: [] }),
-        prepareDocker: external(
-          Effect.suspend(() =>
-            Effect.andThen(
-              Effect.suspend(() => {
-                const what = whileFetching;
-                whileFetching = Effect.void;
-                return Effect.orDie(what);
-              }),
-              cannot === "run Docker" ? Effect.fail(new WorkspaceContainers.ContainerError({ operation: "run Docker", detail: "needs crun" })) : Effect.void,
-            ),
-          ),
+        prepareDocker: Effect.suspend(() =>
+          cannot === "run Docker" ? Effect.fail(new WorkspaceContainers.ContainerError({ operation: "run Docker", detail: "needs crun" })) : Effect.void,
         ),
-        dockerStatus: (id) => engine(Effect.sync(() => (docker.has(id) ? "running" : "absent"))),
-        leftVolumes: (id) => engine(Effect.sync(() => left.get(id) ?? [])),
         attachDocker: (spec) =>
           engine(
             Effect.sync(() => {
@@ -203,11 +185,10 @@ const makeWorld = Effect.gen(function* () {
               volumes.add(spec.id);
               const isNew = !docker.has(spec.id);
               docker.add(spec.id);
-              if (!isNew) left.delete(spec.id);
               return isNew ? ("starting" as const) : ("ready" as const);
             }),
           ),
-        forgetDocker: (id) => engine(Effect.sync(() => void (volumes.delete(id), left.delete(id)))),
+        forgetDocker: (id) => engine(Effect.sync(() => void volumes.delete(id))),
         erase: (directory) => external(Effect.orDie(fs.remove(directory, { recursive: true, force: true }))),
         own: () => Effect.void,
         furnish: (_image, _name, directory) =>
@@ -221,9 +202,6 @@ const makeWorld = Effect.gen(function* () {
         stop: (id) =>
           engine(
             Effect.sync(() => {
-              const what = whileStopping;
-              whileStopping = () => {};
-              what();
               docker.delete(id);
               containers.delete(id);
             }),
@@ -242,10 +220,9 @@ const makeWorld = Effect.gen(function* () {
       Layer.succeed(WorkspaceSaves.WorkspaceSaves, {
         backup: (input) =>
           external(
-            Effect.gen(function* () {
-              const work = yield* readWork(input.directory);
+            Effect.map(readWork(input.directory), (work) => {
               backups += 1;
-              uploads.push({ directory: input.directory, whole: input.whole, at: input.at, volumes: yield* Effect.orElseSucceed(fs.readDirectory(path.join(input.directory, "volumes")), () => []) });
+              uploads.push({ directory: input.directory, whole: input.whole, at: input.at });
               const id = String(backups).padStart(64, "0");
               snapshots.set(id, { workspace: input.workspace, work, whole: input.whole });
               return id;
@@ -408,7 +385,6 @@ const makeWorld = Effect.gen(function* () {
       start: (input?: Omit<WorkspaceHost.StartInput, "name">) =>
         use((host) => host.start({ name: NAME, ...input })),
       release: use((host) => host.release(NAME)),
-      releaseWithoutVolumes: use((host) => host.release(NAME, true)),
       save: use((host) => host.save(NAME)),
       history: (wanted?: string) => use((host) => host.history(NAME, wanted)),
       bring: (wanted: string, to: string, save?: string) =>
@@ -426,19 +402,12 @@ const makeWorld = Effect.gen(function* () {
       removePlanned: (planned: WorkspaceHost.Removal, force = false) =>
         use((host) => host.remove({ name: NAME, force, planned })),
       supervise: use((host) => host.supervise(NAME)),
-      docker: use((host) => host.docker(NAME, (how) => Effect.sync(() => void told.push(typeof how === "string" ? how : how.message)))),
+      docker: use((host) => host.docker(NAME)),
       status: use((host) => host.status(NAME)),
       one: (name = NAME) => use((host) => host.one(name)),
       all: use((host) => host.all),
       disk: path.join(directory, label),
       running,
-      /** Its lease says nothing of Docker, as before 0.19.0. */
-      forgetDocker: Effect.gen(function* () {
-        const file = path.join(directory, label, NAME, "lease.json");
-        const lease = JSON.parse(yield* fs.readFileString(file));
-        delete lease.current.docker;
-        yield* fs.writeFileString(file, JSON.stringify(lease));
-      }),
       /** Turns the workspace that runs here into one that roamspace 0.15.0 made and started. */
       age: Effect.gen(function* () {
         const [container] = yield* running;
@@ -487,14 +456,6 @@ const makeWorld = Effect.gen(function* () {
     },
     docker,
     volumes,
-    left,
-    told,
-    onStop: (what: () => unknown) => {
-      whileStopping = what;
-    },
-    onFetch: (what: typeof whileFetching) => {
-      whileFetching = what;
-    },
     uploads,
     subvolumes,
     makeUnable: (what: typeof cannot) => {
@@ -808,7 +769,7 @@ it.effect("a save is of a snapshot of the whole disk, which goes after it", () =
     const a = world.machine("a");
     yield* a.start({ create: { image } });
     yield* a.save;
-    assert.deepStrictEqual(world.uploads, [{ directory: stageOf(a), whole: true, at: 0, volumes: [] }]);
+    assert.deepStrictEqual(world.uploads, [{ directory: stageOf(a), whole: true, at: 0 }]);
     assert.isFalse(yield* fs.exists(stageOf(a)));
   }).pipe(Effect.scoped, provide),
 );
@@ -1910,7 +1871,7 @@ it.effect("Docker is on unless someone turned it off, which moves along and rest
   }).pipe(Effect.scoped, provide),
 );
 
-it.effect("a workspace of before 0.19.0 gets Docker at its next start, and keeps one that it has", () =>
+it.effect("a workspace of before 0.19.0 gets Docker at its next start", () =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
@@ -1929,15 +1890,10 @@ it.effect("a workspace of before 0.19.0 gets Docker at its next start, and keeps
     yield* a.start({ create: { image } });
     yield* age(false);
     assert.deepStrictEqual([yield* a.supervise, yield* a.docker], ["running", "off"]);
-    // Who asks for it by name does not have to know about a restart.
-    yield* a.start({ docker: true });
-    assert.deepStrictEqual([yield* a.docker, yield* a.docker], ["starting", "ready"]);
-    yield* age(false);
     world.docker.clear();
     yield* a.start({ restart: true });
     assert.deepStrictEqual([yield* a.docker, yield* a.docker], ["starting", "ready"]);
     yield* age(true);
-    assert.strictEqual(yield* a.docker, "ready");
     yield* a.start({ restart: true });
     assert.notProperty(world.objects.get(NAME)!.record, "docker");
   }).pipe(Effect.scoped, provide),
@@ -1960,212 +1916,6 @@ it.effect("a machine that cannot run Docker runs the workspace anyway, and says 
     world.makeUnable(undefined);
     assert.strictEqual(yield* a.docker, "starting");
     assert.strictEqual(yield* a.work, "one\n");
-  }).pipe(Effect.scoped, provide),
-);
-
-it.effect("Docker only runs beside the copy that this machine has, also after a crash at any step", () =>
-  atEveryStep((at, when) =>
-    Effect.scoped(
-      Effect.gen(function* () {
-        const world = yield* makeWorld;
-        const [a, b] = [world.machine("a"), world.machine("b")];
-        yield* a.start({ create: { image } });
-        yield* a.write("one");
-        yield* a.save;
-        const crashed = yield* world.crashing(at, when, Effect.all([a.docker, a.start({ restart: true }), a.docker]));
-        const label = `step ${at} ${when}`;
-        yield* a.supervise;
-        yield* a.docker;
-        assert.strictEqual(yield* a.docker, "ready", label);
-        assert.strictEqual(world.docker.size, 1, label);
-
-        yield* b.start({ continueFromLastSave: true });
-        assert.strictEqual(yield* a.supervise, "fenced", label);
-        assert.strictEqual(yield* a.docker, "off", label);
-        assert.strictEqual(world.docker.size, 0, label);
-        assert.strictEqual(yield* b.docker, "starting", label);
-        yield* b.release;
-        assert.strictEqual(world.docker.size, 0, label);
-        assert.strictEqual(yield* b.docker, "off", label);
-        return crashed;
-      }),
-    ),
-  ).pipe(provide),
-);
-
-it.effect("one of before 0.19.0 that runs without Docker keeps the choice for that, and goes on", () =>
-  Effect.gen(function* () {
-    const world = yield* makeWorld;
-    const a = world.machine("a");
-    yield* a.start({ create: { image, docker: false } });
-    // It wrote nothing for a workspace without, not in the record and not in the lease.
-    const { docker: _docker, ...record } = world.objects.get(NAME)!.record;
-    world.objects.set(NAME, { record, etag: JSON.stringify(record) });
-    yield* a.forgetDocker;
-    const { epoch, claim } = record;
-    yield* a.start({ docker: false });
-    assert.deepInclude(world.objects.get(NAME)!.record, { docker: false, epoch, claim }, "it did not restart");
-    yield* a.save;
-    yield* a.start({ restart: true });
-    assert.strictEqual(yield* a.docker, "off");
-  }).pipe(Effect.scoped, provide),
-);
-
-it.effect("who asks for Docker gets it, also if an older version lost the one it had", () =>
-  Effect.gen(function* () {
-    const world = yield* makeWorld;
-    const a = world.machine("a");
-    yield* a.start({ create: { image } });
-    const record = { ...world.objects.get(NAME)!.record, docker: true };
-    world.objects.set(NAME, { record, etag: JSON.stringify(record) });
-    yield* a.forgetDocker;
-    assert.strictEqual(yield* a.docker, "off");
-    yield* a.start();
-    assert.strictEqual(world.objects.get(NAME)!.record.epoch, record.epoch, "nobody asked for a restart");
-    yield* a.start({ docker: true });
-    assert.deepStrictEqual([yield* a.docker, yield* a.docker], ["starting", "ready"]);
-  }).pipe(Effect.scoped, provide),
-);
-
-it.effect("one of before 0.18.0 keeps its own folder with the name of a half volume, in a save and at a release", () =>
-  Effect.gen(function* () {
-    const fs = yield* FileSystem.FileSystem;
-    const path = yield* Path.Path;
-    const world = yield* makeWorld;
-    const a = world.machine("a");
-    yield* a.start({ create: { image } });
-    // This folder is `/state` itself.
-    const directory = yield* a.age;
-    const mine = path.join(directory, "volumes/.next");
-    yield* fs.makeDirectory(mine, { recursive: true });
-    yield* a.save;
-    yield* a.release;
-    assert.deepStrictEqual(world.uploads.map(({ volumes }) => volumes), [[".next"], [".next"]]);
-    assert.isTrue(yield* fs.exists(mine));
-  }).pipe(Effect.scoped, provide),
-);
-
-it.effect("a workspace does not leave without its volumes from before 0.19.0, unless its owner wants that", () =>
-  Effect.gen(function* () {
-    const fs = yield* FileSystem.FileSystem;
-    const path = yield* Path.Path;
-    const world = yield* makeWorld;
-    const [a, b] = [world.machine("a"), world.machine("b")];
-    const lease = Effect.map(fs.readFileString(path.join(a.disk, NAME, "lease.json")), (text) => JSON.parse(text));
-    const refused = Effect.map(Effect.flip(a.release), ({ message }) => message);
-    yield* a.start({ create: { image } });
-    const { id } = yield* lease;
-    world.left.set(id, ["db", "a\nb"]);
-    // Nothing started Docker for this, and nothing stopped.
-    const running = yield* a.running;
-    assert.include(yield* refused, 'in no save yet, so they would stay on this machine: db, "a\\nb". Docker is taking them along');
-    assert.deepStrictEqual([world.docker.size, world.uploads.length, yield* a.running], [0, 0, running]);
-
-    yield* a.forgetDocker;
-    assert.include(yield* refused, `run \`roamspace restart ${NAME}\``);
-    // The old Docker can make one until it stops. The workspace then starts again, and has the new one.
-    world.left.clear();
-    world.onStop(() => world.left.set(id, ["late"]));
-    assert.include(yield* refused, "machine: late. Docker takes them along when the workspace starts, which it does again now");
-    assert.lengthOf(yield* a.running, 1);
-    assert.isTrue((yield* lease).current.docker);
-    assert.lengthOf(world.uploads, 0);
-    yield* a.forgetDocker;
-    // Its Docker engine keeps them, and it cannot restart there.
-    world.makeUnable("run");
-    assert.match(yield* refused, /cannot take them along from the Docker engine of this machine.* do not come along later\.$/u);
-    world.makeUnable(undefined);
-    yield* a.start({ restart: true, docker: false });
-    assert.include(yield* refused, `it is off. Turn it on with \`roamspace start ${NAME} --docker\``);
-    yield* a.start({ docker: true });
-    world.makeUnable("run Docker");
-    world.containers.clear();
-    assert.include(yield* refused, "which it does again now");
-    assert.lengthOf(yield* a.running, 1);
-
-    // Its owner can go on, also where Docker never works. They stay there for the next time.
-    yield* a.start();
-    yield* a.releaseWithoutVolumes;
-    assert.isTrue(world.left.has(id));
-    yield* b.start();
-    yield* b.release;
-    world.makeUnable(undefined);
-    yield* a.start();
-    assert.include(yield* refused, "late");
-    assert.deepStrictEqual([yield* a.docker, yield* a.docker], ["starting", "ready"]);
-    yield* a.release;
-  }).pipe(Effect.scoped, provide),
-);
-
-it.effect("no save has half a volume, and no crash lets a workspace go without the others", () =>
-  atEveryStep((at, when) =>
-    Effect.scoped(
-      Effect.gen(function* () {
-        const fs = yield* FileSystem.FileSystem;
-        const path = yield* Path.Path;
-        const world = yield* makeWorld;
-        const a = world.machine("a");
-        yield* a.start({ create: { image } });
-        const [container] = yield* a.running;
-        for (const one of ["done", ".next"]) yield* fs.makeDirectory(path.join(container!.directory, "volumes", one, "_data"), { recursive: true });
-        const [id] = world.containers.keys();
-        world.left.set(id!, ["db"]);
-        const crashed = yield* world.crashing(at, when, Effect.all([a.save, Effect.exit(a.release)]));
-        yield* a.supervise;
-        assert.strictEqual(world.objects.get(NAME)!.record.state, "active", `step ${at} ${when}`);
-        assert.isTrue(yield* fs.exists(path.join((yield* a.running)[0]!.directory, "volumes/.next")), "Docker goes on with it");
-        yield* a.save;
-        yield* a.releaseWithoutVolumes;
-        assert.isTrue(world.uploads.every(({ volumes }) => volumes.join() === "done"), `step ${at} ${when}`);
-        return crashed;
-      }),
-    ),
-  ).pipe(provide),
-);
-
-it.effect("what Docker needed or missed for an earlier start says nothing of a later one", () =>
-  Effect.gen(function* () {
-    const fs = yield* FileSystem.FileSystem;
-    const path = yield* Path.Path;
-    for (const isUnable of [false, true]) {
-      const change = {
-        restart: (a: Machine) => a.start({ restart: true }),
-        off: (a: Machine) => a.start({ docker: false }),
-        release: (a: Machine) => a.release,
-        delete: (a: Machine) => a.remove(),
-      };
-      for (const [how, meanwhile] of Object.entries(change))
-        for (const moment of ["onFetch", "onLock"] as const) {
-          const world = yield* makeWorld;
-          const a = world.machine("a");
-          yield* a.start({ create: { image } });
-          if (isUnable) world.makeUnable("run Docker");
-          const what = Effect.suspend(() => {
-            world.onLock(Effect.void);
-            return Effect.orDie(meanwhile(a) as Effect.Effect<unknown, unknown>);
-          });
-          world[moment](Effect.asVoid(what));
-          const label = `${how} ${moment} ${isUnable}`;
-          assert.strictEqual(yield* a.docker, how === "restart" ? "starting" : "off", label);
-          assert.deepStrictEqual([world.told, world.docker.size], [[], 0], label);
-          if (how === "delete") assert.deepStrictEqual((yield* fs.readDirectory(path.join(a.disk, NAME))).filter((one) => moment === "onFetch" || one !== "states"), [], label);
-        }
-    }
-  }).pipe(Effect.scoped, provide),
-);
-
-it.effect("Docker that runs is not looked at again because this machine could not start another now", () =>
-  Effect.gen(function* () {
-    const world = yield* makeWorld;
-    const a = world.machine("a");
-    yield* a.start({ create: { image } });
-    yield* a.docker;
-    world.makeUnable("run Docker");
-    assert.strictEqual(yield* a.docker, "ready");
-    assert.deepStrictEqual(world.told, ["starting", "ready"]);
-    world.docker.clear();
-    assert.include((yield* Effect.flip(a.docker)).message, "needs crun");
-    assert.include(world.told.at(-1), "needs crun");
   }).pipe(Effect.scoped, provide),
 );
 

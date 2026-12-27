@@ -7,17 +7,12 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { afterEach, assert, beforeEach, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
-import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Queue from "effect/Queue";
 import * as Terminal from "effect/Terminal";
 import { Command } from "effect/cli";
 import { HttpClient, HttpClientResponse } from "effect/http";
-import * as TestClock from "effect/testing/TestClock";
-import * as TestConsole from "effect/testing/TestConsole";
 import { vi } from "vitest";
-
-import { ContainerError, type DockerState } from "../src/Containers.ts";
 
 /** The packaged program is `node` here, and nothing may replace that. */
 const release = { newest: "99.0.0", installed: [] as string[] };
@@ -27,7 +22,7 @@ vi.mock("../src/update.ts", async (real) => ({
   newest: async () => release.newest,
   install: async (version: string) => void release.installed.push(version),
 }));
-const { command, tellDocker, version, warningsOf } = await import("../src/cli.ts");
+const { command, version } = await import("../src/cli.ts");
 
 const before = { path: process.env.PATH, home: process.env.HOME, execPath: process.execPath };
 let root = "";
@@ -73,7 +68,7 @@ afterEach(() => {
   process.execPath = before.execPath;
   for (const name of ["FAKE_CODE", "FAKE_VERSION"]) delete process.env[name];
   for (const one of [process.stdin, process.stdout]) delete (one as { isTTY?: boolean }).isTTY;
-  // On btrfs, that is closed.
+  // On btrfs, a start closes that.
   if (NodeFS.existsSync(at("home/workspaces/demo/states"))) NodeFS.chmodSync(at("home/workspaces/demo/states"), 0o700);
   NodeFS.rmSync(root, { recursive: true, force: true });
 });
@@ -89,9 +84,7 @@ const run = (args: ReadonlyArray<string>, { records = { demo: RECORD } as Record
       Effect.sync(() => {
         const { pathname } = new URL(request.url);
         asked.push(pathname);
-        const name = /\/workspaces\/(.*)\.json$/u.exec(pathname)?.[1] ?? "";
-        if (request.method === "PUT") records[name] = JSON.parse(new TextDecoder().decode(request.body._tag === "Uint8Array" ? request.body.body : undefined));
-        const record = records[name];
+        const record = records[/\/workspaces\/(.*)\.json$/u.exec(pathname)?.[1] ?? ""];
         return HttpClientResponse.fromWeb(request, new Response(JSON.stringify(record ?? {}), { status: record ? 200 : 404, headers: { etag: '"1"' } }));
       }),
     );
@@ -222,115 +215,27 @@ it.live("connecting on Tailscale shows no link to whoever is not in a terminal",
   }),
 );
 
-const LOG = `[12:00:00.000] INFO (#1): Getting Docker for the workspaces on this machine.
-[12:00:01.000] WARN (#2): It starts without devices. The engine said:
-no such device { name: 'demo' }
-[12:00:02.000] INFO (#3): Workspace started
-✓ demo is running here, with T3 Code 1.
-
-Warning: Docker does not work in it, and all else does. It needs crun.
-It gets no devices here.`;
-/** Makes `demo` run here with a disk of its own, and gives what a command printed, or why it refused. What Docker had before 0.19.0 is in `images`. */
-const roamspace = (...args: string[]) =>
+it.live("a machine without crun says so, and only who asks for Docker by name is refused", () =>
   Effect.gen(function* () {
-    NodeFS.rmSync(at("stopped"), { force: true });
-    NodeFS.rmSync(at("ran"), { force: true });
-    put("home/machines.json", JSON.stringify({ there: { target: "there", command: "roamspace" } }));
     put("home/workspaces/demo/lease.json", JSON.stringify({
-      ...{ id: "c-demo", phase: "running", pending: [], saved: [RECORD.snapshot], kept: [], deleting: null },
+      ...{ id: "c", phase: "running", pending: [], saved: [RECORD.snapshot], kept: [], deleting: null },
       current: { claim: RECORD.claim, workspace: RECORD.workspace, state: "s", from: RECORD.snapshot, disk: true, docker: true },
     }));
     put("home/workspaces/demo/states/s/system/etc/hosts", "");
     put("home/workspaces/demo/states/s/state/work", "work");
-    program("bin/podman", `case "$*" in
-  ps*) [ -e "${at("stopped")}" ] || printf 'roamspace-c-demo\\trunning\\n' ;;
-  rm*) touch "${at("stopped")}" ;;
-  "volume ls"*) [ ! -d "${at("images")}" ] || echo "${at("images")}" ;;
-  unshare*) shift; exec "$@" ;;
-esac`);
-    program("home/restic", `case "$*" in
-  *" backup "*) echo '{"message_type":"summary","snapshot_id":"${"f".repeat(64)}"}' ;;
-  *" snapshots "*) echo '[]' ;;
-esac`);
-    program("bin/ssh", `case "$*" in *" prepare "*) echo '[12:00:00.000] INFO (#1): Building the workspace image.' ;; *) cat <<'EOF'
-${LOG}
-EOF
-;; esac`);
-    const records = { demo: { ...RECORD, savedAt: "2026-12-27T12:00:00.000Z" } };
-    const text = yield* run(args, { records });
-    return { text, state: records.demo.state, asked: ran() };
-  });
-
-it.live("release and move leave no volumes behind without a word, and do not wait for Docker", () =>
-  Effect.gen(function* () {
-    NodeFS.mkdirSync(at("images/volumes/db/_data"), { recursive: true });
-    for (const one of [["release", "demo"], ["move", "demo", "there"]]) {
-      const { text, state, asked } = yield* roamspace(...one);
-      assert.match(text, /^refused: .*would stay on this machine: db\. .*--leave-volumes/u);
-      assert.strictEqual(state, "active");
-      assert.isFalse(asked.some((line) => /^podman (?:run|rm|stop|build|info)|^ssh .* start demo/u.test(line)), "it goes on, and nothing starts Docker for this");
-      const left = yield* roamspace(...one, "--leave-volumes");
-      assert.strictEqual(left.state, "saved", left.text);
-      assert.isTrue(NodeFS.existsSync(at("images/volumes/db/_data")));
-    }
-    NodeFS.rmSync(at("images"), { recursive: true });
-    const { text, state, asked } = yield* roamspace("release", "demo");
-    assert.strictEqual(state, "saved", text);
-    assert.isFalse(asked.some((line) => /^podman (?:run|build|info)/u.test(line)));
+    program("bin/podman", `case "$*" in ps*) printf 'roamspace-c\\trunning\\n' ;; info*) echo runc ;; esac`);
+    for (const one of ["systemctl", "loginctl"]) program(`bin/${one}`, "");
+    assert.match(yield* run(["start", "demo", "--docker"]), /^refused: .*sudo apt-get install crun/u);
+    const shown = yield* run(["start", "demo", "--no-devices"]);
+    assert.match(shown, /✓ demo is running here[^]*\nWarning: Docker does not work in it, and all else does\. .*sudo apt-get install crun/u);
+    assert.isFalse(ran().some((line) => /^podman (?:run|rm|stop|build)/u.test(line)), "it goes on");
   }),
 );
 
-it.live("move shows what the other machine warns of, and nothing else that it says", () =>
+it.live("list shows a problem of Docker beside one of the saves", () =>
   Effect.gen(function* () {
-    const { text } = yield* roamspace("move", "demo", "there");
-    assert.strictEqual(
-      text,
-      "✓ Saved. Starting on there…\n✓ demo is running on there.\nOn there: It starts without devices. The engine said:\nOn there: no such device { name: 'demo' }\nOn there: Docker does not work in it, and all else does. It needs crun.",
-    );
-    assert.deepStrictEqual(warningsOf("[12:00:00.000] INFO (#1): one\nWarning: two\nthree"), ["two"]);
-  }),
-);
-
-it.live("list shows a problem of Docker beside one of the saves, and save only that", () =>
-  Effect.gen(function* () {
-    const file = at("home/workspaces/demo/problem.json");
-    NodeFS.mkdirSync(NodePath.dirname(file), { recursive: true });
-    const late = /\n {2}problem: No newer save is done yet: it takes long, or it fails\. [^\n]*/u;
-    const docker = "\n  problem: Docker does not work in it. It needs crun.";
-    NodeFS.writeFileSync(file, JSON.stringify({ docker: "Docker does not work in it. It needs crun." }));
-    const { text } = yield* roamspace("list");
-    assert.match(text, late);
-    assert.include(text, docker);
-    assert.notInclude((yield* roamspace("save", "demo")).text, "crun");
-    NodeFS.writeFileSync(file, JSON.stringify({ detail: "No room.", docker: "Docker does not work in it. It needs crun." }));
-    assert.include((yield* roamspace("list")).text, `\n  problem: No room.${docker}`);
-    assert.include((yield* roamspace("save", "demo")).text, " No room.");
-    NodeFS.rmSync(file);
-    assert.notInclude((yield* roamspace("list")).text, "Docker");
-  }),
-);
-
-it.effect("a command waits five minutes for Docker at most, and only fails if someone asked for it", () =>
-  Effect.gen(function* () {
-    const tell = (docker: Effect.Effect<"off" | DockerState, ContainerError>, mustWork: boolean) =>
-      Effect.gen(function* () {
-        const before = (yield* TestConsole.logLines).length;
-        const done = yield* Effect.forkChild(Effect.result(tellDocker({ docker: () => docker }, "demo", mustWork)));
-        yield* TestClock.adjust("5 minutes");
-        assert.isDefined(done.pollUnsafe(), "it goes on");
-        const result = yield* Fiber.join(done);
-        return result._tag === "Success" ? (yield* TestConsole.logLines).slice(before).join("") : `error: ${result.failure.message}`;
-      });
-    const broken = Effect.fail(new ContainerError({ operation: "run Docker", detail: "needs\ncrun" }));
-    // Getting it takes longer than that.
-    for (const slow of [Effect.never, Effect.succeed("starting" as const)]) {
-      assert.match(yield* tell(slow, false), /^\nWarning: Docker in it is still starting/u);
-      assert.match(yield* tell(slow, true), /^error: demo runs, but not as you asked\. Docker in it is still starting/u);
-    }
-    assert.match(yield* tell(broken, false), /^\nWarning: Docker does not work in it, and all else does\. .*needs crun$/u);
-    assert.match(yield* tell(broken, true), /^error: demo runs, but not as you asked\. Docker does not work in it/u);
-    for (const how of ["off", "ready"] as const) assert.strictEqual(yield* tell(Effect.succeed(how), false), "");
-    assert.strictEqual(yield* tell(Effect.succeed("ready"), true), "");
-    assert.match(yield* tell(Effect.succeed("off"), true), /^error: demo runs, but not as you asked\. Docker in it is off/u);
+    const docker = "Docker does not work in it. It needs crun.";
+    put("home/workspaces/demo/problem.json", JSON.stringify({ detail: "No room.", docker }));
+    assert.include(yield* run(["list"]), `\n  problem: No room.\n  problem: ${docker}`);
   }),
 );

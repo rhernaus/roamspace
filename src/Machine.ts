@@ -175,11 +175,8 @@ export class WorkspaceMachine extends Context.Service<
     ) => Effect.Effect<MachineInvite, WorkspaceSetupError>;
     /** The workspace host of a machine that is set up. */
     readonly host: Effect.Effect<WorkspaceHost.WorkspaceHost["Service"], WorkspaceSetupError>;
-    /** Gets an image ahead of time. Tells why Docker would not work in a workspace here, which is no reason to stay away. */
-    readonly prepareImage: (
-      image: string,
-      docker: boolean,
-    ) => Effect.Effect<string | null, WorkspaceSetupError | WorkspaceHost.WorkspaceHostError>;
+    /** Gets an image ahead of time. */
+    readonly prepareImage: (image: string) => Effect.Effect<void, WorkspaceSetupError | WorkspaceHost.WorkspaceHostError>;
     readonly peers: Effect.Effect<typeof Peers.Type, WorkspaceSetupError>;
     readonly addPeer: (
       name: string,
@@ -455,15 +452,10 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
   });
   const host = Effect.map(built, Context.get(WorkspaceHost.WorkspaceHost));
 
-  const prepareImage = (image: string, docker: boolean) =>
+  const prepareImage = (image: string) =>
     Effect.flatMap(Effect.all([host, configured]), ([workspaces, { machine }]) =>
       // A rented one only runs commands.
-      machine.rented === true
-        ? Effect.as(workspaces.fetch(image), null)
-        : Effect.andThen(
-            workspaces.prepare(image),
-            docker ? Effect.match(workspaces.prepareDocker, { onSuccess: () => null, onFailure: ({ message }) => message }) : Effect.succeed(null),
-          ),
+      machine.rented === true ? workspaces.fetch(image) : workspaces.prepare(image),
     );
 
   /** Anthropic does not allow others to pass on the sign-in of a Claude subscription. One in a workspace stays in that. */
@@ -1418,14 +1410,11 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
     });
     /** Apart from a step, because getting Docker can take minutes. Work and saves go on meanwhile. */
     const tendDocker = (name: string, state: Progress) =>
-      workspaces.docker(name, (how) => {
-        const problem = typeof how === "string" ? null : how.message.replaceAll("\n", " ");
-        state.docker = problem === null ? null : `Docker does not work in it. ${problem}`;
-        return Effect.ignore(asks.tell(name, "docker", problem === null ? String(how) : `Docker does not work in this workspace. ${problem}`));
-      }).pipe(
-        Effect.tap((how) => Effect.sync(() => void (how === "off" && (state.docker = null)))),
-        // `tell` has it, unless the workspace started again meanwhile.
-        Effect.ignore,
+      Effect.match(workspaces.docker(name), { onSuccess: (how) => ({ how, problem: null }), onFailure: ({ message }) => ({ how: "", problem: message.replaceAll("\n", " ") }) }).pipe(
+        Effect.flatMap(({ how, problem }) => {
+          state.docker = problem === null ? null : `Docker does not work in it. ${problem}`;
+          return Effect.ignore(asks.tell(name, "docker", problem === null ? how : `Docker does not work in this workspace. ${problem}`));
+        }),
         Effect.catchCause((cause) => Effect.logWarning(cause)),
         Effect.ensuring(Effect.sync(() => (state.tendingDocker = false))),
       );

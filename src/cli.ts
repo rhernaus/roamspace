@@ -188,50 +188,10 @@ const tellDevices = Effect.fn("cli.tellDevices")(function* (host: WorkspaceHost[
 
 /** Only who asks for it by name gets an error, and then before anything changes. */
 const mustHaveDocker = (host: WorkspaceHost["Service"], flag: Option.Option<boolean>) =>
-  isAsked(flag) ? host.prepareDocker : Effect.void;
-const isAsked = (docker: Option.Option<boolean>) => Option.getOrElse(docker, () => false);
-/** One line, so that the machine which asked for a command finds it between all else that this says. */
-const WARNING = "Warning: ";
-const warn = (text: string) => Console.log(`\n${WARNING}${text.replaceAll("\n", " ")}`);
-/** What a command on another machine warned of: itself, or in the lines of its log, which can have several each. */
-export const warningsOf = (output: string): ReadonlyArray<string> => {
-  const found: string[] = [];
-  let isWarning = false;
-  for (const line of output.split("\n")) {
-    const [, level, text] = /^\[[\d:.]+\] ([A-Z]+) \(#\d+\): (.*)$/u.exec(line) ?? [];
-    if (level !== undefined) isWarning = ["WARN", "ERROR", "FATAL"].includes(level);
-    else if (line === "" || line.startsWith("✓") || line.startsWith(WARNING)) isWarning = false;
-    if (line.startsWith(WARNING)) found.push(line.slice(WARNING.length));
-    else if (isWarning) found.push(text ?? line);
-  }
-  return found;
-};
-
-/** The workspace works already. This only waits to tell how its Docker is, and never for longer than this. */
-const DOCKER_WAIT = "5 minutes";
-export const tellDocker = Effect.fn("cli.tellDocker")(function* (
-  host: Pick<WorkspaceHost["Service"], "docker">,
-  name: string,
-  /** Someone asked for Docker by name, so without it the command did not do its work. */
-  mustWork = false,
-) {
-  const waiting = Effect.gen(function* () {
-    while (true) {
-      const found = yield* Effect.result(host.docker(name));
-      if (found._tag === "Failure") return `Docker does not work in it, and all else does. ${found.failure.message}`;
-      if (found.success === "off" && mustWork) return "Docker in it is off.";
-      if (found.success !== "starting") return undefined;
-      yield* Effect.sleep("1 second");
-    }
-  });
-  const problem = yield* waiting.pipe(
-    // Getting it can take much longer. The service goes on with that.
-    Effect.timeoutOrElse({ duration: DOCKER_WAIT, orElse: () => Effect.succeed("Docker in it is still starting, and all else works. `roamspace list` says if something is wrong.") }),
-  );
-  if (problem === undefined) return;
-  if (mustWork) return yield* usage(`${name} runs, but not as you asked. ${problem}`);
-  yield* warn(problem);
-});
+  Option.getOrElse(flag, () => false) ? host.prepareDocker : Effect.void;
+/** The workspace works already. What goes wrong later is in `roamspace list`. */
+const tellDocker = (host: WorkspaceHost["Service"], name: string) =>
+  Effect.catch(Effect.asVoid(host.docker(name)), ({ message }) => Console.log(`\nWarning: Docker does not work in it, and all else does. ${message}`));
 
 const createCommand = Command.make("create", {
   ...homeFlag,
@@ -275,7 +235,7 @@ const createCommand = Command.make("create", {
         yield* Console.log(
           `✓ ${flags.name} is running here, with ${describeImage(image)}.${flags.devices ? `\n${yield* tellDevices(host, flags.name)}` : ""}\n\nReach it from your devices with:\n  roamspace connect ${flags.name} --for you@example.com   (T3 Connect)\n  roamspace connect ${flags.name} --tailscale             (your tailnet)`,
         );
-        yield* tellDocker(host, flags.name, isAsked(flags.docker));
+        yield* tellDocker(host, flags.name);
       }),
     ),
   ),
@@ -359,8 +319,7 @@ const startCommand = Command.make("start", {
           yield* Console.log(
             `\nIt continues from the last save. If ${started.continuedFrom} comes back, it stops its copy and keeps that copy's files. Only if it also had the storage of all, first do what the guide says under Another machine for the storage.\n\nThis copy has no address yet, because the old one may still answer there. To give it one:\n  1. Remove ${flags.name} from T3 Connect in the app, or from your Tailscale machines. Skipping this leaves both copies reachable.\n  2. Run \`roamspace connect ${flags.name}\` again with --for or --tailscale.\n  3. If a device still shows it as offline, press Reconnect.`,
           );
-        // Last, because this can end with an error.
-        yield* tellDocker(host, flags.name, isAsked(flags.docker));
+        yield* tellDocker(host, flags.name);
       }),
     ),
   ),
@@ -374,17 +333,9 @@ const tellEnded = (extra: ReadonlyArray<Rental>) =>
     ? Effect.void
     : Console.log(`  Its extra machines end too: ${extra.map(labelOf).join(", ")}.`);
 
-const leaveVolumesFlag = Flag.Boolean("leave-volumes").pipe(
-  Flag.withDescription(
-    "Also if it has volumes of Docker from before 0.19.0 that are in no save yet, such as where Docker does not work. They stay on this machine.",
-  ),
-  Flag.withDefault(false),
-);
-
 const releaseCommand = Command.make("release", {
   ...homeFlag,
   name: nameArgument,
-  leaveVolumes: leaveVolumesFlag,
 }).pipe(
   Command.withDescription("Save a workspace, stop it here, and let any of your machines run it."),
   Command.withHandler((flags) =>
@@ -393,8 +344,7 @@ const releaseCommand = Command.make("release", {
       Effect.fnUntraced(function* (machine) {
         yield* checkName(flags.name);
         const extra = yield* extraOf(machine, flags.name);
-        const host = yield* machine.host;
-        yield* host.release(flags.name, flags.leaveVolumes);
+        yield* (yield* machine.host).release(flags.name);
         yield* Console.log(`✓ ${flags.name} is saved and released.`);
         yield* tellEnded(extra);
       }),
@@ -512,7 +462,6 @@ const moveCommand = Command.make("move", {
   machine: Argument.String("machine").pipe(
     Argument.withDescription("A machine added with `roamspace machine add`."),
   ),
-  leaveVolumes: leaveVolumesFlag,
 }).pipe(
   Command.withDescription("Release a workspace here and start it on another of your machines. Its extra machines end."),
   Command.withHandler((flags) =>
@@ -527,20 +476,14 @@ const moveCommand = Command.make("move", {
             `There is no machine named ${flags.machine}. Known: ${Object.keys(peers).join(", ") || "none"}.`,
           );
         const host = yield* machine.host;
-        const pass = (output: string) =>
-          Effect.forEach(warningsOf(output), (line) => Console.log(`On ${flags.machine}: ${line}`), { discard: true });
         const { record } = yield* host.status(flags.name);
         // Building an image takes minutes. Do it while the workspace still runs here.
-        if (record) {
-          // Without a word, one of before 0.19.0 does not look at Docker.
-          const docker = record.docker === undefined ? "" : record.docker ? "--docker " : "--no-docker ";
-          yield* pass(yield* runOn(peer.target, `${peer.command} prepare ${docker}${quote(record.image)}`));
-        }
+        if (record) yield* runOn(peer.target, `${peer.command} prepare ${quote(record.image)}`);
         const extra = yield* extraOf(machine, flags.name);
-        yield* host.release(flags.name, flags.leaveVolumes);
+        yield* host.release(flags.name);
         yield* Console.log(`✓ Saved. Starting on ${flags.machine}…`);
         yield* tellEnded(extra);
-        const output = yield* runOn(peer.target, `${peer.command} start ${flags.name}`).pipe(
+        yield* runOn(peer.target, `${peer.command} start ${flags.name}`).pipe(
           Effect.tapError(() =>
             // Refused if it did start there and only the connection was lost.
             host.start({ name: flags.name }).pipe(
@@ -553,7 +496,6 @@ const moveCommand = Command.make("move", {
           ),
         );
         yield* Console.log(`✓ ${flags.name} is running on ${flags.machine}.`);
-        yield* pass(output);
       }),
     ),
   ),
@@ -1673,15 +1615,10 @@ const refreshCommand = Command.make("refresh", homeFlag).pipe(
 const prepareCommand = Command.make("prepare", {
   ...homeFlag,
   image: Argument.String("image"),
-  docker: dockerFlag.pipe(Flag.withDefault(true)),
 }).pipe(
   Command.unlisted,
   Command.withHandler((flags) =>
-    withMachine(flags, (machine) =>
-      Effect.flatMap(machine.prepareImage(flags.image, flags.docker), (missing) =>
-        missing === null ? Effect.void : warn(`Docker will not work in a workspace there, and all else does. ${missing}`),
-      ),
-    ),
+    withMachine(flags, (machine) => machine.prepareImage(flags.image)),
   ),
 );
 
