@@ -4,7 +4,7 @@ This is what happens inside. To use roamspace, you only need the [guide](guide.m
 
 [Parts](#the-parts) · [The disk](#the-disk-of-a-workspace) · [Docker](#docker-beside-a-workspace) · [Ownership](#one-owner-at-a-time) · [Old saves](#restoring-and-deleting-old-saves) ·
 [Moving](#moving) · [Extra machines](#extra-machines) ·
-[Relay](#commands-where-only-you-can-log-in) · [Root and screens](#root-and-screens) · [Limits](#limits) · [Security](#security)
+[Relay](#commands-where-only-you-can-log-in) · [Root and screens](#root-and-screens) · [Memory](#memory) · [Limits](#limits) · [Security](#security)
 
 ## The parts
 
@@ -261,6 +261,14 @@ Agents are root in the container, and nothing on your machine:
   session for 30 minutes, because T3 Code ends an agent that does nothing for two minutes. Meanwhile, new shells do not get
   it. Then the browser gets time to write down its sign-ins, and what the agent's shell showed on the screen ends too. Other
   agents, tmux and programs without a window there are left alone.
+
+## Memory
+
+- **One limit for all.** The containers of roamspace on a machine are in one group of `systemd`, `roamspace.slice`, with 90% of the memory.
+  With a limit for each workspace, two of them could still fill the machine.
+- **At the limit, one program ends, and not its container.** T3 Code gives its agents, and all that they start, a higher score for that
+  than it has itself. The Docker of a workspace gets the same one, and a container that the machine lends a higher one. So those go first.
+- **Another limit?** `systemctl --user edit roamspace.slice`, with `MemoryMax=` under `[Slice]`. roamspace leaves that alone.
 
 ## Limits
 

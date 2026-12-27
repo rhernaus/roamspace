@@ -1,4 +1,4 @@
-/** What roamspace deletes by itself on a machine, with an engine that only writes down what it is asked. */
+/** What roamspace deletes by itself on a machine, and which group its containers are in. With an engine that only writes down what it is asked. */
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
@@ -12,6 +12,7 @@ import { makeAsks } from "../src/asks.ts";
 import * as WorkspaceContainers from "../src/Containers.ts";
 import { HELPER_IMAGE, imageForT3, localImage } from "../src/image.ts";
 import * as ProcessRunner from "../src/ProcessRunner.ts";
+import * as T3 from "../src/t3.ts";
 
 let root = "";
 beforeEach(() => void (root = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "tidy-"))));
@@ -69,5 +70,38 @@ it.live("images and programs of older versions go, but not what is needed, the v
     // Without --force, the engine keeps what a container uses.
     assert.deepStrictEqual(ran.filter((line) => line.startsWith("rmi")), [made("b"), made("c"), helper("f")].map((tag) => `rmi ${tag}`));
     assert.deepStrictEqual(ran.filter((line) => line.includes("rm -rf")).map((line) => line.split(" ").at(-1)), [`${root}/programs/2222222222222222`]);
+  }),
+);
+
+it.live("all containers are in the group with the limit, if systemd makes the groups", () =>
+  Effect.gen(function* () {
+    for (const manager of ["systemd", "cgroupfs"]) {
+      const spec = { id: "one", name: "one", image: "own:1", directory: `${root}/${manager}`, tmp: `${root}/tmp`, docker: true };
+      const runtime = NodePath.join(spec.directory, "state", ...T3.RUNTIME);
+      let state = "";
+      const ran = yield* use(
+        (args) => {
+          if (args.startsWith("info ")) return manager;
+          if (args === "start roamspace-one") {
+            NodeFS.mkdirSync(NodePath.dirname(runtime), { recursive: true });
+            NodeFS.writeFileSync(runtime, "");
+            state = "roamspace-one\trunning";
+          }
+          if (args.startsWith("ps ")) return args.includes("label=roamspace-lent") ? "" : state;
+          return args.startsWith("port ") ? "127.0.0.1:2200" : "";
+        },
+        (containers) =>
+          Effect.gen(function* () {
+            yield* containers.launch(spec);
+            yield* containers.attachDocker(spec);
+            yield* containers.lend({ machine: "roamspace-0", host: "h", image: "own:1", address: "127.0.0.1", seconds: 1, idleMinutes: 1, publicKey: "k", memoryBytes: 1 });
+          }),
+      );
+      const started = ran.filter((line) => /^(create|run -d) /u.test(line));
+      assert.lengthOf(started, 3);
+      for (const line of started) assert.strictEqual(line.includes("--cgroup-parent=roamspace.slice"), manager === "systemd", line);
+      // A build in Docker ends before T3 Code does.
+      assert.include(started[1], "--oom-score-adj=300");
+    }
   }),
 );

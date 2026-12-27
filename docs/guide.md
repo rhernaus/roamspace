@@ -789,6 +789,10 @@ about each problem. Agents can run `workspace-doctor`. If saves fail, the last o
 The service `roamspace` on each machine runs `roamspace run`, which keeps the workspaces running and saves them. Its log is in
 `journalctl --user -u roamspace`.
 
+**When memory is full:** all workspaces on a machine together can use 90% of its memory, with their Docker and [what the machine
+lends](#lend-your-own-machines). The rest is for the machine itself. At that limit, the system ends the program that takes the most,
+such as a build. The workspace and T3 Code go on.
+
 ## Make room on a machine
 
 **Old copies of workspaces** stay when one moves away or is [continued elsewhere](#when-a-machine-is-lost). `roamspace list` shows
@@ -867,7 +871,7 @@ Otherwise, first run `podman unshare rm -rf ~/.roamspace/workspaces`, because it
 
 ```sh
 systemctl --user disable --now roamspace
-rm -r ~/.roamspace ~/.local/bin/roamspace ~/.config/systemd/user/roamspace.service
+rm -r ~/.roamspace ~/.local/bin/roamspace ~/.config/systemd/user/roamspace.{service,slice}
 ```
 
 **Does this machine keep the storage?** Then this also deletes the saves of all your workspaces, so first

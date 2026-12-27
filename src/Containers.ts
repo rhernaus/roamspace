@@ -238,6 +238,13 @@ const SYSTEM_CALLS = {
  * slow. Each place stops at once if the container has ended.
  */
 const UNTIL_READY = 1200;
+/**
+ * The group of systemd that all containers of roamspace on a machine are in. Machine.ts gives it a limit for its memory, so that
+ * they cannot take all of it, however many there are. A program ends then, and not its container.
+ */
+export const SLICE = "roamspace.slice";
+/** T3 Code gives this to its agents, and all that they start. When the memory is full, the system ends those first, and not T3 Code. */
+const LIKE_AGENTS = "--oom-score-adj=300";
 /** What the images are called that are made here. An owner can have others with `roamspace` in their name. */
 const MADE_HERE = [/^localhost\/roamspace:.+-[0-9a-f]{10}$/u, /^localhost\/roamspace-docker:[0-9a-f]{10}$/u];
 const LENT = "-lent";
@@ -277,6 +284,13 @@ const make = Effect.fn("WorkspaceContainers.make")(function* (options: Container
       return yield* new ContainerError({ operation, detail: result.stderr.trim().slice(-400) });
     return result.stdout.trim();
   });
+
+  /** Without systemd, Podman refuses a container that asks for a group of it. */
+  const inSlice = Effect.suspend(() =>
+    podman
+      ? Effect.map(call("tell how it divides memory", ["info", "--format", "{{.Host.CgroupManager}}"]), (manager) => (manager === "systemd" ? [`--cgroup-parent=${SLICE}`] : []))
+      : Effect.succeed([]),
+  );
 
   /** For use in a container, where another user may read them. */
   const writeFiles = (
@@ -434,7 +448,7 @@ const make = Effect.fn("WorkspaceContainers.make")(function* (options: Container
     yield* Effect.ignore(fs.remove(socket, { force: true }));
     const volumes = path.join(directory, "volumes");
     yield* fs.makeDirectory(volumes, { recursive: true }).pipe(Effect.mapError((cause) => failed(cause.message)));
-    const flags = yield* helperFlags;
+    const flags = [...(yield* helperFlags), ...(yield* inSlice), LIKE_AGENTS];
     yield* call("start Docker", [
       "run",
       "-d",
@@ -623,7 +637,7 @@ const make = Effect.fn("WorkspaceContainers.make")(function* (options: Container
     // Podman makes files in `/dev`. If an agent left a link there, that would be in a folder of this machine.
     yield* runAsRoot("start the workspace: its /dev is not a folder", ["sh", "-c", '[ ! -L "$1" ] && [ -d "$1" ]', "sh", path.join(spec.directory, "system/dev")]);
     const programs = programsOf(spec.image);
-    const groups = yield* rights;
+    const groups = [...(yield* rights), ...(yield* inSlice)];
     const extra = spec.devices === true ? yield* devices : undefined;
     // Written again once this start is ready. A crash or a restore leaves an older one.
     const state = path.join(spec.directory, "state");
@@ -892,7 +906,7 @@ const make = Effect.fn("WorkspaceContainers.make")(function* (options: Container
   const lend: WorkspaceContainers["Service"]["lend"] = Effect.fn("WorkspaceContainers.lend")(
     function* ({ machine, host, image, address, seconds, idleMinutes, publicKey, memoryBytes }) {
       const operation = "start a container to lend";
-      const allowed = yield* rights;
+      const allowed = [...(yield* rights), ...(yield* inSlice)];
       yield* endLent(machine);
       // Without this, it could reach the other containers here, also those for other workspaces. With Podman,
       // each is alone already.

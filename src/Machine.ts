@@ -150,6 +150,11 @@ const Problem = Schema.Struct({ detail: Schema.optionalKey(Schema.String), docke
 
 const SERVICE = "roamspace.service";
 const STORAGE_SERVICE = "roamspace-storage.service";
+/**
+ * For all workspaces here together, with their Docker and what this machine lends. The rest stays free for the machine itself, which
+ * otherwise stops answering. An owner who wants another limit has `systemctl --user edit` for that.
+ */
+const SLICE_UNIT = "[Unit]\nDescription=roamspace: the workspaces\n\n[Slice]\nMemoryMax=90%\n";
 const TIDY_EVERY = "1 hour";
 /** The questions that src/saved.ts answers. */
 const SAVED: ReadonlySet<string> = new Set(["save", "saves", "restore", "restored"]);
@@ -1415,9 +1420,18 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
     return { hear: saveAsks.hear(name, id), forget: saveAsks.forget(name, id) };
   });
 
+  /** Containers that are in it already get the limit at once. */
+  const limitMemory = Effect.gen(function* () {
+    const unit = path.join(NodeOS.homedir(), ".config/systemd/user", WorkspaceContainers.SLICE);
+    if ((yield* Effect.orElseSucceed(fs.readFileString(unit), () => "")) === SLICE_UNIT) return;
+    yield* storeText(unit, SLICE_UNIT);
+    yield* succeeds(["systemctl", "--user", "daemon-reload"]);
+  });
+
   const run = Effect.gen(function* () {
     const ports = yield* built;
     const workspaces = Context.get(ports, WorkspaceHost.WorkspaceHost);
+    yield* Effect.catch(limitMemory, (error) => Effect.logWarning(error.message));
     yield* Effect.gen(function* () {
       const images: Array<string> = [];
       for (const name of yield* workspaces.local) {

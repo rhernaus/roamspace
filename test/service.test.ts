@@ -141,6 +141,8 @@ it.effect(
         // The version before stays, for who goes back to it.
         yield* until(() => commands.some((one) => one.startsWith("docker rmi")));
         assert.deepStrictEqual(commands.filter((one) => one.startsWith("docker rmi")), ["docker rmi localhost/roamspace:9-1111111111"]);
+        assert.include(NodeFS.readFileSync(NodePath.join(home, ".config/systemd/user/roamspace.slice"), "utf8"), "MemoryMax=90%");
+        assert.include(commands, "systemctl --user daemon-reload");
 
         yield* (yield* machine.policy).write({ days: 3, daily: 0, monthly: 0 });
         // Only those of the last three days stay, and the one before.
