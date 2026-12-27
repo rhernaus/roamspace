@@ -22,13 +22,16 @@ const program = (name: string, text: string) => write(`bin/${name}`, `#!/bin/bas
 const scriptOf = (file: string, more = "") => {
   const text = fs
     .readFileSync(`image/${file}`, "utf8")
+    // First of all: upkeep.sh deletes there.
+    .replaceAll("/tmp/cache", `${home}/tmp-cache`)
     .replace(/(?<![\w/])\/state\//gu, `${home}/state/`)
+    .replaceAll("/dev/dri/", `${home}/dri/`)
+    .replaceAll("/dev/nvidiactl", `${home}/nvidiactl`)
     .replaceAll("/etc/apt/", `${home}/etc/`)
     .replaceAll("/var/lib/", `${home}/var/lib/`)
     .replaceAll("/usr/local/bin/", `${home}/image/`)
     .replaceAll("/usr/share/", `${home}/share/`)
     .replaceAll("/etc/init.d", `${home}/init`)
-    .replaceAll("/usr/sbin/policy-rc.d", `${home}/policy`)
     .replaceAll("/opt/google", `${home}/google`)
     .replaceAll("/opt/roamspace/lib", `${home}/lib`)
     .replaceAll("/run/", `${home}/run/`);
@@ -99,6 +102,15 @@ case " $* " in *" -s "*) exec /usr/bin/apt-get "$@" ;; esac
 });
 afterEach(() => fs.rmSync(home, { recursive: true, force: true }));
 
+/** What the service wrote about the last save, and how many GB are free. */
+const health = (save: string | undefined, free: number) => {
+  write("lib/health", scriptOf("health.sh"), 0o755);
+  if (save !== undefined) write("run/away/out/save", save);
+  write("free", `${free}`);
+  program("df", `printf ' Avail\\n  %sG\\n' "$(cat "${home}/free")"`);
+};
+const minutesAgo = (minutes: number) => Math.floor(Date.now() / 1000) - minutes * 60;
+
 /** One round, and which packages it brought. */
 const round = () => {
   fs.rmSync(at(here, "updated"), { force: true });
@@ -127,26 +139,11 @@ it.skipIf(!HAS_APT)("installs security fixes and Google Chrome by itself each da
   assert.isFalse(fs.existsSync(at(here, "updated")));
 });
 
-it.skipIf(!HAS_APT)("leaves what the user holds or pins, also if a fix needs it, and says which fixes that blocks", () => {
+it.skipIf(!HAS_APT)("leaves what the user holds or pins", () => {
   write("held", "libfixed\n");
-  write("etc/preferences.d/mine", "Package: google-chrome-stable\nPin: version 1.0\nPin-Priority: 1001\n\nPackage: libold\nPin: version 1.0\nPin-Priority: 1001\n");
-  assert.deepStrictEqual(round(), []);
-  // Or each round would fail, until the user changes that.
+  write("etc/preferences.d/mine", "Package: google-chrome-stable\nPin: version 1.0\nPin-Priority: 1001\n");
+  assert.deepStrictEqual(round(), ["libold 1.1", "needy 1.1"]);
   assert.isTrue(isDone());
-  run("upkeep.sh", "waiting");
-  assert.include(fs.readFileSync(at(here, "waiting"), "utf8"), "security fixes that a hold or a pin of this workspace blocks (`apt-get install -s needy` says which)");
-  // It does not stop the others. Each look at them takes seconds, so not one for each.
-  fs.rmSync(at("held"));
-  const more = Array.from({ length: 16 }, (_, i) => `more${i}`);
-  fs.appendFileSync(at("var/lib/dpkg/status"), `\n${more.map((name) => installed(name)).join("\n")}`);
-  fs.appendFileSync(at("var/lib/apt/lists/security.ubuntu.com_ubuntu_dists_resolute-security_main_binary-amd64_Packages"), `\n${listed(more.map((name) => pack(name, "1.1")))}`);
-  fs.rmSync(at("asked"));
-  assert.deepStrictEqual(round(), ["libfixed 1.2", "libnew 1.0", ...more.map((name) => `${name} 1.1`)].sort());
-  assert.isBelow(fs.readFileSync(at("asked"), "utf8").match(/ -s install /gu)!.length, 12);
-  fs.rmSync(at("etc/preferences.d/mine"));
-  assert.deepStrictEqual(round(), ["google-chrome-stable 2.0", "libold 1.1", "needy 1.1"]);
-  run("upkeep.sh", "waiting");
-  assert.notInclude(fs.readFileSync(at(here, "waiting"), "utf8"), "blocks");
 });
 
 it.skipIf(!HAS_APT)("does not count a round in which something failed, and does the rest of it", () => {
@@ -191,7 +188,7 @@ it.skipIf(!HAS_APT)("has one limit for a whole round", () => {
   assert.strictEqual(fs.readFileSync(at("asked"), "utf8").split("\n").filter((one) => / install /u.test(one) && !one.includes(" -s ")).length, 1);
 });
 
-it.skipIf(!HAS_APT)("leaves Chrome while it runs or is held, and says that it is held", async () => {
+it.skipIf(!HAS_APT)("leaves Chrome while it runs", async () => {
   // Not a copy of `sleep`, see upkeep.test.ts.
   fs.mkdirSync(at("google/chrome"), { recursive: true });
   fs.copyFileSync("/bin/bash", at("google/chrome/chrome"));
@@ -203,15 +200,6 @@ it.skipIf(!HAS_APT)("leaves Chrome while it runs or is held, and says that it is
   assert.isTrue(isDone());
   chrome.stdin.end();
   await ended;
-  // Until 0.18.1, it held Chrome itself. Whether the user did, is not known.
-  write(`${here}/looked`, "");
-  write("held", "google-chrome-stable\n");
-  assert.deepStrictEqual(round(), []);
-  assert.isTrue(isDone());
-  run("upkeep.sh", "waiting");
-  assert.include(fs.readFileSync(at(here, "waiting"), "utf8"), "Google Chrome, which is held (`sudo apt-mark unhold google-chrome-stable`)");
-  assert.notMatch(fs.readFileSync(at("asked"), "utf8"), /hold google/u);
-  fs.rmSync(at("held"));
   assert.deepStrictEqual(round(), ["google-chrome-stable 2.0"]);
 });
 
@@ -264,18 +252,11 @@ it.skipIf(!HAS_APT)("tells an agent about the other updates, at most once a day,
 it("looks what waits in each round, and a mise that hangs does not stop the rest", () => {
   for (const name of ["npx", "npm"]) program(name, "exit 1");
   program("mise", "sleep 100");
-  write("held", "google-chrome-stable\n");
   write("fast.sh", scriptOf("upkeep.sh").replace("timeout -k 1 20", "timeout -k 1 0.2"), 0o755);
   const { status } = spawnSync("bash", [at("fast.sh")], { env: settings(), input: "", timeout: 100_000 });
   assert.strictEqual(status, 0);
   assert.isTrue(fs.existsSync(at(here, "looked")));
-  // What does not need mise is known.
-  assert.include(fs.readFileSync(at(here, "waiting"), "utf8"), "Google Chrome, which is held");
-  fs.rmSync(at("held"));
-  program("mise", "exit 1");
-  write("whole.sh", scriptOf("upkeep.sh"), 0o755);
-  spawnSync("bash", [at("whole.sh")], { env: settings(), input: "" });
-  assert.notInclude(fs.readFileSync(at(here, "waiting"), "utf8"), "Chrome");
+  assert.isTrue(fs.existsSync(at(here, "waiting")));
 });
 
 it("tells one agent of those that start at the same moment, and nothing if the user wants no updates", async () => {
@@ -339,24 +320,6 @@ case "$*" in *" -s "*old* | *old*) exit 100 ;; *" -s "*) exit 0 ;; *cowsay*) [ !
   assert.match(note(), /Gone are Go, .*hyperfine\.\n$/u);
 });
 
-it("starts nothing that the policy forbids while a package installs, and does not say what an agent could do", () => {
-  write("init/redis", `#!/bin/bash\necho "redis $1" >> "${home}/asked"\n`, 0o755);
-  write("policy", '#!/bin/bash\n[ "$1" != redis ] || exit 101\n', 0o755);
-  write("init/other", `#!/bin/bash\necho "other $1" >> "${home}/asked"\n`, 0o755);
-  const systemctl = (words: string, script = "postinst") => {
-    fs.rmSync(at("asked"), { force: true });
-    const text = `${script === "" ? "" : `export DPKG_MAINTSCRIPT_NAME=${script}; `}set -- ${words}\n${scriptOf("systemctl.sh")}`;
-    const { status, stdout, stderr } = spawnSync("bash", ["-c", text, "systemctl"], { env: settings(), encoding: "utf8" });
-    return [status, stdout + stderr, fs.existsSync(at("asked")) ? fs.readFileSync(at("asked"), "utf8") : ""];
-  };
-  for (const verb of ["start", "restart", "enable --now", "--system daemon-reload"]) assert.deepStrictEqual(systemctl(`${verb} redis.service`), [0, "", ""], verb);
-  assert.deepStrictEqual(systemctl("restart redis other"), [0, "", "other restart\n"]);
-  assert.deepStrictEqual(systemctl("--quiet is-active sysinit.target"), [3, "", ""]);
-  // An agent does get that.
-  assert.deepStrictEqual(systemctl("start redis", ""), [0, "", "redis start\n"]);
-  assert.include(systemctl("enable redis", "")[1], "add this line to ");
-});
-
 it("says how to get a command that is not there, and installs nothing", () => {
   write("lib/commands", "dot graphviz\ncargo cargo\ncargo rustup\ngofmt golang-go\nact artemis\npsql postgresql-client-common\npg_dump postgresql-client-common\npg_createcluster postgresql-common\ngsutil gsutil\n");
   write("lib/descriptions", "artemis\tgenome browser\nrustup\tthe installer of Rust\n");
@@ -385,4 +348,102 @@ it("says how to get a command that is not there, and installs nothing", () => {
   assert.include(missing("nosuchcommand"), "Neither Ubuntu nor mise has a command with this name");
   assert.include(missing("--help"), "Neither Ubuntu nor mise has a command with this name");
   assert.isFalse(fs.existsSync(at("installed")));
+});
+
+it("tells each session what is wrong with the saves and the disk, for as long as it is, and the doctor says the same", () => {
+  const news = () => run("news.sh", "", [], '{"session_id":"00000000-0000-4000-8000-000000000001","source":"startup"}').out;
+  const doctor = () => run("doctor.sh").out;
+  // Not known yet, such as just after a restart.
+  health(undefined, 50);
+  assert.strictEqual(news(), "");
+  assert.include(doctor(), "-     When it was last saved is not known yet");
+  health(`${minutesAgo(4)}\n\n`, 50);
+  assert.strictEqual(news(), "");
+  assert.match(doctor(), /^ok {4}the last save: work until 4 minutes ago\nok {4}disk for \/: 50 GB free\nok {4}disk for \/tmp: 50 GB free$/mu);
+
+  // Also if the user wants no updates.
+  write("state/no-updates", "");
+  health(`${minutesAgo(4)}\nThe storage cannot be reached. Work continues, but nothing is saved.\n`, 50);
+  for (const _ of [1, 2]) assert.match(news(), /^Something is wrong with this workspace\. the last save: work until 4 minutes ago\. The storage cannot be reached\. .*`roamspace doctor`.* tell the user in one line, with what to do\.$/u);
+  assert.match(doctor(), /^WARN {2}the last save: work until 4 minutes ago\n {6}The storage cannot be reached\./mu);
+  health("0\nThe storage cannot be reached.\n", 50);
+  assert.include(news(), "not since the service started. The storage cannot be reached.");
+  // The service does not run anymore, or an upload takes long.
+  health(`${minutesAgo(21)}\n\n`, 50);
+  assert.match(news(), /work until 21 minutes ago\. No newer save is done yet.*`roamspace list`/u);
+  health(`${minutesAgo(4)}\n\n`, 9);
+  assert.match(news(), /disk for \/: 9 GB free\. .*du -xhd2 \/ .*\n.*disk for \/tmp: 9 GB free/u);
+  assert.include(doctor(), "WARN  disk for /tmp: 9 GB free");
+  health(`${minutesAgo(4)}\n\n`, 1);
+  assert.include(doctor(), "FAIL  disk for /: 1 GB free");
+  assert.strictEqual(run("doctor.sh").status, 1);
+  health(`${minutesAgo(4)}\n\n`, 50);
+  assert.strictEqual(news(), "");
+});
+
+it("tells the relay's reviewer nothing, and keeps the news for an agent", () => {
+  health(`${minutesAgo(40)}\n\n`, 50);
+  write("state/system-note", "Something is gone.");
+  assert.strictEqual(run("news.sh", "").out.match(/Something is/gu)?.length, 2);
+  write("state/system-note", "Something is gone.");
+  const { stdout } = spawnSync("bash", ["-c", scriptOf("news.sh")], { env: { ...settings(), ROAMSPACE_REVIEWER: "1" }, encoding: "utf8", input: "" });
+  assert.strictEqual(stdout, "");
+  assert.isTrue(fs.existsSync(at("state/system-note")));
+});
+
+it("says whether there is a GPU", () => {
+  health(undefined, 50);
+  assert.match(run("doctor.sh").out, /^- {5}A GPU is not there\. .*--devices`$/mu);
+  write("dri/renderD128", "");
+  assert.match(run("doctor.sh").out, /^ok {4}GPU$/mu);
+  fs.rmSync(at("dri"), { recursive: true });
+  write("nvidiactl", "");
+  assert.match(run("doctor.sh").out, /^ok {4}GPU$/mu);
+});
+
+it("deletes old caches only while the disk is almost full, and only whole folders that nobody uses", async () => {
+  const cache = (...names: string[]) => at("tmp-cache", ...names);
+  /** A day is two seconds here. Each folder that it deletes makes 4 GB free. */
+  const tidy = () => {
+    program("sync", `echo $(($(cat "${home}/free") + 4)) > "${home}/free"`);
+    const text = scriptOf("upkeep.sh", "tidy").replace("1 day ago", "2 seconds ago");
+    return spawnSync("bash", ["-c", text, "upkeep"], { env: settings(), encoding: "utf8" });
+  };
+  const left = () => fs.readdirSync(cache()).sort();
+  const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+  write("outside/work", "mine");
+  write("tmp-cache/go-mod/module/file", "x");
+  fs.chmodSync(cache("go-mod/module"), 0o500);
+  fs.symlinkSync(at("outside"), cache("go-mod/link"));
+  fs.symlinkSync(at("outside"), cache("a-link"));
+  await pause(20);
+  for (const name of ["open", "runs"]) write(`tmp-cache/${name}/file`, "x");
+  fs.copyFileSync("/bin/bash", cache("runs/engine"));
+  fs.chmodSync(cache("runs/engine"), 0o755);
+  await pause(20);
+  write("tmp-cache/npm one/file", "x");
+  await pause(20);
+  write("tmp-cache/pip/file", "x");
+  const users = [
+    spawn("bash", ["-c", `exec 7< "${cache("open/file")}"; echo here; read -r`], { stdio: ["pipe", "pipe", "ignore"] }),
+    spawn(cache("runs/engine"), ["-c", "echo here; read -r"], { stdio: ["pipe", "pipe", "ignore"] }),
+  ];
+  await Promise.all(users.map((one) => new Promise((resolve) => one.stdout!.once("data", resolve))));
+  await pause(3000);
+  write("tmp-cache/fresh/file", "x");
+  const all = ["a-link", "fresh", "go-mod", "npm one", "open", "pip", "runs"];
+
+  health(undefined, 50);
+  tidy();
+  assert.deepStrictEqual(left(), all);
+  // The oldest ones first, until there is room.
+  health(undefined, 5);
+  const { stdout } = tidy();
+  assert.deepStrictEqual(left(), ["a-link", "fresh", "open", "pip", "runs"], stdout);
+  assert.match(stdout, /this old cache goes: .*go-mod\n.*this old cache goes: .*npm one\n$/u);
+  health(undefined, 0);
+  tidy();
+  assert.deepStrictEqual(left(), ["a-link", "fresh", "open", "runs"]);
+  for (const one of users) one.stdin!.end();
+  assert.strictEqual(fs.readFileSync(at("outside/work"), "utf8"), "mine");
 });

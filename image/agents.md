@@ -5,7 +5,8 @@ It can stop between turns and continue on another machine.
 
 - **What stays:** every file, wherever it is, as on any computer. Only `/tmp` is empty after a restart or a move, and running
   programs stop. Most caches are in `/tmp/cache`. Put there what you can make again and is large, such as build output: all
-  else is saved every few minutes. What must run after each start: put it in `/state/startup.sh`, which runs as root.
+  else is saved every few minutes. If the disk is almost full, folders there that nobody wrote to for a day are deleted.
+  What must run after each start: put it in `/state/startup.sh`, which runs as root.
 - **Where things are:** your home folder is `/state/home`, and projects go in `/state/workspaces`.
 - **Do not break the workspace:** T3 Code itself runs here, on port 3773. Never kill programs by name, such as
   `pkill node`. Stop only what you started. Leave `/state/t3` alone.

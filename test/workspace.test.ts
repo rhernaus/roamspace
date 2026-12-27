@@ -253,6 +253,9 @@ describe.skipIf(IMAGE === undefined || DISK === undefined)("a workspace", () => 
     assert.strictEqual(sh("ls /tmp/gone /run/lost /usr/bin/tree 2> /dev/null; tail -1 /usr/local/lib/node_modules/npm/README.md; command -v figlet"), "# mine\n/usr/bin/figlet");
     // The programs of roamspace come from this machine, whatever someone puts in their place.
     assert.notStrictEqual(inside("sudo", "sh", "-c", "echo x > /opt/roamspace/bin/away").status, 0);
+    // Also the Claude Code that judges what an agent wants to run on the user's machine.
+    assert.notStrictEqual(inside("sudo", "sh", "-c", "echo x > /opt/roamspace/lib/claude").status, 0);
+    assert.match(sh("sudo mv /usr/local/bin/claude /usr/local/bin/claude.away; env -i HOME=/tmp /opt/roamspace/lib/claude --version; sudo mv /usr/local/bin/claude.away /usr/local/bin/claude"), /Claude Code/u);
     assert.strictEqual(sh("sudo rm -r /usr/local/bin/away; away --help | head -1 | cut -c1-6"), "Usage:");
   });
 
@@ -533,7 +536,8 @@ describe.skipIf(IMAGE === undefined || DISK === undefined)("a workspace", () => 
   });
 
   it("tells an agent about a newer version, once a day, and not if the user said no", () => {
-    const news = () => sh("/opt/roamspace/lib/news");
+    // What is wrong comes each time, and this disk can be small.
+    const news = () => sh("/opt/roamspace/lib/news | grep -v '^Something is wrong' || true");
     sh("rm /state/no-updates");
     assert.match(fs.readFileSync(path.join(asks.folders("demo").out, "version"), "utf8"), /^\d+\.\d+\.\d+\n$/u);
     const newest = (version: string) => sh(`mkdir -p /state/home/.local/state/roamspace; echo ${version} > /state/home/.local/state/roamspace/newest`);

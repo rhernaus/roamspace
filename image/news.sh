@@ -1,5 +1,7 @@
 #!/bin/bash
 # When a session of an agent starts or goes on. Claude Code and Codex say on the input which one that is.
+# The relay's reviewer is no agent of the user. It must not hear this, or use up what others have to hear. See src/relay.ts.
+[ -z "${ROAMSPACE_REVIEWER:-}" ] || exit 0
 # Did the workspace restart since this session was here? The folder is gone after that, like all that ran.
 here=/run/user/$(id -u)/sessions
 read -r session source < <(timeout 2 jq -r '"\(.session_id) \(.source)"' 2> /dev/null)
@@ -9,6 +11,10 @@ if [[ $session =~ ^[A-Za-z0-9-]{8,64}$ ]]; then
   fi
   mkdir -p "$here" && touch "$here/$session"
 fi
+# Each session hears what is wrong, for as long as it is. A line more in health.sh is also told here.
+while IFS=$'\t' read -r state about todo; do
+  case $state in WARN | FAIL) echo "Something is wrong with this workspace. $about. $todo At the end of your next reply, tell the user in one line, with what to do." ;; esac
+done < <(/opt/roamspace/lib/health)
 # Of sessions that start at the same moment, only one hears the rest.
 said=/state/home/.config/roamspace waiting=/state/home/.local/state/roamspace/waiting
 mkdir -p $said && exec 9> $said/lock && flock 9 || exit 0

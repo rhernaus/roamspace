@@ -58,7 +58,7 @@ const ask = async (question, slow) => {
   } catch (error) {
     throw new Failure(
       error.code === "ENOENT"
-        ? "This workspace cannot ask for that yet. The user has to restart it once."
+        ? "This workspace cannot ask for that yet. The user has to restart it once, on the machine: `roamspace restart`."
         : `This cannot ask the service from here (${error.code}). A thread without full access cannot.`,
     );
   }
@@ -81,7 +81,7 @@ const ask = async (question, slow) => {
     if (Date.now() - heard > SILENT_MS) {
       const waiting = fs.existsSync(file);
       fs.rmSync(file, { force: true });
-      throw new Failure(`The service on the user's machine does not answer.${waiting ? " Nothing happened." : ""}`);
+      throw new Failure(`The service on the user's machine does not answer.${waiting ? " Nothing happened." : ""} Try again in a minute. If that does not help, the user can look on the machine: \`roamspace doctor\`.`);
     }
     if (!told && Date.now() - start > TELL_MS) say(slow);
     told ||= Date.now() - start > TELL_MS;

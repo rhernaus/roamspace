@@ -312,7 +312,7 @@ const put = (question) => {
   } catch (error) {
     throw new Failure(
       error.code === "ENOENT"
-        ? "this workspace cannot ask for machines yet. The owner has to restart it once."
+        ? "this workspace cannot ask for machines yet. The user has to restart it once, on the machine: `roamspace restart`."
         : `cannot ask for machines from here (${error.code}). A thread without full access cannot.`,
     );
   }
@@ -334,7 +334,7 @@ const ask = async (question) => {
       fs.rmSync(file, { force: true });
       throw new Failure(
         waiting
-          ? "the service on the owner's machine does not answer. Nothing happened."
+          ? "the service on the owner's machine does not answer. Nothing happened. Try again in a minute. If that does not help, the user can look there: `roamspace doctor`."
           : "the service on the owner's machine takes long to answer. See `away --status` before you ask again.",
       );
     }

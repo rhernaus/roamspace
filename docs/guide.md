@@ -747,7 +747,8 @@ roamspace doctor
 ```
 
 `doctor` checks this machine, each disk that roamspace uses, and the workspaces on it. It changes nothing, and says what to do
-about each problem. Agents can run `workspace-doctor`. See also the [known problems](known-problems.md).
+about each problem. Agents can run `workspace-doctor`. If saves fail, the last one is more than 20 minutes old, or the disk has less than
+10 GB left, each agent hears that at the start of a session, and tells you. See also the [known problems](known-problems.md).
 
 The service `roamspace` on each machine runs `roamspace run`, which keeps the workspaces running and saves them. Its log is in
 `journalctl --user -u roamspace`.
@@ -787,7 +788,8 @@ and T3 Code.
 
 The image has Google Chrome, as `google-chrome` and `chromium`. A project that asks Playwright for `channel: "chrome"` gets
 that one. Playwright's own browser belongs to its version. A workspace downloads the newest one a few minutes after its
-start. If a project needs another version, run `npx playwright install chromium` in it, and again after a restart or a move.
+start, if the disk has at least 10 GB free. If a project needs another version, run `npx playwright install chromium` in it, and
+again after a restart or a move, or if the disk was almost full: then old caches go.
 
 The browser of T3 Code's preview is another one. T3 Code gets it by itself.
 
