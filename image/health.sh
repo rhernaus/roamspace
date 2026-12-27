@@ -1,6 +1,6 @@
 #!/bin/bash
-# How the saves and the disk of this workspace are. A line for each, with tabs between: ok, WARN, FAIL or -, what it is about, and
-# what to do. doctor.sh shows them all, news.sh tells an agent what is wrong, and upkeep.sh makes room by it.
+# How the saves, the disk and Tailscale of this workspace are. A line for each, with tabs between: ok, WARN, FAIL or -, what it is
+# about, and what to do. doctor.sh shows them all, news.sh tells an agent what is wrong, and upkeep.sh makes room by it.
 say() { printf '%s\t%s\t%s\n' "$@"; }
 
 # The service writes this file, and it is gone after a restart.
@@ -16,3 +16,8 @@ for at in / /tmp; do
   if [ "$gb" -ge 10 ]; then state=ok; elif [ "$gb" -ge 2 ]; then state=WARN; else state=FAIL; fi
   say $state "disk for $at: $gb GB free" "The workspaces on this machine share it. Delete what this one does not need. The largest folders: \`sudo du -xhd2 $at | sort -h | tail\`."
 done
+# Unless the user turned that off, Tailscale wants a new sign-in after half a year.
+if [ -e /state/tailscale/tailscaled.state ] && ends=$(timeout 5 tailscale status --json 2> /dev/null | jq -er .Self.KeyExpiry); then
+  if [ "$(date -d "$ends" +%s)" -gt "$(date -d "14 days" +%s)" ]; then state=ok; else state=WARN; fi
+  say $state "Tailscale's sign-in: until ${ends%T*}" "After that, the address of this workspace does not work. The user can turn that end off now, with Disable key expiry at https://login.tailscale.com/admin/machines, or sign in again after it: \`roamspace connect <workspace> --tailscale\`, on the machine."
+fi
