@@ -74,8 +74,8 @@ export const HELPER_RECIPE = {
   Dockerfile: `FROM docker.io/library/docker:29.10.2-dind-rootless@sha256:e56c5ebc87cf108b571f65b11955793eeeda593c7ef40565e368a222c28f9ad9
 USER root
 RUN mv /usr/local/bin/rootlesskit /usr/bin/rootlesskit
-# Its own cp leaves out the attributes of files.
-RUN apk add --no-cache coreutils
+# Its own cp leaves out the attributes of files. A new volume gets its user from the folder.
+RUN apk add --no-cache coreutils && mkdir /images && chown 1000:1000 /images
 ENTRYPOINT []
 CMD ["sh"]
 `,

@@ -177,13 +177,15 @@ it.effect(
         }),
       );
       let made = 0;
+      let isGone = false;
       const asked: string[] = [];
       const run: ProcessRunner.ProcessRunner["Service"]["run"] = ({ args }) =>
         Effect.sync(() => {
           const line = args.join(" ");
           asked.push(line);
           const answer = (stdout: string) => ({ code: 0, stdout, stderr: "" });
-          if (line.startsWith("ps")) return answer("roamspace-c-demo\trunning\n");
+          if (line.startsWith("rm")) isGone = true;
+          if (line.startsWith("ps")) return answer(isGone ? "" : "roamspace-c-demo\trunning\n");
           if (line.startsWith("info")) return answer("runc");
           if (line.includes(" snapshots ")) return answer(JSON.stringify([{ id: snapshot, time: new Date(NOW).toISOString(), tags: [workspace, "disk"] }]));
           if (line.includes(" backup ")) return answer(JSON.stringify({ message_type: "summary", snapshot_id: `f${String((made += 1)).padStart(63, "0")}` }));
@@ -193,15 +195,26 @@ it.effect(
       yield* Effect.gen(function* () {
         const machine = yield* WorkspaceMachine.WorkspaceMachine;
         yield* Effect.forkScoped(machine.run);
-        const missing = Effect.map(machine.problem("demo"), (problem) => problem?.includes("sudo apt-get install crun") === true);
-        for (let step = 0; step < 400 && !(made > 1 && (yield* missing)); step += 1) {
-          yield* TestClock.adjust("5 seconds");
-          yield* Effect.promise(() => new Promise((resolve) => setTimeout(resolve, 5)));
-        }
+        const until = Effect.fnUntraced(function* (isSo: Effect.Effect<boolean>) {
+          for (let step = 0; step < 400 && !(yield* isSo); step += 1) {
+            yield* TestClock.adjust("5 seconds");
+            yield* Effect.promise(() => new Promise((resolve) => setTimeout(resolve, 5)));
+          }
+        });
+        yield* until(Effect.map(machine.problem("demo"), (problem) => made > 1 && problem?.includes("sudo apt-get install crun") === true));
         assert.include(yield* machine.problem("demo"), "sudo apt-get install crun");
         assert.isAbove(made, 1, "it is saved meanwhile");
+        // Its saves are well, and `workspace-doctor` tells that apart.
+        assert.match(NodeFS.readFileSync(NodePath.join(home, "asks/demo/out/save"), "utf8"), /^\d{10}\n\n$/u);
         assert.match(NodeFS.readFileSync(NodePath.join(home, "asks/demo/out/docker"), "utf8"), /^Docker does not work in this workspace\. .*sudo apt-get install crun.*\n$/u);
         assert.isFalse(asked.some((line) => /^(?:build|run|stop|rm) /u.test(line)), "nothing is tried in vain, and the workspace goes on");
+        // A save that is under way would make its folders again.
+        const leaseFile = NodePath.join(home, "workspaces/demo/lease.json");
+        yield* until(Effect.sync(() => JSON.parse(NodeFS.readFileSync(leaseFile, "utf8")).saved.join() === `f${String(made).padStart(63, "0")}`));
+        // Once it runs elsewhere, this machine has no problem with it.
+        record = JSON.stringify({ ...JSON.parse(record), state: "saved" });
+        yield* until(Effect.map(machine.problem("demo"), (problem) => problem === undefined));
+        assert.isUndefined(yield* machine.problem("demo"));
       }).pipe(Effect.scoped, Effect.provide(WorkspaceMachine.layer({ home }).pipe(Layer.provideMerge(ports))));
       clean(home);
     }),

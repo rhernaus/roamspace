@@ -1,14 +1,20 @@
 /** The parts of Docker in a workspace that need no container. With a real one, it is in disk.test.ts. */
 import { spawnSync } from "node:child_process";
 import * as fs from "node:fs";
+import * as net from "node:net";
 import * as os from "node:os";
 import * as path from "node:path";
 
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { afterAll, assert, it } from "@effect/vitest";
+import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
+import * as Deferred from "effect/Deferred";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as TestClock from "effect/testing/TestClock";
 
 import { makeAsks } from "../src/asks.ts";
@@ -155,73 +161,259 @@ it("follows no link that an agent left, and stops if it cannot get there", () =>
   }
 });
 
-it.effect("says what a machine misses for Docker, without trying each time, and looks again later", () =>
+/** Lets everything go on until it is so. What is really read and written needs moments that no clock here has. */
+const step = Effect.fnUntraced(function* (isSo: () => boolean, by: Duration.Input = 0) {
+  for (let count = 0; count < 2000 && !isSo(); count += 1) {
+    yield* TestClock.adjust(by);
+    yield* Effect.promise(() => new Promise((resolve) => setTimeout(resolve, 2)));
+  }
+  assert.isTrue(isSo());
+});
+
+/** A machine with a pretend engine. Each `containers` is another process on it. */
+const withMachine = <A, E>(
+  name: string,
+  use: (it: {
+    readonly containers: WorkspaceContainers.WorkspaceContainers["Service"];
+    readonly another: WorkspaceContainers.WorkspaceContainers["Service"];
+    /** What the engine was asked. */
+    readonly asked: string[];
+    readonly known: { runtime: string; store: string; image: boolean; workspace: string; helper: string; log: string; age: string; volume: string; during: Effect.Effect<unknown> };
+    readonly file: (...names: string[]) => string;
+    /** Docker in this workspace, for one start of it. */
+    readonly attach: (claim?: string) => Effect.Effect<string>;
+    readonly open: Effect.Effect<void>;
+    readonly close: Effect.Effect<void>;
+  }) => Effect.Effect<A, E>,
+) =>
   Effect.gen(function* () {
-    const machine = path.join(root, "machine");
-    fs.mkdirSync(path.join(machine, "dev/net"), { recursive: true });
-    const [asked, known] = [[] as string[], { runtime: "runc", helper: "absent", log: "" }];
+    const file = (...names: string[]) => path.join(root, name, ...names);
+    fs.mkdirSync(file("tmp"), { recursive: true });
+    fs.mkdirSync(file("dev/net"), { recursive: true });
+    fs.writeFileSync(file("dev/net/tun"), "");
+    const asked: string[] = [];
+    const known = { runtime: "crun", store: "", image: true, workspace: "running", helper: "absent", log: "", age: "", volume: "", during: Effect.void as Effect.Effect<unknown> };
     const runner = Layer.succeed(ProcessRunner.ProcessRunner, {
-      run: (one: ProcessRunner.ProcessInput) =>
-        Effect.sync(() => {
-          const line = one.args!.join(" ");
+      run: ({ args }: ProcessRunner.ProcessInput) =>
+        Effect.gen(function* () {
+          const line = args.join(" ");
           asked.push(line);
-          const stdout = line.startsWith("info") ? known.runtime : line.startsWith("ps") ? `roamspace-x\trunning\n${known.helper === "absent" ? "" : `roamspace-x-docker\t${known.helper}`}` : line.startsWith("logs") ? known.log : "";
+          const answer = (stdout: string, code = 0) => ({ code, stdout, stderr: code === 0 ? "" : "no such image" });
+          if (line.startsWith("info")) return answer(`${known.runtime}\t${known.store}`);
+          if (line.startsWith("ps")) return answer([["roamspace-x", known.workspace], ["roamspace-x-docker", known.helper]].filter(([, state]) => state !== "absent").map((one) => one.join("\t")).join("\n"));
+          if (line.startsWith("logs")) return answer(known.log);
+          if (line.startsWith("exec")) return answer(known.age, known.age === "" ? 1 : 0);
+          if (line.startsWith("image inspect")) return answer("", known.image ? 0 : 1);
+          if (line.startsWith("volume ls")) return answer(known.volume);
+          if (line.startsWith("unshare sh")) return answer(spawnSync("sh", args.slice(2), { encoding: "utf8" }).stdout);
+          if (/^(?:build|run -d)/u.test(line)) yield* known.during;
+          if (line.startsWith("build")) known.image = true;
           if (line.startsWith("rm")) known.helper = "absent";
+          if (line.startsWith("run -d") && !known.image) return answer("", 125);
           if (line.startsWith("run -d")) known.helper = "running";
-          return { code: 0, stdout, stderr: "" };
+          return answer("");
         }),
     } as unknown as ProcessRunner.ProcessRunner["Service"]);
-    const built = yield* Layer.build(
-      WorkspaceContainers.layer({
-        ...{ engine: ["podman"], dns: [], loginFile: "", asks: makeAsks(path.join(machine, "asks")), user: "1000:1000", root: machine },
-        ...{ buildDir: path.join(machine, "image"), helperDir: path.join(machine, "docker"), programsDir: machine },
-      }).pipe(Layer.provide(runner)),
+    const process = Effect.map(
+      Layer.build(
+        WorkspaceContainers.layer({
+          ...{ engine: ["podman"], dns: [], loginFile: "", asks: makeAsks(file("asks")), user: "1000:1000", root: file() },
+          ...{ buildDir: file("image"), helperDir: file("docker"), programsDir: file() },
+        }).pipe(Layer.provide(runner)),
+      ),
+      Context.get(WorkspaceContainers.WorkspaceContainers),
     );
-    const containers = Context.get(built, WorkspaceContainers.WorkspaceContainers);
-    assert.include((yield* Effect.flip(containers.prepareDocker)).message, "sudo apt-get install crun");
-    const count = asked.length;
-    known.runtime = "crun";
-    assert.include((yield* Effect.flip(containers.prepareDocker)).message, "crun");
-    assert.lengthOf(asked, count, "it does not look every ten seconds");
-    yield* TestClock.adjust("5 minutes");
-    assert.include((yield* Effect.flip(containers.prepareDocker)).message, "sudo modprobe tun");
-    fs.writeFileSync(path.join(machine, "dev/net/tun"), "");
-    yield* TestClock.adjust("5 minutes");
-    yield* containers.prepareDocker;
+    const containers = yield* process;
+    const socket = net.createServer();
+    return yield* use({
+      containers,
+      another: yield* process,
+      ...{ asked, known, file },
+      attach: (claim = "first") => Effect.match(containers.attachDocker({ id: "x", claim, directory: file("disk"), tmp: file("tmp") }), { onSuccess: (how) => how, onFailure: ({ message }) => message }),
+      open: Effect.promise(() => new Promise<void>((resolve) => void socket.listen(file("tmp/docker.sock"), resolve))),
+      close: Effect.promise(() => new Promise<void>((resolve) => void socket.close(() => resolve()))),
+    }).pipe(Effect.ensuring(Effect.sync(() => void socket.close())));
+  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer));
 
-    // One that runs and never gets ready is told too, but not stopped: it can still be copying.
-    const [slow, slowTmp] = [path.join(machine, "slow"), path.join(machine, "slow-tmp")];
-    fs.mkdirSync(slowTmp);
-    const attachSlow = containers.attachDocker({ id: "x", directory: slow, tmp: slowTmp });
-    assert.deepStrictEqual([yield* attachSlow, yield* attachSlow], ["starting", "starting"]);
-    yield* TestClock.adjust("5 minutes");
-    assert.include((yield* Effect.flip(attachSlow)).message, "not ready after five minutes");
-    assert.strictEqual(known.helper, "running");
-    fs.writeFileSync(path.join(slowTmp, "docker.sock"), "");
-    assert.strictEqual(yield* attachSlow, "ready");
-    known.helper = "absent";
+it.effect("says what a machine misses for Docker, without trying each time, and looks again later", () =>
+  withMachine("misses", ({ containers, known, asked, file }) =>
+    Effect.gen(function* () {
+      const problem = Effect.map(Effect.flip(containers.prepareDocker), ({ message }) => message);
+      known.runtime = "runc";
+      fs.rmSync(file("dev/net/tun"));
+      assert.include(yield* problem, "sudo apt-get install crun");
+      const count = asked.length;
+      known.runtime = "crun";
+      assert.include(yield* problem, "crun");
+      assert.lengthOf(asked, count, "it does not look every ten seconds");
+      yield* TestClock.adjust("5 minutes");
+      assert.include(yield* problem, "sudo modprobe tun");
+      fs.writeFileSync(file("dev/net/tun"), "");
+      // Nothing is free there.
+      Object.assign(known, { image: false, store: "/proc" });
+      yield* TestClock.adjust("5 minutes");
+      assert.include(yield* problem, "needs 2 GB on the disk of Podman, and /proc has only 0 MB free");
+      assert.isFalse(asked.some((line) => line.startsWith("build")), "nothing is downloaded in vain");
+      known.store = root;
+      yield* TestClock.adjust("5 minutes");
+      yield* containers.prepareDocker;
+      assert.isTrue(known.image);
+    }),
+  ),
+);
 
-    // One that ends again and again is started less and less often, and its problem stays known.
-    const [directory, tmp] = [path.join(machine, "disk"), path.join(machine, "tmp")];
-    fs.mkdirSync(tmp);
-    const attach = containers.attachDocker({ id: "x", directory, tmp });
-    assert.strictEqual(yield* attach, "starting");
-    assert.isTrue(fs.existsSync(path.join(directory, "volumes")));
-    let starts = 0;
-    for (let step = 0; step < 60; step += 1, yield* TestClock.adjust("10 seconds")) {
-      if (known.helper === "running") [known.helper, known.log, starts] = ["exited", "no room", starts + 1];
-      assert.include((yield* Effect.flip(attach)).message, "no room");
-    }
-    assert.isAtLeast(starts, 3);
-    assert.isAtMost(starts, 8);
-    yield* TestClock.adjust("5 minutes");
-    yield* Effect.exit(attach);
-    fs.writeFileSync(path.join(tmp, "docker.sock"), "");
-    assert.strictEqual(yield* attach, "ready");
-    // Never the one with its images.
-    assert.isTrue(asked.filter((line) => line.startsWith("rm")).every((line) => line === "rm -f -v roamspace-x-docker" || line.startsWith("rm -v")));
-    assert.isFalse(asked.some((line) => line.startsWith("volume rm")));
-  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+it.effect("two processes get Docker once, and leave alone what containers have as their own files", () =>
+  withMachine("two", ({ containers, another, known, asked, file }) =>
+    Effect.gen(function* () {
+      known.image = false;
+      const go = yield* Deferred.make<void>();
+      known.during = Deferred.await(go);
+      const builds = () => asked.filter((line) => line.startsWith("build")).length;
+      const first = yield* Effect.forkChild(containers.prepareDocker);
+      const second = yield* Effect.forkChild(another.prepareDocker);
+      const impatient = yield* Effect.forkChild(another.prepareDocker.pipe(Effect.timeoutOption("10 seconds")));
+      yield* step(() => builds() > 0);
+      // Whoever waits for the other one can stop.
+      yield* TestClock.adjust("10 seconds");
+      assert.isTrue(Option.isNone(yield* Fiber.join(impatient)));
+      yield* Deferred.succeed(go, undefined);
+      yield* step(() => second.pollUnsafe() !== undefined, "1 second");
+      yield* Fiber.join(first);
+      yield* Fiber.join(second);
+      assert.strictEqual(builds(), 1);
+
+      const passwd = file("docker/passwd");
+      const { ino } = fs.statSync(passwd);
+      yield* containers.attachDocker({ id: "x", claim: "first", directory: file("disk"), tmp: file("tmp") });
+      assert.deepInclude(fs.statSync(passwd), { ino });
+      // Another version wrote other ones. A container that has them keeps them as they are.
+      fs.writeFileSync(passwd, "older");
+      const held = fs.openSync(passwd, "r");
+      known.helper = "absent";
+      yield* containers.attachDocker({ id: "x", claim: "second", directory: file("disk"), tmp: file("tmp") });
+      assert.strictEqual(fs.readFileSync(held, "utf8"), "older");
+      fs.closeSync(held);
+      assert.include(fs.readFileSync(passwd, "utf8"), "docker:x:1000");
+      assert.deepStrictEqual(fs.readdirSync(file("docker")).filter((one) => one.includes("-")), []);
+    }),
+  ),
+);
+
+it.effect("Docker is ready with a socket of its own, and starts again without one", () =>
+  withMachine("socket", ({ attach, known, asked, file, open, close }) =>
+    Effect.gen(function* () {
+      const starts = () => asked.filter((line) => line.startsWith("run -d")).length;
+      known.workspace = "stopped";
+      assert.deepStrictEqual([yield* attach(), starts()], ["starting", 0]);
+      known.workspace = "running";
+      const socket = file("tmp/docker.sock");
+      // Whatever is there, it says nothing, and does not stay.
+      for (const make of [() => fs.symlinkSync("/", socket), () => fs.writeFileSync(socket, ""), () => fs.mkdirSync(socket)]) {
+        known.helper = "absent";
+        fs.rmSync(socket, { recursive: true, force: true });
+        make();
+        assert.strictEqual(yield* attach(), "starting");
+        assert.strictEqual(asked.findLast((line) => line.startsWith("unshare")), `unshare rm -rf ${socket}`);
+        assert.strictEqual(yield* attach(), "starting");
+      }
+      assert.isTrue(fs.existsSync(file("disk/volumes")));
+      // It can still be copying, so it is not stopped.
+      const count = starts();
+      yield* TestClock.adjust("5 minutes");
+      assert.include(yield* attach(), "not ready after five minutes");
+      assert.strictEqual(starts(), count);
+
+      fs.rmSync(socket, { recursive: true });
+      yield* open;
+      assert.strictEqual(yield* attach(), "ready");
+      // An agent emptied `/tmp`. This process does not have to know that it was ready.
+      yield* close;
+      known.age = "/tmp/run/docker.pid";
+      assert.strictEqual(yield* attach(), "starting");
+      assert.strictEqual(starts(), count + 1);
+      known.age = "";
+      assert.strictEqual(yield* attach(), "starting");
+      assert.strictEqual(starts(), count + 1);
+      // Never the volume with its images.
+      assert.isTrue(asked.filter((line) => line.startsWith("rm")).every((line) => line === "rm -f -v roamspace-x-docker"));
+      assert.isFalse(asked.some((line) => line.startsWith("volume rm")));
+    }),
+  ),
+);
+
+it.effect("starts a Docker that ends again and again less and less often, until the workspace starts again", () =>
+  withMachine("ends", ({ containers, attach, known, asked, open, close }) =>
+    Effect.gen(function* () {
+      const starts = () => asked.filter((line) => line.startsWith("run -d")).length;
+      const fails = Effect.gen(function* () {
+        for (let step = 0; step < 60; step += 1, yield* TestClock.adjust("10 seconds")) {
+          if (known.helper === "running") {
+            // Also one that is ready for a moment each time.
+            yield* open;
+            assert.strictEqual(yield* attach(), "ready");
+            yield* close;
+          }
+          Object.assign(known, { helper: "exited", log: "no room" });
+          assert.include(yield* attach(), "no room");
+        }
+      });
+      assert.strictEqual(yield* attach(), "starting");
+      yield* fails;
+      assert.isAtLeast(starts(), 3);
+      assert.isAtMost(starts(), 8);
+      known.helper = "absent";
+      const before = starts();
+      assert.include(yield* attach(), "no room");
+      assert.deepStrictEqual([yield* attach("second"), starts()], ["starting", before + 1], "a restart tries at once");
+
+      // Once it goes well for a while, a problem is a new one.
+      yield* open;
+      for (const _ of [1, 2]) assert.strictEqual(yield* attach("second"), "ready"), yield* TestClock.adjust("5 minutes");
+      yield* close;
+
+      // Someone removed its image.
+      Object.assign(known, { helper: "absent", image: false });
+      yield* containers.prepareDocker;
+      known.image = false;
+      assert.include(yield* attach("third"), "no such image");
+      yield* containers.prepareDocker;
+      assert.isTrue(known.image);
+      assert.strictEqual(yield* attach("fourth"), "starting");
+    }),
+  ),
+);
+
+it.effect("an engine that does not answer holds up saves for a minute at most", () =>
+  withMachine("slow", ({ attach, known }) =>
+    Effect.gen(function* () {
+      known.during = Effect.never;
+      const done = yield* Effect.forkChild(attach());
+      yield* step(() => done.pollUnsafe() !== undefined, "1 second");
+      assert.include(yield* Fiber.join(done), "more than a minute");
+      assert.isAtMost(yield* Clock.currentTimeMillis, 90_000);
+    }),
+  ),
+);
+
+it.effect("finds volumes from before 0.19.0 without Docker, and follows no link", () =>
+  withMachine("left", ({ containers, known, asked, file }) =>
+    Effect.gen(function* () {
+      const left = containers.leftVolumes("x");
+      assert.deepStrictEqual(yield* left, []);
+      assert.lengthOf(asked, 1, "one that never had Docker here leaves as fast as before");
+      // The images of one that has it, and what a stop can leave.
+      known.volume = file("images");
+      fs.mkdirSync(file("images/volumes/.gone/_data"), { recursive: true });
+      fs.writeFileSync(file("images/volumes/metadata.db"), "labels");
+      assert.deepStrictEqual(yield* left, []);
+      for (const one of ["db/_data", "-rf/_data", "no-volume"]) fs.mkdirSync(file("images/volumes", one), { recursive: true });
+      fs.symlinkSync(file("images/volumes/db"), file("images/volumes/link"));
+      assert.deepStrictEqual((yield* left).toSorted(), ["-rf", "db"]);
+      fs.renameSync(file("images/volumes"), file("elsewhere"));
+      fs.symlinkSync(file("elsewhere"), file("images/volumes"));
+      assert.deepStrictEqual(yield* left, []);
+    }),
+  ),
 );
 
 it("`docker` in a workspace waits for the engine, or says what is wrong", async () => {

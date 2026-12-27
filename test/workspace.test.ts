@@ -264,7 +264,7 @@ describe.skipIf(IMAGE === undefined || DISK === undefined)("a workspace", () => 
       await use((containers) =>
         Effect.gen(function* () {
           for (const end = Date.now() + 300_000; Date.now() < end; yield* Effect.sleep("250 millis"))
-            if ((yield* containers.attachDocker({ id: ID, directory: disk, tmp })) === "ready") return true;
+            if ((yield* containers.attachDocker({ id: ID, claim: "one", directory: disk, tmp })) === "ready") return true;
           return false;
         }),
       ),
@@ -289,11 +289,21 @@ describe.skipIf(IMAGE === undefined || DISK === undefined)("a workspace", () => 
     await use((containers) =>
       Effect.gen(function* () {
         for (const end = Date.now() + 300_000; Date.now() < end; yield* Effect.sleep("250 millis"))
-          if ((yield* Effect.orElseSucceed(containers.attachDocker({ id: ID, directory: disk, tmp }), () => "starting")) === "ready") return;
+          if ((yield* Effect.orElseSucceed(containers.attachDocker({ id: ID, claim: "one", directory: disk, tmp }), () => "starting")) === "ready") return;
       }),
     );
     assert.strictEqual(sh("docker volume ls -q"), "inner");
     assert.deepStrictEqual(fs.readdirSync(outside), []);
+
+    // Someone emptied `/tmp`, and a container made a folder in place of the socket. Docker comes back, and only once it is old enough.
+    sh("rm -rf /tmp/docker.sock; mkdir -p /tmp/docker.sock/in");
+    await use((containers) =>
+      Effect.gen(function* () {
+        for (const end = Date.now() + 300_000; Date.now() < end; yield* Effect.sleep("1 second"))
+          if ((yield* containers.attachDocker({ id: ID, claim: "one", directory: disk, tmp })) === "ready") return;
+      }),
+    );
+    assert.strictEqual(sh("docker volume ls -q"), "inner");
     await use((containers) => Effect.andThen(containers.stop(ID), containers.forgetDocker(ID)));
     await launch();
   });

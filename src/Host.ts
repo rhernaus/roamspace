@@ -191,9 +191,12 @@ export class WorkspaceHost extends Context.Service<
     readonly prepareDocker: Effect.Effect<void, WorkspaceHostError>;
     /**
      * Keeps Docker running beside a workspace that runs here. It does not wait until Docker is ready: ask again. Fails with what
-     * is wrong, and the workspace goes on.
+     * is wrong, and the workspace goes on. Only `tell` hears it while it is still true of the copy that runs here.
      */
-    readonly docker: (name: string) => Effect.Effect<"off" | WorkspaceContainers.DockerState, WorkspaceHostError>;
+    readonly docker: (
+      name: string,
+      tell?: (how: WorkspaceContainers.DockerState | WorkspaceHostError) => Effect.Effect<void>,
+    ) => Effect.Effect<"off" | WorkspaceContainers.DockerState, WorkspaceHostError>;
     /** What a workspace with `devices` gets on this machine. */
     readonly devices: Effect.Effect<WorkspaceContainers.Devices, WorkspaceHostError>;
     /** Gives the bucket a copy of an image that is built here, once this machine has it. */
@@ -791,19 +794,29 @@ const make = Effect.fn("WorkspaceHost.make")(function* (options: {
     const lease = yield* readLease(name);
     // One from before 0.18.0 has another Docker, until its first restart.
     if (lease?.phase !== "running" || lease.current?.disk !== true) return undefined;
-    return (lease.current.docker ?? (yield* containers.hasDocker(lease.id))) ? { id: lease.id, state: lease.current.state } : undefined;
+    const { claim, state } = lease.current;
+    return (lease.current.docker ?? (yield* containers.dockerStatus(lease.id)) !== "absent") ? { id: lease.id, claim, state } : undefined;
   });
-  const docker: WorkspaceHost["Service"]["docker"] = Effect.fn("WorkspaceHost.docker")(function* (name) {
+  const docker: WorkspaceHost["Service"]["docker"] = Effect.fn("WorkspaceHost.docker")(function* (name, tell = () => Effect.void) {
+    const before = yield* withDocker(name);
+    if (before === undefined) return "off" as const;
+    // Not under the lock: this can take minutes, and saves go on. One that runs needs nothing.
+    const prepared = (yield* containers.dockerStatus(before.id)) === "running" ? undefined : yield* Effect.result(containers.prepareDocker);
+    // It can have been deleted meanwhile, and the lock makes its folder.
     if ((yield* withDocker(name)) === undefined) return "off" as const;
-    // Not under the lock: this can take minutes, and saves go on.
-    yield* containers.prepareDocker;
     return yield* exclusively(
       name,
       Effect.gen(function* () {
         const found = yield* withDocker(name);
         if (found === undefined) return "off" as const;
-        if ((yield* containers.status(found.id)) !== "running") return "starting" as const;
-        return yield* containers.attachDocker({ id: found.id, directory: stateDir(name, found.state), tmp: tmpDir(name) });
+        // What this knows is of an earlier start.
+        if (found.claim !== before.claim) return "starting" as const;
+        const { id, claim } = found;
+        return yield* (
+          prepared?._tag === "Failure"
+            ? Effect.fail(prepared.failure)
+            : containers.attachDocker({ id, claim, directory: stateDir(name, found.state), tmp: tmpDir(name) })
+        ).pipe(Effect.tap(tell), Effect.tapError(tell));
       }),
     );
   });

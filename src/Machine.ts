@@ -1332,19 +1332,22 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
       failures: number;
       retryAt: number;
       reported: string | null | undefined;
+      /** What is wrong with its saves. The workspace itself hears that apart from what is wrong with its Docker. */
+      saves: string | null;
       /** The workspace works, but not all of it. */
       docker: string | null;
       tendingDocker: boolean;
     }
-    const trouble = (state: Progress) =>
-      [state.docker, state.old].filter((text) => text !== null).join(" ") || null;
+    const together = (...problems: ReadonlyArray<string | null>) => problems.filter((text) => text !== null).join(" ") || null;
     const progress = new Map<string, Progress>();
 
     const report = Effect.fn("WorkspaceMachine.report")(function* (
       name: string,
       state: Progress,
-      detail: string | null,
+      problem: string | null,
     ) {
+      state.saves = together(problem, state.old);
+      const detail = together(problem, state.docker, state.old);
       if (state.reported === detail) return;
       state.reported = detail;
       if (detail === null) return yield* Effect.ignore(fs.remove(problemFile(name)));
@@ -1386,7 +1389,7 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
       // A turn that was running is saved again when it ends.
       if (runs.busy === 0) state.savedRuns = runs.total;
       yield* Effect.logInfo("Workspace saved", { name, snapshot: result.success.slice(0, 12) });
-      yield* report(name, state, trouble(state));
+      yield* report(name, state, null);
       return null;
     });
 
@@ -1399,13 +1402,14 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
     });
     /** Apart from a step, because getting Docker can take minutes. Work and saves go on meanwhile. */
     const tendDocker = (name: string, state: Progress) =>
-      workspaces.docker(name).pipe(
-        Effect.map((how) => ({ how, problem: null })),
-        Effect.catch(({ message }) => Effect.succeed({ how: `Docker does not work in this workspace. ${message.replaceAll("\n", " ")}`, problem: `Docker does not work in it. ${message}` })),
-        Effect.flatMap(({ how, problem }) => {
-          state.docker = problem;
-          return Effect.ignore(asks.tell(name, "docker", how));
-        }),
+      workspaces.docker(name, (how) => {
+        const problem = typeof how === "string" ? null : how.message.replaceAll("\n", " ");
+        state.docker = problem === null ? null : `Docker does not work in it. ${problem}`;
+        return Effect.ignore(asks.tell(name, "docker", problem === null ? String(how) : `Docker does not work in this workspace. ${problem}`));
+      }).pipe(
+        Effect.tap((how) => Effect.sync(() => void (how === "off" && (state.docker = null)))),
+        // `tell` has it, unless the workspace started again meanwhile.
+        Effect.ignore,
         Effect.catchCause((cause) => Effect.logWarning(cause)),
         Effect.ensuring(Effect.sync(() => (state.tendingDocker = false))),
       );
@@ -1414,7 +1418,7 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
       const supervised = yield* workspaces.supervise(name);
       yield* tell(name, "version", packageJson.version);
       // The time in seconds, and what is wrong.
-      if (state.savedAt > 0 || state.reported) yield* tell(name, "save", `${Math.floor(state.savedAt / 1000)}\n${state.reported ?? ""}`);
+      if (state.savedAt > 0 || state.saves) yield* tell(name, "save", `${Math.floor(state.savedAt / 1000)}\n${state.saves ?? ""}`);
       const cannot = (detail: string) =>
         Effect.andThen(cannotSave(name, state, detail), report(name, state, detail));
       if (supervised === "offline")
@@ -1430,8 +1434,9 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
       if (supervised === "fenced" || supervised === "released" || supervised === "not-here") {
         state.savedAt = 0;
         state.savedRuns = -1;
+        state.docker = null;
         yield* cannotSave(name, state, "It does not run here anymore.");
-        return yield* report(name, state, state.old);
+        return yield* report(name, state, null);
       }
       if (supervised === "started") yield* Effect.logInfo("Workspace started", { name });
       if (!state.tendingDocker) {
@@ -1439,7 +1444,7 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
         yield* Effect.forkDetach(tendDocker(name, state));
       }
       if (state.savingSince === null && state.failures === 0)
-        yield* report(name, state, trouble(state));
+        yield* report(name, state, null);
       if (state.savingSince !== null) {
         if (now - state.savingSince > SLOW_SAVE_MS)
           yield* report(name, state, "A save, or deleting old ones, has taken more than 15 minutes.");
@@ -1667,6 +1672,7 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
           failures: 0,
           retryAt: 0,
           reported: undefined,
+          saves: null,
           docker: null,
           tendingDocker: false,
         };
