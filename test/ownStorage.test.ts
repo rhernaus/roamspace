@@ -333,6 +333,24 @@ it.live.skipIf(REAL !== undefined)("the storage can move, and the machine that h
   }),
 );
 
+it.live.skipIf(REAL !== undefined)("on a new machine, a copy of the storage only opens with its own save key", () =>
+  Effect.gen(function* () {
+    const { machine } = world();
+    const [one, two] = [machine("one"), machine("two")];
+    const { saveKey } = yield* one.setup(null);
+    fs.cpSync(path.join(one.home, "storage"), path.join(two.home, "storage"), { recursive: true });
+    const key = path.join(two.home, "save.key");
+    assert.include((yield* Effect.flip(two.setup(null))).message, "--save-key <file>");
+    assert.isFalse(fs.existsSync(key), "a new key would be in the way of the right one");
+    // As setup left it before 0.20. The storage is the only copy, so nobody may be told to remove its folder.
+    fs.writeFileSync(key, "another");
+    assert.include((yield* Effect.flip(two.setup(null, saveKey))).message, `${key} holds another save key.`);
+    fs.rmSync(key);
+    assert.strictEqual((yield* two.setup(null, saveKey)).keeps, path.join(two.home, "storage"));
+    assert.strictEqual((yield* two.setup(null)).saveKey, saveKey);
+  }),
+);
+
 it.live.skipIf(REAL !== undefined)("the machine with the storage keeps it when another one adds it", () =>
   Effect.gen(function* () {
     const { machine } = world();

@@ -89,11 +89,12 @@ systemctl --user disable --now roamspace-storage &&
 
 ```sh
 mkdir -p -m 700 ~/.roamspace && mv -T ~/roamspace-storage-copy ~/.roamspace/storage &&
-  roamspace setup
+  roamspace setup --save-key <file>
 roamspace machine add <machine>
 ```
 
-A new machine also needs `--save-key <file>` for `setup`. Run `machine add` for each of your others.
+`<file>` has [your save key](#set-up-the-first-machine). A machine that you added before has that key already: leave out
+`--save-key` there. Run `machine add` for each of your others.
 
 **After a breakdown, the copy is older than your work.** A workspace on another machine goes on and saves again. One that
 you created, moved or restarted after the copy cannot: it stops, or says that its record is gone. Its files stay on its
