@@ -335,6 +335,24 @@ case "$*" in *" -s "*old* | *old*) exit 100 ;; *" -s "*) exit 0 ;; *cowsay*) [ !
   assert.match(note(), /Gone are Go, .*hyperfine\.\n$/u);
 });
 
+it("starts nothing that the policy forbids while a package installs, and does not say what an agent could do", () => {
+  write("init/redis", `#!/bin/bash\necho "redis $1" >> "${home}/asked"\n`, 0o755);
+  write("policy", '#!/bin/bash\n[ "$1" != redis ] || exit 101\n', 0o755);
+  write("init/other", `#!/bin/bash\necho "other $1" >> "${home}/asked"\n`, 0o755);
+  const systemctl = (words: string, script = "postinst") => {
+    fs.rmSync(at("asked"), { force: true });
+    const text = `${script === "" ? "" : `export DPKG_MAINTSCRIPT_NAME=${script}; `}set -- ${words}\n${scriptOf("systemctl.sh")}`;
+    const { status, stdout, stderr } = spawnSync("bash", ["-c", text, "systemctl"], { env: settings(), encoding: "utf8" });
+    return [status, stdout + stderr, fs.existsSync(at("asked")) ? fs.readFileSync(at("asked"), "utf8") : ""];
+  };
+  for (const verb of ["start", "restart", "enable --now", "--system daemon-reload"]) assert.deepStrictEqual(systemctl(`${verb} redis.service`), [0, "", ""], verb);
+  assert.deepStrictEqual(systemctl("restart redis other"), [0, "", "other restart\n"]);
+  assert.deepStrictEqual(systemctl("--quiet is-active sysinit.target"), [3, "", ""]);
+  // An agent does get that.
+  assert.deepStrictEqual(systemctl("start redis", ""), [0, "", "redis start\n"]);
+  assert.include(systemctl("enable redis", "")[1], "add this line to ");
+});
+
 it("says how to get a command that is not there, and installs nothing", () => {
   write("lib/commands", "dot graphviz\ncargo cargo\ncargo rustup\ngofmt golang-go\nact artemis\npsql postgresql-client-common\ngsutil gsutil\n");
   write("lib/descriptions", "artemis\tgenome browser\nrustup\tthe installer of Rust\n");

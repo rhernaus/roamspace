@@ -11,6 +11,6 @@ case $name:$verb in
 esac
 # Something else can be installing, such as upkeep.sh. And packages such as Postgres need our systemctl: Ubuntu's own finds no
 # systemd for the whole system, and then they fail.
-own=(-o DPkg::Lock::Timeout=600 -o DPkg::Path=/opt/roamspace/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin)
+own=(-o DPkg::Lock::Timeout=600 -o DPkg::Path=/opt/roamspace/bin:/usr/sbin:/usr/bin:/sbin:/bin)
 [ "$(id -u)" = 0 ] && exec "$real" "${own[@]}" "$@"
 exec sudo -n "$real" "${own[@]}" "$@"
