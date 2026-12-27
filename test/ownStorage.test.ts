@@ -305,7 +305,7 @@ it.live.skipIf(REAL !== undefined)("an update leaves off what the owner switched
     assert.deepStrictEqual([yield* one.use((it) => it.refresh), starts()], [both, []]);
     // Who does not know it starts nothing: no answer, an error, or something new.
     one.systemd.enabled = new Set(both);
-    for (const [says, breaks] of [["", undefined], ["static\n", undefined], [undefined, "is-enabled roamspace-storage"], [undefined, "is-enabled roamspace.service"]] as const) {
+    for (const [says, breaks] of [["", undefined], ["static\n", undefined], ["not-found\n", undefined], [undefined, "is-enabled roamspace-storage"], [undefined, "is-enabled roamspace.service"]] as const) {
       one.systemd.says = says;
       if (breaks !== undefined) one.systemd.breaks = { at: breaks, how: "fails" };
       one.ran.length = 0;

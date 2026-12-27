@@ -147,6 +147,9 @@ it.live("a workspace with a broken file on this machine is named, and the others
       assert.match(checked, /^demo$/mu);
       assert.isTrue(ran().some((line) => line.includes("workspace-doctor")));
       assert.strictEqual(process.exitCode, 1);
+      // Another machine can have it, and delete there what nobody counted here.
+      const thinned = yield* run(["thin", "--days", "1"], { records });
+      assert.match(thinned, /^ {2}broken: this machine cannot tell if it is here\. .+ It is not known how many of its saves this deletes\.$/mu);
     }
   }).pipe(Effect.scoped),
 );

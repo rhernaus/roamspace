@@ -1173,6 +1173,7 @@ it.effect("a workspace of which this machine cannot read what it has hides no ot
       yield* fs.makeDirectory(`${a.disk}/other`);
       yield* fs.makeDirectory(`${a.disk}/lost+found`);
       yield* fs.symlink("lease.json", `${a.disk}/lost+found/lease.json`);
+      yield* fs.writeFileString(`${a.disk}/notes`, "");
       for (const damage of [fs.symlink("lease.json", lease), fs.writeFileString(lease, "")]) {
         yield* fs.remove(lease, { force: true });
         yield* damage;
@@ -1182,6 +1183,7 @@ it.effect("a workspace of which this machine cannot read what it has hides no ot
           assert.deepStrictEqual(workspaces.map(({ name }) => name), [NAME]);
           assert.deepStrictEqual(unread.map(({ name }) => name), ["other"]);
           assert.match(unread[0]!.why, /^Could not use this machine's workspace files\. .+$/u);
+          assert.include(unread[0]!.why, lease);
           assert.strictEqual(missing !== null, isOffline);
           world.offline.delete("a");
         }

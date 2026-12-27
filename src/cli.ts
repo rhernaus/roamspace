@@ -727,8 +727,9 @@ const thinCommand = Command.make("thin", {
         yield* Console.log(`Each workspace ${given ? "will keep" : "keeps"} ${describeKeep(keep)}, and always the newest one.`);
         const host = yield* machine.host;
         const { workspaces, unread, missing } = yield* host.all;
+        // Another machine can have it, and then deletes its saves too.
+        for (const one of unread) yield* Console.log(`  ${unreadLine(one)}${given ? " It is not known how many of its saves this deletes." : ""}`);
         if (missing !== null) return yield* usage(missing);
-        for (const one of unread) yield* Console.log(`  ${unreadLine(one)}`);
         // From the saves themselves, so this also shows when a machine does not do its work.
         yield* Effect.forEach(
           workspaces.filter(({ record }) => record !== undefined && !isGone(record)),

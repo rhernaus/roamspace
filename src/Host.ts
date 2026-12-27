@@ -1261,8 +1261,10 @@ const make = Effect.fn("WorkspaceHost.make")(function* (options: {
     const found: Unread[] = [];
     // Not what is no workspace, such as `lost+found`.
     for (const name of (yield* fs.readDirectory(options.directory)).filter((entry) => /^[a-z0-9-]+$/u.test(entry))) {
+      const entry = yield* Effect.option(fs.stat(root(name)));
+      if (entry._tag === "Some" && entry.value.type !== "Directory") continue;
       const lease = yield* Effect.result(readLease(name));
-      if (lease._tag === "Failure") found.push({ name, why: lease.failure.message.replace(/\s+/gu, " ") });
+      if (lease._tag === "Failure") found.push({ name, why: `${lease.failure.message.replace(/\s+/gu, " ")} (${path.join(root(name), "lease.json")})` });
     }
     return found;
   }).pipe(Effect.orElseSucceed((): Unread[] => []));

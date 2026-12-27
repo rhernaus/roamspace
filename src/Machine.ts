@@ -772,7 +772,7 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
     );
     if (answer.startsWith("enabled")) return "on";
     if (answer === "disabled" || answer.startsWith("masked")) return "off";
-    if (answer === "not-found") return "gone";
+    if (answer === "not-found" && !NodeFS.existsSync(unitOf(name))) return "gone";
     return yield* new WorkspaceSetupError({
       detail: `Could not find out if ${name} is switched off here, so nothing was started. See what \`systemctl --user is-enabled ${name}\` says.`,
     });
