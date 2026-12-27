@@ -130,13 +130,17 @@ describe.skipIf(IMAGE === undefined || DISK === undefined)("a workspace", () => 
     assert.strictEqual(parent === WorkspaceContainers.SLICE, manager === "systemd");
     const server = sh("pgrep -of 't3 serve'");
     assert.match(server, /^\d+$/u);
-    // As T3 Code starts its agents.
+    // The memory of a program is only free some milliseconds after its end. Who needs some meanwhile makes the system end a second
+    // one. So an agent has small programs beside it here, as in real use. They go before T3 Code, which has a lower score at home.
+    // GitHub gives everything the same one, so here they get the highest.
     const { status, out } = inside("bash", "-c", `
       at=/sys/fs/cgroup/main; [ -d $at ] || exit 1
       echo $(($(cat $at/memory.current) + 1000000000)) | sudo tee $at/memory.max > /dev/null
       echo 0 | sudo tee $at/memory.swap.max > /dev/null # GitHub has 4 GB of it.
-      { echo 300 > /proc/self/oom_score_adj; } 2> /dev/null # GitHub gives everything a higher one.
-      python3 -c 'a = [bytearray(b"x") * 1000000 for _ in range(4000)]'; echo $?
+      agent() { echo 1000 > /proc/self/oom_score_adj; exec "$@"; }
+      for _ in 1 2 3 4 5; do agent sleep 300 > /dev/null 2>&1 & done
+      (agent python3 -c 'a = [bytearray(b"x") * 1000000 for _ in range(4000)]'); echo $?
+      kill $(jobs -p) 2> /dev/null
       echo max | sudo tee $at/memory.swap.max $at/memory.max`);
     assert.deepStrictEqual([status, out], [0, "137\nmax"]);
     assert.strictEqual(sh("pgrep -of 't3 serve'"), server);

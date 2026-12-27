@@ -276,7 +276,8 @@ Agents are root in the container, and nothing on your machine:
 
 - **One limit for all.** The containers of roamspace on a machine are in one group of `systemd`, `roamspace.slice`, with 90% of the memory.
   With a limit for each workspace, two of them could still fill the machine.
-- **At the limit, one program ends, and not its container.** T3 Code gives its agents, and all that they start, a higher score for that
+- **At the limit, a program ends, and not its container.** Sometimes a second one goes with it, because it takes a moment until the memory
+  of the first is free. T3 Code gives its agents, and all that they start, a higher score for that
   than it has itself. The Docker of a workspace gets the same one, and a container that the machine lends a higher one. So those go first.
 - **Another limit?** `systemctl --user edit roamspace.slice`, with `MemoryMax=` under `[Slice]`. roamspace leaves that alone.
 
