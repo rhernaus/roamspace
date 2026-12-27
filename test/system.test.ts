@@ -91,7 +91,7 @@ case " $* " in *" -s "*) exec /usr/bin/apt-get "$@" ;; esac
 [ ! -e "${home}/hangs" ] || exec sleep 60
 [[ " $* " != *" $(cat "${home}/broken" 2> /dev/null || echo none) "* ]] || { echo "E: it does not work" >&2; exit 100; }
 [ ! -e "${home}/interrupted" ] || { echo "E: dpkg was interrupted" >&2; exit 100; }
-/usr/bin/apt-get "$@" > "${home}/out"; code=$?; [ $code != 0 ] || "${process.execPath}" "${home}/bin/install.mjs" < "${home}/out"; exit $code`);
+/usr/bin/apt-get "$@" > "${home}/out"; code=$?; [ $code != 0 ] || { grep "set to manually" "${home}/out" >> "${home}/marked"; "${process.execPath}" "${home}/bin/install.mjs" < "${home}/out"; }; exit $code`);
   program("apt-mark", `echo "$*" >> "${home}/asked"; [ "$1" != showhold ] || cat "${home}/held" 2> /dev/null; true`);
   program("dpkg", `echo "dpkg $*" >> "${home}/asked"; [[ \${LC_ALL:-} = C* ]] || exit 3; if [ -e "${home}/locked" ]; then cat "${home}/locked" >&2; rm "${home}/locked"; exit 2; fi; rm -f "${home}/interrupted"`);
   program("curl", `exit "$(cat "${home}/offline" 2> /dev/null || echo 0)"`);
@@ -163,6 +163,19 @@ it.skipIf(!HAS_APT)("does not count a round in which something failed, and does 
   fs.rmSync(at("bin/apt"));
   round();
   assert.isTrue(isDone());
+});
+
+it.skipIf(!HAS_APT)("does not mark a package as chosen by someone, or `away` would install it on every other machine", () => {
+  // The fix of needy brings the one of zlib along. Then it asks for zlib, which is new already, and apt would mark that.
+  fs.appendFileSync(at("var/lib/dpkg/status"), `\n${installed("zlib")}`);
+  write("var/lib/apt/extended_states", "Package: zlib\nArchitecture: amd64\nAuto-Installed: 1\n");
+  const list = at("var/lib/apt/lists/security.ubuntu.com_ubuntu_dists_resolute-security_main_binary-amd64_Packages");
+  fs.writeFileSync(list, `${fs.readFileSync(list, "utf8").replace("Depends: libold (>= 1.1)", "Depends: zlib (>= 1.1)")}\n${listed([pack("zlib", "1.1")])}`);
+  // So that it takes them one by one.
+  write("broken", "libfixed");
+  assert.deepStrictEqual(round(), ["google-chrome-stable 2.0", "needy 1.1", "zlib 1.1"]);
+  assert.match(fs.readFileSync(at("asked"), "utf8"), / install -- zlib$/mu);
+  assert.strictEqual(fs.readFileSync(at("marked"), "utf8"), "");
 });
 
 it.skipIf(!HAS_APT)("has one limit for a whole round", () => {
