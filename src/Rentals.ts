@@ -391,6 +391,8 @@ export const tend = Effect.fn("Rentals.tend")(function* (ports: RentalPorts, bef
       rental = (yield* files.change(rental, { ranMs: ran })) ?? rental;
   }
   if (rental.ending || now > rental.until) return yield* end(ports, rental);
+  // Before the bucket is asked anything, which can take a while: an old `away` would go there without being asked.
+  yield* door.closeOld(rental);
   // The owner can take the permission away on any machine. Without an answer, the time limit holds.
   if (
     rental.agent !== undefined &&
@@ -401,8 +403,6 @@ export const tend = Effect.fn("Rentals.tend")(function* (ports: RentalPorts, bef
     if (rental.stop || now > rental.startBy + GRACE_MS) yield* end(ports, rental);
     return;
   }
-  // Whatever the bucket says: an old `away` would go there without being asked.
-  yield* door.closeOld(rental);
   const { record, owned } = yield* workspaces.status(rental.name);
   // Without an answer from the bucket, it runs on here, and so do its commands there.
   const moved =

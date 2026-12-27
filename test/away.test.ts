@@ -1184,16 +1184,17 @@ const serve = (answers: Array<object | object[]>) => {
   const [into, out] = ["in", "out"].map((side) => path.join(env.AWAY_ASKS!, side)) as [string, string];
   for (const side of [into, out]) fs.mkdirSync(side, { recursive: true });
   const asked: Array<Record<string, unknown>> = [];
+  const answering: Array<NodeJS.Timeout> = [];
   const timer = setInterval(() => {
     for (const file of fs.readdirSync(into).filter((name) => name.endsWith(".json"))) {
       asked.push(JSON.parse(fs.readFileSync(path.join(into, file), "utf8")));
       fs.rmSync(path.join(into, file));
       [answers.shift() ?? { state: "failed" }].flat().forEach((answer, i) =>
-        setTimeout(() => fs.writeFileSync(path.join(out, file), JSON.stringify(answer)), i * 800),
+        answering.push(setTimeout(() => fs.writeFileSync(path.join(out, file), JSON.stringify(answer)), i * 800)),
       );
     }
   }, 50);
-  return { asked, stop: () => clearInterval(timer) };
+  return { asked, stop: () => [timer, ...answering].forEach((one) => clearTimeout(one)) };
 };
 const OFFERS = [
   { size: "small", cpus: 2, memoryGb: 4, price: 18_000, unavailable: null },

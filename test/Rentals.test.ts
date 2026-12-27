@@ -325,6 +325,17 @@ it.effect("a rental from before an update closes its old door whatever the bucke
       assert.isTrue(yield* fs.exists(`${old}/id`));
       assert.isFalse(yield* door.isOpen(rental));
 
+      // For one that an agent rented, it reads the budget. That can take a while, and the door is closed by then.
+      yield* fs.writeFileString(`${old}/ssh_config`, "old");
+      yield* files.change(rental, { agent: { size: "small", price: 1, from: yield* Clock.currentTimeMillis } });
+      let wasOpen: boolean | undefined;
+      world.allows = Effect.gen(function* () {
+        wasOpen = yield* Effect.orDie(fs.exists(`${old}/ssh_config`));
+        return true;
+      });
+      yield* tend;
+      assert.isFalse(wasOpen);
+
       // It stops already at the first look after the update, while a command runs.
       world.record = record;
       yield* fs.writeFileString(`${old}/ssh_config`, "old");

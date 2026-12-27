@@ -357,13 +357,13 @@ Agents can use several machines at the same time, and several workspaces can use
 ![Two workspaces on your machine. Agents in demo run a part of the tests on my-server, a part on old-pc and a build on a rented machine, all at the same time. Agents in site use my-server too. Each workspace has its own container there.](images/machines.svg)
 
 **The last line of `away` says what came of a command**, and whether to run it again. Only a command that ran at home and
-worked has no such line, and neither has `--relay`. The exit code alone does not say it:
+worked has no such line, or one with `--relay` that worked. The exit code alone does not say it:
 
 | Exit code | What the last line says |
 | --- | --- |
 | 0 | It worked |
 | 75 | Nothing ran, or nobody knows how far it got, or it worked and not all files came back as asked, also if one does not exist there |
-| That of a signal, such as 143 | It got that signal to stop, and how far the command got |
+| That of a signal, such as 143 | You or a program stopped it, and it says how far the command got, if that is known |
 | Any, also 75 | The command itself ended with it |
 
 This is what happens with one command:
