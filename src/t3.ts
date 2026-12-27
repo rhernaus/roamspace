@@ -52,6 +52,8 @@ export interface Said {
   /** In milliseconds. */
   readonly at: number;
   readonly from: "user" | "agent";
+  /** From the thread that delegated the work, so many steps up. A "yes" there answers the agent there. */
+  readonly above?: number;
   readonly text: string;
   /** If this was on a question card: what they chose, as they saw it, or typed. The question is a message of the agent. */
   readonly answers?: ReadonlyArray<string>;
@@ -104,7 +106,7 @@ export function readChat(db: DatabaseSync, thread: string, most: number): Readon
   for (let one: string | undefined = thread; one !== undefined && !threads.has(one) && threads.size <= MOST_PARENTS; one = parentOf(db, one))
     threads.add(one);
   return [...threads]
-    .flatMap((one) => readThread(db, one, most))
+    .flatMap((one, above) => readThread(db, one, most).map((said) => (above === 0 ? said : { ...said, above })))
     .sort((a, b) => a.at - b.at)
     .slice(-most);
 }

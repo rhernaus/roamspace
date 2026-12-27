@@ -586,9 +586,10 @@ Command:    truncate -s 0 /var/log/shop/debug.log
 
 `roamspace relay demo` shows what was asked, what the second AI said, and what you decided.
 
-- **What you asked for** is what you wrote in the thread until then, and what you gave to `roamspace relay`. The last
-  words count most. "Yes" agrees to what the agent proposed right before it, once, and to no more. Your answer on a
-  question card counts too, and the question on it counts as the agent's words.
+- **What you asked for** is what you wrote until then in the thread, or in the one that delegated the work to it, and
+  what you gave to `roamspace relay`. The last words count most. "Yes" agrees to what the agent proposed right before
+  it, once, and to no more. Your answer on a question card counts too, and the question on it counts as the agent's
+  words.
 - **A command that you asked for also runs by itself if its risk is high.** Is that not what you want? Choose `e`.
 - **The second AI can be wrong**, and it never sees output. It is Claude Code in the workspace, with your sign-in.
   Without a sign-in, everything needs your approval.

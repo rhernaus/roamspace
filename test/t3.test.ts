@@ -90,6 +90,8 @@ it("only what the user typed counts as theirs", () => {
     ["user", "approve"],
     ["user", "typed in the delegated one"],
   ]);
+  // A "yes" answers the agent in its own thread, so each says where it is from.
+  assert.deepStrictEqual(T3.readChat(db, child, 10).map(({ above }) => above), [2, 1, undefined, 2, undefined]);
   assert.deepStrictEqual(texts(child, 2), [["user", "approve"], ["user", "typed in the delegated one"]]);
   // Not the other way around, and not between forks.
   assert.deepStrictEqual(texts("top"), [["user", "rent what you need"], ["user", "approve"]]);
