@@ -1,10 +1,12 @@
 #!/bin/bash
-# test/compat.sh <version> checks T3 Code, lending and storage with Docker. With test/disk.sh and RESTIC it
+# test/compat.sh [version] checks T3 Code, lending and storage with Docker. With test/disk.sh and RESTIC it
 # also checks real workspaces on btrfs. GitHub runs that part on its own with test/compat.sh <version> podman.
+# Without a version, it takes the tested one.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 [ -x node_modules/.bin/vitest ] || { echo "FAIL  roamspace's own packages are missing: run pnpm install first"; exit 1; }
-version=$1
+tested=$(sed -n 's/.*TESTED_T3 = "\(.*\)".*/\1/p' src/t3.ts)
+version=${1:-$tested}
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 tag=roamspace-compat:$version
@@ -12,7 +14,7 @@ ok() { echo "ok    $1"; }
 
 # The tested release has a known hash, which every new workspace depends on.
 hash=
-[ "$version" != "$(sed -n 's/.*TESTED_T3 = "\(.*\)".*/\1/p' src/t3.ts)" ] ||
+[ "$version" != "$tested" ] ||
   hash=$(sed -n 's/.*TESTED_T3_SHA256 = "\(.*\)".*/\1/p' src/image.ts)
 build() {
   "$1" build -q -f "${CI_DOCKERFILE:-image/Dockerfile}" --build-arg T3_VERSION="$version" --build-arg T3_SHA256="$hash" -t "$2" image > /dev/null ||
@@ -23,7 +25,7 @@ build() {
 case ${2:-} in
   podman) : "${WORKSPACE_DISK:?run with test/disk.sh}" ;;
   '') ;;
-  *) echo "Usage: test/compat.sh <version> [podman]" >&2; exit 1 ;;
+  *) echo "Usage: test/compat.sh [version] [podman]" >&2; exit 1 ;;
 esac
 if [ -n "${WORKSPACE_DISK:-}" ]; then
   [ -x "${RESTIC:?set RESTIC to the restic executable}" ] || { echo "FAIL  cannot run $RESTIC"; exit 1; }
