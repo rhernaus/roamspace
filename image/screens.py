@@ -51,7 +51,7 @@ PAGE = os.environ.get("SCREENS_PAGE", "/opt/roamspace/share/screen.html")
 NOVNC = os.environ.get("SCREENS_NOVNC", "/opt/roamspace/share/novnc")
 # Of the window manager. Who has settings of their own there keeps them.
 OPENBOX = "/opt/roamspace/lib/openbox.xml"
-OWN_OPENBOX = os.path.expanduser("~/.config/openbox/rc.xml")
+OWN_OPENBOX = (os.environ.get("XDG_CONFIG_HOME") or os.path.expanduser("~/.config")) + "/openbox/rc.xml"
 MOST = 40
 MAIN = MOST + 1  # for a person, who sees the others from there
 WALLPAPER = os.path.expanduser("~/.config/roamspace/wallpaper.png")

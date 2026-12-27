@@ -64,7 +64,7 @@
     );
   const down = new Map(); // Control, Alt, Shift and Command
   let lifted = [];
-  // Text goes to the screen as keys, which would be shortcuts with Control or Command down. The next key gets them back.
+  // Text goes to the screen as keys, which would be shortcuts with Control or Command down. The next key or click gets them back.
   // Not at the V of a paste, because T3 Code's preview sends only the Command and the text.
   const write = (text) => {
     for (const one of down.keys()) if (!lifted.includes(one)) {
@@ -73,10 +73,19 @@
     }
     type(text);
   };
+  const locksOf = (event) => ({ modifierCapsLock: event.getModifierState("CapsLock"), modifierNumLock: event.getModifierState("NumLock") });
+  const bringBack = (event) => {
+    // The browser knows best what is still down. Windows does not always say that a Shift went up.
+    for (const one of lifted) if (down.has(one) && event.getModifierState(down.get(one).key)) pass("keydown", down.get(one), locksOf(event));
+    lifted = [];
+  };
+  for (const name of ["pointerdown", "wheel"]) view.addEventListener(name, bringBack, { capture: true, passive: true });
   // On a Mac, Option also makes characters, such as @ with L on a German keyboard. T3 Code's preview sends that as Alt and @.
-  // It is a shortcut only where Alt leaves the character as it is, so on its own key of a US keyboard.
-  const own = { "@": "Shift Digit2", "#": "Shift Digit3", "~": "Shift Backquote", "{": "Shift BracketLeft", "}": "Shift BracketRight",
-    "|": "Shift Backslash", "[": "BracketLeft", "]": "BracketRight", "\\": "Backslash" };
+  // The page does not know the keyboard. So it takes it for a shortcut only on the character's own key of a US keyboard.
+  const own = {
+    "'": "Quote", "[": "BracketLeft", "]": "BracketRight", "\\": "Backslash", "@": "Shift Digit2", "#": "Shift Digit3", "$": "Shift Digit4",
+    "~": "Shift Backquote", "{": "Shift BracketLeft", "}": "Shift BracketRight", "|": "Shift Backslash",
+  };
   const isOption = ({ key, code, altKey, ctrlKey, metaKey, shiftKey }) => altKey && !ctrlKey && !metaKey
     && (/^[^ -~]$/u.test(key) || (key in own && own[key] !== (shiftKey ? "Shift " : "") + code));
   addEventListener("blur", () => { down.clear(); lifted = []; });
@@ -91,18 +100,12 @@
         write(event.key);
         return;
       }
-      const [modifierCapsLock, modifierNumLock] = ["CapsLock", "NumLock"].map((one) => event.getModifierState(one));
-      const locks = { modifierCapsLock, modifierNumLock };
-      if (name === "keydown") {
-        // The browser knows best what is still down. Windows does not always say that a Shift went up.
-        for (const one of lifted) if (down.has(one) && event.getModifierState(down.get(one).key)) pass("keydown", down.get(one), locks);
-        lifted = [];
-      }
+      if (name === "keydown") bringBack(event);
       if (/^(Control|Meta|Alt|Shift)/.test(event.code)) {
         if (name === "keydown") down.set(event.code, { key: event.key, code: event.code, location: event.location });
         else down.delete(event.code);
       }
-      if (pass(name, event, locks) === false) event.preventDefault();
+      if (pass(name, event, locksOf(event)) === false) event.preventDefault();
     });
   }
   const typed = () => {
