@@ -16,7 +16,7 @@ const script = (file: string, text: string) => {
 };
 const update = () => {
   const text = fs.readFileSync("image/upkeep.sh", "utf8");
-  const functions = text.slice(0, text.indexOf('\nmkdir -p "$here"')).replace("here=/state/cache/roamspace", 'here="$HOME/here"');
+  const functions = text.slice(0, text.indexOf('\nmkdir -p "$here"')).replace("here=$HOME/.local/state/roamspace", 'here="$HOME/here"');
   const { status } = spawnSync("bash", ["-c", `${functions}\nmkdir -p "$here"; try codex Codex ${PACKAGE}`], {
     env: { HOME: home, PATH: `${at("bin")}:${process.env.PATH}` },
   });

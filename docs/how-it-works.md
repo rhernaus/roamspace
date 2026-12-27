@@ -2,17 +2,17 @@
 
 This is what happens inside. To use roamspace, you only need the [guide](guide.md).
 
-[Parts](#the-parts) · [Ownership](#one-owner-at-a-time) · [Old saves](#restoring-and-deleting-old-saves) ·
+[Parts](#the-parts) · [The disk](#the-disk-of-a-workspace) · [Ownership](#one-owner-at-a-time) · [Old saves](#restoring-and-deleting-old-saves) ·
 [Moving](#moving) · [Extra machines](#extra-machines) ·
 [Relay](#commands-where-only-you-can-log-in) · [Root and screens](#root-and-screens) · [Limits](#limits) · [Security](#security)
 
 ## The parts
 
-A workspace is an ordinary T3 Code server in a container. Everything that it must keep is in one folder. roamspace
-decides which machine runs that folder, and copies it to your storage, which is always an S3 bucket: by default one that
+A workspace is an ordinary T3 Code server in a container, on a disk of its own. roamspace
+decides which machine runs that disk, and copies it to your storage, which is always an S3 bucket: by default one that
 roamspace itself runs [on your first machine](guide.md#your-own-storage), or one of a provider.
 
-![A workspace is a container on one of your machines, with an unmodified T3 Code server and one folder that is saved and moves as a whole: threads, code, agent memory, identity and tools. Caches stay on the machine. Beside it run an optional Docker helper and the roamspace service, which works with your storage. Heavy commands can go to extra machines.](images/parts.svg)
+![A workspace is a container on one of your machines, with an unmodified T3 Code server and one disk that is saved and moves as a whole: threads, code, agent memory, identity and the system. Caches stay on the machine. Beside it run an optional Docker helper and the roamspace service, which works with your storage. Heavy commands can go to extra machines.](images/parts.svg)
 
 | In the bucket | Encrypted |
 | --- | --- |
@@ -23,6 +23,29 @@ roamspace itself runs [on your first machine](guide.md#your-own-storage), or one
 | **Budgets**, and what agents rented | No |
 | **Which old saves to keep** | No |
 | **Machines that lend**, how busy they are and who uses them | No |
+
+## The disk of a workspace
+
+Each one is a btrfs subvolume of your user, with two folders:
+
+| Folder | In the workspace | What is in it |
+| --- | --- | --- |
+| `system` | `/` | A complete Ubuntu. `roamspace create` copies it from the image, and from then on it is the workspace's own |
+| `state` | `/state` | Threads, projects, the home folder, sign-ins and the memory of agents |
+
+- **Why two?** The service reads and writes in `state`. If that were a folder in `system`, an agent could replace it with a link to
+  files of your machine.
+- **`/tmp`** is a folder of the machine. It is empty at each start, and in no save. All caches are there.
+- **The programs of roamspace and T3 Code** are in `/opt/roamspace`. Each machine has them once per version, and a workspace can
+  only read them. So a new version arrives with a restart, whatever an agent changed.
+- **The numbers of users** mean the same on each machine. The workspace's user is always 1000 inside, and your own user outside.
+- **A save** is a snapshot, which restic then uploads while the workspace goes on. It is as if the machine had lost power at that
+  moment, and databases are made for that. restic runs as the root of your containers, who can read the files of all users in them,
+  and has no rights on your machine.
+- **A workspace from before 0.18.0** gets such a disk at its first start. roamspace makes it beside the old files, and deletes those
+  only when a save has the new disk. So a stop at any moment loses nothing. Restored old saves take the same way.
+- **An older roamspace refuses such a workspace,** because it cannot read its record. It never starts it empty. But if you continue
+  elsewhere from the last save, a machine with an older version does not notice that, and its copy goes on. So first update or stop it.
 
 ## One owner at a time
 
@@ -58,6 +81,7 @@ After [a lost machine](guide.md#when-a-machine-is-lost), two more rules hold for
 - **Only the machine that has a workspace, or had it last, deletes its old saves.** It never deletes the one that the ownership record
   names, because the next start needs it.
 - **Each day, it packs at most 500 MB again.** So with many saves, it can take some days until all room is free.
+- **Files keep their owner.** What you restore to your own machine is all yours.
 - **Was a machine lost while it did this?** The next one can start the workspace at once, but its first new save can take
   half an hour. Until then, restic respects the lock of the lost machine.
 
@@ -177,19 +201,19 @@ machine: `relay.sh` looks in the bucket every two seconds.
 
 Agents are root in the container, and nothing on your machine:
 
-| | With Podman | With Docker |
-| --- | --- | --- |
-| **Root in the container is** | An ID without any rights on your machine | Root, but it sees only the container and the workspace's folder |
-| **What it cannot do** | Mount disks or folders, load kernel modules, set the clock, reach the machine's disks | The same |
+| | |
+| --- | --- |
+| **Root in the container is** | An ID without any rights on your machine |
+| **What it cannot do** | Mount disks or folders, load kernel modules, set the clock, reach the machine's disks |
 
 - **It cannot mount anything**, because then it could write in the folder where the service puts its answers, and so
   choose where the service writes on your machine.
 - **A filter stops what the kernel does not keep apart itself:** deleting the files of another workspace on btrfs, and
-  reading keys of the machine.
+  reading keys of the machine. It also stops a workspace from making btrfs subvolumes, because a snapshot would leave those out.
+- **Before each start**, the service looks if `/dev` in the disk is still a folder. If an agent put a link there, Podman would make
+  files outside the disk.
 - **The service never runs a program of the container with more rights** than the container has. An agent can have
   changed it.
-- **What an agent changes in the system** is written to `/state` a few seconds after each `sudo`, and before each save and stop: a
-  list of packages, and one file with what differs from the image. [One script](../image/as-root.sh) does that.
 - **With a control group of its own**, the workspace's user can run a small `systemd` beside T3 Code. Each screen is a group in it, so
   that all of it can be stopped at once, and that a program that uses too much memory ends alone.
 - **T3 Code does not know about that `systemd`**, so it manages its agents as before.
@@ -232,15 +256,15 @@ Agents are root in the container, and nothing on your machine:
 - **Only files named with `--back` are written at home.** Files that can start programs or hold secrets, such as
   `.husky` or `.env`, must be named themselves. Git's own files never come back, and nothing does from a command that
   was cut off.
-- **Saves contain sign-ins and secrets:** everything in `/state` except the cache. That includes the sign-ins of agents and
+- **Saves contain sign-ins and secrets:** every file but those in `/tmp`. That includes the sign-ins of agents and
   `gh`, T3 Code's keys, the workspace's Tailscale key, and what you typed on a card for a secret. They stay in old saves
   until [those are deleted](guide.md#delete-old-saves).
 - **Each container on a machine that lends opens one SSH port**, by default on the Tailscale address, for one key.
   Docker opens that port past `ufw`, so be careful with `--address` on a machine that is reachable from the internet.
 - **Agents are root in their container**, and can ask almost anything of the kernel. A bug in the kernel is easier to reach from
-  there than from an ordinary container. Rootless Podman is the safer choice, because its root has no rights outside.
+  there than from an ordinary container. That root has no rights outside, because workspaces only run with rootless Podman.
 - **The Docker helper is less locked down:** the same wide filter for system calls, no AppArmor profile, and the two capabilities that
-  map users. It is not privileged, and sees only the workspace's folder and network. But a bug in the kernel is easier
+  map users. It is not privileged, and sees only the workspace's `/state`, `/tmp` and network. But a bug in the kernel is easier
   to reach from there.
 - **With `--devices`**, agents reach KVM and the driver of the GPU in the machine's kernel, and so do bugs in those. The
   device that controls the monitors stays out, unless NVIDIA's description of its GPU includes it.

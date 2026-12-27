@@ -12,8 +12,6 @@ export interface Finding {
 export interface Facts {
   readonly engine: string;
   readonly answers: boolean;
-  /** The major version, of Docker only. */
-  readonly docker: number | undefined;
   readonly service: boolean;
   /** Whether the storage of all workspaces runs. Undefined if this machine does not keep it. */
   readonly storage?: boolean | undefined;
@@ -26,6 +24,8 @@ export interface Facts {
   /** In seconds, compared with a server on the internet. */
   readonly clock: number | undefined;
   readonly btrfs: boolean;
+  /** It has workspaces, and does not only lend. */
+  readonly runs: boolean;
 }
 
 const GB = 1024 ** 3;
@@ -37,9 +37,18 @@ export const judge = (facts: Facts): ReadonlyArray<Finding> => {
   return [
     !facts.answers
       ? bad("fail", `${facts.engine} does not answer`, `No workspace can start. See what \`${facts.engine.toLowerCase()} info\` says.`)
-      : facts.docker !== undefined && facts.docker < 28
-      ? bad("warn", `Docker ${facts.docker}`, "Agents get no screens. Update it to version 28 or newer.")
-      : ok(facts.docker === undefined ? facts.engine : `${facts.engine} ${facts.docker}`),
+      : ok(facts.engine),
+    // One that only lends needs neither.
+    ...(!facts.runs
+      ? []
+      : [
+          facts.engine === "Podman"
+            ? ok("Podman, for workspaces")
+            : bad("fail", "no Podman", "Workspaces cannot start here. Run `roamspace release` for each, install `podman` and `crun`, run `roamspace setup`, and start them."),
+          facts.btrfs
+            ? ok("btrfs")
+            : bad("fail", "no btrfs", "Workspaces cannot start here. See \"A disk with btrfs\" in the guide."),
+        ]),
     facts.service
       ? ok("the service runs")
       : bad("fail", "the service does not run", "Nothing is saved. See `systemctl --user status roamspace`."),
@@ -71,9 +80,6 @@ export const judge = (facts: Facts): ReadonlyArray<Finding> => {
       : Math.abs(facts.clock) > 60
         ? bad("fail", `clock: ${Math.round(facts.clock)} seconds off`, "The storage refuses this machine if it is far off. Run `sudo timedatectl set-ntp true`.")
         : ok("clock"),
-    facts.btrfs
-      ? ok("btrfs, for short saves")
-      : bad("warn", "no btrfs", "A save can hold a workspace still for seconds. See \"Shorter saves with btrfs\" in the guide."),
   ];
 };
 

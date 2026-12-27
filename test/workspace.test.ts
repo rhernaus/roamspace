@@ -1,9 +1,11 @@
 /**
  * What agents get in a real workspace container: they are root in it, what they change stays, and each has a screen. And
  * what they do not get: anything of the machine around it.
- * test/compat.sh runs this with the image it built. Without one, there is nothing to test.
+ * test/compat.sh runs this with the image it built, and WORKSPACE_DISK, a folder on btrfs. Without those, there is nothing to
+ * test. What happens to its files is in disk.test.ts.
  */
-import { spawn, spawnSync } from "node:child_process";
+import { execFileSync, spawn, spawnSync } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
@@ -21,14 +23,18 @@ import * as WorkspaceContainers from "../src/Containers.ts";
 import * as ProcessRunner from "../src/ProcessRunner.ts";
 
 const IMAGE = process.env.LENT_IMAGE;
-const [engine = "docker", ...prefix] = (process.env.LENT_ENGINE ?? "docker").split(" ");
-const ID = "0e57ed00-0000-4000-8000-000000000001";
+const DISK = process.env.WORKSPACE_DISK;
+const [engine, prefix] = ["podman", [] as string[]];
+// Two runs on one machine do not get in each other's way.
+const ID = randomUUID();
+/** A folder with a clean system of this image, on the same disk. For who runs this often: making one takes a minute. */
+const SYSTEM = process.env.WORKSPACE_SYSTEM;
 const NAME = `roamspace-${ID}`;
 const user = `${process.getuid!()}:${process.getgid!()}`;
 
-describe.skipIf(IMAGE === undefined)("a workspace", () => {
-  const folder = fs.mkdtempSync(path.join(os.tmpdir(), "workspace-"));
-  const state = path.join(folder, "state");
+describe.skipIf(IMAGE === undefined || DISK === undefined)("a workspace", () => {
+  const folder = fs.mkdtempSync(path.join(DISK ?? os.tmpdir(), "workspace-"));
+  const [disk, tmp] = [path.join(folder, "disk"), path.join(folder, "tmp")];
   const asks = makeAsks(path.join(folder, "asks"));
   const use = <A, E>(what: (containers: WorkspaceContainers.WorkspaceContainers["Service"]) => Effect.Effect<A, E>) =>
     Effect.runPromise(
@@ -36,12 +42,13 @@ describe.skipIf(IMAGE === undefined)("a workspace", () => {
         Effect.gen(function* () {
           const built = yield* Layer.build(
             WorkspaceContainers.layer({
-              engine: [engine, ...prefix],
+              engine: [engine],
               dns: [],
               loginFile: path.join(folder, "login.env"),
               asks,
               buildDir: folder,
               helperDir: folder,
+              programsDir: path.join(folder, "programs"),
               user,
             }),
           );
@@ -93,21 +100,24 @@ describe.skipIf(IMAGE === undefined)("a workspace", () => {
   };
 
   const launch = async () => {
-    if (inside("true").status === 0) await use((containers) => containers.keepChanges(ID));
-    await use((containers) => containers.launch({ id: ID, name: "demo", image: IMAGE!, directory: state, docker: false }));
-    // At once, and not only when all packages are back.
-    assert.strictEqual(sh("touch /state/cache/mine /state/cache/roamspace/mine && echo yes"), "yes");
+    await use((containers) => Effect.andThen(containers.stop(ID), containers.erase(tmp)));
+    fs.mkdirSync(tmp);
+    fs.chmodSync(tmp, 0o1777);
+    await use((containers) => containers.launch({ id: ID, name: "demo", image: IMAGE!, directory: disk, tmp, docker: false }));
+    assert.strictEqual(sh("touch /tmp/cache/mine /tmp/cache/roamspace/mine && echo yes"), "yes");
     assert.isTrue(await until(60, () => sh("[ -e /run/roamspace/installed ] && echo yes") === "yes"), sh("cat /var/log/roamspace.log"));
   };
 
   beforeAll(async () => {
-    fs.mkdirSync(state);
+    fs.mkdirSync(path.join(disk, "state"), { recursive: true });
     fs.writeFileSync(path.join(folder, "login.env"), "");
+    await use((containers) => containers.prepare(IMAGE!, false));
+    if (SYSTEM === undefined) await use((containers) => containers.furnish(IMAGE!, "demo", disk));
+    else execFileSync("podman", ["unshare", "cp", "-a", "--reflink=always", SYSTEM, path.join(disk, "system")]);
     await launch();
   }, 180_000);
   afterAll(async () => {
-    await use((containers) => containers.stop(ID));
-    fs.rmSync(folder, { recursive: true, force: true });
+    await use((containers) => Effect.andThen(containers.stop(ID), containers.erase(folder)));
   }, 60_000);
 
   it("lets an agent do what it can on a computer of its own", { timeout: 240_000 }, () => {
@@ -136,7 +146,7 @@ describe.skipIf(IMAGE === undefined)("a workspace", () => {
     works("magick -size 9x9 xc:red /tmp/red.png && identify /tmp/red.png && stat --version | grep -q GNU && [ $(stat -f -c %T /tmp) != tmpfs ]");
     works("d=$(mktemp -d) && cd $d && npm init -y > /dev/null && pnpm add -g cowsay && cowsay hi && go version && bun --version");
     // A command over SSH starts with nothing of the workspace. This is how Tailscale starts one.
-    assert.strictEqual(works("env -i HOME=/state/home USER=t3 SSH_CLIENT='100.1.1.1 1 22' SHELL=/bin/bash bash -c 'echo $CLAUDE_CONFIG_DIR; command -v away; echo $PATH | cut -d: -f1'"), "/state/claude\n/usr/local/bin/away\n/state/home/.local/bin");
+    assert.strictEqual(works("env -i HOME=/state/home USER=t3 SSH_CLIENT='100.1.1.1 1 22' SHELL=/bin/bash bash -c 'echo $CLAUDE_CONFIG_DIR; command -v away; echo $PATH | cut -d: -f1'"), "/state/claude\n/opt/roamspace/bin/away\n/state/home/.local/bin");
     works("workspace-doctor");
   });
 
@@ -153,7 +163,7 @@ describe.skipIf(IMAGE === undefined)("a workspace", () => {
   });
 
   it("lets an agent save, and get back what it deleted", { timeout: 60_000 }, async () => {
-    const save = { id: "ab".repeat(32), at: Date.now(), kind: "folder", size: 0, changed: "" } as const;
+    const save = { id: "ab".repeat(32), at: Date.now(), whole: true, kind: "folder", size: 0, changed: "" } as const;
     const ports: Parameters<typeof answerSaved>[0] = {
       workspaces: {
         status: () => Effect.succeed({ owned: true, record: { state: "active" } } as never),
@@ -164,8 +174,9 @@ describe.skipIf(IMAGE === undefined)("a workspace", () => {
             fs.writeFileSync(path.join(directory, path.basename(file), "a"), "back", { mode: 0o600 });
             return save;
           }),
+        erase: (directory) => Effect.promise(() => use((containers) => containers.erase(directory))),
       },
-      save: () => Effect.succeed({ until: Date.now(), problem: null, without: null, save: save.id }),
+      save: () => Effect.succeed({ until: Date.now(), problem: null, save: save.id }),
       out: (name) => asks.folders(name).out,
     };
     const script = "mkdir -p /state/workspaces/saved && cd /state/workspaces/saved && workspace-save && workspace-restore gone && cat gone/a && sudo $(command -v workspace-restore) by-root && stat -c %U by-root/a";
@@ -205,70 +216,44 @@ describe.skipIf(IMAGE === undefined)("a workspace", () => {
     ])
       inside("sudo", "sh", "-c", attack);
     assert.deepStrictEqual(fs.readdirSync(asks.folders("demo").out).filter((name) => name === "evil"), []);
-    // By its number, it could delete the files of another workspace. Without the filter, this is another error than EPERM.
+    // By its number, it could delete the files of another workspace. And a save would miss a subvolume that it makes. Without
+    // the filter, each of these is another error than EPERM.
     const call = (code: string) => inside("sudo", "python3", "-c", `import ctypes, os\nc = ctypes.CDLL(None, use_errno=True)\n${code}\nprint(ctypes.get_errno())`).out;
-    for (const number of ["0x5000943F", "0xFFFFFFFF5000943F"])
-      assert.strictEqual(call(`c.syscall(ctypes.c_long(16), ctypes.c_long(os.open("/state", 0)), ctypes.c_ulong(${number}), ctypes.create_string_buffer(4096))`), "1");
+    for (const number of ["0x5000943F", "0xFFFFFFFF5000943F", "0x5000940E", "0x50009418", "0x50009401", "0x50009417"])
+      assert.strictEqual(call(`c.syscall(ctypes.c_long(16), ctypes.c_long(os.open("/state", 0)), ctypes.c_ulong(${number}), ctypes.create_string_buffer(4096))`), "1", number);
     assert.strictEqual(call("c.syscall(ctypes.c_long(250), ctypes.c_long(0), ctypes.c_long(-4), ctypes.c_long(0))"), "38");
-    if (!engine.includes("podman") && !prefix.includes("podman"))
-      assert.include(inside("sudo", "python3", "-c", "import socket; socket.socket(socket.AF_PACKET, socket.SOCK_RAW)").errors, "PermissionError");
     for (const attack of ["mknod /tmp/disk b 8 0 && head -c1 /tmp/disk", "echo x > /proc/sys/kernel/core_pattern", "echo h > /proc/sysrq-trigger", "echo 1 > /sys/kernel/mm/ksm/run", "dmesg -C"])
       assert.notStrictEqual(inside("sudo", "sh", "-c", attack).status, 0, attack);
   });
 
-  it("keeps what an agent changed in the system, also after a new start", { timeout: 300_000 }, async () => {
+  it("keeps every file after a new start, wherever it is, but what is in /tmp", { timeout: 120_000 }, async () => {
     const change = `
-      echo setting > /etc/my-setting; mkdir -p /opt/mine && echo program > /opt/mine/program; chmod 751 /opt/mine/program
-      printf '#!/bin/sh\\necho mine\\n' > /usr/local/bin/mine; chmod 755 /usr/local/bin/mine
-      echo '# mine' >> /usr/local/lib/node_modules/npm/README.md; echo '# old' >> /usr/local/bin/away; chown -R t3 /usr/local/bin /opt; rm -r /usr/local/go/test; ln -s /tmp /usr/local/go/test; install -d -m 700 /opt/private
-      echo secret > /state/workspaces/of-root; chmod 600 /state/workspaces/of-root
-      apt-get install -y figlet dnsmasq-base && echo x > /etc/of-dnsmasq && chown dnsmasq /etc/of-dnsmasq`;
-    assert.strictEqual(inside("sudo", "bash", "-c", change).status, 0);
+      echo setting > /etc/my-setting; echo '127.0.0.1 my.test' >> /etc/hosts; mkdir /data && echo mine > /data/file
+      useradd -m bob && echo his > /home/bob/note && chown bob /home/bob/note && chmod 600 /home/bob/note
+      rm /usr/bin/bc; echo '# mine' >> /usr/local/lib/node_modules/npm/README.md; apt-get install -y figlet
+      echo secret > /state/of-root; chmod 600 /state/of-root; echo gone > /tmp/gone; echo gone > /run/lost`;
+    const changed = inside("sudo", "bash", "-ec", change);
+    assert.strictEqual(changed.status, 0, `${changed.out.slice(-500)}\n${changed.errors.slice(-500)}`);
     sh("echo 'touch /run/started' > /state/startup.sh");
-    // Without waiting for it: a stop writes it down.
     await launch();
-    assert.strictEqual(sh("cat /etc/my-setting; stat -c '%a %U' /opt/mine/program; mine; ls /run/started"), "setting\n751 t3\nmine\n/run/started");
-    assert.strictEqual(sh("tail -1 /usr/local/lib/node_modules/npm/README.md; stat -c %a /opt/private; tail -1 /usr/local/bin/away | grep -c old; readlink /usr/local/go/test"), "# mine\n700\n0\n/tmp");
-    assert.strictEqual(sh("command -v figlet; ls /usr/games/sl"), "/usr/bin/figlet\n/usr/games/sl");
-    assert.include(sh("cat /state/packages"), "figlet");
-    // Users of packages come back with them, and so do their files, also after a save in between.
-    assert.strictEqual(sh("stat -c %U /etc/of-dnsmasq"), "dnsmasq");
-    // A save reads the files as the workspace's user.
-    assert.strictEqual(fs.readFileSync(path.join(state, "workspaces/of-root"), "utf8"), "secret\n");
-    // Only what an agent changed is in there.
-    const kept = sh("tar tf /state/system.tar").split("\n");
-    assert.includeMembers(kept, ["etc/my-setting", "opt/mine/program", "usr/local/bin/mine"]);
-    for (const name of ["etc/passwd", "etc/hosts", "usr/local/bin/away", "usr/local/bin/just", "usr/games/sl"]) assert.notInclude(kept, name);
+    assert.strictEqual(sh("cat /etc/my-setting /data/file; getent hosts my.test | wc -l; sudo stat -c '%U %a' /home/bob/note /state/of-root; ls /run/started"), "setting\nmine\n1\nbob 600\nroot 600\n/run/started");
+    assert.strictEqual(sh("ls /tmp/gone /run/lost /usr/bin/bc 2> /dev/null; tail -1 /usr/local/lib/node_modules/npm/README.md; command -v figlet"), "# mine\n/usr/bin/figlet");
+    // The programs of roamspace come from this machine, whatever someone puts in their place.
+    assert.notStrictEqual(inside("sudo", "sh", "-c", "echo x > /opt/roamspace/bin/away").status, 0);
+    assert.strictEqual(sh("sudo rm -r /usr/local/bin/away; away --help | head -1 | cut -c1-6"), "Usage:");
+  });
 
-    // A save asks for it first, so it has the last change too.
-    sh("echo last | sudo tee /etc/my-last");
-    await use((containers) => containers.keepChanges(ID));
-    const tar = path.join(state, "system.tar");
-    assert.include(spawnSync("tar", ["tf", tar], { encoding: "utf8" }).stdout, "etc/my-last");
-    // Also what a root shell does that was there before, twice in one second, and with any name.
-    const back = "p='/opt/a\\nb'; echo 1 > \"$p\"; echo one > /etc/my-last; /usr/local/lib/roamspace/as-root keep; echo two > /etc/my-last";
-    assert.strictEqual(inside("sudo", "bash", "-c", back).status, 0);
-    await use((containers) => containers.keepChanges(ID));
-    assert.strictEqual(spawnSync("tar", ["xOf", tar, "etc/my-last"], { encoding: "utf8" }).stdout, "two\n");
-    assert.include(spawnSync("tar", ["tf", tar, "--quoting-style=literal"], { encoding: "utf8" }).stdout, "opt/a\\nb\n");
-    // Without a change since, it does nothing. If it cannot be written, the old one stays.
-    const before = fs.statSync(tar).mtimeMs;
-    await use((containers) => containers.keepChanges(ID));
-    assert.strictEqual(fs.statSync(tar).mtimeMs, before);
-    const full = "echo x > /etc/my-other; ulimit -f 1; trap '' XFSZ; /usr/local/lib/roamspace/as-root keep";
-    assert.notStrictEqual(inside("sudo", "bash", "-c", full).status, 0);
-    assert.include(spawnSync("tar", ["tf", tar], { encoding: "utf8" }).stdout, "etc/my-last");
-
-    // What is removed stays away. The service that watches for it does this by itself.
-    assert.strictEqual(inside("sudo", "bash", "-c", "rm /etc/my-setting; apt-get remove -y figlet").status, 0);
-    assert.isTrue(await until(40, () => sh("grep -c figlet /state/packages; tar tf /state/system.tar | grep -c my-setting") === "0\n0"));
+  it("does not start if an agent left a link in place of /dev", { timeout: 120_000 }, async () => {
+    const outside = path.join(folder, "outside");
+    fs.mkdirSync(outside);
+    await use((containers) => containers.stop(ID));
+    const swap = (script: string) => assert.strictEqual(spawnSync("podman", ["unshare", "sh", "-c", script, "sh", path.join(disk, "system"), outside]).status, 0);
+    swap('mv "$1/dev" "$1/dev.own" && ln -s "$2" "$1/dev"');
+    const refused = await use((containers) => Effect.flip(containers.launch({ id: ID, name: "demo", image: IMAGE!, directory: disk, tmp, docker: false })));
+    assert.include(refused.message, "/dev is not a folder");
+    assert.deepStrictEqual(fs.readdirSync(outside), []);
+    swap('rm "$1/dev" && mv "$1/dev.own" "$1/dev"');
     await launch();
-    assert.strictEqual(sh("ls /etc/my-setting; command -v figlet; mine"), "mine");
-
-    // The way back after something broke.
-    sh("touch /state/clean-system");
-    await launch();
-    assert.strictEqual(sh("command -v mine; ls /state/clean-system /etc/my-last; tail -1 /usr/local/lib/node_modules/npm/README.md | grep mine; ls /usr/games/sl"), "");
   });
 
   it("gives each agent a screen of its own, for as long as it is there", { timeout: 120_000 }, async () => {
@@ -322,9 +307,6 @@ describe.skipIf(IMAGE === undefined)("a workspace", () => {
     assert.notInclude((await one.use("windows")).text, `Page${screens[1]}`);
     // Neither sees the other's.
     assert.notInclude((await one.use("windows")).text, "mine1");
-    // A save freezes the workspace for a moment.
-    await use((containers) => containers.pause(ID));
-    await use((containers) => containers.unpause(ID));
     const image = Buffer.from((await one.use("screenshot")).data, "base64");
     assert.deepStrictEqual([image.subarray(1, 4).toString(), image.readUInt32BE(16), image.readUInt32BE(20)], ["PNG", 1440, 900]);
 
@@ -341,8 +323,8 @@ describe.skipIf(IMAGE === undefined)("a workspace", () => {
     const get = (file: string) => sh(`curl -s --path-as-is -o /tmp/got -w '%{http_code}' http://127.0.0.1:5910${file}; head -c 9 /tmp/got`);
     assert.strictEqual(get(page!), "200<!doctype");
     assert.match(get("/novnc/core/rfb.js"), /^200/u);
-    const outside = "../../lib/node_modules/corepack/dist/corepack.js";
-    assert.strictEqual(inside("test", "-e", `/usr/local/share/novnc/${outside}`).status, 0);
+    const outside = "../../lib/commands";
+    assert.strictEqual(inside("test", "-e", `/opt/roamspace/share/novnc/${outside}`).status, 0);
     assert.match(get(`/novnc/${outside}`), /^404/u);
     const click = () => one.ask("tools/call", { name: "click", arguments: { x: 720, y: 450 } });
 
@@ -426,7 +408,7 @@ describe.skipIf(IMAGE === undefined)("a workspace", () => {
     await two.use("launch", { command: "xterm -T mine1" });
     await shows(two, "mine1");
     assert.isTrue(await until(10, () => sh("pgrep -fc 'xterm -T shell$'; pgrep -fc 'sleep 1234$'") === "0\n1"));
-    assert.strictEqual(sh("pgrep -fc -- '--user-data-dir=(/state/browser|/state/cache/screens/[0-9]+)( |$)'"), "0");
+    assert.strictEqual(sh("pgrep -fc -- '--user-data-dir=(/state/browser|/tmp/cache/screens/[0-9]+)( |$)'"), "0");
     assert.include((await two.use("windows")).text, "mine1");
     two.child.kill("SIGKILL");
     sh("pkill -KILL -f 'screens tools'");
@@ -448,7 +430,7 @@ describe.skipIf(IMAGE === undefined)("a workspace", () => {
     assert.isTrue(await gone());
 
     // As after a start on another machine: there is no cache, and the lock of the browser names the first one.
-    assert.strictEqual(sh("[ -n \"$(ls /state/cache/browser)\" ] && rm -rf /state/cache/browser && ln -sfn other-machine-1 /state/browser/SingletonLock && echo yes"), "yes");
+    assert.strictEqual(sh("[ -n \"$(ls /tmp/cache/browser)\" ] && rm -rf /tmp/cache/browser && ln -sfn other-machine-1 /state/browser/SingletonLock && echo yes"), "yes");
     const second = agent("second");
     assert.notInclude((await second.use("open_url", { url })).text, "copy");
     await shows(second, "Site knows who=user");
@@ -465,19 +447,20 @@ describe.skipIf(IMAGE === undefined)("a workspace", () => {
     assert.notInclude((await second.use("windows")).text, "Only of the third");
     for (const one of [third, second]) one.end();
     assert.isTrue(await gone());
-    assert.strictEqual(sh("ls /state/cache/screens | wc -l; ls /state/browser | grep -c Default; pkill -f 4567"), "0\n1");
+    assert.strictEqual(sh("ls /tmp/cache/screens | wc -l; ls /state/browser | grep -c Default; pkill -f 4567"), "0\n1");
   });
 
   it("goes on with an agent's services after a start, keeps what a job printed, and tells the agent", { timeout: 180_000 }, async () => {
     const news = (id: string, source: string) =>
-      sh(`echo '{"session_id":"${id}","source":"${source}"}' | /usr/local/lib/roamspace/news`);
+      sh(`echo '{"session_id":"${id}","source":"${source}"}' | /opt/roamspace/lib/news`);
     const [here, later] = ["00000000-0000-4000-8000-000000000001", "00000000-0000-4000-8000-000000000002"];
     assert.strictEqual(news(here, "startup"), "");
     assert.strictEqual(news(here, "resume"), "", "nothing happened since");
 
     // Its program is a package, which is only back some time after the start.
     sh(`apt-get install -y cowsay && mkdir -p ~/.config/systemd/user && printf '[Service]\\nExecStart=/bin/sh -c "/usr/games/cowsay began && exec sleep 9999"\\nStandardOutput=append:/state/logs/mine.log\\n[Install]\\nWantedBy=default.target\\n' > ~/.config/systemd/user/mine.service && mkdir -p /state/logs && systemctl --user daemon-reload && systemctl --user enable --now mine`);
-    assert.strictEqual(sh("systemctl --user is-active mine; grep -c began /state/logs/mine.log"), "active\n1");
+    // It counts as active before it has written anything.
+    assert.isTrue(await until(10, () => sh("systemctl --user is-active mine; grep -c began /state/logs/mine.log") === "active\n1"));
     // Its command is cut off, and the job is not.
     const job = inside("bash", "-c", "timeout 1 bash -c 'systemd-run --user --unit=convert -d -E PATH bash -c \"echo one; sleep 3; echo two >&2; exit 4\"; sleep 9'");
     assert.include(job.errors, "/state/logs/convert.log");
@@ -514,9 +497,9 @@ describe.skipIf(IMAGE === undefined)("a workspace", () => {
   });
 
   it("tells an agent about a newer version, once a day, and not if the user said no", () => {
-    const news = () => sh("/usr/local/lib/roamspace/news");
+    const news = () => sh("/opt/roamspace/lib/news");
     assert.match(fs.readFileSync(path.join(asks.folders("demo").out, "version"), "utf8"), /^\d+\.\d+\.\d+\n$/u);
-    const newest = (version: string) => sh(`mkdir -p /state/cache/roamspace; echo ${version} > /state/cache/roamspace/newest`);
+    const newest = (version: string) => sh(`mkdir -p /state/home/.local/state/roamspace; echo ${version} > /state/home/.local/state/roamspace/newest`);
     newest("0.0.1");
     assert.strictEqual(news(), "");
     newest("99.0.0");
@@ -528,7 +511,7 @@ describe.skipIf(IMAGE === undefined)("a workspace", () => {
   });
 
   it("has the tools for Claude Code and Codex", () => {
-    assert.include(sh("claude mcp list 2>&1"), "/usr/local/bin/screens tools");
+    assert.include(sh("claude mcp list 2>&1"), "/opt/roamspace/bin/screens tools");
     // A session says what it is connected to before it asks the model something. There is no model here.
     const [first] = sh("ANTHROPIC_API_KEY=none ANTHROPIC_BASE_URL=http://127.0.0.1:9 timeout 20 claude -p hi --output-format stream-json --verbose 2> /dev/null | grep -m1 '\"subtype\":\"init\"'").split("\n");
     const { mcp_servers: servers, tools } = JSON.parse(first!);

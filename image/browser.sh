@@ -2,12 +2,12 @@
 # google-chrome and chromium, which are both Google Chrome. On the screens of agents, it keeps its sign-ins in /state/browser,
 # for all agents and later sessions. Only one browser can use that at a time, and would show the pages of all. So who comes
 # second gets a copy, with the sign-ins of now, until its screen ends.
-kept=/state/browser lock=/state/cache/roamspace/browser
+kept=/state/browser lock=/tmp/cache/roamspace/browser
 case " $* " in
   *" --headless"* | *" --user-data-dir"*) ;;
   *) n=${DISPLAY#:1} n=${n%.0}
     if [[ ${DISPLAY:-} =~ ^:1[0-9][0-9](\.0)?$ ]] && [ -d "/tmp/roamspace-screens/$((10#$n))" ]; then
-      own=/state/cache/screens/$((10#$n))
+      own=/tmp/cache/screens/$((10#$n))
       mkdir -p "$kept" "${lock%/*}"
       if [ ! -d "$own" ]; then
         # The browser itself holds this lock, until it ends. screens.py ends it before its screen.
@@ -25,7 +25,7 @@ case " $* " in
         fi
         [ "$own" = "$kept" ] || exec 9>&-
       fi
-      set -- --user-data-dir="$own" --disk-cache-dir="/state/cache/browser/$((10#$n))" --disable-component-update \
+      set -- --user-data-dir="$own" --disk-cache-dir="/tmp/cache/browser/$((10#$n))" --disable-component-update \
         --password-store=basic --no-first-run --no-default-browser-check --start-maximized "$@"
     fi ;;
 esac

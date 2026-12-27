@@ -10,7 +10,7 @@ import { install, isNewer, newest } from "../src/update.ts";
 
 const GB = 1024 ** 3;
 const good: Facts = {
-  ...{ engine: "Docker", answers: true, docker: 29, service: true, watches: 524_288, instances: 1024, controllers: "cpu memory pids" },
+  ...{ engine: "Podman", answers: true, runs: true, service: true, watches: 524_288, instances: 1024, controllers: "cpu memory pids" },
   ...{ freeDisk: 100 * GB, freeMemory: 20 * GB, memory: 30 * GB, clock: 0.4, btrfs: true },
 };
 const bad = (facts: Partial<Facts>) => judge({ ...good, ...facts }).filter(({ state }) => state !== "ok");
@@ -18,10 +18,11 @@ const bad = (facts: Partial<Facts>) => judge({ ...good, ...facts }).filter(({ st
 it("finds nothing on a good machine, and each problem on another", () => {
   assert.deepStrictEqual(bad({}), []);
   assert.deepStrictEqual(bad({ storage: true }), []);
-  assert.deepStrictEqual(bad({ engine: "Podman", docker: undefined }), []);
+  // It only lends.
+  assert.deepStrictEqual(bad({ engine: "Docker", btrfs: false, runs: false }), []);
   const cases: ReadonlyArray<readonly [Partial<Facts>, string, string]> = [
-    [{ docker: 27 }, "warn", "screens"],
-    [{ answers: false, docker: undefined }, "fail", "No workspace can start"],
+    [{ engine: "Docker" }, "fail", "roamspace setup"],
+    [{ answers: false }, "fail", "No workspace can start"],
     [{ service: false }, "fail", "Nothing is saved"],
     [{ storage: false }, "fail", "start roamspace-storage"],
     [{ controllers: "cpu" }, "warn", "screens"],
@@ -31,7 +32,7 @@ it("finds nothing on a good machine, and each problem on another", () => {
     [{ freeMemory: 1 * GB }, "warn", "burst"],
     [{ clock: -400 }, "fail", "set-ntp"],
     [{ clock: undefined }, "warn", "online"],
-    [{ btrfs: false }, "warn", "btrfs"],
+    [{ btrfs: false }, "fail", "A disk with btrfs"],
   ];
   for (const [facts, state, says] of cases) {
     const [one, ...more] = bad(facts);

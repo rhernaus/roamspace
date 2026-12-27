@@ -21,7 +21,7 @@ const USAGE = isSave
 
 Saves this whole workspace now, and waits until that is done. Use it before something that could go wrong and that Git
 does not cover, such as a change to a database. It is also saved by itself: when all agents are done, and about every
-five minutes. The save has everything in /state but /state/cache and Rust's target folders.
+five minutes. The save has every file, wherever it is, except in /tmp.
 
 To get something back from a save: workspace-restore --help`
   : `Usage: workspace-restore <path>
@@ -30,7 +30,7 @@ To get something back from a save: workspace-restore --help`
 
 Gets a file or folder back from the last save that has it. It never replaces anything: if it is still there, the one of
 the save comes beside it, as <path>.from-<id>. Then compare them, such as with diff -r, and take what you need.
-What is not in /state, or in /state/cache, is in no save.
+It can be any file, wherever it is. Only what is in /tmp is in no save.
 
   --list         show the versions of a file, or the saves that can have a folder, with their IDs
   --save <id>    from this save, such as one from before something in a folder was deleted
@@ -140,7 +140,13 @@ const restore = async (args) => {
   try {
     const isThere = isAt(real);
     const target = isThere ? `${real}.from-${restored.save}` : real;
-    fs.mkdirSync(path.dirname(target), { recursive: true });
+    const parent = path.dirname(target);
+    const first = fs.mkdirSync(parent, { recursive: true });
+    if (first !== undefined) {
+      // This runs as root, and whoever has the folder above should have these too.
+      const { uid, gid } = fs.statSync(path.dirname(first));
+      for (let made = parent; made.length >= first.length; made = path.dirname(made)) fs.chownSync(made, uid, gid);
+    }
     const part = `${target}.part-${randomUUID()}`;
     // It gets its name when it is whole, and never in place of something that came meanwhile.
     const { status, stderr } = spawnSync(
@@ -159,6 +165,11 @@ const restore = async (args) => {
     await ask({ ask: "restored", id }, "").catch(() => {});
   }
 };
+
+// The files of a system belong to root and to other users.
+const root = ["-n", "SAVES_ROOT=1", process.execPath, ...process.argv.slice(1)];
+if (!isSave && process.getuid() !== 0 && process.env.SAVES_ROOT === undefined && spawnSync("sudo", ["-n", "true"]).status === 0)
+  process.exit(spawnSync("sudo", root, { stdio: "inherit" }).status ?? NOT_DONE);
 
 try {
   const args = process.argv.slice(2);

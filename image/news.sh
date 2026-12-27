@@ -5,7 +5,7 @@ here=/run/user/$(id -u)/sessions
 read -r session source < <(timeout 2 jq -r '"\(.session_id) \(.source)"' 2> /dev/null)
 if [[ $session =~ ^[A-Za-z0-9-]{8,64}$ ]]; then
   if [ "$source" = resume ] && [ ! -e "$here/$session" ]; then
-    echo "This workspace restarted at $(date -d "@$(stat -c %Y /proc/1)" '+%F %H:%M %Z'), after you were last here. What you had running is gone, such as dev servers, databases and background commands, and so is /tmp. Files in /state are still there, and services that you enabled with systemctl --user run again. Start what else your work needs."
+    echo "This workspace restarted at $(date -d "@$(stat -c %Y /proc/1)" '+%F %H:%M %Z'), after you were last here. What you had running is gone, such as dev servers, databases and background commands, and so is /tmp. All other files are still there, and services that you enabled with systemctl --user run again. Start what else your work needs."
   fi
   mkdir -p "$here" && touch "$here/$session"
 fi
@@ -15,7 +15,7 @@ if [ -s /state/system-note ]; then
   echo "About this workspace: $(cat /state/system-note) Tell the user, and put back what your work needs."
   rm -f /state/system-note
 fi
-version=$(cat /state/cache/roamspace/newest 2> /dev/null) || exit 0
+version=$(cat /state/home/.local/state/roamspace/newest 2> /dev/null) || exit 0
 mine=$(cat /run/away/out/version 2> /dev/null) || exit 0
 [ -n "$version" ] && [ "$version" != "$mine" ] && [ "$(printf '%s\n' "$mine" "$version" | sort -V | tail -1)" = "$version" ] || exit 0
 [ ! -e "$said/skip-$version" ] && [ -z "$(find "$said/told-$version" -mmin -1440 2> /dev/null)" ] || exit 0

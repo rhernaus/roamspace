@@ -13,13 +13,15 @@
 
 ![Three steps: roamspace setup, roamspace create, and roamspace connect.](images/setup.svg)
 
-**You need** Linux x64 with Docker or Podman, a systemd user session, `libatomic1`, and 10 GB of free disk. The first
-start builds the workspace image of about 6 GB, which takes several minutes.
+**You need** Linux x64 with Podman and `crun`, a systemd user session, `libatomic1`, 30 GB of free disk, and [a disk with
+btrfs](#a-disk-with-btrfs), which can be a file. The first start builds the workspace image of about 6 GB, which takes several
+minutes. A machine that only [lends](#run-commands-on-other-machines) needs no btrfs, and can have Docker instead.
 
 **1 and 2. Set up and create:**
 
 ```sh
 roamspace setup --login agents.env
+# Now make the disk with btrfs, as described below
 roamspace create demo
 ```
 
@@ -190,8 +192,7 @@ The code and the recent conversation go along. Files that Git ignores and runnin
 This also works from a Mac. roamspace itself runs on Linux, so your laptop is then only the screen.
 
 **A command from outside:** on the machine that runs the workspace, `roamspace exec demo -- <command>` runs it inside,
-with your input and output. A save can hold the workspace still for a moment, and then `docker exec` and `podman exec`
-fail. This waits instead. If you stop it halfway, the command inside can go on. Over SSH, name the program in full,
+with your input and output. If you stop it halfway, the command inside can go on. Over SSH, name the program in full,
 because `~/.local/bin` is often not in the `PATH` there:
 
 ```bash
@@ -202,17 +203,14 @@ tar -c notes | ssh my-server '~/.local/bin/roamspace exec demo -- tar -x -C /sta
 
 ![roamspace saves a workspace when its agents are done, and about every five minutes. When machine A breaks, you continue from the last save on machine B. Work after that save stays on machine A.](images/saves.svg)
 
-A save usually stops the workspace for less than a second, or for a few seconds above 1 GB. With hundreds of thousands of
-files it can take 10 seconds or more, because each one is checked. T3 Code then says that the workspace **is
-reconnecting**, and goes on by itself. [A btrfs disk](#shorter-saves-with-btrfs) avoids that. After two minutes, a save
-gives up, and tries again later.
+Work goes on during a save: roamspace takes a snapshot of the workspace's disk, and uploads what changed.
 
 `roamspace save demo` shows the last save and any problem. If the storage cannot be reached, work goes on and saves resume
 later. Old saves stay there, so you can [get a file back](#get-a-file-or-folder-back). To limit how many, [delete old
 ones](#delete-old-saves).
 
-**Everything in `/state` is saved and moves,** also sign-ins, except `/state/cache` and Rust's `target` folders. Put large build output in
-`/state/cache` too, because a save cannot finish while gigabytes keep changing.
+**Every file is saved and moves,** wherever it is in the workspace, also sign-ins. Only `/tmp` is not. All caches are there, so
+downloads and builds can take longer after a restart.
 
 **After a large copy,** `roamspace save demo --now` saves the workspace at once, and waits until a save that has all of it
 is done.
@@ -235,7 +233,8 @@ roamspace restore demo workspaces/site/notes.md                 # shows its vers
 roamspace restore demo workspaces/site/notes.md --to ~/restored # add --save <id> for an older one
 ```
 
-A path starts in `/state`. What came and went between two saves is in none.
+It can be any file, such as `/etc/hosts`. Without a slash at the start, a path is in `/state`. What came and went between two saves
+is in none. A save from before 0.18.0 only has `/state`.
 
 ### Delete old saves
 
@@ -256,16 +255,15 @@ every hour. `roamspace thin --off` keeps all saves again.
 - **A workspace that you released** loses its old saves too, from a day later. The machine that had it last does that.
 - **Each machine needs roamspace 0.18.0 or newer.** One that is off, or lost, deletes nothing.
 
-### Shorter saves with btrfs
+### A disk with btrfs
 
-If `~/.roamspace/workspaces` is on btrfs, a save stops the workspace for a moment only, however many files it has.
-roamspace takes a snapshot, and uploads that while work goes on. You set this up once per machine, with `sudo` and the
-package `btrfs-progs`. An extra disk is not needed: btrfs can be in a file on the disk that you have.
+Each workspace has a disk of its own, with a system of about 5 GB. For that, `~/.roamspace/workspaces` has to be on btrfs. You set
+this up once per machine, with `sudo` and the package `btrfs-progs`. An extra disk is not needed: btrfs can be in a file on the disk
+that you have.
 
-1. **Release** each workspace of this machine: `roamspace release demo`. That saves it. Go on when `roamspace list` shows
-   no problem.
-2. **Set it up.** Choose a size that fits all workspaces with their caches, here 100 GB. It is taken from your disk at
-   once.
+1. **Does this machine have workspaces already?** Release each: `roamspace release demo`. That saves it. Go on when `roamspace list`
+   shows no problem.
+2. **Set it up,** after `roamspace setup`. Choose a size that fits all workspaces, here 100 GB. It is taken from your disk at once.
 
    ```bash
    (
@@ -273,7 +271,7 @@ package `btrfs-progs`. An extra disk is not needed: btrfs can be in a file on th
      cd ~/.roamspace
      fallocate -l 100G workspaces.btrfs
      mkfs.btrfs workspaces.btrfs
-     systemctl --user stop roamspace
+     systemctl --user stop roamspace 2> /dev/null || true
      mv workspaces workspaces.old
      sudo mkdir workspaces # Of root, so nothing gets in here while btrfs is not mounted.
      echo "$PWD/workspaces.btrfs $PWD/workspaces btrfs loop,noatime,nofail,user_subvol_rm_allowed 0 0" | sudo tee -a /etc/fstab
@@ -282,29 +280,28 @@ package `btrfs-progs`. An extra disk is not needed: btrfs can be in a file on th
      sudo chown "$(id -u):$(id -g)" workspaces
      chmod 700 workspaces
      for lease in workspaces.old/*/lease.json; do
+       [ -e "$lease" ] || continue
        name=$(basename "$(dirname "$lease")")
        mkdir -m 700 "workspaces/$name"
        cp "$lease" "workspaces/$name/"
      done
-     systemctl --user start roamspace
+     systemctl --user start roamspace 2> /dev/null || true
    )
    ```
 
-3. **Start** each workspace again: `roamspace start demo`. It comes back from its last save, as after a move. The
-   first save checks every file once.
-4. **Delete** `workspaces.old` when all works. It still has what no save holds, such as `/state/cache`, files that you
-   cannot read, and old copies that `roamspace list` showed.
+3. **Start** the workspaces that you released: `roamspace start demo`. Each comes back from its last save, as after a move.
+4. **Delete** `workspaces.old` when all works. It still has what no save holds, such as files that `roamspace release` could not read,
+   and old copies that `roamspace list` showed. So first look if you need any of that.
 
-**What gets slower:** programs that wait for the disk at each change, such as Postgres. In a test, that took 12 to 14 ms
-instead of 2. T3 Code itself was as fast as before. With a disk or partition of its own, btrfs should lose less. Then leave
+**What is slower than on other disks:** programs that wait for the disk at each change, such as Postgres. In a test, that took 12 to
+14 ms instead of 2. T3 Code itself was as fast as before. With a disk or partition of its own, btrfs should lose less. Then leave
 out `fallocate`, give `mkfs.btrfs` and `/etc/fstab` that disk instead of the file, and leave out `loop,`.
 
 **After a restart of the machine,** `sudo mount ~/.roamspace/workspaces` helps if `roamspace start` says `permission
 denied`. Then btrfs was not mounted. Until it is, workspaces that belong here do not run.
 
-**Is your home folder on btrfs already?** Then add the mount option `user_subvol_rm_allowed` to it, so that roamspace can
-delete its snapshots. New workspaces then do this by themselves. For existing ones, follow the steps above, but leave out
-`fallocate`, `mkfs.btrfs` and everything with `sudo`, and make the new folder with `mkdir workspaces`.
+**Is your home folder on btrfs already?** Then you only need the mount option `user_subvol_rm_allowed` for it, so that roamspace can
+delete its snapshots.
 
 ## When a machine is lost
 
@@ -586,9 +583,6 @@ OpenCode and T3 Code's other providers under **Settings → Providers**, and [in
 them](https://github.com/pingdotgg/t3code/blob/main/docs/user/install.md#providers) in a T3 Code terminal if T3 Code
 does not do that itself. roamspace's own tests only start threads with Claude Code.
 
-- **Grok Build:** with Docker, it only works with **Full access** in T3 Code, because its sandbox cannot start. With
-  Podman, the sandbox can work too.
-
 **All sign-ins are in the saves, and move along,** also those of `gh` and `glab`. If you continue from an older save, an
 agent can ask you to sign in again, because its sign-in was renewed since.
 
@@ -631,7 +625,6 @@ there opens the others. They open for watching only: press F8 to take over, or t
 | --- | --- |
 | **Outside T3 Code** | Ask the agent for the address of its screen. It opens in any browser on your tailnet. This needs a workspace [on Tailscale](#reach-a-workspace). There is also one for a VNC viewer, where you and the agent share one mouse |
 | **Who can see it** | Whoever has its address, which has a password in it. It is only for that screen. Agents in one workspace are not shielded from each other |
-| **The machine needs** | Podman, or Docker 28 or newer. Without that, the workspace works, but has no screens |
 | **Memory** | About 100 MB for each screen, and what runs on it, up to 6 GB |
 | **With [`--devices`](#gpu-and-virtual-machines)** | They draw with the GPU of AMD and Intel. With NVIDIA, headless browsers, Vulkan and CUDA use it, but the processor draws OpenGL in windows |
 | **Your own background** | Save it as `~/.config/roamspace/wallpaper.png` in the workspace |
@@ -645,22 +638,18 @@ packages, change files in `/etc` and start services, as on a computer of their o
 
 | | After a restart or a move |
 | --- | --- |
-| **Packages** that were installed, also from other sources | Installed again, some moments after the start |
-| **Changed files** in `/etc`, `/opt`, `/root`, `/srv` and `/usr/local` | Back |
+| **Every file**, wherever it is: packages, settings, databases, users | As it was |
+| **`/tmp`**, with all caches | Empty |
 | **An agent's own services**, with `systemctl --user enable` | Run again |
 | **`/state/startup.sh`**, for all else | Runs as root at each start |
 | **Other running programs** | Gone. An agent hears that when you go on with its thread |
 | **Long jobs** with `systemd-run --user` | Gone too, but what they printed is in `/state/logs` |
-| **The rest of the system**, such as `/var` | As new. So keep databases and large files in `/state` |
-| **Deleted files of the image**, and users made with `useradd` | The files are back, the users are gone |
 
 - **A command that is not there** says how to get it. About 45 well-known tools, such as `kubectl` and `terraform`, are
   installed at their first use.
-- **Files that root makes in `/state`** go to the workspace's user, so that they are saved. Those of other users, such as
-  of a database that runs as `postgres`, are not saved. So start databases without `sudo`.
-- **An updated image goes first:** what belongs to roamspace and T3 Code is never kept.
-- **To start again with a clean system**, run `touch /state/clean-system` in the workspace, and restart it. Does it not
-  start anymore? Then make that file on the machine, in the newest folder of `~/.roamspace/workspaces/demo/states`.
+- **It has a system of its own,** which updates itself with `apt`. A new roamspace version brings new versions of roamspace's own
+  programs and T3 Code, and changes nothing else in it.
+- **Did an agent break the system?** Then [get the files back](#get-a-file-or-folder-back) from a save of before that.
 - **Other machines do not have these changes.** There, use `away sudo apt-get install -y <package>`.
 
 ## Docker in a workspace
@@ -674,10 +663,9 @@ Docker](https://docs.docker.com/engine/security/rootless/) of their own, in a se
 of your machine. Published ports are on the workspace's `localhost`.
 
 **Images, containers and volumes do not move, and are not saved.** So do not keep a database in one that you care about.
-The Postgres in the image does move along. Files that you cannot read, such as those that a
-container wrote in your project as another user, are not saved either. `roamspace list` warns you about them.
+A Postgres in the workspace itself does move along. Mount only folders in `/state`.
 
-It needs `/dev/net/tun` and unprivileged user namespaces, which roamspace checks. The second container is [less locked
+It needs `/dev/net/tun`, unprivileged user namespaces and the package `crun`, which roamspace checks. The second container is [less locked
 down](how-it-works.md#security) than the workspace, so turn it on only where you need it.
 
 ## GPU and virtual machines
@@ -705,7 +693,7 @@ A workspace updates itself while it runs, so that you do not have to:
 
 | What | When |
 | --- | --- |
-| **The system**, also Chrome while it is not open | Each day, and after each start |
+| **The system**, also Chrome while it is not open | Each day |
 | **Claude Code, Codex and OpenCode** | Each hour, but not while that agent runs |
 | **roamspace** | Never by itself. An agent tells you about a new version, and you run `roamspace update` on the machine |
 | **T3 Code** | [When you choose](updates.md#t3-code-in-a-workspace) |
@@ -737,24 +725,27 @@ after the change is still at the old moment, because T3 Code planned that one al
 
 ## Your own image
 
-For what is not in Ubuntu, or if commands on other machines need it too, start from the image that roamspace built (`docker images localhost/roamspace`):
+For what is not in Ubuntu, or if commands on other machines need it too, start from the image that roamspace built (`podman images localhost/roamspace`):
 
 ```dockerfile
 FROM localhost/roamspace:<tag>
 RUN apt-get update && apt-get install -y texlive
 ```
 
-Push it to a registry that all your machines can reach, and use it:
+Push it to a registry that all your machines can reach, and use it for a new workspace:
 
 ```sh
-roamspace start demo --image registry.example.com/my-workspace:1
+roamspace create demo --image registry.example.com/my-workspace:1
 ```
+
+A workspace that exists has a system of its own. From another image, `roamspace start demo --image` only takes the programs of roamspace
+and T3 Code.
 
 ## Tests in a browser
 
 The image has Google Chrome, as `google-chrome` and `chromium`. A project that asks Playwright for `channel: "chrome"` gets
 that one. Playwright's own browser belongs to its version. A workspace downloads the newest one a few minutes after its
-start. If a project needs another version, run `npx playwright install chromium` in it, and again after a move.
+start. If a project needs another version, run `npx playwright install chromium` in it, and again after a restart or a move.
 
 The browser of T3 Code's preview is another one. T3 Code gets it by itself.
 
@@ -773,8 +764,8 @@ or Tailscale stays, and so do old files on other machines that ran it: run the s
 **This also deletes the workspaces on this machine and its copy of the save key.** So first copy that key, end what you
 rented, and run `roamspace release` for each workspace here. That saves it, and `roamspace list` shows any problem.
 
-Are [your workspaces on btrfs](#shorter-saves-with-btrfs)? Then first run `chmod u+w ~/.roamspace/workspaces/*/states`. If
-you made a file or disk for them, also unmount it, and take its line out of `/etc/fstab`.
+If you made [a file or disk with btrfs](#a-disk-with-btrfs) for them, first unmount it, and take its line out of `/etc/fstab`.
+Otherwise, first run `podman unshare rm -rf ~/.roamspace/workspaces`, because its files belong to several users.
 
 ```sh
 systemctl --user disable --now roamspace

@@ -43,6 +43,7 @@ describe.skipIf(IMAGE === undefined)("a lent container", () => {
               asks: makeAsks(path.join(folder, "asks")),
               buildDir: folder,
               helperDir: folder,
+              programsDir: folder,
               user: "1000:1000",
             }),
           );

@@ -24,7 +24,7 @@ if [ -n "$tool" ] && [ -z "${ROAMSPACE_MISSING:-}" ]; then
   fi
 fi
 echo "$name: command not found" >&2
-packages=$(awk -v name="$name" '$1 == name {print $2}' /usr/local/lib/roamspace/commands 2> /dev/null | head -n 4 | paste -sd' ')
+packages=$(awk -v name="$name" '$1 == name {print $2}' /opt/roamspace/lib/commands 2> /dev/null | head -n 4 | paste -sd' ')
 case $packages in
   '') echo "Ubuntu has no such command. Look for it with \`apt-cache search\` or \`mise registry\`, or use \`npx\` or \`uvx\`." >&2 ;;
   *' '*) echo "It is in these packages: $packages. Install one with: apt-get install -y <package>" >&2 ;;

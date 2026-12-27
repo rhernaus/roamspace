@@ -19,7 +19,7 @@ case $1 in
     docker build -t test - <<'D'
 FROM ubuntu:24.04
 RUN apt-get update -q && apt-get install -qy tini curl && chmod 666 /etc/passwd
-ENV HOME=/state/home XDG_CACHE_HOME=/state/cache
+ENV HOME=/state/home XDG_CACHE_HOME=/tmp/cache
 D
     ;;
 esac

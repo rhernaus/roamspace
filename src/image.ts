@@ -7,7 +7,6 @@ import asRoot from "../image/as-root.sh" with { type: "text" };
 import bashEnv from "../image/bash-env.sh" with { type: "text" };
 import browser from "../image/browser.sh" with { type: "text" };
 import doctor from "../image/doctor.sh" with { type: "text" };
-import changes from "../image/changes.py" with { type: "text" };
 import dockerfile from "../image/Dockerfile" with { type: "text" };
 import gitconfig from "../image/gitconfig" with { type: "text" };
 import hooks from "../image/hooks" with { type: "text" };
@@ -38,7 +37,6 @@ export const RECIPE: Readonly<Record<string, string>> = {
   "bash-env.sh": bashEnv,
   "browser.sh": browser,
   "doctor.sh": doctor,
-  "changes.py": changes,
   gitconfig,
   hooks,
   known_hosts: knownHosts,

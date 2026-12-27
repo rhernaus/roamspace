@@ -31,7 +31,6 @@ const onDisk = (name: string, test: (contents: WorkspaceContents.WorkspaceConten
 
 onDisk("a snapshot has everything, and goes without root", (contents, state, stage) =>
   Effect.gen(function* () {
-    assert.isTrue(yield* contents.canSnapshot(state));
     assert.strictEqual(NodeFS.statSync(state).mode & 0o777, 0o700);
     for (const folder of ["claude", "code", "closed"]) NodeFS.mkdirSync(`${state}/${folder}`);
     for (const file of ["claude/.credentials.json", "claude/history", "code/a", "closed/b", "locked"]) NodeFS.writeFileSync(`${state}/${file}`, file);
@@ -41,7 +40,7 @@ onDisk("a snapshot has everything, and goes without root", (contents, state, sta
     NodeFS.chmodSync(`${state}/locked`, 0);
     NodeFS.chmodSync(`${state}/closed`, 0o500);
 
-    assert.isTrue(yield* contents.snapshot(state, stage));
+    yield* contents.snapshot(state, stage);
     NodeFS.writeFileSync(`${state}/code/a`, "later");
     assert.strictEqual(NodeFS.readFileSync(`${stage}/code/b`, "utf8"), "code/a");
     assert.isTrue(NodeFS.existsSync(`${stage}/claude/.credentials.json`));
@@ -49,8 +48,6 @@ onDisk("a snapshot has everything, and goes without root", (contents, state, sta
     // By these, the next save knows what did not change.
     const [here, there] = [state, stage].map((one) => NodeFS.lstatSync(`${one}/claude/history`));
     assert.deepStrictEqual([there!.ino, there!.ctimeMs, there!.mtimeMs], [here!.ino, here!.ctimeMs, here!.mtimeMs]);
-    assert.deepStrictEqual(yield* contents.unreadable(stage), [`${stage}/locked`]);
-    assert.isFalse(yield* contents.hasGaps(stage));
     assert.isTrue(yield* contents.drop(stage));
     assert.isFalse(NodeFS.existsSync(stage));
     assert.isFalse(yield* contents.drop(own));
@@ -90,39 +87,49 @@ onDisk("a program in one workspace cannot delete the files of another", (content
   }),
 );
 
-it.live.skipIf(strict === undefined)("where this user cannot delete a snapshot, a workspace gets a plain folder", () =>
+it.live.skipIf(strict === undefined)("where this user cannot delete a snapshot, it says which option is missing, and leaves nothing", () =>
   Effect.gen(function* () {
     const contents = yield* WorkspaceContents.WorkspaceContents;
-    const state = `${NodeFS.mkdtempSync(`${strict}/test-`)}/state`;
-    yield* contents.create(state);
-    assert.isFalse(yield* contents.canSnapshot(state));
-    assert.deepStrictEqual(NodeFS.readdirSync(state), []);
-    assert.strictEqual(NodeFS.statSync(state).mode & 0o777, 0o700);
+    const parent = NodeFS.mkdtempSync(`${strict}/test-`);
+    assert.include((yield* Effect.flip(contents.canCreate(parent))).message, "user_subvol_rm_allowed is missing");
+    assert.deepStrictEqual(NodeFS.readdirSync(parent), []);
   }).pipe(Effect.provide(live)),
 );
 
 onDisk("notices a subvolume inside, which a snapshot leaves out", (contents, state, stage) =>
   Effect.gen(function* () {
-    NodeFS.mkdirSync(`${state}/cache`);
-    execFileSync("btrfs", ["subvolume", "create", `${state}/cache/inner`]);
-    assert.isTrue(yield* contents.snapshot(state, stage));
-    assert.isFalse(yield* contents.hasGaps(stage));
-    assert.isTrue(yield* contents.drop(stage));
-    NodeFS.mkdirSync(`${state}/code`);
-    execFileSync("btrfs", ["subvolume", "create", `${state}/code/inner`]);
-    NodeFS.writeFileSync(`${state}/code/inner/work`, "work");
-    assert.isTrue(yield* contents.snapshot(state, stage));
-    assert.isTrue(yield* contents.hasGaps(stage));
+    for (const folder of ["cache", "code"]) {
+      NodeFS.mkdirSync(`${state}/${folder}`);
+      execFileSync("btrfs", ["subvolume", "create", `${state}/${folder}/inner`]);
+      NodeFS.writeFileSync(`${state}/${folder}/inner/work`, "work");
+      yield* contents.snapshot(state, stage);
+      const seen = yield* Effect.result(contents.mustBeWhole(stage));
+      assert.strictEqual(seen._tag === "Failure" ? seen.failure.message : "", folder === "cache" ? "" : "A save would miss the btrfs subvolume code/inner.");
+      assert.isTrue(yield* contents.drop(stage));
+    }
+  }),
+);
+
+onDisk("does not pass a snapshot where it may not look", (contents, state, stage) =>
+  Effect.gen(function* () {
+    NodeFS.mkdirSync(`${state}/closed`);
+    yield* contents.snapshot(state, stage);
+    NodeFS.chmodSync(`${stage}/closed`, 0);
+    assert.include((yield* Effect.flip(contents.mustBeWhole(stage))).message, "Could not read all of the workspace");
+    // As the root of this user's containers, it may.
+    if (spawnSync("podman", ["unshare", "true"]).status === 0) yield* contents.mustBeWhole(stage, ["podman", "unshare"]);
     assert.isTrue(yield* contents.drop(stage));
   }),
 );
 
-onDisk("a folder that is no subvolume, and a place that is taken, give no snapshot", (contents, state, stage) =>
+onDisk("can be used if snapshots work, and a snapshot fails loudly if not", (contents, state, stage) =>
   Effect.gen(function* () {
+    const parent = NodeFS.mkdtempSync(`${disk}/test-`);
+    yield* contents.canCreate(parent);
+    assert.deepStrictEqual(NodeFS.readdirSync(parent), []);
     NodeFS.mkdirSync(`${state}/plain`);
-    assert.isFalse(yield* contents.canSnapshot(`${state}/plain`));
-    NodeFS.writeFileSync(stage, "");
-    assert.isFalse(yield* contents.snapshot(state, stage));
+    for (const [from, to] of [[`${state}/plain`, stage], [state, `${state}/none/stage`]] as const)
+      assert.include((yield* Effect.flip(contents.snapshot(from, to))).message, "Could not make a snapshot");
   }),
 );
 
@@ -150,7 +157,7 @@ onDisk("a snapshot during writes has an intact database", (contents, state, stag
       let before = 0;
       for (let round = 0; round < 5; round += 1) {
         yield* Effect.sleep("400 millis");
-        assert.isTrue(yield* contents.snapshot(state, stage));
+        yield* contents.snapshot(state, stage);
         yield* contents.check(stage);
         const { a, c } = count(stage);
         assert.strictEqual(a, c);

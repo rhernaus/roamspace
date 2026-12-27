@@ -22,5 +22,5 @@ command_not_found_handle() {
   local ROAMSPACE_MISSING=${ROAMSPACE_MISSING:-}
   [ ! -f "${BASH_SOURCE[1]:-}" ] || ROAMSPACE_MISSING=1
   export ROAMSPACE_MISSING
-  if [ -x /usr/local/lib/roamspace/missing ]; then /usr/local/lib/roamspace/missing "$@"; else echo "$1: command not found" >&2; return 127; fi
+  if [ -x /opt/roamspace/lib/missing ]; then /opt/roamspace/lib/missing "$@"; else echo "$1: command not found" >&2; return 127; fi
 }

@@ -33,8 +33,8 @@ describe.skipIf(RESTIC === undefined)("restic", () => {
   /** The time that the next saves get. */
   let time: string | undefined;
   let saves: WorkspaceSaves.WorkspaceSaves["Service"];
-  const input = { name: "demo", workspace: "w1", directory: state, parents: [], source: "still" } as const;
-  const save = async (source: "still" | "live" = "still") => Effect.runPromise(saves.backup({ ...input, source }));
+  const input = { name: "demo", workspace: "w1", directory: state, parent: null, whole: false } as const;
+  const save = async (whole = false): Promise<WorkspaceSaves.Save> => ({ id: await Effect.runPromise(saves.backup({ ...input, whole })), at: 0, whole });
   const ids = async () => (await Effect.runPromise(saves.all("w1"))).map(({ id }) => id);
 
   beforeAll(async () => {
@@ -63,7 +63,7 @@ describe.skipIf(RESTIC === undefined)("restic", () => {
         }),
       ),
       Layer.provide(
-        Layer.succeed(WorkspaceContainers.WorkspaceContainers, {} as WorkspaceContainers.WorkspaceContainers["Service"]),
+        Layer.succeed(WorkspaceContainers.WorkspaceContainers, { asRoot: [] as ReadonlyArray<string> } as WorkspaceContainers.WorkspaceContainers["Service"]),
       ),
       Layer.provide(NodeServices.layer),
     );
@@ -85,54 +85,61 @@ describe.skipIf(RESTIC === undefined)("restic", () => {
     const first = await save();
     put("workspaces/site/a b/x -> y.txt", "changed, and longer");
     const second = await save();
-    const find = (file: string) => Effect.runPromise(saves.find("w1", [first, second], `/${file}`));
+    const find = (file: string) => Effect.runPromise(saves.find("w1", [first, second], `/state/${file}`));
 
     for (const [i, file] of odd.entries()) {
       const found = await find(file);
-      assert.deepStrictEqual([...found.keys()].sort(), [first, second].sort(), file);
-      assert.deepInclude(found.get(first), { kind: "file", size: Buffer.byteLength(file) });
+      assert.deepStrictEqual([...found.keys()].sort(), [first.id, second.id].sort(), file);
+      assert.deepInclude(found.get(first.id), { kind: "file", size: Buffer.byteLength(file) });
       const target = NodePath.join(root, `odd-${i}`);
       NodeFS.mkdirSync(target);
-      await Effect.runPromise(saves.bring("w1", first, `/${file}`, target));
+      await Effect.runPromise(saves.bring("w1", first, `/state/${file}`, target));
       // Only that, without the folders above it.
       assert.deepStrictEqual(NodeFS.readdirSync(target), [NodePath.basename(file)]);
       assert.strictEqual(NodeFS.readFileSync(NodePath.join(target, NodePath.basename(file)), "utf8"), file);
     }
-    assert.strictEqual((await find(odd[0]!)).get(second)!.size, "changed, and longer".length);
-    assert.strictEqual((await find("workspaces/site/a[b]*c")).get(first)!.kind, "folder");
-    assert.strictEqual((await find("workspaces/site/link")).get(first)!.kind, "other");
-    assert.strictEqual((await find("workspaces")).get(first)!.kind, "folder");
+    assert.strictEqual((await find(odd[0]!)).get(second.id)!.size, "changed, and longer".length);
+    assert.strictEqual((await find("workspaces/site/a[b]*c")).get(first.id)!.kind, "folder");
+    assert.strictEqual((await find("workspaces/site/link")).get(first.id)!.kind, "other");
+    assert.strictEqual((await find("workspaces")).get(first.id)!.kind, "folder");
     for (const nothing of ["workspaces/site/a", "site", "workspaces/site/a?b"]) assert.strictEqual((await find(nothing)).size, 0, nothing);
 
     const target = NodePath.join(root, "folder");
     NodeFS.mkdirSync(target);
-    assert.strictEqual(await Effect.runPromise(saves.weigh("w1", first, "/workspaces/site/a b", target)), Buffer.byteLength(odd[0]!) + 6 + 4 * 4096);
+    assert.strictEqual(await Effect.runPromise(saves.weigh("w1", first, "/state/workspaces/site/a b", target)), Buffer.byteLength(odd[0]!) + 6 + 4 * 4096);
     assert.deepStrictEqual(NodeFS.readdirSync(target), []);
-    await Effect.runPromise(saves.bring("w1", first, "/workspaces/site/a b", target));
+    await Effect.runPromise(saves.bring("w1", first, "/state/workspaces/site/a b", target));
     assert.sameMembers(NodeFS.readdirSync(NodePath.join(target, "a b")), ["a b", "x -> y.txt"]);
-    await Effect.runPromise(saves.bring("w1", first, "/workspaces", target));
+    await Effect.runPromise(saves.bring("w1", first, "/state/workspaces", target));
     assert.sameMembers(NodeFS.readdirSync(target), ["a b", "workspaces"]);
   });
 
-  it("a save has everything but the cache and what Cargo builds", async () => {
-    const kept = ["claude/.credentials.json", "codex/auth.json", "t3/userdata/logs/l", "t3/tools/t", "workspaces/site/cache/c", "workspaces/other/target/t"];
-    const left = ["cache/c", "workspaces/rust/target/t"];
-    for (const file of [...kept, ...left]) put(file, "x");
-    put("workspaces/rust/target/CACHEDIR.TAG", "Signature: 8a477f597d28d172789f06886806bc55\n# This file is a cache directory tag created by cargo.\n");
-    const id = await save();
-    const has = async (file: string) => (await Effect.runPromise(saves.find("w1", [id], `/${file}`))).size === 1;
-    assert.deepStrictEqual(await Promise.all(kept.map(has)), kept.map(() => true));
-    assert.deepStrictEqual(await Promise.all(left.map(has)), left.map(() => false));
+  it("finds a file in old saves and in those of a whole disk, each at its own place", async () => {
+    put("notes", "old");
+    const old = await save();
+    // The disk has the same file, and one with its old place, which is another file.
+    for (const [file, text] of [["state/notes", "of the disk"], ["system/etc/hosts", "hosts"], ["system/notes", "another"], ["system/tmp/x", "x"]] as const) put(file, text);
+    const disk = await save(true);
+    const find = async (file: string) => [...(await Effect.runPromise(saves.find("w1", [old, disk], file)))].map(([id, { size }]) => [id === old.id ? "old" : "disk", size]);
+    assert.sameDeepMembers(await find("/state/notes"), [["old", 3], ["disk", 11]]);
+    assert.deepStrictEqual(await find("/etc/hosts"), [["disk", 5]]);
+    assert.deepStrictEqual(await find("/notes"), [["disk", 7]]);
+    for (const [one, file, text] of [[old, "/state/notes", "old"], [disk, "/state/notes", "of the disk"], [disk, "/etc/hosts", "hosts"]] as const) {
+      const target = NodeFS.mkdtempSync(NodePath.join(root, "place-"));
+      await Effect.runPromise(saves.bring("w1", one, file, target));
+      assert.strictEqual(NodeFS.readFileSync(NodePath.join(target, NodePath.basename(file)), "utf8"), text);
+    }
+    const listed = await Effect.runPromise(saves.all("w1"));
+    assert.deepStrictEqual([old, disk].map(({ id }) => listed.find((one) => one.id === id)!.whole), [false, true]);
+    const target = NodeFS.mkdtempSync(NodePath.join(root, "whole-"));
+    assert.isTrue(await Effect.runPromise(saves.restore("w1", disk.id, target)));
   });
 
-  it("the first save counts, also if nothing changed after the copy before it", async () => {
+  it("a save without changes is no new save", async () => {
     const one = { ...input, workspace: "w2" };
-    const live = await Effect.runPromise(saves.backup({ ...one, source: "live" }));
-    assert.deepStrictEqual(await Effect.runPromise(saves.all("w2")), []);
-    const first = await Effect.runPromise(saves.backup({ ...one, parents: [null, live] }));
+    const first = await Effect.runPromise(saves.backup(one));
+    assert.strictEqual(await Effect.runPromise(saves.backup({ ...one, parent: first })), first);
     assert.deepStrictEqual((await Effect.runPromise(saves.all("w2"))).map(({ id }) => id), [first]);
-    // And from then on, one without changes is no new save.
-    assert.strictEqual(await Effect.runPromise(saves.backup({ ...one, parents: [first] })), first);
   });
 
   it("deletes the old saves that a setting does not need, and keeps the rest whole", async () => {
@@ -142,19 +149,16 @@ describe.skipIf(RESTIC === undefined)("restic", () => {
     for (const [i, day] of ["01-10", "01-20", "05-30", "05-31"].entries()) {
       put("workspaces/site/data", String(i).repeat(5000));
       time = `2020-${day} 12:00:00`;
-      made.push(await save());
+      made.push((await save()).id);
     }
-    time = "2020-05-31 13:00:00";
-    const live = await save("live");
     time = undefined;
-    // A copy of files that changed meanwhile is nothing to restore from.
     assert.deepStrictEqual(await ids(), [...made, ...before]);
 
     const keep = { days: 1, daily: 0, monthly: 1200 };
     const surplus = await Effect.runPromise(saves.surplus("w1", keep, []));
-    assert.sameMembers([...surplus], [made[0]!, made[2]!, live]);
+    assert.sameMembers([...surplus], [made[0]!, made[2]!]);
     // Something still needs this one.
-    assert.sameMembers([...(await Effect.runPromise(saves.surplus("w1", keep, [made[0]!, null])))], [made[2]!, live]);
+    assert.sameMembers([...(await Effect.runPromise(saves.surplus("w1", keep, [made[0]!, null])))], [made[2]!]);
     await Effect.runPromise(saves.thin("w1", surplus));
     assert.deepStrictEqual(await ids(), [made[1]!, made[3]!, ...before]);
     const target = NodePath.join(root, "after");

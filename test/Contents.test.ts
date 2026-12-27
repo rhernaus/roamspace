@@ -1,6 +1,5 @@
 /** With the real programs. */
 import { execFileSync } from "node:child_process";
-import { writeFileSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 
 import * as NodeServices from "@effect/platform-node/NodeServices";
@@ -23,30 +22,12 @@ const withContents = <E>(
     yield* test(yield* WorkspaceContents.WorkspaceContents, root);
   }).pipe(Effect.scoped, Effect.provide(WorkspaceContents.layer.pipe(Layer.provideMerge(Layer.mergeAll(NodeServices.layer, runner)))));
 
-it.live.skipIf(process.platform !== "linux")("finds what nobody can read here, also files of the user, and still measures the rest", () =>
+it.live("says what a machine without btrfs needs, and leaves nothing behind", () =>
   withContents((contents, root) =>
     Effect.gen(function* () {
-      const fs = yield* FileSystem.FileSystem;
-      for (const folder of ["closed", "listed", "cache"]) yield* fs.makeDirectory(`${root}/${folder}`);
-      for (const file of ["own", "listed/x", "cache/x", "fine"]) yield* fs.writeFileString(`${root}/${file}`, "x".repeat(20_000));
-      yield* fs.symlink("nowhere", `${root}/link`);
-      for (const [file, mode] of [["own", 0o000], ["closed", 0o000], ["listed", 0o400], ["cache/x", 0o000]] as const) yield* fs.chmod(`${root}/${file}`, mode);
-      // Not UTF-8.
-      writeFileSync(Buffer.concat([Buffer.from(`${root}/caf`), Buffer.from([0xe9])]), "x", { mode: 0o000 });
-      assert.deepStrictEqual([...(yield* contents.unreadable(root))].sort(), ["caf\ufffd", "closed", "listed", "own"].map((one) => `${root}/${one}`));
-      assert.isAbove(yield* contents.bytes(root), 30_000);
-      yield* fs.chmod(`${root}/listed`, 0o700);
-      assert.include((yield* Effect.flip(contents.bytes(`${root}/none`))).message, "Could not measure the workspace.");
-    }),
-  ),
-);
-
-it.live("a file that disappears meanwhile does not stop the measuring", () =>
-  withContents(
-    (contents, root) => Effect.map(contents.bytes(root), (bytes) => assert.strictEqual(bytes, 12 * 1024)),
-    Layer.succeed(ProcessRunner.ProcessRunner, {
-      run: () => Effect.succeed({ code: 1, stdout: "12\t/x\n", stderr: "du: cannot access '/x/y': No such file or directory\n" }),
-      show: () => Effect.die("not used"),
+      for (const attempt of [contents.create(`${root}/one`), contents.canCreate(root)])
+        assert.include((yield* Effect.flip(attempt)).message, "A disk with btrfs");
+      assert.deepStrictEqual(yield* (yield* FileSystem.FileSystem).readDirectory(root), []);
     }),
   ),
 );

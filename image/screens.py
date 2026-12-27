@@ -41,13 +41,13 @@ from xml.sax.saxutils import quoteattr
 DIR = os.environ.get("SCREENS_DIR", "/tmp/roamspace-screens")
 SOCK = f"{DIR}/service.sock"
 # Copies of the browser's profile, for who comes second. See browser.sh, also for the lock.
-PROFILES = "/state/cache/screens"
-BROWSER_LOCK = "/state/cache/roamspace/browser"
+PROFILES = "/tmp/cache/screens"
+BROWSER_LOCK = "/tmp/cache/roamspace/browser"
 # A file for each agent session, with its display. bash-env.sh reads it for the agent's own shell.
 SESSIONS = f"{DIR}/by-session"
 # The page to watch a screen on, and noVNC, which it uses.
-PAGE = os.environ.get("SCREENS_PAGE", "/usr/local/share/roamspace/screen.html")
-NOVNC = os.environ.get("SCREENS_NOVNC", "/usr/local/share/novnc")
+PAGE = os.environ.get("SCREENS_PAGE", "/opt/roamspace/share/screen.html")
+NOVNC = os.environ.get("SCREENS_NOVNC", "/opt/roamspace/share/novnc")
 MOST = 40
 MAIN = MOST + 1  # for a person, who sees the others from there
 WALLPAPER = os.path.expanduser("~/.config/roamspace/wallpaper.png")
@@ -229,8 +229,13 @@ class Screens:
                 # Chrome can write its own command again, with spaces.
                 is_browser = re.search(r"--user-data-dir=/state/browser[\0 ]", file.read())
             if shown == display(n) and is_browser:
-                os.kill(int(pid), signal.SIGTERM)
-                subprocess.run(["flock", "-w", "5", BROWSER_LOCK, "true"], capture_output=True)
+                # Not SIGTERM: Chrome then thinks that the whole computer stops, hurries, and can lose what it did not write yet.
+                os.kill(int(pid), signal.SIGINT)
+                # One of its helpers writes them, and ends some moments after the browser itself, and after its lock is free.
+                for _ in range(100):
+                    if subprocess.run(["pgrep", "-f", "--", "--user-data-dir=/state/browser( |$)"], capture_output=True).returncode != 0:
+                        break
+                    time.sleep(0.05)
         subprocess.run(["systemctl", "--user", "stop", f"screen-{n}.slice"], capture_output=True)
         for file in glob.glob(f"{SESSIONS}/*"):
             with contextlib.suppress(OSError), open(file) as named:
@@ -491,8 +496,8 @@ def screen() -> dict:
         time.sleep(0.1 if left and had_one else 0)
     else:
         conn.close()
-        raise RuntimeError("This workspace has no screens. Its machine needs Podman, or Docker 28 or newer, and the "
-                           "workspace a restart with the newest roamspace. Tell the user. Just after a start, try again in a minute.")
+        raise RuntimeError("This workspace has no screens. Just after a start, try again in a minute. If that does not help, see "
+                           "/tmp/session.log and /var/log/roamspace.log, and tell the user.")
     mine.update(conn=conn, io=conn.makefile("rw"))
     mine.update(ask({"op": "create", "label": os.path.basename(os.getcwd()), "session": session}))
     if had_one:
