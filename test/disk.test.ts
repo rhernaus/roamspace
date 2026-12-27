@@ -225,7 +225,7 @@ describe.skipIf(IMAGE === undefined || DISK === undefined || RESTIC === undefine
       docker run --rm -v users:/v ${POSTGRES} sh -c 'cd /v; for u in 0 999 1000; do echo $u > u$u; chown $u:$u u$u; done; chmod 600 u999'
       ${SQL}
       sql 'create table seen(n int primary key)'
-      docker exec -d db sh -c 'i=0; while [ $i -lt 100000 ] && psql -h 127.0.0.1 -qU postgres -c "insert into seen values ($i)"; do echo $i > /tmp/last; i=$((i+1)); done'
+      docker exec -d db sh -c 'i=0; while [ $i -lt 100000 ] && psql -h 127.0.0.1 -qU postgres -c "insert into seen values ($i)"; do echo $i > /tmp/next; mv /tmp/next /tmp/last; i=$((i+1)); done'
       for _ in $(seq 1200); do [ "$(docker exec db cat /tmp/last 2> /dev/null || echo 0)" -lt 20 ] || break; sleep 0.25; done`);
     const confirmed = Number(a!.inside("docker", "docker exec db cat /tmp/last"));
     assert.isAtLeast(confirmed, 20);

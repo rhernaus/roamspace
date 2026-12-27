@@ -6,6 +6,7 @@ import apt from "../image/apt.sh" with { type: "text" };
 import asRoot from "../image/as-root.sh" with { type: "text" };
 import bashEnv from "../image/bash-env.sh" with { type: "text" };
 import browser from "../image/browser.sh" with { type: "text" };
+import chrome from "../image/chrome.desktop" with { type: "text" };
 import docker from "../image/docker.sh" with { type: "text" };
 import doctor from "../image/doctor.sh" with { type: "text" };
 import dockerfile from "../image/Dockerfile" with { type: "text" };
@@ -14,6 +15,7 @@ import health from "../image/health.sh" with { type: "text" };
 import hooks from "../image/hooks" with { type: "text" };
 import knownHosts from "../image/known_hosts" with { type: "text" };
 import lent from "../image/lent.sh" with { type: "text" };
+import mimeapps from "../image/mimeapps.list" with { type: "text" };
 import missing from "../image/missing.sh" with { type: "text" };
 import news from "../image/news.sh" with { type: "text" };
 import profile from "../image/profile.sh" with { type: "text" };
@@ -38,6 +40,7 @@ export const RECIPE: Readonly<Record<string, string>> = {
   "away.mjs": away,
   "bash-env.sh": bashEnv,
   "browser.sh": browser,
+  "chrome.desktop": chrome,
   "docker.sh": docker,
   "doctor.sh": doctor,
   gitconfig,
@@ -45,6 +48,7 @@ export const RECIPE: Readonly<Record<string, string>> = {
   hooks,
   known_hosts: knownHosts,
   "lent.sh": lent,
+  "mimeapps.list": mimeapps,
   "missing.sh": missing,
   "news.sh": news,
   "profile.sh": profile,

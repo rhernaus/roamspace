@@ -246,13 +246,19 @@ Agents are root in the container, and nothing on your machine:
   that all of it can be stopped at once, and that a program that uses too much memory ends alone.
 - **T3 Code does not know about that `systemd`**, so it manages its agents as before.
 - **A screen** is an X server with a password of its own, which is new for each screen.
-- **Each agent has a browser profile of its own**, and its shells find its screen by the name of its session.
+- **All agents share one browser profile**, in `/state/browser`, which keeps the sign-ins. Only one browser can use it at a time, so
+  who comes second gets a copy. Links that programs open go there too.
+- **An agent's shells find its screen** by the name of its session. Claude Code and Codex start them in different ways, so a hook and
+  a setting of Bash both say it.
 - **The main screen** has the passwords of all others, so its own password opens all of them.
 - **The page to watch it** has [noVNC](https://novnc.com), and comes from the same service, on port 5910. It passes
   everything on to the X server, which checks the password. While you click or type there, and for 10 seconds after, the
   agent's tools refuse to do so. For longer pauses, agents are told to look at who has control in T3 Code. This is not a
   lock: an agent can still start programs from its shell.
-- **An agent's session holds a connection** to the service that made its screen. When that closes, the screen goes.
+- **An agent's session holds a connection** to the service that made its screen. When that closes, the screen waits for the same
+  session for 30 minutes, because T3 Code ends an agent that does nothing for two minutes. Meanwhile, new shells do not get
+  it. Then the browser gets time to write down its sign-ins, and what the agent's shell showed on the screen ends too. Other
+  agents, tmux and programs without a window there are left alone.
 
 ## Limits
 
