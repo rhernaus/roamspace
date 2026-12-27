@@ -75,7 +75,8 @@ After [a lost machine](guide.md#when-a-machine-is-lost), two more rules hold for
 - **An agent never reads the storage.** `workspace-restore` asks the service with a small file, as `away` does. The
   service puts the file or folder where the workspace can only read, and the command copies it from there. So nothing in
   a workspace decides where the service writes. The service deletes its copy after that, or after an hour.
-- **It needs room twice** for a moment, and refuses if the disk does not have that.
+- **It needs room twice** for a moment: with the files of roamspace, and on the disk of the workspace. It refuses if one of them does not
+  have that, and says which.
 - **A search looks at the last 1,000 saves.**
 - **Your choice is one object in the storage.** Each machine looks at it every five minutes. If it cannot be read, nothing
   is deleted.

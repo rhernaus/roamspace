@@ -1,5 +1,3 @@
-import * as NodeFS from "node:fs";
-
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
@@ -208,8 +206,8 @@ export class WorkspaceHost extends Context.Service<
     readonly history: (name: string, file?: string) => Effect.Effect<History, WorkspaceHostError>;
     /**
      * Puts a file or folder of a save in `directory`, which is empty, under its own name. Nothing of the workspace changes. Without
-     * `save`, it is the newest one that has it. Refuses if the disk has no room for it. An agent copies it, so for a workspace
-     * it needs room twice, and the files keep their users. For the owner of this machine, they are all theirs.
+     * `save`, it is the newest one that has it. Refuses if a disk has no room for it. An agent copies it, so for a workspace
+     * it also needs room on the disk of that, and the files keep their users. For the owner of this machine, they are all theirs.
      */
     readonly bring: (input: {
       readonly name: string;
@@ -945,18 +943,16 @@ const make = Effect.fn("WorkspaceHost.make")(function* (options: {
       return yield* copying.withPermits(1)(
         Effect.gen(function* () {
           const bytes = yield* saves.weigh(workspace, found, file, directory);
-          const free = yield* Effect.try({
-            try: () => {
-              const { bavail, bsize } = NodeFS.statfsSync(directory);
-              return bavail * bsize;
-            },
-            catch: (cause) => localFailure(cause as Error),
-          });
-          if (bytes * (whom === "workspace" ? 2 : 1) + ROOM_LEFT > free)
-            return yield* refuse(
-              "local-state",
-              `The disk has no room for it: ${file} has ${WorkspaceSaves.sizeOf(bytes)} in that save, and only ${WorkspaceSaves.sizeOf(free)} are free. Restore a part of it.`,
-            );
+          // The agent then copies it to the disk of the workspace, which can be this one.
+          const disks = yield* Effect.forEach(whom === "workspace" ? [directory, options.directory] : [directory], contents.disk);
+          for (const { id, at, free } of disks) {
+            const needed = bytes * disks.filter((one) => one.id === id).length;
+            if (needed + ROOM_LEFT > free)
+              return yield* refuse(
+                "local-state",
+                `The disk at ${at} has no room for it: ${file} needs ${WorkspaceSaves.sizeOf(needed)} there${needed > bytes ? ", because it is copied once more" : ""}, and only ${WorkspaceSaves.sizeOf(free)} are free. Restore a part of it.`,
+              );
+          }
           yield* saves.bring(workspace, found, file, directory);
           if (whom === "owner") yield* containers.own(directory);
           return found;

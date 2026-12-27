@@ -1674,6 +1674,20 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
     }).pipe(Effect.forever);
   });
 
+  /** In the words of a start, which looks at the same. */
+  const noDisk = Effect.flatMap(built, (ports) =>
+    Effect.match(Context.get(ports, WorkspaceContents.WorkspaceContents).canCreate(files.workspaces), {
+      onSuccess: () => null,
+      onFailure: ({ message }) => message,
+    }),
+  );
+  const lacks = Effect.gen(function* () {
+    const { canRun } = Context.get(yield* built, WorkspaceContainers.WorkspaceContainers);
+    const hasPodman = (yield* Effect.result(canRun))._tag === "Success";
+    const problem = yield* noDisk;
+    return [...(hasPodman ? [] : ["Podman and `crun`, for a user who is not root."]), ...(problem === null ? [] : [problem])];
+  });
+
   const facts = Effect.gen(function* () {
     const { machine } = yield* configured;
     const says = (command: string, ...args: ReadonlyArray<string>) =>
@@ -1685,14 +1699,18 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
     const isDocker = machine.engine.at(-1) === "docker";
     // Images, and what containers write outside their workspace, can be on another disk.
     const store = yield* says(engine!, ...prefix, "info", "-f", isDocker ? "{{.DockerRootDir}}" : "{{.Store.GraphRoot}}");
-    const room = (folder: string) => {
-      try {
-        const { bavail, bsize } = NodeFS.statfsSync(folder);
-        return bavail * bsize;
-      } catch {
-        return Number.POSITIVE_INFINITY; // this user may not look there
-      }
-    };
+    const contents = Context.get(yield* built, WorkspaceContents.WorkspaceContents);
+    const disks = new Map<string, { at: string; free: number; has: Array<"workspaces" | "images" | "settings"> }>();
+    for (const [folder, what] of [[files.workspaces, "workspaces"], [store, "images"], [root, "settings"]] as const) {
+      if (folder === "") continue;
+      const found = yield* Effect.option(contents.disk(folder));
+      if (found._tag === "None") continue; // this user may not look there
+      const { id, at, free } = found.value;
+      const known = disks.get(id);
+      if (known === undefined) disks.set(id, { at, free, has: [what] });
+      else known.has.push(what);
+    }
+    const runs = (yield* Effect.flatMap(host, (workspaces) => workspaces.local)).length > 0 || (yield* lending) === undefined;
     const clock = yield* Effect.tryPromise(async () => {
       const began = Date.now();
       const { headers } = await fetch("https://www.cloudflare.com", { method: "HEAD", signal: AbortSignal.timeout(10_000) });
@@ -1709,11 +1727,11 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
       instances: numberIn("/proc/sys/fs/inotify/max_user_instances"),
       // Docker's own daemon divides them.
       controllers: isDocker ? "memory" : textIn(`/sys/fs/cgroup/user.slice/user-${user}.slice/user@${user}.service/cgroup.controllers`),
-      freeDisk: Math.min(room(root), room(store || root)),
+      disks: [...disks.values()],
       ...memory(),
       clock: clock === undefined || Number.isNaN(clock) ? undefined : clock,
-      btrfs: (yield* says("stat", "-f", "-c", "%T", files.workspaces)) === "btrfs",
-      runs: (yield* Effect.flatMap(host, (workspaces) => workspaces.local)).length > 0 || (yield* lending) === undefined,
+      noDisk: runs ? yield* noDisk : null,
+      runs,
     };
   });
 

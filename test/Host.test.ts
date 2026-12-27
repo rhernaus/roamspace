@@ -296,6 +296,11 @@ const makeWorld = Effect.gen(function* () {
         check: () => Effect.void,
         protect: (parent, how) => Effect.sync(() => void (how === "open" ? open.add(parent) : open.delete(parent))),
         canCreate: () => Effect.void,
+        disk: (folder) =>
+          Effect.sync(() => {
+            const what = folder.startsWith(directory + path.sep) || room.isOne ? "workspaces" : "other";
+            return { id: what, at: `/${what}`, free: room[what] };
+          }),
         create: (directory) =>
           external(
             Effect.suspend(() => {
@@ -1992,6 +1997,19 @@ it.effect("a file comes back from the newest save that has it, on any machine", 
       assert.include(yield* refusal(b.bring("/state/notes", to, "f".repeat(64))), "has no save");
       world.grow(2 ** 60);
       assert.include(yield* refusal(b.bring("/state/notes", to)), "no room");
+      // It goes to one disk, and the agent copies it to that of the workspace. Each needs room once.
+      const GB = 1024 ** 3;
+      world.grow(10 * GB);
+      Object.assign(world.room, { workspaces: 12 * GB, other: 12 * GB });
+      assert.strictEqual((yield* b.bring("/state/notes", to)).at, 4);
+      world.room.workspaces = 5 * GB;
+      assert.include(yield* refusal(b.bring("/state/notes", to)), "The disk at /workspaces has no room");
+      Object.assign(world.room, { workspaces: 12 * GB, other: 5 * GB });
+      assert.include(yield* refusal(b.bring("/state/notes", to)), "The disk at /other has no room");
+      Object.assign(world.room, { workspaces: 12 * GB, isOne: true });
+      assert.include(yield* refusal(b.bring("/state/notes", to)), "copied once more");
+      world.room.workspaces = 22 * GB;
+      assert.strictEqual((yield* b.bring("/state/notes", to)).at, 4);
       assert.strictEqual((yield* b.history("/state/other")).newest, undefined);
     }),
   ).pipe(provide),

@@ -708,8 +708,8 @@ roamspace status    # where each workspace runs, its last save and any problem. 
 roamspace doctor
 ```
 
-`doctor` checks this machine and the workspaces on it, changes nothing, and says what to do about each problem. Agents can run
-`workspace-doctor`. See also the [known problems](known-problems.md).
+`doctor` checks this machine, each disk that roamspace uses, and the workspaces on it. It changes nothing, and says what to do
+about each problem. Agents can run `workspace-doctor`. See also the [known problems](known-problems.md).
 
 ## Time zone
 
