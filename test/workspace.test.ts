@@ -364,7 +364,8 @@ describe.skipIf(IMAGE === undefined || DISK === undefined)("a workspace", () => 
       await ask("Input.dispatchKeyEvent", { type: "rawKeyDown", key: "Control", code: "ControlLeft", windowsVirtualKeyCode: 17, modifiers: 2, location: 1 });
       await key("v", "KeyV", 86, { modifiers: 2, commands: ["paste"] });
       await ask("Input.dispatchKeyEvent", { type: "keyUp", key: "Control", code: "ControlLeft", windowsVirtualKeyCode: 17, location: 1 });
-      // T3 Code's preview sends a paste without the V. With Command down, the d would hide all windows. Alone, it does nothing.
+      // T3 Code's preview sends a paste without the V. Command with D or E does nothing, so with Command down
+      // these letters of the text would be missing.
       await ask("Input.dispatchKeyEvent", { type: "rawKeyDown", key: "Meta", code: "MetaLeft", windowsVirtualKeyCode: 91, modifiers: 4, location: 1 });
       for (const [one, code] of [["d", 68], ["e", 69]]) await key(one, "Key" + one.toUpperCase(), code, { modifiers: 4 });
       await ask("Input.insertText", { text: " done" });

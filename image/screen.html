@@ -64,7 +64,8 @@
     );
   const down = new Map(); // Control, Alt, Shift and Command
   let lifted = [];
-  // Text goes to the screen as keys, which would be shortcuts with Control or Command down. The next key or click gets them back.
+  // Text goes to the screen as keys, which would be shortcuts while Control, Command or Alt is down. The next key or click gets
+  // them back.
   // Not at the V of a paste, because T3 Code's preview sends only the Command and the text.
   const write = (text) => {
     for (const one of down.keys()) if (!lifted.includes(one)) {
