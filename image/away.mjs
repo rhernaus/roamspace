@@ -4,7 +4,7 @@
 // The project goes there as a Git commit that no branch here knows about: tracked files as they are now, and
 // new ones that Git does not ignore. Only output comes back, and the files that the caller names.
 // `away --there` is the other end of it, in a container of the same image on that machine.
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import * as fs from "node:fs";
 import * as os from "node:os";
@@ -13,7 +13,7 @@ import * as path from "node:path";
 /** What the service takes. */
 const LONGEST = 16_000;
 /** The ID of the thread that an agent works in. What the user wrote there says what they want. See src/t3.ts. */
-const THREAD = process.env.T3CODE_THREAD_ID;
+const THREAD = /^[\x21-\x7e]{1,5000}$/u.test(process.env.T3CODE_THREAD_ID ?? "") ? process.env.T3CODE_THREAD_ID : undefined;
 const USAGE = `Usage: away [--on <machine>] [--send <path>]... [--back <path>]... [--env <name>]... <command>
        away --status | --stop [<machine>] | --rent [<size>] [--hours <n>] [--another]
        away --relay [--minutes <n>] --why <reason> <command> | --relay [--minutes <n>] --wait
@@ -38,8 +38,9 @@ In a folder without Git, only what you name with --send goes along, such as: awa
 Use quotes for more than one command: away 'pnpm build && pnpm test'
 Variables that anyone may see go behind it: away CI=1 pnpm test
 
-The last line says what came of it, and whether to run it again. If it worked, the exit code is 0. It is 75 if nothing
-ran, if nobody knows whether it ran, or if it worked and not all files came back as asked.
+If a command did not simply work, or ran on another machine, the last line says what came of it, and whether to run it
+again. If it worked, the exit code is 0. It is 75 if nothing ran, if nobody knows whether it ran, or if it worked and
+not all files came back as asked.
 
 A copy gets the tools that you installed here with: mise use -g, and those that the project asks for. A new one also
 runs the project's Setup action from t3.json first.
@@ -70,6 +71,8 @@ If there is none, or packages change, install them there with: away <install com
 const ASKS = process.env.AWAY_ASKS ?? "/run/away";
 /** The service writes a folder for each machine that commands can go to. Nobody can change that here. */
 const DOORS = process.env.AWAY_DOORS ?? path.join(ASKS, "out/doors");
+/** The same for rented ones, where an older version of this does not look. It would go there without being asked. */
+const RENTED_DOORS = path.join(path.dirname(DOORS), "rented");
 /** When commands last ran on each. The service ends what nobody uses. */
 const USED = path.join(ASKS, "in/used");
 /** What this program keeps, in a folder for each machine. */
@@ -127,6 +130,11 @@ const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 class Failure extends Error {}
 
+/** Programs that go on if this one stops, unless it ends them. */
+const children = new Set();
+/** How far this is with a command: `before` it can run, while it `runs`, and `after` that. */
+let stage = "before";
+
 // In a Git hook these point at the commit being made. The copy is about the files.
 const { GIT_DIR, GIT_WORK_TREE, GIT_INDEX_FILE, GIT_COMMON_DIR, GIT_PREFIX, ...plainEnv } = process.env;
 
@@ -145,8 +153,10 @@ const call = (command, args, { env = {}, raw = false, ok = [0], name, input, std
     child.stdout?.on("data", (data) => out.push(data));
     child.stderr?.on("data", (data) => (tell ? process.stderr.write(data) : errors.push(data)));
     child.stdin?.on("error", () => {}).end(input);
+    if (log === undefined) children.add(child);
     child.on("error", (error) => reject(new Failure(`${command} does not run: ${error.message}`)));
     child.on("close", (status) => {
+      children.delete(child);
       if (log !== undefined) {
         fs.closeSync(errorsTo);
         errors.push(fs.readFileSync(log));
@@ -238,12 +248,15 @@ const parse = (args) => {
   return wanted;
 };
 
+const SIGNALS = ["SIGINT", "SIGTERM", "SIGHUP"];
 /** Runs it on this machine, in place of this program as far as anyone can tell. */
 const runHere = (command) =>
   new Promise((resolve) => {
+    stage = "runs";
+    let stopped = false;
     const child = spawn("bash", ["-c", command], { stdio: "inherit" });
-    for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"]) process.on(signal, () => child.kill(signal));
-    child.on("exit", (code, signal) => resolve(code ?? 128 + os.constants.signals[signal]));
+    for (const signal of SIGNALS) process.on(signal, () => child.kill(signal) && (stopped = true));
+    child.on("exit", (code, signal) => resolve({ stopped, code: code ?? 128 + os.constants.signals[signal] }));
   });
 
 // ---------------------------------------------------------------- what there is
@@ -414,13 +427,15 @@ const showOffers = async () => {
   const width = Math.max(10, ...offers.map(({ size }) => size.length));
   for (const { cloud, currency, month, hours, note, others = [], ...one } of providers) {
     const name = cloud === undefined ? "" : `${cloud}: `;
+    if (currency === undefined) {
+      const text = silent({ cloud, problem: one.problem });
+      // The first line can have said so already.
+      if (cloud !== undefined && !closed?.includes(text)) print(text);
+      continue;
+    }
     // What they may not rent, they can still suggest.
     if (closed === null && month === undefined) {
       if (one.offers.length > 0) print(`${name}not allowed for this workspace. It has ${one.offers.map(({ size }) => size).join(", ")}. The user can allow that with \`roamspace cloud budget ${cloud}\`.`);
-      continue;
-    }
-    if (currency === undefined) {
-      if (cloud !== undefined) print(silent({ cloud, problem: one.problem }));
       continue;
     }
     if (closed === null) print(`${name}${leftOf({ ...one, month, currency })}, ${hours} h at a time at most.`);
@@ -494,7 +509,7 @@ const rent = async ({ size, hours, another }) => {
   if (hours !== undefined && !(/^\d+$/u.test(hours) && Number(hours) >= 1 && Number(hours) <= 72)) throw new Failure("--hours needs a whole number from 1 to 72.");
   if (!(await findProject())) throw new Failure("this is not a project, so `away` could not use the machine here.");
   // The user can approve in this thread what goes over the budget.
-  const ready = await get({ ask: "rent", size, ...(hours && { hours: Number(hours) }), ...(another && { another }), ...(THREAD && { thread: THREAD }) });
+  const ready = await get({ ask: "rent", byName: true, size, ...(hours && { hours: Number(hours) }), ...(another && { another }), ...(THREAD && { thread: THREAD }) });
   if (ready !== undefined) {
     say(`${ready} Commands only go there with \`away --on\` and its name, in all projects of this workspace. Tell the user.`);
     return 0;
@@ -531,10 +546,11 @@ const noAccess = ({ code }) =>
   );
 
 /** The machines that commands can go to now. */
-const openMachines = () => {
+const openMachines = () => [DOORS, RENTED_DOORS].flatMap(machinesIn);
+const machinesIn = (folder) => {
   try {
-    return fs.readdirSync(DOORS).flatMap((machine) => {
-      const door = path.join(DOORS, machine);
+    return fs.readdirSync(folder).flatMap((machine) => {
+      const door = path.join(folder, machine);
       const read = (file) => fs.readFileSync(path.join(door, file), "utf8");
       // The service closes one at any time.
       if (!fs.existsSync(path.join(door, "ssh_config"))) return [];
@@ -576,7 +592,7 @@ const choose = async (on, project) => {
     const named = () => openMachines().find(({ label }) => label === on);
     const open = named();
     if (open !== undefined) return open;
-    const ready = await get({ ask: "borrow", size: on });
+    const ready = await get({ ask: "borrow", byName: true, size: on });
     if (ready === undefined) throw new Failure(`${on} is not ready yet. Run the same again in a minute.`);
     const found = named();
     if (found === undefined) throw new Failure(`${on} was ready, and is gone again. See \`away --status\`.`);
@@ -892,8 +908,10 @@ const send = async (project, snapshot) => {
  */
 const runThere = (input) =>
   new Promise((resolve) => {
+    stage = "runs";
     // The other end stops the command when its input ends, so also when this program is killed.
-    const child = spawn("ssh", [...sshArgs(), thereCommand("run", input)], { stdio: ["pipe", "inherit", "inherit"] });
+    const mode = input.env.length > 0 ? "run-env" : "run";
+    const child = spawn("ssh", [...sshArgs(), thereCommand(mode, input)], { stdio: ["pipe", "inherit", "inherit"] });
     child.stdin.on("error", () => {});
     if (input.env.length > 0) child.stdin.write(`${JSON.stringify(Object.fromEntries(input.env.map((name) => [name, process.env[name]])))}\n`);
     let stopped = null;
@@ -902,12 +920,10 @@ const runThere = (input) =>
       child.stdin.end();
       setTimeout(() => child.kill("SIGKILL"), 8000).unref();
     };
-    const signals = ["SIGINT", "SIGTERM", "SIGHUP"];
-    for (const signal of signals) process.on(signal, stop);
+    for (const signal of SIGNALS) process.on(signal, stop);
     child.on("error", () => resolve({}));
     child.on("close", (code) => {
-      // From here on they end this program as usual.
-      for (const signal of signals) process.off(signal, stop);
+      for (const signal of SIGNALS) process.off(signal, stop);
       resolve(
         stopped !== null
           ? { stopped: true, code: 128 + os.constants.signals[stopped] }
@@ -978,37 +994,80 @@ const statesOf = (project, paths) => {
 
 /**
  * Puts the command's file beside another version here, as `workspace-restore` does. Returns its name, or undefined if
- * that is not possible, such as with a name that gets too long. With that end, no program takes it for what it is a
- * version of. It is a new file of the project like any other, so it also goes along with the next command, as each
+ * Git here ignores the one, and would not ignore the other. With that end, no program takes it for what it is a version
+ * of. It is a new file of the project like any other, so it also goes along with the next command, as each
  * command starts with the files that are here.
  */
-const putBeside = async (root, file, source) => {
+const putBeside = async ({ root, common }, file, source) => {
   const from = `${file}.from-${place.split(" ").at(-1).replace(/[^\w.-]/gu, "-")}`;
-  try {
-    for (let i = 1; ; i += 1) {
-      const name = i === 1 ? from : `${from}-${i}`;
-      const target = path.join(root, name);
-      const old = statOf(target);
-      if (old?.isFile() && (await digest(target).catch(() => "")) === (await digest(source))) return name;
-      if (old) continue;
-      fs.mkdirSync(path.dirname(target), { recursive: true });
-      // Never through a link, or over what came there just now.
-      fs.copyFileSync(source, target, fs.constants.COPYFILE_EXCL);
-      // Who may read it is the same as for the one here. Nobody starts it by accident.
-      fs.chmodSync(target, (statOf(path.join(root, file)) ?? statOf(target)).mode & 0o666);
-      return name;
-    }
-  } catch {
-    return undefined;
+  for (let i = 1; ; ) {
+    const name = i === 1 ? from : `${from}-${i}`;
+    const target = path.join(root, name);
+    // It can have been ignored for what is in it, and then this one would go along with the next command or commit.
+    const ignored = common ? await ignoredOf(root, [file, name]) : [];
+    if (ignored.includes(file) && !ignored.includes(name)) return undefined;
+    const old = statOf(target);
+    if (old?.isFile() && (await digest(target).catch(() => "")) === (await digest(source))) return name;
+    // Who may read it is the same as for the one here. Nobody starts it by accident.
+    if (!old && putFile(source, target, (statOf(path.join(root, file))?.mode ?? 0o600) & 0o666)) return name;
+    // Someone else can have taken the name just now. Then this looks at theirs first.
+    if (old) i += 1;
   }
 };
 
 /**
+ * Puts a whole file in place, which is never open to more people than in the end. Only replaces a file here if
+ * `mayReplace` says so right before that. False if it did not, or if something new is there.
+ */
+const putFile = (source, target, mode, mayReplace) => {
+  const folder = path.dirname(target);
+  // A folder can have become a link after it was looked at.
+  if (isLinked(parentOf(target))) throw new Failure("is behind a link here.");
+  fs.mkdirSync(folder, { recursive: true });
+  if (isLinked(folder)) throw new Failure("is behind a link here.");
+  const fresh = path.join(folder, `.away-${randomUUID()}`);
+  try {
+    // The copy gets this from the start.
+    fs.chmodSync(source, mode | 0o600);
+    fs.copyFileSync(source, fresh, fs.constants.COPYFILE_EXCL);
+    fs.chmodSync(fresh, mode);
+    if (mayReplace?.() === false) return false;
+    // Unlike a rename, a link refuses if someone was first.
+    if (mayReplace) fs.renameSync(fresh, target);
+    else fs.linkSync(fresh, target);
+    return true;
+  } catch (error) {
+    if (error.code === "EEXIST") return false;
+    throw error;
+  } finally {
+    fs.rmSync(fresh, { force: true });
+  }
+};
+
+/** Where files wait on their way back. */
+let box;
+const dropBox = () => {
+  if (box === undefined) return;
+  // If the unpacking failed, there can be closed folders in it.
+  spawnSync("chmod", ["-R", "u+rwX", box], { stdio: "ignore" });
+  fs.rmSync(box, { recursive: true, force: true, maxRetries: 3 });
+  box = undefined;
+};
+
+/**
  * Puts changed files where they belong, or beside what is here if that changed too, unless they could do harm here.
- * Removes nothing. Returns how many did not come, and how many came beside another one.
+ * Removes nothing. Returns how many did not come, how many came beside another one, and what does not exist there.
  */
 const bringBack = async (project, snapshot, wanted, extra, states, id) => {
-  const box = fs.mkdtempSync(path.join(DIR, "back-"));
+  box = fs.mkdtempSync(path.join(DIR, "back-"));
+  /** If this cannot look at it, `whyNot` says why. */
+  const lookAt = (file) => {
+    try {
+      return statOf(path.join(project.root, file));
+    } catch {
+      return null;
+    }
+  };
   try {
     const files = path.join(box, "files");
     fs.mkdirSync(files);
@@ -1044,7 +1103,7 @@ const bringBack = async (project, snapshot, wanted, extra, states, id) => {
     if (!Object.keys(packed.files).every((file) => path.normalize(file) === file && !file.includes("\0") && within(file, wanted)))
       throw new Failure(`${place} named files that were not asked for.`);
     // What an earlier command made comes too, if it is not here.
-    const missing = Object.keys(packed.files).filter((file) => !packed.files[file].touched && !statOf(path.join(project.root, file)));
+    const missing = Object.keys(packed.files).filter((file) => !packed.files[file].touched && lookAt(file) === undefined);
     if (missing.length > 0) await get("more", { root: project.root }, missing.join("\0"));
     const late = [];
     for (const file of missing) {
@@ -1068,10 +1127,9 @@ const bringBack = async (project, snapshot, wanted, extra, states, id) => {
     // for what the command wrote, and only if the command started with the same or without one.
     const [newer, idle] = [new Set(), []];
     for (const [file, { start, touched }] of Object.entries(packed.files)) {
-      const target = path.join(project.root, file);
-      const now = statOf(target);
+      const now = lookAt(file);
       if (!now || start === undefined) continue;
-      const here = now.isFile() ? await digest(target).catch(() => undefined) : undefined;
+      const here = now.isFile() ? await digest(path.join(project.root, file)).catch(() => undefined) : undefined;
       if (here === start) continue;
       if (!touched) idle.push(file);
       else if (came.has(file) && here !== (await digest(path.join(files, file)))) newer.add(file);
@@ -1083,7 +1141,19 @@ const bringBack = async (project, snapshot, wanted, extra, states, id) => {
       if (stateOf(statOf(path.join(project.root, file), { bigint: true })) !== states.get(file)) return "changed here meanwhile.";
       return newer.has(file) ? "is another version here than the one that the command started with." : undefined;
     };
+    const trouble = (error) => {
+      if (error instanceof Failure) return error.message;
+      if (error.code === undefined) throw error;
+      return `cannot be written here: ${error.message.split(",")[0]}.`;
+    };
     const whyNot = (file) => {
+      try {
+        return ruleOf(file);
+      } catch (error) {
+        return trouble(error);
+      }
+    };
+    const ruleOf = (file) => {
       if (!within(file, wanted)) return "was not asked for.";
       const parts = file.split(path.sep);
       if (parts.includes(".git")) return "belongs to Git.";
@@ -1116,38 +1186,38 @@ const bringBack = async (project, snapshot, wanted, extra, states, id) => {
     }
     let written = 0;
     const besides = [];
-    for (const file of came) {
+    const putBack = async (file) => {
       const [source, target] = [path.join(files, file), path.join(project.root, file)];
       const [old, next] = [target, source].map((one) => statOf(one));
       const runs = (next.mode & 0o100) !== 0;
       const same = old?.isFile() && old.size === next.size && ((old.mode & 0o100) !== 0) === runs;
-      if (same && (await digest(source)) === (await digest(target).catch(() => ""))) continue;
-      if (!allowed(file)) continue;
+      if (same && (await digest(source)) === (await digest(target).catch(() => ""))) return;
+      if (!allowed(file)) return;
       if (conflictOf(file) === undefined) {
-        fs.mkdirSync(path.dirname(target), { recursive: true });
         // A new file takes the place of the old one, or of a link. Who may read it stays the same.
-        const fresh = path.join(path.dirname(target), `.away-${randomUUID()}`);
-        fs.copyFileSync(source, fresh, fs.constants.COPYFILE_EXCL);
-        if (old?.isFile()) fs.chmodSync(fresh, (old.mode & 0o666) | (runs ? (old.mode & 0o444) >> 2 : 0));
-        // Someone can have changed it during the copying.
-        const isFree = allowed(file);
-        if (isFree && conflictOf(file) === undefined) {
-          fs.renameSync(fresh, target);
+        const mode = old?.isFile() ? (old.mode & 0o666) | (runs ? (old.mode & 0o444) >> 2 : 0) : next.mode & 0o777;
+        const isFree = () => whyNot(file) === undefined && conflictOf(file) === undefined;
+        if (putFile(source, target, mode, old && isFree)) {
           written += 1;
-          continue;
+          return;
         }
-        fs.rmSync(fresh);
-        if (!isFree) continue;
+        if (!allowed(file)) return;
+        // Another command can have brought the same.
+        if ((await digest(source)) === (await digest(target).catch(() => ""))) return;
       }
       const conflict = `${file} ${conflictOf(file) ?? "changed here meanwhile."}`;
-      const beside = await putBeside(project.root, file, source);
+      const beside = await putBeside(project, file, source);
       if (beside === undefined) refused.push(`${conflict} To get it, first remove it here.`);
       else besides.push(`${conflict} The one of the command is in ${beside}`);
-    }
+    };
+    for (const file of came)
+      try {
+        await putBack(file);
+      } catch (error) {
+        refused.push(`${file} ${trouble(error)}`);
+      }
     for (const file of others) refused.push(`${file} is a link.`);
-    for (const one of wanted)
-      if (!packed.names.includes(one) && ![...came, ...others, ...sent].some((file) => within(file, [one])))
-        refused.push(`${one} does not exist there.`);
+    const absent = wanted.filter((one) => !packed.names.includes(one) && ![...came, ...others, ...sent].some((file) => within(file, [one])));
     say(`brought back ${written} changed ${written === 1 ? "file" : "files"}.`);
     if (idle.length > 0)
       say(`other versions there, which the command did not change: ${idle.slice(0, 5).join(", ")}${idle.length > 5 ? ", …" : ""}. To get them, first remove them here.`);
@@ -1156,11 +1226,10 @@ const bringBack = async (project, snapshot, wanted, extra, states, id) => {
     if (besides.length > 0) say("compare them, take what you need, and remove the others: they are new files of this project now, so they also go along with the next command.");
     for (const reason of refused.slice(0, 20)) say(`not brought back: ${reason}`);
     if (refused.length > 20) say(`not brought back: ${refused.length - 20} more.`);
-    return { stayed: refused.length, beside: besides.length };
+    for (const one of absent) say(`not brought back: ${one} does not exist there.`);
+    return { stayed: refused.length, beside: besides.length, absent };
   } finally {
-    // If the unpacking failed, there can be closed folders in it.
-    await call("chmod", ["-R", "u+rwX", box]).catch(() => {});
-    fs.rmSync(box, { recursive: true, force: true });
+    dropBox();
   }
 };
 
@@ -1168,15 +1237,24 @@ const bringBack = async (project, snapshot, wanted, extra, states, id) => {
  * The last line about a command: what came of it, and whether to run it again. The exit code alone does not say that,
  * because 75 can mean three things, and a command can end with it too.
  */
-const conclude = (what, { at, code, stayed = 0, beside = 0 } = {}) => {
+const conclude = (what, { at, code, stayed = 0, beside = 0, absent = [], exit: cut } = {}) => {
   const count = (n, text) => (n > 0 ? [`${n} ${n === 1 ? "file" : "files"} ${text}`] : []);
   // Null if nothing came back at all.
   const left = stayed === null ? "none of its files came back" : [...count(stayed, "stayed there"), ...count(beside, "came beside yours")].join(", and ");
+  const also = left && ` Also, ${left}: see above.`;
+  const none = absent.length > 0 && `${absent.length === 1 ? `${absent[0]} does` : `${absent.length} of the named paths, such as ${absent[0]}, do`} not exist there`;
   const [text, exit] = {
     nothing: ["nothing ran, and nothing here changed. Solve that and run it again, or run it without `away`.", NOT_RUN],
-    unknown: ["nobody knows how far the command got. Nothing here changed. Run it again only if doing it twice does no harm.", code ?? NOT_RUN],
-    ended: [`ran ${at}, exit code ${code}. ${code === 0 ? "" : "That is from the command itself."}${left && ` Also, ${left}: see above.`}`, code],
-    worked: [`ran ${at}, exit code 0. The command worked and need not run again${stayed === null ? ", unless you need its files" : ""}, but ${left}: see above.`, NOT_RUN],
+    unknown: ["nobody knows how far the command got. Nothing here changed. Run it again only if doing it twice does no harm.", cut ?? NOT_RUN],
+    stopped: [`ran here until it was stopped, exit code ${code}. Run it again only if doing it twice does no harm.`, code],
+    cut: [`ran ${at}, exit code ${code}. Then this was stopped while files came back, so some can be missing.${code === 0 ? " The command worked and need not run again, unless you need them." : ""}`, cut],
+    ended: [`ran ${at}, exit code ${code}.${code === 0 ? "" : " That is from the command itself."}${none ? ` ${none}.` : ""}${also}`, code],
+    worked: [
+      none
+        ? `ran ${at}, exit code 0. But ${none}, so the path or the command was not right.${also}`
+        : `ran ${at}, exit code 0. The command worked and need not run again${stayed === null ? ", unless you need its files" : ""}, but ${left}: see above.`,
+      NOT_RUN,
+    ],
   }[what];
   say(text.trim());
   return exit;
@@ -1195,14 +1273,32 @@ const main = async (args) => {
     if (flag === "--rent") return rent(options);
     return stopRenting(options.size);
   }
+  for (const signal of SIGNALS) process.on(signal, () => stopAt(signal));
   try {
     return await runCommand(args);
   } catch (error) {
-    // Once the command can have begun, nothing in there ends in this way.
-    if (!(error instanceof Failure) || error.message === USAGE) throw error;
+    // Those with a code are from the system, such as a full disk.
+    if (!(error instanceof Failure || error.code !== undefined) || error.message === USAGE) throw error;
     say(error.message);
-    return conclude("nothing");
+    return conclude(stage === "before" ? "nothing" : "unknown");
   }
+};
+
+/** What is known of a command that ended, for who stops this after that. */
+let ran;
+/** While the command runs, it gets the signal itself. */
+const stopAt = (signal) => {
+  if (stage === "runs") return;
+  if (stage === "before") {
+    conclude("nothing");
+    // In the usual way: what sends the project goes on without this, and needs files that this would remove.
+    process.removeAllListeners(signal);
+    process.kill(process.pid, signal);
+    return;
+  }
+  for (const child of children) child.kill("SIGKILL");
+  dropBox();
+  process.exit(conclude(ran ? "cut" : "unknown", { ...ran, exit: 128 + os.constants.signals[signal] }));
 };
 
 const runCommand = async (args) => {
@@ -1213,7 +1309,8 @@ const runCommand = async (args) => {
   if (!canGo && on !== undefined) throw new Failure(`this is not a Git project, so it cannot go to ${on}.${hint}`);
   const here = async (why) => {
     say(why);
-    const code = await runHere(command);
+    const { code, stopped } = await runHere(command);
+    if (stopped) return conclude("stopped", { code });
     return code === 0 ? code : conclude("ended", { at: "here", code });
   };
   const machine = await choose(on, project);
@@ -1306,34 +1403,50 @@ const runCommand = async (args) => {
     alone: back.length > 0 || known.length > 0,
   };
   let { code, stopped } = await runThere(input);
-  if (stopped) return conclude("unknown", { code });
+  stage = "after";
+  if (stopped) return conclude("unknown", { exit: code });
   if (code !== 0) {
     // This can also be the code of ssh, Docker or the other end. That one knows, and stops what nobody sees.
     const lost = code === undefined;
     if (lost) say(`lost the connection to ${place}.`);
     const answer = await withConnection(() => askThere("result", { id })).catch(() => "unknown");
-    if (answer === "") return conclude("nothing");
+    // Only an older one leaves it empty, and that one cannot run a command with `--env`.
+    if (answer === "" && env.length > 0) {
+      say(`the container on ${place} is from before an update, and does not know --env. End it with \`away --stop ${machine.label}\`, and get a new one.`);
+      return conclude("nothing");
+    }
+    if (answer === NEVER) return conclude("nothing");
     if (!/^\d+$/u.test(answer)) return conclude("unknown");
     code = Number(answer);
     if (lost) say("the command had ended. Part of its output may be missing.");
   }
-  let left = { stayed: 0, beside: 0 };
+  const at = `on ${place} for ${Math.round((Date.now() - started) / 1000)} s`;
+  ran = { at, code };
+  let left = { stayed: 0, beside: 0, absent: [] };
   if (back.length > 0)
     left = await bringBack(project, snapshot, back, extra, states, id).catch((error) => {
-      if (!(error instanceof Failure)) throw error;
+      if (!(error instanceof Failure || error.code !== undefined)) throw error;
       say(`nothing came back: ${error.message}`);
-      return { stayed: null };
+      return { stayed: null, absent: [] };
     });
   use();
   if (code === 127)
     say(`${place} has the tools of the workspace image, and those from \`mise use -g\` here. Install others here in that way, or there with \`${again} mise install\`.`);
-  const at = `on ${place} for ${Math.round((Date.now() - started) / 1000)} s`;
-  return conclude(code === 0 && (left.stayed !== 0 || left.beside > 0) ? "worked" : "ended", { at, code, ...left });
+  return conclude(code === 0 && (left.stayed !== 0 || left.beside > 0 || left.absent.length > 0) ? "worked" : "ended", { at, code, ...left });
 };
 
 // ---------------------------------------------------------------- there
 
 const resultOf = (id) => path.join(STORE, "results", id);
+/** In the record of a command that did not begin, and will not. Without a record, nobody knows: the command can have removed it. */
+const NEVER = "never";
+/** Whole or not at all: whoever reads half of it would take a command that ran for one that did not. */
+const record = (id, text) => {
+  const next = `${resultOf(id)}.${process.pid}`;
+  fs.mkdirSync(path.dirname(next), { recursive: true });
+  fs.writeFileSync(next, text);
+  fs.renameSync(next, resultOf(id));
+};
 /** Who uses a copy now. Not on the disk: after a restart, the numbers mean other programs. */
 /** In memory: /tmp stays when a rented machine restarts, and nothing runs there anymore. */
 const runningIn = (root) => path.join(process.env.TMPDIR ?? "/dev/shm", "away-running", hash(root));
@@ -1670,7 +1783,7 @@ const there = {
     const updating = ["--close", path.join(own, "lock"), process.execPath, process.argv[1], "--there", "update", payload];
     const marker = path.join(runningIn(input.root), String(process.pid));
     const end = (text, code) => {
-      fs.writeFileSync(result, text);
+      record(input.id, text);
       fs.rmSync(marker, { force: true });
       return code;
     };
@@ -1680,9 +1793,9 @@ const there = {
       const prepared = call("flock", updating, { tell: true, name: "preparing the copy" });
       // It can have to wait for others.
       await Promise.race([prepared, new Promise((resolve) => (cancel = resolve))]);
-      if (cancelled) return end("", NOT_RUN);
+      if (cancelled) return end(NEVER, NOT_RUN);
     } catch (error) {
-      end("", NOT_RUN);
+      end(NEVER, NOT_RUN);
       throw error;
     }
 
@@ -1700,13 +1813,15 @@ const there = {
     walk(root, names, (file, stat) => before.set(file, { state: stateOf(stat), sum: stat.isFile() ? "" : "not a file" }));
     for (const [file, entry] of before) entry.sum ||= await digest(path.join(root, file)).catch(() => "not readable");
     if (!cancelled) await Promise.race([heard, new Promise((resolve) => (cancel = resolve))]);
-    if (cancelled) return end("", NOT_RUN);
+    if (cancelled) return end(NEVER, NOT_RUN);
     const group = startGroup(input.command, { cwd, env: { ...process.env, ...values }, stdio: ["ignore", "inherit", "inherit"] });
     cancel = group.stop;
     const [ended, signal] = await group.ended;
     const cut = cancelled;
     await group.clear();
     if (cut) return end("cut off", NOT_RUN);
+    // The command can have removed all caches.
+    fs.mkdirSync(path.dirname(result), { recursive: true });
     if (input.back.length > 0 && signal === null) {
       const archive = `${result}.tar.gz`;
       const env = { GIT_INDEX_FILE: path.join(own, "index"), GIT_LITERAL_PATHSPECS: "1" };
@@ -1744,12 +1859,16 @@ const there = {
     return end(String(code), code);
   },
 
-  /** Its exit code, nothing if it never began, or else other text. It then stops it, or never lets it begin. */
+  /** With a name of its own, so that an older one refuses it, instead of running without the variables. */
+  "run-env": (input) => there.run(input),
+
+  /** Its exit code, `NEVER`, or else other text. It then stops it, or never lets it begin. */
   result: ({ id }) => {
     const file = resultOf(id);
     fs.mkdirSync(path.dirname(file), { recursive: true });
     try {
-      fs.writeFileSync(file, "", { flag: "wx" });
+      // Whether it began or not: without a record, that cannot be known anymore.
+      fs.writeFileSync(file, "no record", { flag: "wx" });
     } catch {}
     const text = fs.readFileSync(file, "utf8");
     const pid = /^runs (\d+)$/u.exec(text)?.[1];

@@ -356,12 +356,13 @@ Agents can use several machines at the same time, and several workspaces can use
 
 ![Two workspaces on your machine. Agents in demo run a part of the tests on my-server, a part on old-pc and a build on a rented machine, all at the same time. Agents in site use my-server too. Each workspace has its own container there.](images/machines.svg)
 
-**The last line of `away` says what came of it**, and whether to run it again. The exit code alone does not:
+**The last line of `away` says what came of a command**, and whether to run it again. Only a command that ran at home and
+worked has no such line. The exit code alone does not say it:
 
 | Exit code | What the last line says |
 | --- | --- |
 | 0 | It worked |
-| 75 | Nothing ran, or nobody knows how far it got, or it worked and not all files came back as asked |
+| 75 | Nothing ran, or nobody knows how far it got, or it worked and not all files came back as asked, also if one does not exist there |
 | Any, also 75 | The command itself ended with it |
 
 This is what happens with one command:
@@ -384,8 +385,8 @@ This is what happens with one command:
   files or the branch changed in between, or with `--back` or `--send`.
 - **A file that also changed at home stays as it is**, and nothing at home is ever removed. With `--back`, the one of
   the command comes beside it, such as `report.pdf.from-my-server`. That is a new file of the project, so it also goes
-  along with the next command until you remove it. Files that can start programs or hold secrets do not come beside
-  another one.
+  along with the next command until you remove it. Files that can start programs or hold secrets, or that Git ignores
+  only by their exact name, do not come beside another one.
 - **Variables do not go along**, unless you name them with `--env`.
 - **When a machine ends, its copies are deleted**, with everything that you did not get with `--back`.
 - **`away` looks at names, not at contents.** It keeps new files such as `.env` or `*.pem` at home. A password in any
@@ -472,8 +473,8 @@ Agents see sizes and prices with `away --rent`, rent with `away --rent default`,
 
 - **If it goes over the budget or the maximum,** the agent asks you with a card in the chat, such as **Approve $0.41 for
   c7i.xlarge at aws, 2 h (K7QF)**. That is for this one machine. If you see no card, type `approve $0.41 K7QF`. A size or number
-  of hours that you did not allow needs another budget. Did your agent delegate the work to another thread? Then you can
-  answer in both. [How that works](how-it-works.md#how-an-agent-gets-one)
+  of hours that you did not allow needs another budget. Did your agent delegate the work to another thread of the same workspace? Then you
+  can answer in both. [How that works](how-it-works.md#how-an-agent-gets-one)
 - **`--for demo,site`** gives each workspace this budget for itself. `roamspace cloud budget` shows all budgets, what
   agents rented and what it cost. Months are in UTC, and a rental that goes past the end of one counts in full in both.
 - **To stop it,** use `roamspace cloud budget --off`, or name a provider, or add `--for demo` for one workspace. What

@@ -5,6 +5,7 @@ import * as path from "node:path";
 
 import { afterAll, assert, beforeEach } from "@effect/vitest";
 
+import { BY_NAME } from "../src/asks.ts";
 import { it } from "./part.ts";
 
 const AWAY = path.resolve(import.meta.dirname, "../image/away.mjs");
@@ -1150,7 +1151,8 @@ case "$*" in *"--there run"*) ${text};; *) exec "$@";; esac`);
   broken("exit 255");
   const never = away(["echo done"]);
   assert.strictEqual(never.code, 75);
-  assert.include(never.said, "nothing ran");
+  // Without a record, the command can also have removed that.
+  assert.include(never.said, "nobody knows how far the command got");
   // It is still getting ready there, and then must not begin.
   script("mise", "touch \"$HOME/ready\"; sleep 3");
   broken(`"$@" < <(exec sleep 30 2> /dev/null) & until [ -e "$HOME/ready" ]; do sleep 0.1; done; exit 255`);
@@ -1318,7 +1320,7 @@ it("rents, and tells why not", async () => {
   assert.include(rented.said, "getting small.");
   assert.include(rented.said, "small is ready. It costs $0.036 at most.");
   assert.include(rented.said, "Tell the user");
-  assert.deepInclude(service.asked[0], { ask: "rent", size: "small", hours: 2 });
+  assert.deepInclude(service.asked[0], { ask: "rent", size: "small", hours: 2, byName: true });
   const refused = await later(["--rent=small"]);
   assert.strictEqual(refused.code, 75);
   assert.include(refused.said, "only these sizes");
@@ -1491,7 +1493,7 @@ it("gets a machine of the owner that is named, and runs nothing elsewhere if it 
   assert.deepStrictEqual([got.code, got.out], [0, `${two.disk}${home}`], got.said);
   assert.include(got.said, "two is ready. It is free.");
   // This never rents.
-  assert.deepInclude(service.asked[0], { ask: "borrow", size: "two" });
+  assert.deepInclude(service.asked[0], { ask: "borrow", size: "two", byName: true });
   const none = await later(["--on", "small", "touch ran"]);
   assert.deepStrictEqual([none.code, none.out], [75, ""]);
   assert.include(none.said, "none with that name");
@@ -1792,7 +1794,7 @@ it("puts nothing beside what can start programs or hold secrets, a link, or what
   for (const file of all) assert.strictEqual(read(file), "here\n");
   const long = "x".repeat(250);
   write(`dist/${long}`, "old\n");
-  assert.include(away(["--send", "dist", "--back", "dist", `echo there > dist/${long}; echo here > '${home}/dist/${long}'`]).said, `not brought back: dist/${long} changed here meanwhile`);
+  assert.include(away(["--send", "dist", "--back", "dist", `echo there > dist/${long}; echo here > '${home}/dist/${long}'`]).said, `not brought back: dist/${long} cannot be written here: ENAMETOOLONG: name too long.`);
   fs.rmSync(path.join(home, "sub/b.txt"));
   const link = away(["--back", "sub/b.txt", `echo there > sub/b.txt; ln -s ../a.txt '${home}/sub/b.txt'`]);
   assert.include(link.said, "sub/b.txt changed here meanwhile. To get it, first remove it here.");
@@ -1862,4 +1864,194 @@ it("says once that a new copy without a setup may need packages", () => {
   fs.rmSync(path.join(dir, "own"));
   git("worktree", "add", "-q", "../rented", "-b", "rented");
   assert.include(away(["--on", "one", "true"], fs.realpathSync(path.join(home, "../rented"))).said, "with: away --on one <install command>");
+});
+
+/** Does something at one moment in `away`, on both ends: `code` can use `fs`, `real` (the same, as it was) and `path`. */
+const hook = (code: string) => {
+  const file = path.join(home, "../hook.mjs");
+  fs.writeFileSync(file, `import fs from "node:fs"; import path from "node:path"; import { syncBuiltinESMExports } from "node:module";\nconst real = { ...fs };\n${code}\nsyncBuiltinESMExports();`);
+  env.NODE_OPTIONS = `--import=file://${file}`;
+};
+
+it("finds a rented machine where an older version does not look, and says that in its help", () => {
+  fs.rmSync(path.join(dir, "own"));
+  fs.mkdirSync(path.join(dir, "../../rented"));
+  fs.renameSync(dir, path.join(dir, "../../rented/roamspace-1"));
+  assert.include(away(["true"]).said, "To use it: away --on one 'true'".replaceAll("'", ""));
+  assert.include(away(["--on", "one", "true"]).said, "ran on the rented machine one for");
+  assert.include(away(["--help"]).out, BY_NAME);
+});
+
+it("runs nothing with --env in a container from before an update, and says why", () => {
+  // What that one did: it has no such mode, and leaves an empty record.
+  script("docker", `shift 3; export AWAY_PREFIX="${there}"
+case "$*" in *"--there run-env"*) exit 1;; *"--there run "*) echo ran > "${home}/../ran"; exit 0;; *"--there result"*) exit 0;; *) exec "$@";; esac`);
+  env.TOKEN = "x";
+  const { code, said } = away(["--env", "TOKEN", "true"]);
+  assert.strictEqual(code, 75);
+  assert.include(said, "is from before an update, and does not know --env. End it with `away --stop one`");
+  assert.match(said, /away: nothing ran[^\n]*$/u);
+  assert.isFalse(fs.existsSync(path.join(home, "../ran")));
+});
+
+it("never says that nothing ran after a command that did", async () => {
+  // The command removes all caches, and with them the record of itself.
+  const gone = away(["--back", "a.txt", `echo new > a.txt; rm -rf '${env.AWAY_STORE}'; exit 3`]);
+  assert.strictEqual(gone.code, 3, gone.said);
+  assert.match(gone.said, /exit code 3\. That is from the command itself\./u);
+  // The same, and then the connection breaks while it runs. Here, nothing is known of what was sent.
+  fs.rmSync(env.AWAY_DIR!, { recursive: true });
+  script("docker", `shift 3; export AWAY_PREFIX="${there}"
+case "$*" in *"--there run"*) "$@" < <(exec sleep 30 2> /dev/null) & until [ -e "${copy("up")}" ]; do sleep 0.1; done; exit 255;; *) exec "$@";; esac`);
+  const lost = away([`rm -rf '${env.AWAY_STORE}'; touch up; sleep 3`]);
+  assert.strictEqual(lost.code, 75);
+  assert.include(lost.said, "nobody knows how far the command got");
+  await new Promise((resolve) => setTimeout(resolve, 3500));
+  fs.rmSync(env.AWAY_DIR!, { recursive: true });
+  script("docker", `shift 3; export AWAY_PREFIX="${there}"; exec "$@"`);
+  // The machine stops while it writes the record, or someone reads it just then.
+  hook(`fs.writeFileSync = (file, text, ...rest) => {
+    if (/results\\/[0-9a-f-]{36}/u.test(String(file)) && /^\\d+$/u.test(text)) { real.writeFileSync(file, ""); process.exit(1); }
+    return real.writeFileSync(file, text, ...rest);
+  };`);
+  const half = away(["exit 4"]);
+  assert.strictEqual(half.code, 75);
+  assert.include(half.said, "nobody knows how far the command got");
+});
+
+it("loses no file when someone else writes it at the same moment", () => {
+  // Right before it gets its name, another command brings the same new file.
+  const rival = (name: string) => `{ let done = false; const first = (to) => {
+    if (done || !String(to).endsWith(${JSON.stringify(name)}) || !String(to).startsWith(${JSON.stringify(home)})) return;
+    done = true; real.writeFileSync(to, "theirs\\n");
+  };
+  for (const one of ["renameSync", "linkSync", "copyFileSync"]) { const before = fs[one]; fs[one] = (from, to, ...rest) => (first(to), before(from, to, ...rest)); } }`;
+  hook(rival("/sub/new"));
+  const one = away(["--back", "sub", "echo mine > sub/new"]);
+  assert.strictEqual(read("sub/new") + read("sub/new.from-one"), "theirs\nmine\n", one.said);
+  assert.include(one.said, "sub/new changed here meanwhile. The one of the command is in sub/new.from-one");
+  // And the same for the name beside it.
+  hook(rival("/a.txt.from-one"));
+  const two = away(["--back", "a.txt", `echo mine > a.txt; echo here > '${home}/a.txt'`]);
+  assert.strictEqual(read("a.txt") + read("a.txt.from-one") + read("a.txt.from-one-2"), "here\ntheirs\nmine\n", two.said);
+  assert.include(two.said, "is in a.txt.from-one-2");
+  // If they are the same, there is nothing to choose.
+  hook(rival("/sub/same"));
+  assert.strictEqual(away(["--back", "sub", "echo theirs > sub/same"]).code, 0);
+  assert.deepStrictEqual(fs.readdirSync(path.join(home, "sub")).filter((name) => /same|\.away-/u.test(name)), ["same"]);
+});
+
+it("shows no half file, nor one that more people can read, and writes through no new link", () => {
+  write("dist/private", "old\n");
+  fs.chmodSync(path.join(home, "dist/private"), 0o600);
+  const log = path.join(home, "../copies");
+  hook(`fs.copyFileSync = (from, to, ...rest) => {
+    real.copyFileSync(from, to, ...rest);
+    if (String(to).startsWith(${JSON.stringify(home)})) real.appendFileSync(${JSON.stringify(log)}, path.basename(to).replace(/^\.away-.*/u, ".away-ID") + " " + (real.statSync(to).mode & 0o777).toString(8) + "\\n");
+  };`);
+  const command = `echo there > dist/private; chmod 644 dist/private`;
+  assert.strictEqual(away(["--send", "dist", "--back", "dist", command]).code, 0);
+  write("dist/private", "newer\n");
+  away(["--back", "dist", `echo again > dist/private; echo here > '${home}/dist/private'`]);
+  assert.strictEqual(read("dist/private.from-one"), "again\n");
+  assert.strictEqual(fs.readFileSync(log, "utf8"), ".away-ID 600\n.away-ID 600\n");
+
+  // Its folder becomes a link after everything was looked at.
+  const outside = path.join(home, "../outside");
+  fs.mkdirSync(outside);
+  fs.writeFileSync(path.join(outside, "b.txt"), "outside\n");
+  hook(`fs.mkdirSync = (folder, ...rest) => {
+    if (folder === ${JSON.stringify(path.join(home, "sub"))} && !real.lstatSync(folder).isSymbolicLink()) { real.renameSync(folder, folder + "-old"); real.symlinkSync(${JSON.stringify(outside)}, folder); }
+    return real.mkdirSync(folder, ...rest);
+  };`);
+  const { code, said } = away(["--back", "sub/b.txt", `echo there > sub/b.txt; echo here > '${home}/sub/b.txt'`]);
+  assert.strictEqual(code, 75);
+  assert.include(said, "sub/b.txt is behind a link here.");
+  assert.deepStrictEqual(fs.readdirSync(outside), ["b.txt"]);
+});
+
+it("does not put a file beside one that Git ignores by its exact name", () => {
+  write(".gitignore", "secret.json\n/dist\nkeep*\n");
+  for (const file of ["secret.json", "dist/x", "keep.json"]) write(file, "old\n");
+  const files = ["secret.json", "dist/x", "keep.json"];
+  const { said } = away([...files.flatMap((file) => ["--send", file, "--back", file]), files.map((file) => `echo there > ${file}; echo here > '${home}/${file}'`).join("; ")]);
+  assert.include(said, "not brought back: secret.json changed here meanwhile. To get it, first remove it here.");
+  assert.isFalse(fs.existsSync(path.join(home, "secret.json.from-one")));
+  assert.strictEqual(read("dist/x.from-one") + read("keep.json.from-one"), "there\nthere\n");
+  assert.notInclude(git("status", "--short"), "from-one");
+});
+
+it("goes on with the other files when one cannot be written, and keeps the outcome", () => {
+  write("closed/a", "old\n");
+  git("add", "-A");
+  git("commit", "-qm", "More");
+  fs.chmodSync(path.join(home, "closed"), 0o500);
+  const command = "echo x > closed/a; echo x > closed/new; echo x > sub/z";
+  const [worked, failed] = [away(["--back", "closed", "--back", "sub", command]), away(["--back", "closed", `${command}; exit 5`])];
+  fs.chmodSync(path.join(home, "closed"), 0o700);
+  assert.strictEqual(worked.code, 75, worked.said);
+  assert.strictEqual(read("sub/z"), "x\n");
+  for (const file of ["closed/a", "closed/new"]) assert.include(worked.said, `not brought back: ${file} cannot be written here: EACCES: permission denied.`);
+  assert.match(worked.said, /The command worked and need not run again, but 2 files stayed there: see above\.$/u);
+  assert.strictEqual(failed.code, 5);
+  assert.notInclude(worked.said + failed.said, "node:");
+  assert.strictEqual(read("closed/a"), "old\n");
+});
+
+it("says that a named path does not exist there, and not that it stayed", () => {
+  const one = away(["--back", "reprot.txt", "echo x > report.txt"]);
+  assert.strictEqual(one.code, 75);
+  assert.match(one.said, /ran on one for \d+ s, exit code 0\. But reprot\.txt does not exist there, so the path or the command was not right\.$/u);
+  assert.notMatch(one.said, /stayed|need not run again/u);
+  const more = away(["--back", "x1", "--back", "x2", "--back", "sub", "ln -s x sub/link"]);
+  assert.match(more.said, /But 2 of the named paths, such as x1, do not exist there, so the path or the command was not right\. Also, 1 file stayed there: see above\.$/u);
+  assert.match(away(["--back", "x1", "exit 2"]).said, /exit code 2\. That is from the command itself\. x1 does not exist there\.$/u);
+});
+
+it("says what is true when it is stopped, before, during and after the command", async () => {
+  const stopIt = async (args: string[], ready: () => boolean) => {
+    const child = spawn(process.execPath, [AWAY, ...args], { cwd: home, env });
+    let said = "";
+    child.stderr.on("data", (data) => (said += data));
+    await until(ready);
+    child.kill("SIGTERM");
+    const [code, signal] = await new Promise<[number | null, string | null]>((resolve) => child.on("close", (...how) => resolve(how)));
+    return { code: signal === "SIGTERM" ? 143 : code, last: said.trim().split("\n").at(-1)! };
+  };
+  const mark = path.join(home, "../mark");
+  const slow = (mode: string) => script("docker", `shift 3; export AWAY_PREFIX="${there}"
+case "$*" in *"--there ${mode} "*) touch "${mark}"; exec sleep 30;; *) exec "$@";; esac`);
+  // While files come back.
+  slow("fetch");
+  const back = await stopIt(["--back", "a.txt", "echo new > a.txt"], () => fs.existsSync(mark));
+  assert.strictEqual(back.code, 143);
+  assert.match(back.last, /ran on one for \d+ s, exit code 0\. Then this was stopped while files came back, so some can be missing\. The command worked and need not run again, unless you need them\.$/u);
+  assert.strictEqual(read("a.txt"), "one\n");
+  assert.deepStrictEqual(fs.readdirSync(env.AWAY_DIR!, { recursive: true }).filter((one) => String(one).includes("back-")), []);
+  // Before it could run.
+  fs.rmSync(mark);
+  fs.rmSync(env.AWAY_DIR!, { recursive: true });
+  slow("store");
+  const before = await stopIt(["touch ran"], () => fs.existsSync(mark));
+  assert.strictEqual(before.code, 143);
+  assert.include(before.last, "nothing ran");
+  // Here, the signal is not from the command.
+  fs.rmSync(path.join(dir, "ssh_config"));
+  const here = await stopIt([`touch '${home}/up'; exec sleep 30`], () => fs.existsSync(path.join(home, "up")));
+  assert.deepStrictEqual([here.code, here.last], [143, "away: ran here until it was stopped, exit code 143. Run it again only if doing it twice does no harm."]);
+}, 60_000);
+
+it("leaves out what is no ID of a thread, and says once why a provider cannot be used", async () => {
+  const providers = [{ cloud: "aws", month: 1, left: 1, hours: 1, offers: [], problem: "down" }];
+  const service = serve([
+    { state: "refused", text: "No." },
+    { state: "done", status: { ...MAY, providers, closed: "aws cannot be used now: down." } },
+    { state: "done", status: { ...MAY, providers: [{ cloud: "boat", currency: "$", left: 1, month: 1, hours: 1, offers: [] }, { cloud: "new", offers: [], problem: "no key" }] } },
+  ]);
+  env.T3CODE_THREAD_ID = "not an ID";
+  await later(["--rent", "small"]);
+  assert.notProperty(service.asked[0], "thread");
+  assert.strictEqual((await later(["--rent"])).out, "aws cannot be used now: down.");
+  assert.include((await later(["--rent"])).out, "\nnew cannot be used now: no key.");
+  service.stop();
 });
