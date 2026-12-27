@@ -20,6 +20,8 @@ const makeSaves = (repositories: Map<string, Set<string>>, rented = false) =>
     yield* fs.writeFileString(`${directory}/restic`, "");
     const calls: Array<{ repository: string; password: string; args: ReadonlyArray<string>; asRoot: boolean; env: Readonly<Record<string, string>> }> = [];
     const tags = new Map<string, string[]>();
+    /** What the next checks say. */
+    const troubles: string[] = [];
     const run: ProcessRunner.ProcessRunner["Service"]["run"] = ({ command, args: given, env }) =>
       Effect.sync(() => {
         const args = command === "podman" ? given.slice(2) : given;
@@ -32,6 +34,8 @@ const makeSaves = (repositories: Map<string, Set<string>>, rented = false) =>
         if (saves === undefined) return answer("", 10);
         if (plain[0] === "snapshots")
           return answer(JSON.stringify([...saves].filter((id) => id === plain.at(-1)).map((id) => ({ id, tags: tags.get(id) ?? [] }))));
+        const trouble = plain[0] === "check" ? troubles.shift() : undefined;
+        if (trouble !== undefined) return { code: 1, stdout: "", stderr: trouble };
         if (plain[0] !== "backup") return answer("");
         saves.add(NEW);
         tags.set(NEW, plain[plain.indexOf("--tag") + 1]!.split(","));
@@ -61,7 +65,7 @@ const makeSaves = (repositories: Map<string, Set<string>>, rented = false) =>
       ),
     );
     const saves = yield* Effect.provide(WorkspaceSaves.WorkspaceSaves, layer);
-    return { saves, calls, directory };
+    return { saves, calls, directory, fail: (...said: string[]) => void troubles.push(...said) };
   });
 
 const input = { name: "demo", workspace: "w1", directory: "/", whole: true, at: Date.parse("2026-12-27T12:00:00.250Z") } as const;
@@ -150,6 +154,27 @@ it.effect("a rented machine reads the images with the key it was given", () =>
       const home = yield* makeSaves(new Map([["images", new Set([NEW])]]));
       yield* home.saves.loadImage(NEW, ["docker", "load"]);
       assert.include(home.calls.at(-1)!.args.join(" "), "s3.connections=32 ");
+    }),
+  ).pipe(Effect.provide(NodeServices.layer)),
+);
+
+it.effect("a check takes no lock, reads one part, and tells damage from a check that did not finish", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const { saves, calls, fail } = yield* makeSaves(new Map([["saves-w1", new Set([OLD])]]));
+      assert.isNull(yield* saves.check("w1", 25));
+      assert.deepStrictEqual([calls.at(-1)!.args, calls.at(-1)!.repository], [["check", "--no-lock", "--quiet", "--read-data-subset=26/26"], "saves-w1"]);
+      const damage = "pack 12: does not exist\n\nThe repository is damaged\nFatal: repository contains errors\n";
+      const offline = "Fatal: unable to open repository: connection refused\n";
+      fail(damage, damage);
+      assert.strictEqual(yield* saves.check("w1", 0), "pack 12: does not exist");
+      fail(offline);
+      assert.include((yield* Effect.flip(saves.check("w1", 0))).message, "connection refused");
+      // The connection was lost halfway, and is still gone, or came back.
+      fail(damage, offline);
+      assert.include((yield* Effect.flip(saves.check("w1", 0))).message, "connection refused");
+      fail(damage);
+      assert.isNull(yield* saves.check("w1", 0));
     }),
   ).pipe(Effect.provide(NodeServices.layer)),
 );

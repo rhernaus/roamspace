@@ -98,7 +98,7 @@ export const answerSaved = Effect.fn("saved.answerSaved")(
         return found;
       }).pipe(Effect.ensuring(ports.workspaces.erase(part)), patiently);
     if (question.ask === "missing") {
-      const { id: save, at } = yield* handOver(ports.workspaces.names({ name, save: question.save, target: NodePath.join(part, NAMES) }));
+      const { id: save, at } = yield* handOver(ports.workspaces.names({ name, save: question.save, before: question.before, target: NodePath.join(part, NAMES) }));
       return yield* reply({ state: "done", restored: { id, name: NAMES, kind: "names", save: shortId(save), at } });
     }
     if (question.paths !== undefined) {
@@ -128,7 +128,7 @@ export const answerSaved = Effect.fn("saved.answerSaved")(
       });
     }
 
-    const found = yield* handOver(ports.workspaces.bring({ name, file, save: question.save, directory: part, for: "workspace" }));
+    const found = yield* handOver(ports.workspaces.bring({ name, file, save: question.save, before: question.before, directory: part, for: "workspace" }));
     yield* Effect.logInfo("An agent restores something", { name, save: shortId(found.id) });
     return yield* reply({
       state: "done",

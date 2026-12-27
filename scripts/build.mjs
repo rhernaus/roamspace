@@ -15,7 +15,7 @@ await build({
     {
       name: "text-without-extension",
       setup: (b) => {
-        b.onLoad({ filter: /(Dockerfile|gitconfig|known_hosts|sudoers|tint2rc|xterm|hooks|(?:away|saves)\.mjs)$/ }, async ({ path }) => ({
+        b.onLoad({ filter: /(Dockerfile|gitconfig|known_hosts|sudoers|tint2rc|xterm|hooks|(?:away|saves)\.mjs|opencode\.js)$/ }, async ({ path }) => ({
           contents: await (await import("node:fs/promises")).readFile(path, "utf8"),
           loader: "text",
         }));

@@ -35,6 +35,12 @@ export const CONNECT_SECRETS = [
 
 /** Answers without a sign-in. `image/doctor.sh` asks for it, and `test/compat.sh` checks it. */
 export const ABOUT = "/.well-known/t3/environment";
+/** How it takes port 443 on Tailscale and gives it back. `image/tailscale.sh` lets only these through for that port. */
+export const SERVES = [
+  ["serve", "--bg", "--https=443", "http://127.0.0.1:3773"],
+  ["serve", "--https=443", "--set-path=/", "off"],
+  ["serve", "--tcp=443", "off"],
+];
 /** Agents have the ID of their thread in this variable. `image/away.mjs` reads it. */
 export const THREAD = "T3CODE_THREAD_ID";
 /**
@@ -42,6 +48,8 @@ export const THREAD = "T3CODE_THREAD_ID";
  * leaves out all variables that start with `T3CODE_`.
  */
 export const SESSION = "T3CODE_CLAUDE_CLI";
+/** So begins the title of a session in which OpenCode only writes a title or commit message for T3 Code. `image/opencode.js` looks for it. */
+export const TEXTS = "T3 Code ";
 /**
  * T3 Code decides what an ID looks like. That of a delegated thread has the ID of the call in it, with `%` for other
  * signs, and is up to a few thousand long. So this only keeps out what no ID can have.

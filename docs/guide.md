@@ -55,7 +55,7 @@ everything in `~/.roamspace/storage`. The saves in it are encrypted.
 | **If that machine breaks** | You need [a second copy](#a-second-copy), or all saves are gone | The saves are safe |
 | **Rented machines and `relay.sh`** | Only [with an address on the internet](#an-address-on-the-internet), or on your tailnet | They work |
 
-Old saves stay until you delete the workspace, so the folder grows: look with `du -sh ~/.roamspace/storage`.
+How large is it? Look with `du -sh ~/.roamspace/storage`. [Which old saves stay](#delete-old-saves) is your choice.
 
 The first `roamspace machine add` gives the storage an address on your tailnet, with `tailscale serve`. If Tailscale does
 not allow that, roamspace shows the command to run.
@@ -91,11 +91,12 @@ systemctl --user disable --now roamspace-storage &&
 
 ```sh
 mkdir -p -m 700 ~/.roamspace && mv -T ~/roamspace-storage-copy ~/.roamspace/storage &&
-  roamspace setup
+  roamspace setup --save-key <file>
 roamspace machine add <machine>
 ```
 
-A new machine also needs `--save-key <file>` for `setup`. Run `machine add` for each of your others.
+`<file>` has [your save key](#set-up-the-first-machine). A machine that you added before has that key already: leave out
+`--save-key` there. Run `machine add` for each of your others.
 
 **After a breakdown, the copy is older than your work.** A workspace on another machine goes on and saves again. One that
 you created, moved or restarted after the copy cannot: it stops, or says that its record is gone. Its files stay on its
@@ -158,6 +159,17 @@ a T3 Code terminal of the workspace, and deregister it in your T3 account.
 tailnet](https://tailscale.com/kb/1193/tailscale-ssh) allow. Start `tmux` there if work has to go on after you leave.
 `--no-ssh` turns it off.
 
+**To open a dev server** on your phone or another computer, ask the agent for a link. Each workspace on Tailscale has a name
+of its own, and all its ports can be reached there, only from your tailnet:
+
+| Link | For |
+| --- | --- |
+| `http://demo.<your tailnet>.ts.net:3000` | Whatever runs on port 3000. Nothing to set up |
+| `https://demo.<your tailnet>.ts.net:8443` | What a browser only allows with HTTPS, such as the camera. The agent runs `tailscale serve --bg --https=8443 3000` |
+| `https://demo.<your tailnet>.ts.net` | T3 Code itself. In a workspace, `tailscale serve` refuses to give this address to something else |
+
+A link for the whole internet, with `tailscale funnel`, is only made after your yes.
+
 The address belongs to the workspace, and stays the same after a move. One workspace can hold many projects. You only
 need another one to keep projects, sign-ins or budgets apart.
 
@@ -215,8 +227,8 @@ tar -c notes | ssh my-server '~/.local/bin/roamspace exec demo -- tar -x -C /sta
 Work goes on during a save: roamspace takes a snapshot of the workspace's disk, and uploads what changed.
 
 `roamspace save demo` shows until when the last save has your work, and any problem. If the storage cannot be reached, work goes
-on and saves resume later. Old saves stay there, so you can [get a file back](#get-a-file-or-folder-back). To limit how many, [delete old
-ones](#delete-old-saves).
+on and saves resume later. From older saves, you can [get a file back](#get-a-file-or-folder-back). [Which of them stay](#delete-old-saves) is
+your choice.
 
 **Every file is saved and moves,** wherever it is in the workspace, also sign-ins. Only `/tmp` is not. Most caches are there, so
 downloads and builds can take longer after a restart.
@@ -233,7 +245,8 @@ is done.
 | `workspace-restore docs` | Puts the folder `docs` back from the newest save that has it. Is it still there? Then the older one comes beside it, as `docs.from-1a2b3c4d` |
 | `workspace-restore --list notes.md` | Shows the versions of a file, or saves that can have a folder |
 | `workspace-restore --save 1a2b3c4d notes.md` | Gets the version of that save |
-| `workspace-restore --missing` | After something was deleted by accident: lists all that the last save has and the workspace has not. With `--apply`, it puts that back, and nothing else. Add a path for only a part, and `--save` for a save from before the accident |
+| `workspace-restore --before "2026-12-20 15:00" notes.md` | Gets it from the newest save before that time that has it, in the time zone of the workspace. `yesterday` and `"3 hours ago"` work too |
+| `workspace-restore --missing` | After something was deleted by accident: lists all that the last save has and the workspace has not. With `--apply`, it puts that back, and nothing else. Add a path for only a part, and `--before "1 hour ago"` if a save was made since the accident |
 | `workspace-save` | Makes a save now, such as before something risky |
 
 **Or do it yourself,** on any machine that you added. This also works if the workspace runs elsewhere, or not at all:
@@ -241,7 +254,10 @@ is done.
 ```sh
 roamspace restore demo workspaces/site/notes.md                 # shows its versions
 roamspace restore demo workspaces/site/notes.md --to ~/restored # add --save <id> for an older one
+roamspace restore demo workspaces/site/notes.md --to ~/restored --before "2026-12-20 15:00" # in the time zone of this machine
 ```
+
+`yesterday` is this time yesterday. The output says which save it took.
 
 **Does no agent start anymore?** Then run the first two on the machine that has the workspace. They work as long as it runs, also if
 `/usr/local` is gone. If it does not run either, the last two put your projects in a new workspace:
@@ -258,14 +274,16 @@ is in none. A save from before 0.18.0 only has `/state`.
 
 ### Delete old saves
 
-All saves stay, until you choose what to keep. This is one choice, for all your workspaces and on all your machines:
+**A new setup deletes old saves by itself.** Did you set up before 0.20.0? Then all saves stay, until you choose what to keep. This is one
+choice, for all your workspaces and on all your machines. A new setup begins with this one:
 
 ```sh
 roamspace thin --days 2 --daily 30 --monthly 12
 ```
 
 It keeps all saves of the last 2 days, then the last one of each day for 30 days, and then the last one of each month for
-12 months. The newest save of a workspace always stays, and so does the last one from before those 2 days. First it says how many saves this deletes, and asks.
+12 months. The newest save of a workspace always stays, and so does the last one from before those 2 days. If you run it, it first says how many saves
+this deletes, and asks.
 
 **roamspace then does it every day,** on the machine that has the workspace. `roamspace thin` shows your choice, and
 counts in the storage how many saves still have to go. If deleting fails, `roamspace list` says why, and it is tried again
@@ -274,6 +292,34 @@ every hour. `roamspace thin --off` keeps all saves again.
 - **New saves wait meanwhile,** mostly for some seconds, and sometimes for minutes.
 - **A workspace that you released** loses its old saves too, from a day later. The machine that had it last does that.
 - **Each machine needs roamspace 0.18.0 or newer.** One that is off, or lost, deletes nothing.
+
+### Damaged saves
+
+**Once a week, roamspace checks the saves of each workspace,** on the machine that has it, while no agent works. New saves do not wait for
+that. It looks if everything is there, and reads a 26th of the data, so all of it in half a year. With 100 GB of saves, that is about 4 GB each week,
+and the lists of all files. Does your provider ask money for reading? At $0.09 per GB, those 4 GB cost about $0.35.
+
+**Is something damaged?** Then `roamspace list` says so, and agents tell you. The workspace itself still works, but it may not start on
+another machine. So leave it where it is, and make new saves:
+
+1. Do you still need something from an older save? [Get it back](#get-a-file-or-folder-back) first. Most of it mostly still works.
+2. On the machine that has the workspace, stop the service. Work goes on: `systemctl --user stop roamspace`
+3. Set the damaged saves aside. The message names their folder, such as `saves-1a2b…`. If one of your machines keeps the storage, do this there:
+
+   ```sh
+   mv ~/.roamspace/storage/data/*/*/saves-1a2b… ~/damaged-saves
+   ```
+
+   In an S3 bucket, rename or delete that folder with the tools of your provider.
+4. Start the service again, and make a save. It uploads everything once:
+
+   ```sh
+   systemctl --user start roamspace
+   roamspace save demo --now
+   ```
+
+About ten minutes after its start, the service checks again as soon as no agent works, and the message goes. You can then delete the damaged saves. Damage often comes from a disk
+that is failing, so look at that too.
 
 ### A disk with btrfs
 
@@ -650,7 +696,9 @@ agent can ask you to sign in again, because its sign-in was renewed since.
 
 Agents install languages and tools with [mise](https://mise.jdx.dev), `uv`, `npm` and `apt-get`. Those move along. A
 [short note](../image/agents.md) tells them how a workspace works. Your own rules for Claude Code go in
-`/state/claude/CLAUDE.md`. For Codex, put them below the note in `/state/codex/AGENTS.md`.
+`/state/claude/CLAUDE.md`. For Codex, put them below the note in `/state/codex/AGENTS.md`. For OpenCode,
+they go in `~/.config/opencode/AGENTS.md`. OpenCode gets the note, news about the workspace and the tools for a screen from a plugin.
+To turn that off, put `"plugins": ["-roamspace"]` in `~/.config/opencode/opencode.json`.
 
 **Very large projects**, and several dev servers at once, can need more file watchers on each machine:
 
@@ -662,8 +710,8 @@ printf 'fs.inotify.max_user_watches=524288\nfs.inotify.max_user_instances=1024\n
 
 ![Two agents in the workspace demo each use a screen of their own. You watch the second screen in T3 Code, and can take control.](images/feature-screens.svg)
 
-Claude Code and Codex have tools to look at a screen, click and type. Each session gets a screen of its own at its first
-use, with a browser.
+Claude Code, Codex and OpenCode have tools to look at a screen, click and type. Each session gets a screen of its own at its
+first use, with a browser.
 
 **When the agent stops, its screen stays** for up to 30 minutes, with all programs on it. So you can take your time to sign in,
 and the agent goes on there when you tell it to. While you use the screen, it stays longer. At most three screens wait like this:
@@ -696,7 +744,7 @@ there opens the others. You can click and type there too, and that agent then wa
 | **With [`--devices`](#gpu-and-virtual-machines)** | They draw with the GPU of AMD and Intel. With NVIDIA, headless browsers, Vulkan and CUDA use it, but the processor draws OpenGL in windows |
 | **Your own background** | Save it as `~/.config/roamspace/wallpaper.png` in the workspace |
 | **A workspace from before 0.15.0** | Restart it once: `roamspace restart demo` |
-| **You do not want the tools** | For Claude Code: `claude mcp remove --scope user screen`. For Codex, `enabled = false` below `[mcp_servers.screen]` in `/state/codex/config.toml` |
+| **You do not want the tools** | For Claude Code: `claude mcp remove --scope user screen`. For Codex, `enabled = false` below `[mcp_servers.screen]` in `/state/codex/config.toml`. For OpenCode, `"mcp": { "servers": { "screen": { "type": "local", "command": [], "disabled": true } } }` in `~/.config/opencode/opencode.json` |
 
 ## What agents can change
 
@@ -794,7 +842,9 @@ roamspace doctor
 
 `doctor` checks this machine, each disk that roamspace uses, and the workspaces on it. It changes nothing, and says what to do
 about each problem. Agents can run `workspace-doctor`. If saves fail, the last one is more than 20 minutes old, or the disk has less than
-10 GB left, each agent hears that at the start of a session, and tells you. See also the [known problems](known-problems.md).
+10 GB left, each agent hears that at the start of a session, and tells you. So does it in the last two weeks before Tailscale wants
+a new sign-in. If the memory was full or the machine is overloaded, an agent hears that after its next command, and that heavy work
+can go [to another machine](#run-commands-on-other-machines). See also the [known problems](known-problems.md).
 
 The service `roamspace` on each machine runs `roamspace run`, which keeps the workspaces running and saves them. Its log is in
 `journalctl --user -u roamspace`.

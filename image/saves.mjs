@@ -31,7 +31,8 @@ To get something back from a save: workspace-restore --help`
   : `Usage: workspace-restore <path>
        workspace-restore --list <path>
        workspace-restore --save <id> <path>
-       workspace-restore --missing [--apply] [--save <id>] [<path>]
+       workspace-restore --before <time> <path>
+       workspace-restore --missing [--apply] [--save <id> | --before <time>] [<path>]
 
 Gets a file or folder back from the last save that has it. It never replaces anything: if it is still there, the one of
 the save comes beside it, as <path>.from-<id>. Then compare them, such as with diff -r, and take what you need.
@@ -39,10 +40,11 @@ It can be any file, wherever it is. Only what is in /tmp is in no save.
 
   --list         show the versions of a file, or the saves that can have a folder, with their IDs
   --save <id>    from this save, such as one from before something in a folder was deleted
-  --missing      after something was deleted by accident, and you do not know what: lists all that the save has and this
-                 workspace has not. Without a path, that is everywhere. Without --save, it is the last save. That can be one
-                 from after the accident: --list /state/home shows older ones
-                 What Git tidied up in a .git that is still there is not in the list, unless you name that folder
+  --before <time>  from the newest save before this time that has it, such as "2026-12-20 15:00", yesterday or "3 hours ago"
+  --missing      after something was deleted by accident, and you do not know what: lists all that the last save has and this
+                 workspace has not. Without a path, that is everywhere. There can be a save from after the accident already:
+                 with --before, name a time before it. The list does not have what Git tidied up in a .git that is still
+                 there, unless you name that folder
   --apply        with --missing: puts all of that back, and nothing else. Look at the list first, and name a path if you
                  only want a part. What is there stays as it is
 
@@ -204,13 +206,13 @@ const amount = ({ files, bytes }) => {
 /** One question to the service has room for about this much, and so has the command that it runs. */
 const MOST_NAMES = 500_000;
 
-const missing = async (file, top, save, isReal) => {
-  const { gone, from, id } = await handedOver({ ask: "missing", ...(save === undefined ? {} : { save }) }, "Still looking.", async (names, { save: id, at }) => ({
+const missing = async (file, top, which, isReal) => {
+  const { gone, from, id } = await handedOver({ ask: "missing", ...which }, "Still looking.", async (names, { save: id, at }) => ({
     gone: await goneFrom(names, top),
     from: `the save of ${time(at)} (${id})`,
     id,
   }));
-  if (gone.length === 0) return console.log(`All that ${from} has${file === undefined ? "" : ` in ${file}`} is still here. Was it deleted before that? Then choose an older one, with --save.`);
+  if (gone.length === 0) return console.log(`All that ${from} has${file === undefined ? "" : ` in ${file}`} is still here. Was it deleted before that? Then name a time before that, with --before.`);
   console.log(`Gone${file === undefined ? "" : ` from ${file}`} since ${from}:`);
   for (const one of gone) console.log(`  ${one.file}${one.isFolder ? "/" : ""}  ${amount(one)}`);
   const sum = (of) => gone.reduce((all, one) => all + one[of], 0);
@@ -234,23 +236,35 @@ const missing = async (file, top, save, isReal) => {
   console.log("All of it is back.");
 };
 
+/** Which save the options mean, for a question to the service. Empty for the newest one. */
+const chosen = ({ save, before }) => {
+  if (save !== undefined && before !== undefined) throw new Failure(USAGE);
+  if (save !== undefined && !/^[0-9a-f]{8,64}$/u.test(save))
+    throw new Failure(`${save} is not the ID of a save. See them with: workspace-restore --list <path>`);
+  if (before === undefined) return save === undefined ? {} : { save };
+  // It knows many ways to say a time, and the time zone. src/cli.ts does the same.
+  const { status, stdout } = spawnSync("date", [`--date=${before}`, "+%s"], { encoding: "utf8" });
+  if (status !== 0) throw new Failure(`${before} is not a time. Use one such as "2026-12-20 15:00", yesterday or "3 hours ago".`);
+  return { before: Number(stdout) * 1000 };
+};
+
 const restore = async (args) => {
   let given;
   try {
-    given = parseArgs({ args, allowPositionals: true, options: { list: { type: "boolean" }, save: { type: "string" }, missing: { type: "boolean" }, apply: { type: "boolean" } } });
+    given = parseArgs({ args, allowPositionals: true, options: { list: { type: "boolean" }, save: { type: "string" }, before: { type: "string" }, missing: { type: "boolean" }, apply: { type: "boolean" } } });
   } catch {
     throw new Failure(USAGE);
   }
   const { values, positionals } = given;
   const [file] = positionals;
-  if (positionals.length > 1 || file === "" || (file === undefined && !values.missing) || (values.missing ? values.list : values.apply)) throw new Failure(USAGE);
-  if (values.save !== undefined && !/^[0-9a-f]{8,64}$/u.test(values.save))
-    throw new Failure(`${values.save} is not the ID of a save. See them with: workspace-restore --list ${file ?? "/state/home"}`);
+  if (positionals.length > 1 || file === "" || (file === undefined && !values.missing)) throw new Failure(USAGE);
+  if (values.missing ? values.list : values.apply || (values.list && values.before !== undefined)) throw new Failure(USAGE);
+  const which = chosen(values);
   const real = realPath(file ?? "/");
   const question = { path: `${real}/`.startsWith(`${STATE}/`) ? `/state${real.slice(STATE.length)}` : real };
-  if (values.missing) return missing(file, question.path, values.save, values.apply);
+  if (values.missing) return missing(file, question.path, which, values.apply);
   if (values.list) return list(question, file);
-  await handedOver({ ask: "restore", ...question, ...(values.save === undefined ? {} : { save: values.save }) }, "Still restoring.", (copy, { save, at }) => {
+  await handedOver({ ask: "restore", ...question, ...which }, "Still restoring.", (copy, { save, at }) => {
     const isThere = isAt(real);
     const target = isThere ? `${real}.from-${save}` : real;
     putAt(copy, target);

@@ -98,6 +98,8 @@ done
 ok "questions for the user can be counted"
 session=$(probe session)
 inside sh -c "grep -qaF $session /opt/roamspace/t3/t3 || grep -rqaF $session /opt/roamspace/t3" || fail "T3 Code still marks the processes of a Claude session"
+texts=$(probe texts)
+inside sh -c "grep -qaF '$texts' /opt/roamspace/t3/t3 || grep -rqaF '$texts' /opt/roamspace/t3" || fail "T3 Code still names the sessions in which OpenCode writes a title"
 variable=$(probe thread) || fail "a message of an agent is in its thread, and does not count as the user's"
 ok "a message of an agent is in its thread, and does not count as the user's"
 knows() { inside sh -c "cat /proc/[0-9]*/environ 2> /dev/null | tr '\\0' '\\n' | grep -qxF '$variable'"; }
@@ -110,6 +112,10 @@ inside sh -c "tr '\n' ' ' < /opt/roamspace/t3/t3 | grep -qaE 'relationshipToPare
 ok "a thread says which one delegated it"
 inside sh -c "grep -qaE '$(probe typed)' /opt/roamspace/t3/t3 || grep -rqaE '$(probe typed)' /opt/roamspace/t3" || fail "T3 Code still marks what the user types"
 ok "T3 Code still marks what the user types"
+while read -r call; do
+  inside sh -c "tr '\n' ' ' < /opt/roamspace/t3/t3 | grep -qaE '$call'" < /dev/null || fail "T3 Code still takes and leaves port 443 like this: $call"
+done <<< "$(probe serves)"
+ok "T3 Code still takes and leaves port 443 on Tailscale in the same way"
 # The text of several answers has line breaks between them.
 answers() { inside sh -c "cat /opt/roamspace/t3/t3 | tr '\n' ' ' | grep -qaE '$(probe answer)'"; }
 answers || fail "T3 Code still keeps the answer on a card as a message of whoever gave it"

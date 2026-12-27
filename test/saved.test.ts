@@ -26,11 +26,13 @@ const AT = Date.parse("2026-12-26T12:00:00Z");
 let count = 0;
 let root: string;
 let state: string;
+/** Until when each list of names was asked for. */
+let looked: Array<number | undefined>;
 /** What the save has. */
 let saved: string;
 let asks: ReturnType<typeof makeAsks>;
 let ports: SavedPorts;
-let brought: Array<{ file: string | ReadonlyArray<string>; save: string | undefined }>;
+let brought: Array<{ file: string | ReadonlyArray<string>; save: string | undefined; before?: number }>;
 const put = (folder: string, file: string, text: string) => {
   fs.mkdirSync(path.dirname(path.join(folder, file)), { recursive: true });
   fs.writeFileSync(path.join(folder, file), text);
@@ -47,7 +49,7 @@ beforeEach(async () => {
   for (const one of [state, saved]) fs.mkdirSync(one, { recursive: true });
   asks = makeAsks(path.join(root, "asks"));
   await Effect.runPromise(asks.prepare("demo"));
-  brought = [];
+  [brought, looked] = [[], []];
   const inSave = (file: string) => path.join(saved, file.replace(/^\/state\//u, ""));
   const found = (file: string) => {
     const stat = fs.lstatSync(inSave(file), { throwIfNoEntry: false });
@@ -65,9 +67,9 @@ beforeEach(async () => {
           hasOlder: false,
         });
       },
-      bring: ({ file, save, directory }) =>
+      bring: ({ file, save, before, directory }) =>
         Effect.suspend(() => {
-          brought.push({ file, save });
+          brought.push({ file, save, ...(before === undefined ? {} : { before }) });
           if (typeof file !== "string") {
             for (const one of file) {
               fs.mkdirSync(path.dirname(path.join(directory, one)), { recursive: true });
@@ -80,8 +82,9 @@ beforeEach(async () => {
           execFileSync("cp", ["-a", inSave(file), directory]);
           return Effect.succeed(one);
         }),
-      names: ({ target }) =>
+      names: ({ target, before }) =>
         Effect.sync(() => {
+          looked.push(before);
           const all = (folder: string): object[] =>
             fs.readdirSync(path.join(saved, folder), { withFileTypes: true }).sort((a, b) => (a.name < b.name ? -1 : 1)).flatMap((one) => {
               const file = path.join(folder, one.name);
@@ -100,10 +103,10 @@ beforeEach(async () => {
   };
 });
 
-const run = async (command: "workspace-save" | "workspace-restore", args: string[], { cwd = state, serves = true, first = "" } = {}) => {
+const run = async (command: "workspace-save" | "workspace-restore", args: string[], { cwd = state, serves = true, first = "", zone = "UTC" } = {}) => {
   const child = spawn(process.execPath, [path.join(bin, `${command}.mjs`), ...args], {
     cwd,
-    env: { ...process.env, PATH: `${first}:${process.env.PATH}`, TZ: "UTC", AWAY_ASKS: path.join(root, "asks/demo"), SAVES_STATE: state, SAVES_SILENT_MS: "1500", SAVES_ROOT: "0" },
+    env: { ...process.env, PATH: `${first}:${process.env.PATH}`, TZ: zone, AWAY_ASKS: path.join(root, "asks/demo"), SAVES_STATE: state, SAVES_SILENT_MS: "1500", SAVES_ROOT: "0" },
   });
   let [out, errors] = ["", ""];
   child.stdout.on("data", (chunk) => (out += chunk));
@@ -210,7 +213,8 @@ Together 7 files, 18 bytes.
   assert.strictEqual(fs.readlinkSync(path.join(state, "site/link")), "nowhere");
   // What Git and SQLite tidied up would do harm beside their newer files.
   assert.deepStrictEqual([fs.readdirSync(path.join(state, "shop")).sort(), fs.readdirSync(path.join(state, "shop/.git"))], [[".git", "data.db"], ["HEAD"]]);
-  assert.match((await run("workspace-restore", ["--missing"])).out, /^All that the save of .* has is still here\./u);
+  assert.match((await run("workspace-restore", ["--missing", "--before", "2026-12-27 15:00"])).out, /^All that the save of .* has is still here\./u);
+  assert.deepStrictEqual(looked, [undefined, undefined, undefined, Date.parse("2026-12-27T15:00:00Z")]);
   assert.deepStrictEqual(leftovers(), []);
 }, 60_000);
 
@@ -230,6 +234,19 @@ it("lists the versions of a file and the saves of a folder", async () => {
   assert.include((await run("workspace-restore", ["--list", "site/a"])).out, "  abababab  saved 2026-12-26 12:00:00  3 bytes\n");
   const { out } = await run("workspace-restore", ["--list", "site"]);
   assert.include(out, "  abababab  saved 2026-12-26 12:00:00\n  cdcdcdcd  saved 2026-12-26 11:59:59\n");
+});
+
+it("takes the newest save before a time, in the time zone of the workspace", async () => {
+  put(saved, "site/a", "old");
+  const { code, out } = await run("workspace-restore", ["--before", "2026-12-27 15:00", "site/a"], { zone: "America/New_York" });
+  assert.deepStrictEqual([code, out], [0, "Restored site/a from the save of 2026-12-26 07:00:00 (abababab).\n"]);
+  assert.strictEqual(brought[0]!.before, Date.parse("2026-12-27T20:00:00Z"));
+  const now = Date.now();
+  await run("workspace-restore", ["--before", "yesterday", "site/a"]);
+  assert.closeTo(brought[1]!.before!, now - 24 * 3_600_000, 60_000);
+  assert.deepInclude(await run("workspace-restore", ["--before", "some day", "site/a"]), { code: 75, errors: 'some day is not a time. Use one such as "2026-12-20 15:00", yesterday or "3 hours ago".\n' });
+  for (const other of [["--list"], ["--save", "abababab"]]) assert.strictEqual((await run("workspace-restore", ["--before", "yesterday", ...other, "site/a"])).code, 64);
+  assert.lengthOf(brought, 2);
 });
 
 it("refuses what no save has", async () => {

@@ -195,7 +195,7 @@ describe.skipIf(IMAGE === undefined || DISK === undefined || RESTIC === undefine
     const nothing = await a!.served("gone", "workspace-restore --missing");
     assert.isBelow(nothing.split("\n").length, 12, nothing);
     a!.inside("gone", "sudo sh -c 'rm -rf /usr/local/* /data/private /data/link /state/workspaces/site'; ! command -v node; echo new > /state/workspaces/new");
-    const list = await a!.served("gone", "workspace-restore --missing");
+    const list = await a!.served("gone", "workspace-restore --missing --before now");
     for (const line of [/^ {2}\/usr\/local\/bin\/ {2}\d+ files, /mu, /^ {2}\/data\/private\/ {2}2 files, 8 bytes$/mu, /^ {2}\/data\/link {2}/mu, /^ {2}\/state\/workspaces\/site\/ {2}/mu]) assert.match(list, line);
     assert.isBelow(list.split("\n").length, 40, list);
     assert.include(await a!.served("gone", "workspace-restore --missing --apply"), "All of it is back.");

@@ -175,6 +175,23 @@ it.live("setup changes from Docker to Podman, but not while a workspace runs wit
   }),
 );
 
+it.live.skipIf(REAL !== undefined)("only a new setup begins with a choice of old saves to delete", () =>
+  Effect.gen(function* () {
+    const { machine } = world();
+    const [one, two] = [machine("one"), machine("two")];
+    const keep = one.use((it) => Effect.flatMap(it.policy, ({ read }) => read));
+    const { saveKey } = yield* one.setup(null);
+    assert.deepStrictEqual(yield* keep, { days: 2, daily: 30, monthly: 12 });
+    // As if it was set up with an older version, which left no choice.
+    const [choice] = [...one.mine.objects.keys()].filter((key) => key.endsWith("/keep.json"));
+    assert.isTrue(one.mine.objects.delete(choice!));
+    yield* one.setup(null);
+    const invite = yield* one.use((it) => it.invite("two", false));
+    yield* two.setup(invite.storage, saveKey);
+    assert.isNull(yield* keep);
+  }),
+);
+
 it.live("without a bucket, the first machine keeps the storage itself, and only it can reach that", () =>
   Effect.gen(function* () {
     const { machine } = world();
@@ -342,6 +359,24 @@ it.live.skipIf(REAL !== undefined)("the storage can move, and the machine that h
     assert.lengthOf(fs.readdirSync(one.home).filter((name) => name.startsWith("storage-until-")), 1);
     assert.isNull((yield* one.setup(null)).keeps);
     assert.strictEqual(one.read("storage.json").endpoint, back.storage.endpoint);
+  }),
+);
+
+it.live.skipIf(REAL !== undefined)("on a new machine, a copy of the storage only opens with its own save key", () =>
+  Effect.gen(function* () {
+    const { machine } = world();
+    const [one, two] = [machine("one"), machine("two")];
+    const { saveKey } = yield* one.setup(null);
+    fs.cpSync(path.join(one.home, "storage"), path.join(two.home, "storage"), { recursive: true });
+    const key = path.join(two.home, "save.key");
+    assert.include((yield* Effect.flip(two.setup(null))).message, "--save-key <file>");
+    assert.isFalse(fs.existsSync(key), "a new key would be in the way of the right one");
+    // As setup left it before 0.20. The storage is the only copy, so nobody may be told to remove its folder.
+    fs.writeFileSync(key, "another");
+    assert.include((yield* Effect.flip(two.setup(null, saveKey))).message, `${key} holds another save key.`);
+    fs.rmSync(key);
+    assert.strictEqual((yield* two.setup(null, saveKey)).keeps, path.join(two.home, "storage"));
+    assert.strictEqual((yield* two.setup(null)).saveKey, saveKey);
   }),
 );
 

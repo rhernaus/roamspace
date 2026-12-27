@@ -295,7 +295,8 @@ describe.skipIf(IMAGE === undefined || DISK === undefined)("a workspace", () => 
 
     // The most that a container in it can get. `/` is that of the helper there.
     const most = "docker run --rm --cap-add=ALL --security-opt seccomp=unconfined --security-opt apparmor=unconfined --pid=host -v /:/all docker.io/library/busybox:stable sh -c";
-    assert.strictEqual(sh(`${most} 'ls -d /all${folder} /all${os.homedir()} 2> /dev/null; echo end' 2> /dev/null`), "end");
+    const found = inside("bash", "-c", `${most} 'ls -d /all${folder} /all${os.homedir()} 2> /dev/null; echo end'`);
+    assert.strictEqual(found.out, "end", found.errors);
     await use((containers) => Effect.andThen(containers.stop(ID), containers.forgetDocker(ID)));
     await launch();
   });
@@ -556,19 +557,55 @@ describe.skipIf(IMAGE === undefined || DISK === undefined)("a workspace", () => 
     assert.isTrue(await gone());
   });
 
+  /** Starts an agent with a model that has it run these commands. Gives the output of the last one. */
+  const withModel = (start: string, ...commands: string[]) => {
+    spawnSync(engine, [...prefix, "exec", "-i", NAME, "sh", "-c", "cat > /tmp/model.mjs; : > /tmp/asked"], { input: fs.readFileSync("test/model.mjs") });
+    const script = `out=$(mktemp); MODEL_LOG=/tmp/asked node /tmp/model.mjs "$@" > "$out" & until [ -s "$out" ]; do kill -0 $! || exit; sleep 0.1; done
+      port=$(head -1 "$out"); ${start} > /tmp/agent.out 2>&1 < /dev/null; kill $!; tail -1 "$out"; cat /tmp/agent.out >&2`;
+    return inside("timeout", "300", "bash", "-c", script, "bash", ...commands);
+  };
+  const FINDS = 'echo "[$DISPLAY $(type -t command_not_found_handle)]"';
+
   it("tells the shells of the real Claude Code and Codex which screen is theirs", { timeout: 600_000 }, () => {
-    spawnSync(engine, [...prefix, "exec", "-i", NAME, "sh", "-c", "cat > /tmp/model.mjs"], { input: fs.readFileSync("test/model.mjs") });
-    const asked = (id: string, start: string) => {
-      const commands = [`mkdir -p /tmp/roamspace-screens/by-session; echo :177 > /tmp/roamspace-screens/by-session/$${id}`, 'echo "[$DISPLAY $(type -t command_not_found_handle)]"'];
-      const script = `out=$(mktemp); node /tmp/model.mjs "$@" > "$out" & until [ -s "$out" ]; do kill -0 $! || exit; sleep 0.1; done
-        port=$(head -1 "$out"); ${start} > /tmp/agent.out 2>&1 < /dev/null; kill $!; tail -1 "$out"; cat /tmp/agent.out >&2`;
-      return inside("timeout", "300", "bash", "-c", script, "bash", ...commands);
-    };
+    const asked = (id: string, start: string) =>
+      withModel(start, `mkdir -p /tmp/roamspace-screens/by-session; echo :177 > /tmp/roamspace-screens/by-session/$${id}`, FINDS);
     // Without SHLVL, as T3 Code starts them. That is when Bash can skip the file that says it.
     const claude = asked("CLAUDE_CODE_SESSION_ID", "env -u SHLVL ANTHROPIC_AUTH_TOKEN=none ANTHROPIC_BASE_URL=http://127.0.0.1:$port claude -p hi --model claude-sonnet-5-6 --dangerously-skip-permissions");
     assert.include(claude.out, "[:177 function]", claude.errors);
     const codex = asked("CODEX_THREAD_ID", "env -u SHLVL codex exec --skip-git-repo-check --dangerously-bypass-approvals-and-sandbox -c model=x -c model_provider=f -c model_providers.f.name=f -c model_providers.f.wire_api=responses -c model_providers.f.base_url=http://127.0.0.1:$port/v1 hi");
     assert.include(codex.out, "[:177 function]", codex.errors);
+  });
+
+  it("gives the real OpenCode the note, the news, and a screen that its shells find", { timeout: 600_000 }, () => {
+    const settings = (more: object) => JSON.stringify({ providers: { fake: { package: "@opencode/ai/providers/anthropic", env: ["FAKE_KEY"], settings: { baseURL: "http://127.0.0.1:PORT" }, models: { x: { name: "X" } } } }, model: "fake/x", ...more });
+    // As if Claude Code started it, which has another screen.
+    const opencode = (title: string, more: object, ...commands: string[]) =>
+      withModel(`settings='${settings(more)}'; CLAUDE_CODE_SESSION_ID=parent FAKE_KEY=none OPENCODE_CONFIG_CONTENT="\${settings/PORT/$port}" opencode run --standalone --auto --title "${title}" hi`, ...commands);
+    /** What the model got with the first request of the session itself. */
+    const first = () => {
+      const { system, messages, tools } = sh("cat /tmp/asked").split("\n").map((line) => JSON.parse(line)).find((one) => one.tools?.length > 0);
+      return { system: JSON.stringify(system), messages: JSON.stringify(messages), tools: tools.map(({ name }: { name: string }) => name) as string[] };
+    };
+    sh("echo 'Something is gone.' > /state/system-note");
+    sh("echo -1 > /run/user/1000/ended-told"); // As if the memory was full since. See load.sh.
+    // T3 Code has it write a commit message. The user never sees that session, so the news waits.
+    const text = opencode("T3 Code commit message", {}, "echo done");
+    assert.include(text.out, "done", text.errors);
+    assert.notInclude(first().messages, "Something is gone.");
+    const on = opencode("Test", {}, "screen_screen_info", FINDS);
+    assert.match(on.out, /\[:1\d\d function\]/u, on.errors);
+    assert.include(first().system, "# This machine is a roamspace workspace");
+    assert.include(first().messages, "About this workspace: Something is gone.");
+    assert.include(first().messages, "The memory was full");
+    assert.include(first().tools, "screen_screenshot");
+
+    // The user can turn it off, and the news waits for another agent.
+    sh("echo 'Something else is gone.' > /state/system-note");
+    const off = opencode("Test", { plugins: ["-roamspace"] }, "echo done");
+    assert.include(off.out, "done", off.errors);
+    assert.notInclude(first().system, "roamspace workspace");
+    assert.notInclude(first().tools, "screen_screenshot");
+    assert.strictEqual(sh("cat /state/system-note; : > /state/system-note"), "Something else is gone.");
   });
 
   it("goes on with an agent's services after a start, keeps what a job printed, and tells the agent", { timeout: 600_000 }, async () => {

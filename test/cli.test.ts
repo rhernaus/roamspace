@@ -150,6 +150,16 @@ const run = (args: ReadonlyArray<string>, { records = { demo: RECORD } as Record
     return lines.join("\n");
   }) as Effect.Effect<string>;
 
+it.live("restore says what is wrong with a time before it looks for anything", () =>
+  Effect.gen(function* () {
+    const restore = (...args: string[]) => run(["restore", "demo", "notes", ...args]);
+    assert.include(yield* restore("--before", "some day", "--to", at("to")), "refused: some day is not a time. Use one such as");
+    assert.include(yield* restore("--before", "yesterday", "--save", "abababab", "--to", at("to")), "refused: Use --save or --before, not both.");
+    assert.include(yield* restore("--before", "yesterday"), "refused: Say where to put it");
+    assert.isFalse(NodeFS.existsSync(at("to")));
+  }),
+);
+
 it.live("the status of one workspace asks for that one only, and says until when its last save goes", () =>
   Effect.gen(function* () {
     const asked: string[] = [];

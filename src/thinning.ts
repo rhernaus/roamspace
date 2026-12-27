@@ -14,6 +14,8 @@ export const Keep = Schema.Struct({
   monthly: Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 1200 })),
 });
 export type Keep = typeof Keep.Type;
+/** What a new setup begins with. */
+export const KEEP: Keep = { days: 2, daily: 30, monthly: 12 };
 
 const Policy = Schema.Struct({
   version: Schema.Literal(1),
@@ -32,16 +34,19 @@ export class PolicyError extends Schema.TaggedError<PolicyError>()("PolicyError"
 
 /** The owner's choice. It is in the storage, so every machine has the same one. */
 export const makePolicy = (records: SharedRecords) => {
+  const empty: typeof Policy.Type = { version: 1, keep: null };
   const shared = makeShared({
     records,
     key: "keep",
     what: "choice of old saves to keep",
     schema: Policy,
-    empty: { version: 1, keep: null } as const,
+    empty,
     failed: (detail, _refused, cause) => new PolicyError({ detail, ...(cause === undefined ? {} : { cause }) }),
   });
   return {
     read: Effect.map(shared.read, ({ keep }) => keep),
+    /** For a new setup. A choice that is there stays. */
+    begin: shared.change((now) => Effect.succeed(now === empty ? { version: 1, keep: KEEP } : now)),
     write: (keep: Keep | null) => shared.change(() => Effect.succeed({ version: 1, keep })),
   };
 };

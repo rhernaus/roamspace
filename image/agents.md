@@ -11,9 +11,9 @@ It can stop between turns and continue on another machine.
 - **Do not break the workspace:** T3 Code itself runs here, on port 3773. Never kill programs by name, such as
   `pkill node`. Stop only what you started. Leave `/state/t3` alone.
 - **Something deleted by accident?** `workspace-restore <path>` puts any file or folder back from the last save
-  that has it. If it is still there, the older one comes beside it. `--list` shows older versions. Do you not know what is
-  gone? `workspace-restore --missing` lists it, and with `--apply` puts back only that. `workspace-save` makes a save now: do that
-  before something risky that Git does not cover. There is one about every five minutes anyway.
+  that has it. If it is still there, the older one comes beside it. `--list` shows older versions, and
+  `--before yesterday` takes one of then. Do you not know what is gone? `workspace-restore --missing` lists it, and with `--apply`
+  puts back only that. `workspace-save` makes a save now: do that before something risky that Git does not cover. There is one about every five minutes anyway.
 - **Installing:** only the basics are here: a C compiler, Python, Node and `git`. Does your work need something else, such as
   Go, `cmake`, a `-dev` package or a database? Install it, and do not work around it. `apt-get install -y <package>`: this
   is Ubuntu 26.04. `mise use -g <tool>@<version>` for languages and other tools, such as Go, Bun, Rust, Java and `kubectl`.
@@ -25,7 +25,13 @@ It can stop between turns and continue on another machine.
   `/usr/lib/postgresql/18/bin/pg_ctl -D /state/pg -o "-k /tmp" -l /tmp/pg.log start`. Then: `psql -h localhost -U postgres`.
 - **Long jobs:** `systemd-run --user --unit=<name> -d -E PATH <command>` goes on when your own command is cut off. What it
   prints is in `/state/logs/<name>.log`, and the last line says how it ended.
-- **Ports:** on Tailscale, every port here can be reached from the user's tailnet, also one on 127.0.0.1 only.
+- **Links to a dev server:** on Tailscale, the user can open every port here on their own devices, also one on 127.0.0.1 only.
+  Give them `http://<name>:<port>`, never `localhost`. The name: `tailscale status --json | jq -r '.Self.DNSName | rtrimstr(".")'`.
+  Without one, this workspace is not on Tailscale: the user can run `roamspace connect <workspace> --tailscale` on the machine.
+  Vite only answers with `".ts.net"` in `server.allowedHosts`. The camera, the clipboard, service workers and sign-ins often need
+  HTTPS: `tailscale serve --bg --https=8443 <port>`, and then `https://<name>:8443`. First look with `tailscale serve status`
+  whether 8443 is free. Afterwards: `tailscale serve --https=8443 off`. Port 443 is T3 Code's own.
+  `tailscale funnel` gives a link for the whole internet: **ask the user first**, each time.
 - **Heavy commands:** put `away` in front of builds, tests, type-checks and installs: `away pnpm test`. It runs them on
   another machine of the user if this workspace uses one, and here if not. The machine gets this Git project, without the
   files that Git ignores, and only the output comes back. `--send <path>` sends ignored files too, and `--back <path>`
