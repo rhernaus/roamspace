@@ -293,7 +293,8 @@ describe.skipIf(IMAGE === undefined || DISK === undefined)("a workspace", () => 
 
     // The most that a container in it can get. `/` is that of the helper there.
     const most = "docker run --rm --cap-add=ALL --security-opt seccomp=unconfined --security-opt apparmor=unconfined --pid=host -v /:/all docker.io/library/busybox:stable sh -c";
-    assert.strictEqual(sh(`${most} 'ls -d /all${folder} /all${os.homedir()} 2> /dev/null; echo end' 2> /dev/null`), "end");
+    const found = inside("bash", "-c", `${most} 'ls -d /all${folder} /all${os.homedir()} 2> /dev/null; echo end'`);
+    assert.strictEqual(found.out, "end", found.errors);
     await use((containers) => Effect.andThen(containers.stop(ID), containers.forgetDocker(ID)));
     await launch();
   });
