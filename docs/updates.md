@@ -76,7 +76,7 @@ can keep Docker, and needs no btrfs. So first look what each machine with worksp
 - **Caches are in `/tmp` now,** and empty after each restart. `/state/cache` stays as an ordinary folder, which is saved from now on.
   Nothing uses the old caches in it anymore, so an agent can delete those. If you move a workspace to another machine or make a
   new disk for it **before** its first start with 0.18, that folder stays behind, because no save has it. So first look what is in it.
-- **Does the first start say "Permission denied" for a file?** A container in the workspace made it. Nothing is lost: give it to you with
+- **Does the first start stop at a file that it cannot copy,** with "Permission denied" or "Invalid argument"? A container in the workspace made it. Nothing is lost: give it to you with
   `sudo chown`, and start again.
 - **Not to 0.18.0 itself:** it left `/state/cache` behind, and agents can have work in there. Use 0.18.1.
 
