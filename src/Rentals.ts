@@ -216,9 +216,9 @@ export const makeDoor = (fs: FileSystem.FileSystem, folders: Asks["folders"]) =>
    * What a workspace that was not restarted yet would still try to use: the only door until 0.7.1, and that of a rented
    * machine from before an update of the service. Commands under way still need its other files, until `clear`.
    */
+  const oldAt = ({ name, machine }: Place, file: string) => NodePath.join(folders(name).out, "doors", machine, file);
   const removeOld = (place: Place, file = "ssh_config") => {
-    const { out } = folders(place.name);
-    const all = [NodePath.join(out, "door"), ...(place.cloud === OWN ? [] : [NodePath.join(out, "doors", place.machine, file)])];
+    const all = [NodePath.join(folders(place.name).out, "door"), ...(place.cloud === OWN ? [] : [oldAt(place, file)])];
     return Effect.forEach(all, (one) => fs.remove(one, { recursive: true, force: true }), { discard: true });
   };
   const timeOf = (file: string) =>
@@ -236,7 +236,6 @@ export const makeDoor = (fs: FileSystem.FileSystem, folders: Asks["folders"]) =>
         Effect.gen(function* () {
           const { ssh_config, ...files } = sshFiles(access, `${ASKS}/out/${sideOf(place)}/${place.machine}`);
           const now = yield* Effect.orElseSucceed(fs.readFileString(at(place, "ssh_config")), () => "");
-          yield* removeOld(place);
           if (now === ssh_config) return;
           yield* fs.remove(at(place), { recursive: true, force: true });
           yield* fs.makeDirectory(at(place), { recursive: true, mode: 0o700 });
@@ -247,9 +246,16 @@ export const makeDoor = (fs: FileSystem.FileSystem, folders: Asks["folders"]) =>
           yield* fs.rename(at(place, "next"), at(place, "ssh_config"));
         }),
       ),
+    /** Only for a workspace that was not restarted yet. */
+    closeOld: (place: Place) => run(removeOld(place)),
     /** New commands go elsewhere. Those under way go on. */
     close: (place: Place) => run(Effect.andThen(removeOld(place), fs.remove(at(place, "ssh_config"), { force: true }))),
-    isOpen: (place: Place) => run(fs.exists(at(place, "ssh_config"))),
+    isOpen: (place: Place) =>
+      run(
+        Effect.gen(function* () {
+          return (yield* fs.exists(at(place, "ssh_config"))) || (yield* fs.exists(oldAt(place, "ssh_config")));
+        }),
+      ),
     clear: (place: Place) =>
       run(
         Effect.all([
@@ -268,7 +274,7 @@ export const makeDoor = (fs: FileSystem.FileSystem, folders: Asks["folders"]) =>
         const latest = (yield* Clock.currentTimeMillis) + AHEAD_MS;
         const [used, opened] = [
           yield* timeOf(NodePath.join(folders(place.name).in, USED, place.machine)),
-          yield* timeOf(at(place, "known_hosts")),
+          (yield* timeOf(at(place, "known_hosts"))) ?? (yield* timeOf(oldAt(place, "known_hosts"))),
         ];
         if (opened === undefined) return undefined;
         return used === undefined || used > latest ? opened : Math.max(used, opened);
@@ -395,6 +401,8 @@ export const tend = Effect.fn("Rentals.tend")(function* (ports: RentalPorts, bef
     if (rental.stop || now > rental.startBy + GRACE_MS) yield* end(ports, rental);
     return;
   }
+  // Whatever the bucket says: an old `away` would go there without being asked.
+  yield* door.closeOld(rental);
   const { record, owned } = yield* workspaces.status(rental.name);
   // Without an answer from the bucket, it runs on here, and so do its commands there.
   const moved =

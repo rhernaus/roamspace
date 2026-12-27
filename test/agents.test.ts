@@ -191,6 +191,7 @@ const makeWorld = (crashAt = 0, after = false) => {
           call(Effect.map(Clock.currentTimeMillis, (now) => void (world.doors.has(machine) || world.doors.set(machine, { usedAt: now })))),
         close: ({ machine }) => call(Effect.sync(() => void world.doors.delete(machine))),
         clear: ({ machine }) => call(Effect.sync(() => void world.doors.delete(machine))),
+        closeOld: () => Effect.void,
         isOpen: ({ machine }) => call(Effect.sync(() => world.doors.has(machine))),
         usedAt: ({ machine }) => Effect.sync(() => world.doors.get(machine)?.usedAt),
       },

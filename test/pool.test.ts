@@ -185,6 +185,7 @@ const makeWorld = (crash?: { readonly side: Side; readonly at: number; readonly 
           call(Effect.map(Clock.currentTimeMillis, (now) => void (world.door ??= { usedAt: now, hostKey }))),
         close: () => call(Effect.sync(() => void (world.door = null))),
         clear: () => call(Effect.sync(() => void (world.door = null))),
+        closeOld: () => Effect.void,
         isOpen: () => Effect.sync(() => world.door !== null),
         usedAt: () => Effect.sync(() => world.door?.usedAt),
       },

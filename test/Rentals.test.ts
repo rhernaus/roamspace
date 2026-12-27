@@ -306,6 +306,41 @@ it.effect("the service writes only where the workspace cannot, whatever that put
   ),
 );
 
+it.effect("a rental from before an update closes its old door whatever the bucket says, and keeps the commands there", () =>
+  withWorld((world) =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const { out, machines, files, door, file, rent, tend, use, goesThere } = world;
+      const old = `${out}/doors/rented`;
+      yield* rent;
+      yield* use;
+      yield* fs.makeDirectory(`${out}/doors`, { recursive: true });
+      yield* fs.rename(`${out}/rented/rented`, old);
+      const rental = (yield* file)!;
+      assert.isTrue(yield* door.isOpen(rental));
+      const { record } = world;
+      world.record = undefined;
+      yield* tend;
+      assert.isFalse(yield* fs.exists(`${old}/ssh_config`));
+      assert.isTrue(yield* fs.exists(`${old}/id`));
+      assert.isFalse(yield* door.isOpen(rental));
+
+      // It stops already at the first look after the update, while a command runs.
+      world.record = record;
+      yield* fs.writeFileString(`${old}/ssh_config`, "old");
+      yield* files.change(rental, { stop: true });
+      yield* tend;
+      assert.strictEqual(machines.size, 1);
+      assert.isFalse(yield* goesThere());
+      assert.isFalse(yield* fs.exists(`${old}/ssh_config`));
+      yield* TestClock.adjust("2 minutes");
+      yield* tend;
+      assert.strictEqual(machines.size, 0);
+      assert.isFalse(yield* fs.exists(old));
+    }),
+  ),
+);
+
 it.effect("what an agent rented ends if nobody can read the budget, but not while the bucket is silent", () =>
   withWorld((world) =>
     Effect.gen(function* () {
