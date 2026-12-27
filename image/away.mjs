@@ -1249,7 +1249,9 @@ const lasted = (since) => {
 };
 
 const showDetached = () => {
-  for (const [id, one] of allDetached().map((id) => [id, look(id)]).sort(([, a], [, b]) => a.started - b.started)) {
+  const all = allDetached().map((id) => [id, look(id)]).sort(([, a], [, b]) => a.started - b.started);
+  // Those that ended longer ago only make the list long.
+  for (const [id, one] of all.filter(([, one]) => one.runs || Date.now() - (one.ended ?? one.started) < 24 * 3_600_000)) {
     const ended = one.code === undefined ? "was cut off" : `ended ${lasted(one.ended)} ago, exit code ${one.code}`;
     print(`${id}  ${one.runs ? `${one.doing} for ${lasted(one.started)}` : ended}  ${one.command.split("\n")[0].slice(0, 80)}`);
   }
@@ -1263,7 +1265,7 @@ const detach = async (args, command) => {
   const id = randomUUID().slice(0, 8);
   const log = fs.openSync(logOf(id), "w");
   const child = spawn(process.execPath, [process.argv[1], "--as", id, ...args], { detached: true, stdio: ["ignore", log, log] });
-  record(id, { pid: child.pid, command, project: process.cwd(), started: Date.now() });
+  record(id, { pid: child.pid, command, started: Date.now() });
   print(id);
   let now = look(id);
   for (; now.runs && !now.at; now = look(id)) await sleep(200);

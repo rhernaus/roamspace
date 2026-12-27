@@ -2184,7 +2184,9 @@ it("sends, brings back and gives variables in the background too, and keeps no v
   for (const file of kept) assert.notInclude(fs.readFileSync(path.join(env.AWAY_LOGS!, file), "utf8"), "s3cret");
   // After a week, they go.
   const record = path.join(env.AWAY_LOGS!, `away-${id}.json`);
-  fs.writeFileSync(record, JSON.stringify({ ...JSON.parse(fs.readFileSync(record, "utf8")), started: Date.now() - 8 * 24 * 3_600_000 }));
+  const long = Date.now() - 8 * 24 * 3_600_000;
+  fs.writeFileSync(record, JSON.stringify({ ...JSON.parse(fs.readFileSync(record, "utf8")), started: long, ended: long }));
+  assert.notInclude(statusAlone(), id);
   const next = detach("true").id;
   assert.sameMembers(fs.readdirSync(env.AWAY_LOGS!), [`away-${next}.json`, `away-${next}.log`]);
 });
