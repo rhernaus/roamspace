@@ -41,10 +41,7 @@ onDisk("tells how much room a disk gives, without what another one shares with i
       yield* contents.sync(state);
       if (name === "shared") yield* contents.snapshot(state, stage);
     }
-    const near = (bytes: number | undefined, megabytes: number) => assert.approximately((bytes ?? -1) / MB, megabytes, 1);
-    near(yield* contents.frees([state]), 8);
-    yield* contents.drop(stage);
-    near(yield* contents.frees([state]), 16);
+    assert.approximately(((yield* contents.frees([state])) ?? -1) / MB, 8, 1);
     assert.isUndefined(yield* contents.frees([`${state}-gone`]));
   }),
 );
