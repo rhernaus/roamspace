@@ -700,7 +700,13 @@ def open_url(url: str) -> str:
     with lock:
         n = screen()["n"]
     spawn("google-chrome", "--ozone-platform=x11", url)
-    time.sleep(1)
+    # Until browser.sh chose: it makes the folder for a copy, or writes in the lock which screen has the one with the sign-ins.
+    end = time.monotonic() + 50
+    while time.monotonic() < end and not os.path.isdir(f"{PROFILES}/{n}"):
+        with contextlib.suppress(OSError), open(BROWSER_LOCK) as file:
+            if file.read().split()[:1] == [display(n)]:
+                break
+        time.sleep(0.1)
     if os.path.isdir(f"{PROFILES}/{n}"):
         return ("It is opening. Another agent uses the browser that keeps sign-ins, so you have a copy of it. What someone signs in "
                 "to here is gone when your session ends.")

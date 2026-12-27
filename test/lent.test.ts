@@ -148,7 +148,8 @@ describe.skipIf(IMAGE === undefined)("a lent container", () => {
 
   // These two mostly wait, so they run at the same time.
   it.concurrent("ends by itself when nobody is in it, and not before", { timeout: 600_000 }, async () => {
-    const to = await lend(600, 0.25);
+    // Its time is longer than this test, so that it can only end because of that.
+    const to = await lend(3600, 0.25);
     // Scripts do this, and it is none of their business what else runs there.
     ssh(to, "pkill sleep; pkill node");
     assert.strictEqual(await stay(to, "timeout 30 tail -f /dev/null; true"), 0);
