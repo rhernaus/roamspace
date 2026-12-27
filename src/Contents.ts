@@ -70,6 +70,11 @@ export class WorkspaceContents extends Context.Service<
     readonly snapshot: (directory: string, target: string) => Effect.Effect<void, WorkspaceContentsError>;
     /** Fails if a snapshot misses something: it has an empty folder in place of a subvolume that was inside. */
     readonly mustBeWhole: (snapshot: string, asRoot?: ReadonlyArray<string>) => Effect.Effect<void, WorkspaceContentsError>;
+    /**
+     * How many bytes are free after these subvolumes are deleted: what they share with no other, such as an image. Undefined if
+     * btrfs does not tell.
+     */
+    readonly frees: (directories: ReadonlyArray<string>, asRoot?: ReadonlyArray<string>) => Effect.Effect<number | undefined>;
     /** Deletes a subvolume at once. False if it is none, or if this user may not do that. */
     readonly drop: (directory: string) => Effect.Effect<boolean>;
     /**
@@ -269,6 +274,15 @@ const make = Effect.gen(function* () {
     // Where it may not look, there can be one too.
     if (code !== 0) return yield* new WorkspaceContentsError({ detail: `Could not read all of the workspace. ${stderr.trim().slice(-300)}` });
   });
+  const frees = (directories: ReadonlyArray<string>, asRoot: ReadonlyArray<string> = []) => {
+    // As the root of the containers, who can read all of it. A few seconds for 50 GB.
+    const [command, ...args] = [...asRoot, "btrfs", "filesystem", "du", "-s", "--raw", ...directories];
+    return run("Could not measure.", command!, args).pipe(
+      // All of it, what is only there, what they share, and the name. Above that, the names of the columns.
+      Effect.map((text) => [...text.matchAll(/^ *\d+ +(\d+) +\S+ +\//gmu)].reduce((sum, [, bytes]) => sum + Number(bytes), 0)),
+      Effect.orElseSucceed(() => undefined),
+    );
+  };
   const sync = (directory: string) =>
     Effect.asVoid(run("Could not write the workspace to disk.", "sync", ["-f", directory]));
 
@@ -323,6 +337,7 @@ const make = Effect.gen(function* () {
     protect,
     snapshot,
     mustBeWhole,
+    frees,
     drop,
     forgetAddresses,
     separateHistory,

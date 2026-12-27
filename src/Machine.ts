@@ -150,6 +150,7 @@ const Problem = Schema.Struct({ detail: Schema.optionalKey(Schema.String), docke
 
 const SERVICE = "roamspace.service";
 const STORAGE_SERVICE = "roamspace-storage.service";
+const TIDY_EVERY = "1 hour";
 /** The questions that src/saved.ts answers. */
 const SAVED: ReadonlySet<string> = new Set(["save", "saves", "restore", "restored"]);
 const SHARE_IMAGES_EVERY_MS = 60_000;
@@ -1417,6 +1418,22 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
   const run = Effect.gen(function* () {
     const ports = yield* built;
     const workspaces = Context.get(ports, WorkspaceHost.WorkspaceHost);
+    yield* Effect.gen(function* () {
+      const images: Array<string> = [];
+      for (const name of yield* workspaces.local) {
+        const { record } = yield* workspaces.status(name);
+        // The storage does not answer, so nobody can tell what this one needs.
+        if (record === undefined) return;
+        if (record !== null) images.push(record.image);
+      }
+      const gone = yield* Context.get(ports, WorkspaceContainers.WorkspaceContainers).tidy(images);
+      if (gone.length > 0) yield* Effect.logInfo("Images of older versions deleted", { images: gone.join(", ") });
+    }).pipe(
+      Effect.catchCause((cause) => Effect.logWarning(cause)),
+      Effect.andThen(Effect.sleep(TIDY_EVERY)),
+      Effect.forever,
+      Effect.forkDetach,
+    );
     interface Progress extends SaveProgress {
       stepping: boolean;
       savingSince: number | null;

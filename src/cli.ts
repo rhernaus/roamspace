@@ -379,6 +379,34 @@ const restartCommand = Command.make("restart", {
   ),
 );
 
+const deleteOldCopies = Effect.fn("cli.deleteOldCopies")(function* (
+  host: WorkspaceHost["Service"],
+  { name, yes, force }: { readonly name: string; readonly yes: boolean; readonly force: boolean },
+) {
+  const { copies, frees } = yield* host.oldCopies(name);
+  if (copies.length === 0) return yield* Console.log(`This machine has no old copies of ${name}.`);
+  const isAllSaved = copies.every(({ saved }) => saved);
+  yield* Console.log(
+    [
+      `Old copies of ${name} on this machine:`,
+      ...copies.map(({ directory, saved }) => `  ${directory}\n    ${saved ? "All its work is in the saves." : "It can have work that is in NO save."}`),
+      `${frees === undefined ? "This machine cannot tell how much room that frees." : `Without them, at least ${sizeOf(frees)} more is free.`} The workspace itself and its saves stay.`,
+      "What its Docker has on this machine stays too: images, and volumes from before 0.20.0 that wait until it starts here again.",
+    ].join("\n"),
+  );
+  if (!yes) {
+    if (!isTerminal()) return yield* usage("Not a terminal, so nothing was deleted. Confirm with --yes.");
+    const message = isAllSaved ? "Delete them?" : "Delete them, with the work that is in no save?";
+    const confirmed = yield* Prompt.run(Prompt.Confirm({ message, initial: false })).pipe(
+      Effect.catchTags({ QuitError: () => Effect.succeed(false) }),
+    );
+    if (!confirmed) return yield* Console.log("Left as is.");
+  } else if (!isAllSaved && !force)
+    return yield* usage("Nothing was deleted, because of the work that can be in no save. If you do not need it, add --force.");
+  yield* host.removeCopies(name, copies);
+  yield* Console.log("✓ The old copies are gone.");
+});
+
 const deleteCommand = Command.make("delete", {
   ...homeFlag,
   name: nameArgument,
@@ -395,8 +423,14 @@ const deleteCommand = Command.make("delete", {
     ),
     Flag.withDefault(false),
   ),
+  oldCopies: Flag.Boolean("old-copies").pipe(
+    Flag.withDescription(
+      "Only delete what this machine still has of it after it moved away or was continued elsewhere. The workspace and its saves stay.",
+    ),
+    Flag.withDefault(false),
+  ),
 }).pipe(
-  Command.withDescription("Delete a workspace: its threads, its files and all its saves."),
+  Command.withDescription("Delete a workspace: its threads, its files and all its saves. Or only its old copies on this machine."),
   Command.withHandler((flags) =>
     withMachine(
       flags,
@@ -404,6 +438,7 @@ const deleteCommand = Command.make("delete", {
         const { name, force } = flags;
         yield* checkName(name);
         const host = yield* machine.host;
+        if (flags.oldCopies) return yield* deleteOldCopies(host, flags);
         const planned = yield* host.planRemoval({ name, force });
         const { scope, record, kept } = planned;
         const what = {
@@ -796,7 +831,7 @@ const listCommand = Command.make("list", {
         if (missing !== null) yield* Console.log(only === undefined ? `Workspaces of your other machines are not in this list. ${missing}` : missing);
         else if (workspaces.length === 0 && rentals.length === 0) yield* Console.log("No workspaces yet.");
         for (const workspace of workspaces) {
-          const { name, record, owned, container, kept } = workspace;
+          const { name, record, owned, container, kept, old } = workspace;
           const problems = [yield* problemOf(machine, workspace), (yield* machine.problem(name)).docker];
           const where =
             record === undefined
@@ -822,6 +857,8 @@ const listCommand = Command.make("list", {
                 : [`  last save: ${lastSave(record)}`]),
               ...problems.flatMap((problem) => (problem === undefined ? [] : [`  problem: ${problem}`])),
               ...kept.map((directory) => `  unsaved work: ${directory}`),
+              ...old.map((directory) => `  old copy, with all its work in the saves: ${directory}`),
+              ...(old.length === 0 ? [] : [`  To make room: roamspace delete ${name} --old-copies`]),
             ].join("\n"),
           );
         }

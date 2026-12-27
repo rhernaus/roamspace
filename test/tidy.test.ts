@@ -1,0 +1,73 @@
+/** What roamspace deletes by itself on a machine, with an engine that only writes down what it is asked. */
+import * as NodeFS from "node:fs";
+import * as NodeOS from "node:os";
+import * as NodePath from "node:path";
+
+import * as NodeServices from "@effect/platform-node/NodeServices";
+import { afterEach, assert, beforeEach, it } from "@effect/vitest";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+
+import { makeAsks } from "../src/asks.ts";
+import * as WorkspaceContainers from "../src/Containers.ts";
+import { HELPER_IMAGE, imageForT3, localImage } from "../src/image.ts";
+import * as ProcessRunner from "../src/ProcessRunner.ts";
+
+let root = "";
+beforeEach(() => void (root = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "tidy-"))));
+afterEach(() => NodeFS.rmSync(root, { recursive: true, force: true }));
+
+/** Runs `what` with an engine that answers with `answer`, or refuses if that is undefined. Gives all commands. */
+const use = <A>(
+  answer: (args: string) => string | undefined,
+  what: (containers: WorkspaceContainers.WorkspaceContainers["Service"]) => Effect.Effect<A, WorkspaceContainers.ContainerError>,
+) =>
+  Effect.gen(function* () {
+    const ran: string[] = [];
+    const run: ProcessRunner.ProcessRunner["Service"]["run"] = ({ args }) =>
+      Effect.sync(() => {
+        const line = args.join(" ");
+        ran.push(line);
+        const stdout = answer(line);
+        return { code: stdout === undefined ? 1 : 0, stdout: stdout ?? "", stderr: "" };
+      });
+    yield* Effect.flatMap(WorkspaceContainers.WorkspaceContainers, what).pipe(
+      Effect.provide(
+        WorkspaceContainers.layer({
+          ...{ engine: ["podman"], dns: [], loginFile: "", asks: makeAsks(`${root}/asks`), user: "1000:1000" },
+          ...{ buildDir: root, helperDir: root, programsDir: `${root}/programs` },
+        }).pipe(Layer.provide(Layer.mergeAll(NodeServices.layer, Layer.succeed(ProcessRunner.ProcessRunner, { run, show: () => Effect.succeed(0) })))),
+      ),
+    );
+    return ran;
+  });
+
+it.live("images and programs of older versions go, but not what is needed, the version before, or what is of the owner", () =>
+  Effect.gen(function* () {
+    const [current, older] = [localImage(imageForT3("9.0.0")).tag, localImage(imageForT3("8.0.0")).tag];
+    const made = (hash: string) => `localhost/roamspace:8.0.0-${hash.repeat(10)}`;
+    const theirs = ["localhost/roamspace:mine", "localhost/my-roamspace:8.0.0-1111111111", "docker.io/library/postgres:17", "<none>:<none>"];
+    const helper = (hash: string) => `localhost/roamspace-docker:${hash.repeat(10)}`;
+    // The newest first. Another machine uses the one with b.
+    const images = [current, made("a"), theirs[0]!, made("b"), made("c"), older, ...theirs.slice(1), helper("d"), helper("e"), HELPER_IMAGE, helper("f")];
+    const programs = ["1111111111111111", "2222222222222222", "2222222222222222.half", "notes"];
+    for (const name of programs) NodeFS.mkdirSync(`${root}/programs/${name}`, { recursive: true });
+    const ran = yield* use(
+      (args) => {
+        if (args.startsWith("images ")) return images.join("\n");
+        if (args === `rmi ${made("b")}`) return undefined;
+        if (args.startsWith("ps ")) return "roamspace-one\nroamspace-one-docker\n";
+        if (args.startsWith("inspect ")) return `/x/states/1/state\n${root}/programs/1111111111111111\n\n`;
+        return "";
+      },
+      (containers) =>
+        // One workspace has an older T3 Code.
+        Effect.map(containers.tidy([imageForT3("9.0.0"), imageForT3("8.0.0"), "registry.example.com/mine:1"]), (gone) =>
+          assert.deepStrictEqual(gone, [made("c"), helper("f")]),
+        ),
+    );
+    // Without --force, the engine keeps what a container uses.
+    assert.deepStrictEqual(ran.filter((line) => line.startsWith("rmi")), [made("b"), made("c"), helper("f")].map((tag) => `rmi ${tag}`));
+    assert.deepStrictEqual(ran.filter((line) => line.includes("rm -rf")).map((line) => line.split(" ").at(-1)), [`${root}/programs/2222222222222222`]);
+  }),
+);

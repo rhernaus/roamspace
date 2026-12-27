@@ -80,6 +80,7 @@ it.effect(
           return HttpClientResponse.fromWeb(asked, new Response(asked.method === "PUT" ? "" : found!.text, { headers: { etag: `"${bucket.get(key!)!.etag}"` } }));
         }),
       );
+      const commands: string[] = [];
       let isLocked = true;
       let made = 0;
       /** What restic does now. A save fails during a prune, and two at once use the same folder. */
@@ -103,6 +104,9 @@ it.effect(
         Effect.sync(() => {
           const answer = (stdout: string, code = 0, stderr = "") => ({ code, stdout, stderr });
           if (!command.endsWith("/restic")) {
+            commands.push([command, ...args].join(" "));
+            // The newest first, as engines do. One is of its owner.
+            if (args[0] === "images") return answer(["roamspace:9-3333333333", "roamspace:9-2222222222", "roamspace:9-1111111111", "roamspace:mine"].map((name) => `localhost/${name}`).join("\n"));
             if (args.includes("ps")) return answer(args.includes("label=roamspace=c-demo") ? "roamspace-c-demo\trunning\n" : "");
             if (command === "du") return answer("4\t");
             return answer("");
@@ -134,6 +138,9 @@ it.effect(
         // Without a choice, nothing goes.
         yield* until(() => made > 2);
         assert.deepStrictEqual(old(), [10, 10]);
+        // The version before stays, for who goes back to it.
+        yield* until(() => commands.some((one) => one.startsWith("docker rmi")));
+        assert.deepStrictEqual(commands.filter((one) => one.startsWith("docker rmi")), ["docker rmi localhost/roamspace:9-1111111111"]);
 
         yield* (yield* machine.policy).write({ days: 3, daily: 0, monthly: 0 });
         // Only those of the last three days stay, and the one before.

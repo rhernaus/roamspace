@@ -134,6 +134,11 @@ export class WorkspaceContainers extends Context.Service<
     readonly attachDocker: (spec: Pick<ContainerSpec, "id" | "directory" | "tmp">) => Effect.Effect<DockerState, ContainerError>;
     /** Deletes the images and containers that a workspace's helper kept here. Its volumes are on the disk of the workspace. */
     readonly forgetDocker: (id: string) => Effect.Effect<void, ContainerError>;
+    /**
+     * Deletes the images that roamspace made for older versions, with its programs of those. What stays: the ones of `images`, what a
+     * container uses, and the version before, so that its owner can go back to it. Gives the names of what it deleted.
+     */
+    readonly tidy: (images: ReadonlyArray<string>) => Effect.Effect<ReadonlyArray<string>, ContainerError>;
     /** Deletes a folder, also with files that a container made as another user. */
     readonly erase: (directory: string) => Effect.Effect<void, ContainerError>;
     /** Gives a folder, with all that is in it, to this machine's own user. */
@@ -233,6 +238,8 @@ const SYSTEM_CALLS = {
  * slow. Each place stops at once if the container has ended.
  */
 const UNTIL_READY = 1200;
+/** What the images are called that are made here. An owner can have others with `roamspace` in their name. */
+const MADE_HERE = [/^localhost\/roamspace:.+-[0-9a-f]{10}$/u, /^localhost\/roamspace-docker:[0-9a-f]{10}$/u];
 const LENT = "-lent";
 const LENT_NETWORK = "roamspace-lent-apart";
 
@@ -511,8 +518,8 @@ const make = Effect.fn("WorkspaceContainers.make")(function* (options: Container
   });
 
   /** The programs of roamspace and T3 Code in an image, and what it sets for all programs. Once for each image. */
-  const programsOf = (image: string) =>
-    path.join(options.programsDir, NodeCrypto.createHash("sha256").update(localImage(image).tag).digest("hex").slice(0, 16));
+  const programsOf = (image: string) => path.join(options.programsDir, programsFor(localImage(image).tag));
+  const programsFor = (tag: string) => NodeCrypto.createHash("sha256").update(tag).digest("hex").slice(0, 16);
   const preparePrograms = Effect.fn("WorkspaceContainers.preparePrograms")(function* (image: string) {
     const operation = "prepare the programs of roamspace";
     const target = programsOf(image);
@@ -791,6 +798,29 @@ const make = Effect.fn("WorkspaceContainers.make")(function* (options: Container
     yield* mapUsers(tag);
   });
 
+  const tidy = Effect.fn("WorkspaceContainers.tidy")(function* (images: ReadonlyArray<string>) {
+    // The newest first.
+    const all = (yield* call("list images", ["images", "--format", "{{.Repository}}:{{.Tag}}"])).split("\n");
+    const stays = new Set(images.map((image) => localImage(image).tag)).add(HELPER_IMAGE);
+    const gone: Array<string> = [];
+    for (const name of MADE_HERE) {
+      const ours = all.filter((tag) => name.test(tag));
+      // This version and the one before. A machine that only lends has no other way to tell what it needs.
+      for (const tag of ours.slice(0, 2)) stays.add(tag);
+      for (const tag of ours)
+        // The engine refuses that for one that a lent container uses. A later look gets it.
+        if (!stays.has(tag) && (yield* Effect.result(call("delete an old image", ["rmi", tag], "30 minutes")))._tag === "Success") gone.push(tag);
+    }
+    // A workspace that was not restarted since an update still runs the older programs.
+    const names = (yield* call("list containers", ["ps", "-a", "--filter", "label=roamspace", "--format", "{{.Names}}"])).split("\n").filter((name) => name !== "");
+    const mounts = names.length === 0 ? "" : yield* call("look at its containers", ["inspect", "--format", "{{range .Mounts}}{{println .Source}}{{end}}", ...names]);
+    const used = new Set([...mounts.split("\n").map((source) => path.basename(source)), ...[...stays].map(programsFor)]);
+    for (const entry of yield* Effect.orElseSucceed(fs.readDirectory(options.programsDir), (): Array<string> => []))
+      // Another name is of one that is being made.
+      if (/^[0-9a-f]{16}$/u.test(entry) && !used.has(entry)) yield* erase(path.join(options.programsDir, entry));
+    return gone;
+  });
+
   const exec: WorkspaceContainers["Service"]["exec"] = Effect.fn("WorkspaceContainers.exec")(
     function* (id, args, { stdin, show = false } = {}) {
       const operation = "run a command in the workspace";
@@ -951,6 +981,7 @@ const make = Effect.fn("WorkspaceContainers.make")(function* (options: Container
     devices,
     attachDocker,
     forgetDocker,
+    tidy,
     erase,
     own,
     canRun,

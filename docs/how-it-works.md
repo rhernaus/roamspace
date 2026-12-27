@@ -40,7 +40,8 @@ Each one is a btrfs subvolume of your user, with three folders:
   has less than 10 GB left, roamspace deletes whole folders in `/tmp/cache` in which nothing was written for a day and that no
   program uses, the oldest first. The store of pnpm is in the home folder, because what `pnpm add -g` installs are links into it.
 - **The programs of roamspace and T3 Code** are in `/opt/roamspace`. Each machine has them once per version, and a workspace can
-  only read them. So a new version arrives with a restart, whatever an agent changed.
+  only read them. So a new version arrives with a restart, whatever an agent changed. Older ones go with [their
+  image](guide.md#make-room-on-a-machine), but not while a container uses them.
 - **The numbers of users** mean the same on each machine. The workspace's user is always 1000 inside, and your own user outside.
 - **A save** is a snapshot, which restic then uploads while the workspace goes on. It is as if the machine had lost power at that
   moment, and databases are made for that. restic runs as the root of your containers, who can read the files of all users in them,
@@ -79,7 +80,8 @@ Docker runs in a second container, the helper, with the network and `/state` of 
 - **Every start needs a new claim.** Without the bucket, running work goes on, but nothing new starts.
 - **A copy older than the last save is refused**, also from a restored backup. Of two copies made *after* that save, the
   first to start wins, because they look the same.
-- **A copy that lost ownership is stopped, never deleted.** Its later work stays on that machine.
+- **A copy that lost ownership is stopped, never deleted.** Its later work stays on that machine, until you [delete
+  it](guide.md#make-room-on-a-machine).
 - **A deletion leaves a mark.** So a machine that was away does not bring the workspace back.
 
 After [a lost machine](guide.md#when-a-machine-is-lost), two more rules hold for the new copy:
