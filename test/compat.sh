@@ -1,6 +1,6 @@
 #!/bin/bash
 # test/compat.sh [version] checks T3 Code, lending and storage with Docker. With test/disk.sh and RESTIC it
-# also checks real workspaces on btrfs. GitHub runs that part on its own with test/compat.sh <version> podman.
+# also checks real workspaces on btrfs. GitHub runs that part on its own, with podman.
 # Without a version, it takes the tested one.
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -25,7 +25,7 @@ build() {
 case ${2:-} in
   podman) : "${WORKSPACE_DISK:?run with test/disk.sh}" ;;
   '') ;;
-  *) echo "Usage: test/compat.sh [version] [podman]" >&2; exit 1 ;;
+  *) printf 'Usage: test/compat.sh [<version>]\n       RESTIC=<restic> test/disk.sh test/compat.sh [<version>]\n       RESTIC=<restic> test/disk.sh test/compat.sh <version> podman\n' >&2; exit 1 ;;
 esac
 if [ -n "${WORKSPACE_DISK:-}" ]; then
   [ -x "${RESTIC:?set RESTIC to the restic executable}" ] || { echo "FAIL  cannot run $RESTIC"; exit 1; }
