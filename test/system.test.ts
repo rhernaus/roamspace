@@ -135,9 +135,14 @@ it.skipIf(!HAS_APT)("leaves what the user holds or pins, also if a fix needs it,
   assert.isTrue(isDone());
   run("upkeep.sh", "waiting");
   assert.include(fs.readFileSync(at(here, "waiting"), "utf8"), "security fixes that a hold or a pin of this workspace blocks (`apt-get install -s needy` says which)");
-  // It does not stop the others.
+  // It does not stop the others. Each look at them takes seconds, so not one for each.
   fs.rmSync(at("held"));
-  assert.deepStrictEqual(round(), ["libfixed 1.2", "libnew 1.0"]);
+  const more = Array.from({ length: 16 }, (_, i) => `more${i}`);
+  fs.appendFileSync(at("var/lib/dpkg/status"), `\n${more.map((name) => installed(name)).join("\n")}`);
+  fs.appendFileSync(at("var/lib/apt/lists/security.ubuntu.com_ubuntu_dists_resolute-security_main_binary-amd64_Packages"), `\n${listed(more.map((name) => pack(name, "1.1")))}`);
+  fs.rmSync(at("asked"));
+  assert.deepStrictEqual(round(), ["libfixed 1.2", "libnew 1.0", ...more.map((name) => `${name} 1.1`)].sort());
+  assert.isBelow(fs.readFileSync(at("asked"), "utf8").match(/ -s install /gu)!.length, 12);
   fs.rmSync(at("etc/preferences.d/mine"));
   assert.deepStrictEqual(round(), ["google-chrome-stable 2.0", "libold 1.1", "needy 1.1"]);
   run("upkeep.sh", "waiting");

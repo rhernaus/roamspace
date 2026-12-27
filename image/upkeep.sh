@@ -28,6 +28,11 @@ behind() {
 }
 # Running programs keep their version. With --only-upgrade, apt also leaves alone what someone installed and what only came along.
 fix=(apt-get -q -y -o DPkg::Lock::Timeout=600 -o Dpkg::Options::=--force-confold --only-upgrade --no-remove --no-install-recommends)
+# Which of these cannot come, because of something that they need. By halves, because each look at them takes seconds.
+impossible() {
+  "${fix[@]}" -s install -- "$@" > /dev/null 2>&1 && return
+  if [ $# = 1 ]; then echo "$1"; else impossible "${@:1:$#/2}"; impossible "${@:$#/2+1}"; fi
+}
 
 system() {
   [ -z "$(find "$here/updated" -mmin -1200 2> /dev/null)" ] || return 0
@@ -56,7 +61,7 @@ P
   names=$(behind) || return 1
   # What a fix needs can be held or pinned. Then it cannot come before the user changes that, and `waiting` says so.
   # shellcheck disable=SC2086 # One word for each.
-  [ -z "$names" ] || "${fix[@]}" -s install -- $names > /dev/null || for name in $names; do "${fix[@]}" -s install -- "$name" > /dev/null || blocked+=("$name"); done
+  [ -z "$names" ] || mapfile -t blocked < <(impossible $names)
   printf '%s\n' "${blocked[@]}" > "$here/blocked"
   names=$(grep -vxF "$(cat "$here/blocked")" <<< "$names")
   if [ -n "$names" ]; then
