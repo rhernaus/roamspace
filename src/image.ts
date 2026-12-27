@@ -10,6 +10,7 @@ import docker from "../image/docker.sh" with { type: "text" };
 import doctor from "../image/doctor.sh" with { type: "text" };
 import dockerfile from "../image/Dockerfile" with { type: "text" };
 import gitconfig from "../image/gitconfig" with { type: "text" };
+import health from "../image/health.sh" with { type: "text" };
 import hooks from "../image/hooks" with { type: "text" };
 import knownHosts from "../image/known_hosts" with { type: "text" };
 import lent from "../image/lent.sh" with { type: "text" };
@@ -40,6 +41,7 @@ export const RECIPE: Readonly<Record<string, string>> = {
   "docker.sh": docker,
   "doctor.sh": doctor,
   gitconfig,
+  "health.sh": health,
   hooks,
   known_hosts: knownHosts,
   "lent.sh": lent,

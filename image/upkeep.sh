@@ -1,12 +1,38 @@
 #!/bin/bash
 # While the workspace runs: security updates of Ubuntu, Google Chrome, and the newest Claude Code, Codex and OpenCode. For all
-# other updates it only looks, and news.sh tells the agent. /state/no-updates turns it off. start.sh starts it, and not the
-# systemd that runs the screens, because not every machine has that.
+# other updates it only looks, and news.sh tells the agent. /state/no-updates turns that off. It also makes room if the disk is
+# almost full. start.sh starts it, and not the systemd that runs the screens, because not every machine has that.
 set -uo pipefail
-here=$HOME/.local/state/roamspace
+here=$HOME/.local/state/roamspace browser=''
 
 # Whether a program from below this folder runs, however it was started.
 runs() { local exe; for exe in /proc/[0-9]*/exe; do [[ $(readlink "$exe" 2> /dev/null) != "$1"/* ]] || return 0; done; return 1; }
+
+full() { [[ $(/opt/roamspace/lib/health) =~ (WARN|FAIL)$'\t'"disk for /tmp:" ]]; }
+# Whether a program has something in this folder open, or was started with its name. Without -q, which would end the pipe early.
+in_use() {
+  [ "$({ readlink /proc/[0-9]*/{cwd,exe} /proc/[0-9]*/fd/*; cat /proc/[0-9]*/{maps,cmdline} | tr '\0' '\n'; } 2> /dev/null | grep -cFf <(echo "$1"))" != 0 ]
+}
+# Old caches, only while the disk is almost full. A tool makes its folder again if all of it is gone, as after a restart, but half
+# of one can confuse it. So a whole folder goes at once, if nothing was written in it for a day and no program uses it. Which
+# files were only read is not known here. The one that waits longest goes first, and never one behind a link.
+tidy() {
+  local cache=/tmp/cache since written dir gone
+  full && [ -d $cache ] || return 0
+  since=$(date -d '1 day ago' +%s)
+  find $cache -mindepth 1 -maxdepth 1 -type d | while read -r dir; do
+    written=$(find "$dir" -printf '%C@\n' | sort -n | tail -n 1)
+    [ "${written%.*}" -ge "$since" ] || echo "$written $dir"
+  done | sort -n | while read -r _ dir; do
+    full || break
+    ! in_use "$dir" && gone=$(mktemp -d $cache/.gone-XXXXXX) && mv "$dir" "$gone" || continue
+    echo "The disk is almost full, so this old cache goes: $dir"
+    # Go makes its folders read-only.
+    find "$gone" -type d -exec chmod u+rwx {} +
+    rm -rf --one-file-system "$gone"
+    sync -f $cache
+  done
+}
 
 # As root, and at most until the end of this round. The rest is for the next one.
 root() { local left=$((end - SECONDS)); [ "$left" -gt 0 ] && sudo -n env LC_ALL=C DEBIAN_FRONTEND=noninteractive timeout -k 60 "$left" "$@"; }
@@ -136,8 +162,10 @@ try() {
 
 once() {
   [ ! -e /state/no-updates ] || return 0
-  # Playwright's own browser, which many projects ask for. It is in the cache, so again after each start.
-  compgen -G "$PLAYWRIGHT_BROWSERS_PATH/chromium*/INSTALLATION_COMPLETE" > /dev/null || timeout 20m npx -y playwright@latest install chromium || true
+  # Playwright's own browser, which many projects ask for. It is in the cache, so again after each start, but not after `tidy`.
+  if [ -z "$browser" ] && ! full; then
+    { compgen -G "$PLAYWRIGHT_BROWSERS_PATH/chromium*/INSTALLATION_COMPLETE" > /dev/null || timeout 20m npx -y playwright@latest install chromium; } && browser=there
+  fi
   # For news.sh.
   local newest
   newest=$(curl -fsSI -m 20 https://github.com/rhernaus/roamspace/releases/latest | sed -n 's|^location: .*/tag/v\([0-9.]*\).*|\1|Ip')
@@ -154,6 +182,6 @@ mkdir -p "$here"
 if [ "${1:-}" = always ]; then
   renice -n 15 $$ > /dev/null
   sleep 300
-  while true; do once > "$here/upkeep.log" 2>&1; sleep 3600; done
+  while true; do { tidy; once; } > "$here/upkeep.log" 2>&1; sleep 3600; done
 fi
 once

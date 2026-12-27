@@ -776,8 +776,17 @@ it("still tells that a command may have run after more sessions, and long after"
   assert.isFalse(fs.existsSync(folder));
 });
 
-it("the reviewer is the image's own, without anything that an agent can write", () => {
-  assert.deepStrictEqual(REVIEWER.slice(0, 4), ["/usr/bin/env", "PATH=/usr/local/bin:/usr/bin:/bin", "CLAUDE_CODE_DISABLE_CLAUDE_MDS=1", "/usr/local/bin/claude"]);
+it("the reviewer is a program that an agent cannot change, without the settings and notes of one", () => {
+  assert.deepStrictEqual(REVIEWER.slice(0, 6), ["/usr/bin/env", "PATH=/usr/local/bin:/usr/bin:/bin", "CLAUDE_CODE_DISABLE_CLAUDE_MDS=1", "ROAMSPACE_REVIEWER=1", "/bin/sh", "-c"]);
+  // Until a workspace restarts after an update, it only has the other one.
+  const folder = fs.mkdtempSync(path.join(os.tmpdir(), "reviewer-"));
+  const starts = () => execFileSync("/bin/sh", ["-c", REVIEWER[6]!.replace("/opt/roamspace/lib", folder).replace("/usr/local/bin", `${folder}/old`), "reviewer", "-p", "two words"], { encoding: "utf8" });
+  fs.mkdirSync(path.join(folder, "old"));
+  for (const name of ["old/claude", "claude"]) {
+    fs.writeFileSync(path.join(folder, name), `#!/bin/sh\necho ${name} "$#" "$2"\n`, { mode: 0o755 });
+    assert.strictEqual(starts(), `${name} 2 two words\n`);
+  }
+  fs.rmSync(folder, { recursive: true });
   for (const [flag, value] of [["--tools", ""], ["--setting-sources", ""]])
     assert.strictEqual(REVIEWER[REVIEWER.indexOf(flag!) + 1], value);
   assert.include(REVIEWER, "--strict-mcp-config");
