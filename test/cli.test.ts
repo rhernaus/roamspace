@@ -243,20 +243,41 @@ it.live("connecting on Tailscale shows no link to whoever is not in a terminal",
     assert.isTrue(ran().some((line) => line.endsWith("t3 pair --tailscale")));
     // What goes wrong can name them too, also half of them at the start of what is left of a long error.
     for (const [step, says, again] of [
-      ["workspace-join", "demo did not join your tailnet.", `--tailscale --auth-key '${at("auth")}'`],
-      ["t3 pair", "demo joined your tailnet, but T3 Code has no address there yet.", "--tailscale"],
-      ["tailscale set", "demo is on your tailnet, but its SSH did not change.", "--ssh"],
+      ["workspace-join", "demo did not join your tailnet.", "--tailscale --auth-key <file> "],
+      ["t3 pair", "demo joined your tailnet, but T3 Code has no address there yet.", "--tailscale "],
+      ["tailscale set", "demo is on your tailnet, but its SSH did not change.", ""],
     ] as const) {
       program("bin/podman", `case "$*" in *"${step}"*) printf '%s %s %0390d' "${LINK}" "${KEY}" 0 >&2; exit 1;; esac`);
-      assert.strictEqual(
-        yield* connect("--auth-key", at("auth"), "--ssh"),
-        `refused: ${says} To see why, run this yourself, in a terminal:\n  roamspace connect demo ${again}`,
-      );
+      for (const ssh of ["--ssh", "--no-ssh"])
+        assert.strictEqual(
+          yield* connect("--auth-key", at("auth"), ssh),
+          `refused: ${says} To see why, run this yourself, in a terminal:\n  roamspace connect demo ${again}${ssh}`,
+        );
     }
     // In a terminal, the owner gets the links.
     program("bin/podman", "");
     terminal(true);
     assert.strictEqual(yield* connect(), "");
     assert.isTrue(ran().some((line) => line.endsWith("t3 pair --tailscale")));
+  }),
+);
+
+it.live("an auth key in place of its file is not shown", () =>
+  Effect.gen(function* () {
+    for (const is of [false, true]) {
+      terminal(is);
+      const shown = yield* run(["connect", "demo", "--tailscale", "--auth-key", KEY]);
+      assert.include(shown, "refused: The file of --auth-key cannot be read.");
+      assert.notInclude(shown, KEY);
+    }
+    assert.deepStrictEqual(ran(), []);
+  }),
+);
+
+it.live("connecting a workspace that is on another machine says so, also without a terminal", () =>
+  Effect.gen(function* () {
+    put("auth", KEY);
+    const shown = yield* run(["connect", "other", "--tailscale", "--auth-key", at("auth")]);
+    assert.strictEqual(shown, "refused: other is not on this machine.");
   }),
 );

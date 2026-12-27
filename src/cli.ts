@@ -868,20 +868,25 @@ const connectCommand = Command.make("connect", {
         const host = yield* machine.host;
         if (Option.isSome(flags.for))
           return yield* Console.log(yield* host.exec(name, ["t3", "connect", "--for", flags.for.value]));
-        const key = Option.isSome(flags.authKey) ? (yield* readFile(flags.authKey.value)).trim() : "";
+        const key = Option.isSome(flags.authKey) ? (yield* readFile(flags.authKey.value).pipe(
+          // Not its name: that can be the key itself, by mistake.
+          Effect.catch(() => usage("The file of --auth-key cannot be read. Give a file with the key in it, and not the key itself.")),
+        )).trim() : "";
         const show = isTerminal();
         if (!show && key === "")
           return yield* usage("Run this yourself, in a terminal. It shows links that only you may have. A script can use --auth-key.");
-        /** What it prints can have a link or the key in it, also if it fails. */
+        // The step for SSH is the last one, so it did not run if another one failed.
+        const ssh = Option.match(flags.ssh, { onNone: () => "", onSome: (on) => (on ? " --ssh" : " --no-ssh") });
+        /** What it prints can have a link or the key in it, also if it fails. A refusal of roamspace itself comes before that. */
         const step = (args: ReadonlyArray<string>, failed: string, again: string, stdin?: string) =>
           host.exec(name, args, { show, ...(stdin === undefined ? {} : { stdin }) }).pipe(
-            Effect.mapError((error) => (show ? error : new Error(`${failed} To see why, run this yourself, in a terminal:\n  roamspace connect ${name} ${again}`))),
+            Effect.mapError((error) => (show || error._tag === "WorkspaceRefusedError" ? error : new Error(`${failed} To see why, run this yourself, in a terminal:\n  roamspace connect ${name} ${again}`))),
           );
-        yield* step(["tailscale", "workspace-join", name], `${name} did not join your tailnet.`, `--tailscale --auth-key ${quote(Option.getOrElse(flags.authKey, () => ""))}`, key);
+        yield* step(["tailscale", "workspace-join", name], `${name} did not join your tailnet.`, `--tailscale --auth-key <file>${ssh}`, key);
         // It also gives T3 Code its address there.
-        yield* step(["t3", "pair", "--tailscale"], `${name} joined your tailnet, but T3 Code has no address there yet.`, "--tailscale");
+        yield* step(["t3", "pair", "--tailscale"], `${name} joined your tailnet, but T3 Code has no address there yet.`, `--tailscale${ssh}`);
         if (Option.isSome(flags.ssh))
-          yield* step(["tailscale", "set", `--ssh=${flags.ssh.value}`], `${name} is on your tailnet, but its SSH did not change.`, flags.ssh.value ? "--ssh" : "--no-ssh");
+          yield* step(["tailscale", "set", `--ssh=${flags.ssh.value}`], `${name} is on your tailnet, but its SSH did not change.`, ssh.trim());
         if (!show) yield* Console.log(`✓ ${name} is on your tailnet. To pair T3 Code with it, run this yourself, in a terminal:\n  roamspace connect ${name} --tailscale`);
       }),
     ),
