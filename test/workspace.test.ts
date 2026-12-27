@@ -413,10 +413,14 @@ describe.skipIf(IMAGE === undefined || DISK === undefined)("a workspace", () => 
     assert.strictEqual(sh(cap), String(6 * 1024 ** 3));
 
     // What an agent started from its own shell also loses its screen, and nothing else is touched.
+    // One that starts again each time goes on, unless the service can see that it is the agent's.
+    sh("CLAUDE_CODE_SESSION_ID=session-one setsid bash -c 'while :; do xterm -T again; sleep 0.1; done' > /dev/null 2>&1 &");
+    await shows(one, "again");
     sh(`DISPLAY=${screens[0]} setsid xterm -T shell > /dev/null 2>&1 & DISPLAY=${screens[0]} setsid sleep 1234 > /dev/null 2>&1 &`);
     assert.isTrue(await until(() => sh("pgrep -fc 'xterm -T shell$'") === "1"));
     one.end();
     assert.isTrue(await until(() => sh("screens list | wc -l") === "1"), sh("screens list"));
+    assert.strictEqual(sh("pgrep -fc 'xterm -T agai[n]'"), "0");
     // When the service restarts, the other one hears that its programs are gone.
     sh("pkill -f 'screens serve'");
     const { content } = await two.ask("tools/call", { name: "windows", arguments: {} });
