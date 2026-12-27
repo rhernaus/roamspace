@@ -18,13 +18,16 @@ export default {
     const note = readFileSync(`${lib}/agents.md`, "utf8");
     await ctx.session.hook("context", (event) => void event.system.push({ type: "text", text: note }));
 
-    // Only what the user talks to, because most news comes once. Not a subagent, or a title or commit message for T3 Code.
     const heard = new Set();
     await ctx.session.hook("experimental.step", async ({ sessionID, messages }) => {
-      if (heard.has(sessionID)) return;
-      heard.add(sessionID);
       const { parentID, title, time } = await ctx.session.get({ sessionID });
-      if (parentID || title?.startsWith("T3 Code ")) return;
+      // A title or commit message for T3 Code. The user never sees that session.
+      if (title?.startsWith("T3 Code ")) return;
+      const load = await says(`${lib}/load`, [], "");
+      if (load) messages.push({ text: JSON.parse(load).hookSpecificOutput.additionalContext });
+      // Most news comes once, and a subagent cannot tell the user.
+      if (parentID || heard.has(sessionID)) return;
+      heard.add(sessionID);
       const source = time.created < performance.timeOrigin ? "resume" : "startup";
       const text = await says(`${lib}/news`, [], JSON.stringify({ session_id: sessionID, source }));
       if (text) messages.push({ text });

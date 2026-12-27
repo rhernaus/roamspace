@@ -584,6 +584,7 @@ describe.skipIf(IMAGE === undefined || DISK === undefined)("a workspace", () => 
       return { system: JSON.stringify(system), messages: JSON.stringify(messages), tools: tools.map(({ name }: { name: string }) => name) as string[] };
     };
     sh("echo 'Something is gone.' > /state/system-note");
+    sh("echo -1 > /run/user/1000/ended-told"); // As if the memory was full since. See load.sh.
     // T3 Code has it write a commit message. The user never sees that session, so the news waits.
     const text = opencode("T3 Code commit message", {}, "echo done");
     assert.include(text.out, "done", text.errors);
@@ -592,6 +593,7 @@ describe.skipIf(IMAGE === undefined || DISK === undefined)("a workspace", () => 
     assert.match(on.out, /\[:1\d\d function\]/u, on.errors);
     assert.include(first().system, "# This machine is a roamspace workspace");
     assert.include(first().messages, "About this workspace: Something is gone.");
+    assert.include(first().messages, "The memory was full");
     assert.include(first().tools, "screen_screenshot");
 
     // The user can turn it off, and the news waits for another agent.

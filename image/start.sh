@@ -46,6 +46,7 @@ fi
 if [ -e /state/tailscale/tailscaled.state ]; then
   tailscale workspace-daemon || echo "Tailscale did not start." >&2
 fi
+(setsid tailscale workspace-keep > /dev/null 2>&1 < /dev/null &)
 (umask 077 && export -p | grep -vE '^declare -x (HOSTNAME|PWD|OLDPWD|SHLVL|_)=' > "/run/user/$(id -u)/roamspace") || true
 (setsid /opt/roamspace/lib/upkeep always > /dev/null 2>&1 < /dev/null &)
 # The browser of T3 Code's preview has a sandbox of its own, like Chromium.
