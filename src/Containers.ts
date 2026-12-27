@@ -61,7 +61,9 @@ const SHARED = "/shared";
 // Ubuntu lets rootlesskit make user namespaces only at this path, and only when a shell starts it.
 const ROOTLESSKIT = "exec rootlesskit --net=slirp4netns --mtu=65520 --disable-host-loopback --copy-up=/etc --copy-up=/run";
 // Its own DNS relay only asks the first server, so the workspace's servers come before it.
+// Tests that start containers give Docker's socket to one of those, by its path in the workspace. So it is there too.
 const DOCKERD = `mkdir -p /tmp/run && grep ^nameserver /etc/resolv.conf > /tmp/dns
+ln -s ${SHARED}/${DOCKER_SOCKET} /tmp/${DOCKER_SOCKET}
 ${ROOTLESSKIT} --port-driver=builtin sh -c '
   { cat /tmp/dns; grep -v ^nameserver /etc/resolv.conf; echo nameserver 10.0.2.3; } > /tmp/resolv
   cat /tmp/resolv > /etc/resolv.conf
