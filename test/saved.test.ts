@@ -71,10 +71,8 @@ beforeEach(async () => {
         Effect.suspend(() => {
           brought.push({ file, save, ...(before === undefined ? {} : { before }) });
           if (typeof file !== "string") {
-            for (const one of file) {
-              fs.mkdirSync(path.dirname(path.join(directory, one)), { recursive: true });
-              fs.cpSync(inSave(one), path.join(directory, one), { recursive: true, verbatimSymlinks: true });
-            }
+            fs.mkdirSync(path.join(directory, "state"));
+            execFileSync("cp", ["-a", "--parents", "-t", path.join(directory, "state"), "--", ...file.map((one) => path.relative(saved, inSave(one)))], { cwd: saved });
             return Effect.succeed({ id: SAVE, at: AT, whole: true, kind: "folder" as const, size: 0, changed: "" });
           }
           const one = found(file);
@@ -103,10 +101,10 @@ beforeEach(async () => {
   };
 });
 
-const run = async (command: "workspace-save" | "workspace-restore", args: string[], { cwd = state, serves = true, first = "", zone = "UTC" } = {}) => {
+const run = async (command: "workspace-save" | "workspace-restore", args: string[], { cwd = state, serves = true, silentMs = 300_000, first = "", zone = "UTC" } = {}) => {
   const child = spawn(process.execPath, [path.join(bin, `${command}.mjs`), ...args], {
     cwd,
-    env: { ...process.env, PATH: `${first}:${process.env.PATH}`, TZ: zone, AWAY_ASKS: path.join(root, "asks/demo"), SAVES_STATE: state, SAVES_SILENT_MS: "1500", SAVES_ROOT: "0" },
+    env: { ...process.env, PATH: `${first}:${process.env.PATH}`, TZ: zone, AWAY_ASKS: path.join(root, "asks/demo"), SAVES_STATE: state, SAVES_SILENT_MS: String(silentMs), SAVES_ROOT: "0" },
   });
   let [out, errors] = ["", ""];
   child.stdout.on("data", (chunk) => (out += chunk));
@@ -275,11 +273,11 @@ it("saves at once, and says what went wrong", async () => {
   assert.deepInclude(await run("workspace-save", []), { code: 75, errors: "Not saved. The bucket cannot be reached.\n" });
   ports = { ...ports, workspaces: { ...ports.workspaces, status: () => Effect.die("a mistake") } };
   assert.include((await run("workspace-save", [])).errors, "The owner's log says why");
-  const silent = await run("workspace-save", [], { serves: false });
+  const silent = await run("workspace-save", [], { serves: false, silentMs: 1500 });
   assert.strictEqual(silent.code, 75);
   assert.include(silent.errors, "does not answer. Nothing happened.");
   fs.rmSync(path.join(root, "asks/demo"), { recursive: true });
-  assert.include((await run("workspace-save", [], { serves: false })).errors, "restart it once");
+  assert.include((await run("workspace-save", [], { serves: false, silentMs: 1500 })).errors, "restart it once");
   for (const args of [["demo"], ["--now"]]) assert.strictEqual((await run("workspace-save", args)).code, 64);
   for (const args of [[], ["a", "b"], ["--save"], ["--to", "b", "a"], ["--apply", "a"], ["--missing", "--list", "a"]]) assert.strictEqual((await run("workspace-restore", args)).code, 64);
 });
