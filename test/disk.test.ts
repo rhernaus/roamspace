@@ -192,7 +192,8 @@ describe.skipIf(IMAGE === undefined || DISK === undefined || RESTIC === undefine
     const known = () => a!.inside("gone", "sudo find /usr/local /data /state/workspaces /state/mise -printf '%p %y %m %U:%G %T@ %n %s %l\\n' 2> /dev/null | grep -vE '^/(state/workspaces|usr/local|data) ' | awk '$2 == \"d\" { $7 = \"\" } 1' | sort");
     const before = known();
     await a!.use((host) => host.save("gone"));
-    console.log(`A workspace that lost nothing:\n${await a!.served("gone", "workspace-restore --missing")}`);
+    const nothing = await a!.served("gone", "workspace-restore --missing");
+    assert.isBelow(nothing.split("\n").length, 12, nothing);
     a!.inside("gone", "sudo sh -c 'rm -rf /usr/local/* /data/private /data/link /state/workspaces/site'; ! command -v node; echo new > /state/workspaces/new");
     const list = await a!.served("gone", "workspace-restore --missing");
     for (const line of [/^ {2}\/usr\/local\/bin\/ {2}\d+ files, /mu, /^ {2}\/data\/private\/ {2}2 files, 8 bytes$/mu, /^ {2}\/data\/link {2}/mu, /^ {2}\/state\/workspaces\/site\/ {2}/mu]) assert.match(list, line);
