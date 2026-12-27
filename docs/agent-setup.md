@@ -12,23 +12,47 @@ workspaces can move between them. It is unofficial.
   `request_secret` tool with `delivery: "file"` and read each file only inside the command that needs it.
   If you do not have that tool, ask the user to create the files themselves.
 - Do not touch the user's existing T3 Code install, its `~/.t3` folder or its service.
-- Do not install Podman, change group membership or use `sudo` without asking.
-- Stop and explain if a check fails. Do not work around it.
+- Do not install Podman, change group membership or use `sudo` without asking. Is a password needed for `sudo`? Then the
+  user runs those commands in their own terminal.
+- Stop and explain if something fails in a way that this page does not describe. Do not work around it.
 
 ## 1. Check the machine
 
+This changes nothing:
+
 ```sh
-uname -sm                                   # must be: Linux x86_64
-podman info                                 # must work for this user, without sudo
-command -v crun                             # must be there. Docker's runc is not enough for Podman
-stat -f -c %T ~/.roamspace/workspaces ~     # btrfs? Then only its mount option can be missing
-systemctl --user show-environment >/dev/null # must work. Its output can have secrets
-ldconfig -p | grep libatomic                # must print a line
-df -h ~                                     # at least 30 GB free, and more for their projects
-command -v roamspace; ls -d ~/.roamspace    # already set up? Then ask what the user wants.
+PATH=$PATH:/usr/sbin:/sbin
+at=~/.roamspace/workspaces; [ -e "$at" ] || at=~
+uname -sm
+systemctl --user show-environment > /dev/null && echo "systemd works"   # what it prints can have secrets
+command -v roamspace; ls -d ~/.roamspace
+podman info --format '{{.Host.OCIRuntime.Name}}'
+loginctl show-user "$(id -u)" -P Linger
+ldconfig -p | grep libatomic.so.1
+command -v mkfs.btrfs; command -v jq
+findmnt -n -o FSTYPE,OPTIONS -T "$at"
+cat /proc/sys/fs/inotify/max_user_watches /proc/sys/fs/inotify/max_user_instances
+df -h ~
+tailscale status --peers=false
 ```
 
-If this is not a Linux x64 machine, stop. The user can run this prompt in T3 Code on a machine that is.
+| It should say | If not |
+| --- | --- |
+| `Linux x86_64` | **Stop.** The user can run this prompt in T3 Code on a machine that is |
+| `systemd works` | **Stop.** Nothing would keep workspaces running. Is this shell from `su` or `sudo`? Then the user has to log in as themselves |
+| Nothing about `roamspace` | It is set up already, at least in part. Ask what the user wants |
+| `crun` | **Normal on a new machine.** Needs `podman` and `crun`. Still `runc` after that? Then put `runtime = "crun"` below `[engine]` in `~/.config/containers/containers.conf` |
+| `yes`, for `Linger` | **Normal.** Needs `sudo loginctl enable-linger "$(id -un)"`, or all workspaces stop when the user logs out |
+| A line with `libatomic.so.1` | **Normal.** Needs `libatomic1` |
+| The paths of `mkfs.btrfs` and `jq` | **Normal.** Needs `btrfs-progs`, and `jq` only for a bucket |
+| `btrfs`, with `user_subvol_rm_allowed` | **Normal.** Step 5 makes a disk in a file. Is it btrfs already? Then only that mount option is missing, also in `/etc/fstab` |
+| At least 524288 and 1024 | **Normal.** Dev servers can need more [file watchers](https://github.com/rhernaus/roamspace/blob/main/docs/guide.md#other-agents-and-accounts), with one command |
+| 30 GB free, and room for their projects | **Stop** until the user made room |
+| This machine's address on the tailnet | **Fine without,** for one machine with T3 Connect |
+
+**Will this machine only lend** to one that has roamspace already? Then it needs no btrfs and no `jq`, and can have Docker instead
+of Podman. Solve the rest, and skip all other steps: the user runs `roamspace machine add <ssh-host>` on the other machine,
+and then `roamspace machine lend` here.
 
 ## 2. Ask the user
 
@@ -44,13 +68,24 @@ If this is not a Linux x64 machine, stop. The user can run this prompt in T3 Cod
 - A name for the first workspace: lowercase letters, digits and dashes.
 - How to reach it: **T3 Connect**, which needs the email address of their T3 account and a free tunnel, or
   **Tailscale**, which needs a tailnet with MagicDNS and HTTPS certificates turned on.
+- If this machine is on a tailnet: do their agents or projects use addresses that only exist there? Then add
+  `--dns 100.100.100.100 --dns 1.1.1.1` to `setup` in step 4.
+- **All that needs `sudo`, in one question,** with the exact commands: what is missing after step 1, and the disk of step 5
+  with its size. For example:
+
+  ```sh
+  sudo apt-get install -y podman crun btrfs-progs libatomic1 jq
+  sudo loginctl enable-linger "$(id -un)"
+  ```
+
+After their OK, run these, and step 1 again. Go on when only the disk is still missing.
 
 ## 3. Install
 
 ```sh
 mkdir -p ~/.local/bin && cd "$(mktemp -d)"
 base=https://github.com/rhernaus/roamspace/releases/latest/download
-curl -fsSLO $base/roamspace-linux-x64 && curl -fsSLO $base/SHA256SUMS
+curl -fsSLO $base/roamspace-linux-x64 -O $base/SHA256SUMS
 sha256sum --check SHA256SUMS && install -m 755 roamspace-linux-x64 ~/.local/bin/roamspace
 ~/.local/bin/roamspace --version
 ```
@@ -62,10 +97,11 @@ secrets, for example with `umask 077` and `jq -n --rawfile`. The fields are in t
 [guide](https://github.com/rhernaus/roamspace/blob/main/docs/guide.md#an-s3-bucket-instead). Then:
 
 ```sh
-~/.local/bin/roamspace setup --login agents.env | cat   # with a bucket: add --storage bucket.json. Leave out --login if skipped
+# With a bucket: add --storage bucket.json. Leave out --login if skipped
+said=$(~/.local/bin/roamspace setup --login agents.env) && echo "$said"
 ```
 
-Keep the `| cat`: in a terminal, setup would show the save key.
+Keep the `$( )`: in a terminal, setup would show the save key. Did it fail? Then it says why, and the exit code is not 0.
 
 Remove both files when it succeeds. Setup says where the save key is. **Do not open that file.** Tell the
 user to copy it somewhere safe themselves, because without it nobody can open the saves.
@@ -79,9 +115,8 @@ last 2 days, one per day for 30 days, and one per month for 12 months:
 
 ## 5. Make the disk
 
-Workspaces need btrfs, which can be in a file. Unless `~/.roamspace/workspaces` is on it already, follow [A disk with
-btrfs](https://github.com/rhernaus/roamspace/blob/main/docs/guide.md#a-disk-with-btrfs). It uses `sudo` and changes `/etc/fstab`, so
-show the user the commands and the size first, and wait for their OK.
+Skip this if step 1 found btrfs with `user_subvol_rm_allowed`. Otherwise follow [A disk with
+btrfs](https://github.com/rhernaus/roamspace/blob/main/docs/guide.md#a-disk-with-btrfs), as the user agreed in step 2.
 
 ## 6. Create and connect
 
