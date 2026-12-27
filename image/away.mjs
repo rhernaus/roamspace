@@ -1269,7 +1269,8 @@ const startJob = async (id, args) => {
   // Only the names: the value for `--env` must not be in a list of processes.
   const names = Object.keys(plainEnv).filter((name) => /^[a-z_]\w*$/iu.test(name) && !name.startsWith("T3CODE_"));
   const output = ["Output", "Error"].flatMap((one) => ["-p", `Standard${one}=append:${logOf(id)}`]);
-  const how = ["--user", "--collect", "--same-dir", "--expand-environment=no", `--unit=away-${id}`, ...output];
+  // The connection to a machine can have started in this job, and other commands use it too. So it stays when the job ends.
+  const how = ["--user", "--collect", "--same-dir", "--expand-environment=no", "-p", "KillMode=process", `--unit=away-${id}`, ...output];
   try {
     await call("systemd-run", [...how, ...names.flatMap((name) => ["-E", name]), "--", ...job]);
     return true;
