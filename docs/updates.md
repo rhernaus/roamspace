@@ -62,8 +62,8 @@ along.
 
 - **Did you turn it off before, with `--no-docker`?** An older version did not write that down, so it comes on once. Turn it off
   again with `roamspace start demo --no-docker`. From now on, that stays, also after a move.
-- **Volumes that Docker already has** are taken along at that restart. Docker is ready once they are copied, which can take minutes for
-  large ones. The workspace works meanwhile. The first save after it is larger, once.
+- **Restart it before you move it.** At that restart, Docker takes along the volumes that it already has, and only then do they move.
+  That can take minutes for large ones. The workspace works meanwhile, and `docker` waits. The first save after it is larger, once.
 - **Were there volumes on several machines?** Each machine takes its own along when the workspace starts there. If two have the same
   name, the older one becomes `<name>.old-1`.
 - **Update all machines at the same time.** An older version starts the workspace without Docker, and forgets `--no-docker`. The volumes

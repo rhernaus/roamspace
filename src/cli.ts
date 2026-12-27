@@ -189,7 +189,10 @@ const tellDevices = Effect.fn("cli.tellDevices")(function* (host: WorkspaceHost[
 /** Only who asks for it by name gets an error, and then before anything changes. */
 const mustHaveDocker = (host: WorkspaceHost["Service"], flag: Option.Option<boolean>) =>
   Option.getOrElse(flag, () => false) ? host.prepareDocker : Effect.void;
-/** The workspace works already. This only waits to tell how its Docker is. */
+/**
+ * The workspace works already. This only waits to tell how its Docker is. Also before it leaves this machine: volumes from before
+ * 0.19.0 only go along once Docker has them all.
+ */
 const tellDocker = Effect.fn("cli.tellDocker")(function* (host: WorkspaceHost["Service"], name: string) {
   for (let seconds = 0; seconds < 300; seconds += 1) {
     const found = yield* Effect.result(host.docker(name));
@@ -351,7 +354,9 @@ const releaseCommand = Command.make("release", {
       Effect.fnUntraced(function* (machine) {
         yield* checkName(flags.name);
         const extra = yield* extraOf(machine, flags.name);
-        yield* (yield* machine.host).release(flags.name);
+        const host = yield* machine.host;
+        yield* tellDocker(host, flags.name);
+        yield* host.release(flags.name);
         yield* Console.log(`✓ ${flags.name} is saved and released.`);
         yield* tellEnded(extra);
       }),
@@ -491,6 +496,7 @@ const moveCommand = Command.make("move", {
           if (missing !== "") yield* Console.log(`On ${flags.machine}: ${missing}`);
         }
         const extra = yield* extraOf(machine, flags.name);
+        yield* tellDocker(host, flags.name);
         yield* host.release(flags.name);
         yield* Console.log(`✓ Saved. Starting on ${flags.machine}…`);
         yield* tellEnded(extra);

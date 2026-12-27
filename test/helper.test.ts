@@ -128,6 +128,18 @@ it.effect("says what a machine misses for Docker, without trying each time, and 
     yield* TestClock.adjust("5 minutes");
     yield* containers.prepareDocker;
 
+    // One that runs and never gets ready is told too, but not stopped: it can still be copying.
+    const [slow, slowTmp] = [path.join(machine, "slow"), path.join(machine, "slow-tmp")];
+    fs.mkdirSync(slowTmp);
+    const attachSlow = containers.attachDocker({ id: "x", directory: slow, tmp: slowTmp });
+    assert.deepStrictEqual([yield* attachSlow, yield* attachSlow], ["starting", "starting"]);
+    yield* TestClock.adjust("5 minutes");
+    assert.include((yield* Effect.flip(attachSlow)).message, "not ready after five minutes");
+    assert.strictEqual(known.helper, "running");
+    fs.writeFileSync(path.join(slowTmp, "docker.sock"), "");
+    assert.strictEqual(yield* attachSlow, "ready");
+    known.helper = "absent";
+
     // One that ends again and again is started less and less often, and its problem stays known.
     const [directory, tmp] = [path.join(machine, "disk"), path.join(machine, "tmp")];
     fs.mkdirSync(tmp);

@@ -100,7 +100,7 @@ ${takeAlong(IN_DOCKER, ON_DISK)}
 mount --bind ${ON_DISK} ${IN_DOCKER} || exit 1
 exec dockerd --data-root=/images --exec-root=/tmp/run/docker --pidfile=/tmp/run/docker.pid \\
   --host=unix://${SHARED}/${DOCKER_SOCKET}`;
-/** How long what a machine misses for Docker counts, before it looks again. Someone can have installed it. */
+/** How long to wait for Docker, or before looking again at what a machine misses for it. Someone can have installed that. */
 const LOOK_AGAIN_MS = 5 * 60_000;
 
 /** `stopped` still occupies its name. An engine that cannot answer is an error, never `absent`. */
@@ -410,18 +410,27 @@ const make = Effect.fn("WorkspaceContainers.make")(function* (options: Container
 
   /** What went wrong with a helper the last time, and until when nobody tries again. */
   const troubles = new Map<string, { readonly detail: string; readonly count: number; readonly until: number }>();
+  /** Since when a helper runs that is not ready. */
+  const waiting = new Map<string, number>();
   const attachDocker: WorkspaceContainers["Service"]["attachDocker"] = Effect.fn("WorkspaceContainers.attachDocker")(function* ({ id, directory, tmp }) {
     const { helper } = yield* both(id);
     const name = helperName(id);
     const socket = path.join(tmp, DOCKER_SOCKET);
     const failed = (detail: string) => new ContainerError({ operation: "start Docker in the workspace", detail });
     const before = troubles.get(id);
-    if (helper === "running") {
-      if (!(yield* fs.exists(socket).pipe(Effect.orElseSucceed(() => false)))) return before === undefined ? "starting" : yield* failed(before.detail);
-      troubles.delete(id);
-      return "ready";
-    }
     const now = yield* Clock.currentTimeMillis;
+    if (helper === "running") {
+      if (yield* fs.exists(socket).pipe(Effect.orElseSucceed(() => false))) {
+        troubles.delete(id);
+        waiting.delete(id);
+        return "ready";
+      }
+      if (before !== undefined) return yield* failed(before.detail);
+      if (!waiting.has(id)) waiting.set(id, now);
+      if (now - waiting.get(id)! < LOOK_AGAIN_MS) return "starting";
+      return yield* failed(`it is not ready after five minutes. It can still be copying large volumes from before 0.19.0. See the log of container ${name}`);
+    }
+    waiting.delete(id);
     if (before !== undefined && now < before.until) return yield* failed(before.detail);
     /** Tried again later and later, because each try costs the machine a few seconds of work. */
     const note = (detail: string) => {
