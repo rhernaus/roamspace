@@ -23,7 +23,7 @@ elif [ -n "$(find /proc/1 -maxdepth 0 -mmin -90)" ] || [ -n "$(find $looked -mmi
 else bad WARN "automatic updates" "They did not finish in the last three hours. See /state/home/.local/state/roamspace/upkeep.log."; fi
 waiting=/state/home/.local/state/roamspace/waiting
 [ ! -s $waiting ] || [ -e /state/no-updates ] || echo "-     Updates wait: $(cat $waiting)"
-ended=$(awk '$1 == "oom_kill" {print $2}' /sys/fs/cgroup/memory.events)
+ended=$(awk '$1 == "oom_kill" {print $2}' /sys/fs/cgroup/memory.events 2> /dev/null)
 [ "${ended:-0}" = 0 ] || echo "-     The memory was full: the system ended $ended programs in this workspace since its last start"
 memory=$(awk '/MemAvailable/ {print int($2 / 1048576)}' /proc/meminfo)
 if [ "$memory" -ge 2 ]; then ok "memory: $memory GB free"; else bad WARN "memory: $memory GB free" "Run less at the same time, or use \`away\`."; fi

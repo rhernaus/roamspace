@@ -1,6 +1,6 @@
 #!/bin/bash
-# How the saves, the disk and Tailscale of this workspace are. A line for each, with tabs between: ok, WARN, FAIL or -, what it is about, and
-# what to do. doctor.sh shows them all, news.sh tells an agent what is wrong, and upkeep.sh makes room by it.
+# How the saves, the disk and Tailscale of this workspace are. A line for each, with tabs between: ok, WARN, FAIL or -, what it is
+# about, and what to do. doctor.sh shows them all, news.sh tells an agent what is wrong, and upkeep.sh makes room by it.
 say() { printf '%s\t%s\t%s\n' "$@"; }
 
 # The service writes this file, and it is gone after a restart.
