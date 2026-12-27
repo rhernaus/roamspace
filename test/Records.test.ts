@@ -43,6 +43,40 @@ it.effect("reads the names of all workspaces from the bucket's list, or says why
   }),
 );
 
+it.effect("reads the names from all pages of the list, and never passes a part for all of it", () =>
+  Effect.gen(function* () {
+    const page = (names: ReadonlyArray<string>, more = "") =>
+      new Response(`<ListBucketResult>${more}${names.map((name) => `<Contents><Key>team/t3/workspaces/${name}.json</Key></Contents>`).join("")}</ListBucketResult>`);
+    const asked: URL[] = [];
+    const more = "<IsTruncated>true</IsTruncated><NextContinuationToken>a+b/c=&amp;&#x3d;</NextContinuationToken>";
+    const answers = [
+      page(["one", "two"], more),
+      page(["three"], "<IsTruncated>false</IsTruncated>"),
+      // It says that there is more, but not how to get that.
+      page(["one"], "<IsTruncated>true</IsTruncated>"),
+      // It gives the same page again.
+      page(["one"], more),
+      page(["one"], more),
+    ];
+    const http = HttpClient.make((request) =>
+      Effect.sync(() => {
+        asked.push(new URL(request.url));
+        return HttpClientResponse.fromWeb(request, answers.shift()!);
+      }),
+    );
+    const { names } = yield* WorkspaceRecords.WorkspaceRecords.pipe(
+      Effect.provide(
+        WorkspaceRecords.layer(storage).pipe(
+          Layer.provide(Layer.mergeAll(Layer.succeed(HttpClient.HttpClient, http), NodeCrypto.layer)),
+        ),
+      ),
+    );
+    assert.deepStrictEqual(yield* names, ["one", "two", "three"]);
+    assert.deepStrictEqual(asked.map((url) => url.searchParams.get("continuation-token")), [null, "a+b/c=&="]);
+    for (let i = 0; i < 2; i += 1) assert.include((yield* Effect.flip(names)).message, "breaks off");
+  }),
+);
+
 it.effect("a missing bucket is not taken for another machine that was first", () =>
   Effect.gen(function* () {
     const http = HttpClient.make((request) => Effect.succeed(HttpClientResponse.fromWeb(request, new Response("", { status: 404 }))));

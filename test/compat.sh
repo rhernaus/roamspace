@@ -102,6 +102,10 @@ knows() { inside sh -c "cat /proc/[0-9]*/environ 2> /dev/null | tr '\\0' '\\n' |
 for _ in $(seq 600); do knows && break; sleep 0.5; done # The agent itself starts a little later.
 knows || fail "an agent knows its thread"
 ok "an agent knows its thread"
+probe parent || fail "a thread says which one delegated it"
+# How it makes one. The ID has the encoded ID of the call in it.
+inside sh -c "tr '\n' ' ' < /opt/roamspace/t3/t3 | grep -qaE 'relationshipToParent:[[:space:]]*[\"\`]subagent[\"\`]'" || fail "T3 Code still marks a delegated thread"
+ok "a thread says which one delegated it"
 inside sh -c "grep -qaE '$(probe typed)' /opt/roamspace/t3/t3 || grep -rqaE '$(probe typed)' /opt/roamspace/t3" || fail "T3 Code still marks what the user types"
 ok "T3 Code still marks what the user types"
 # The text of several answers has line breaks between them.

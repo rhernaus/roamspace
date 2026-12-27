@@ -64,7 +64,7 @@ const makeSaves = (repositories: Map<string, Set<string>>, rented = false) =>
     return { saves, calls, directory };
   });
 
-const input = { name: "demo", workspace: "w1", directory: "/", whole: true } as const;
+const input = { name: "demo", workspace: "w1", directory: "/", whole: true, at: Date.parse("2026-12-27T12:00:00.250Z") } as const;
 
 it.effect("a workspace of an older version is read from the shared place and saved to its own", () =>
   Effect.scoped(
@@ -78,6 +78,9 @@ it.effect("a workspace of an older version is read from the shared place and sav
       // Restic fails on an earlier save that is in another repository.
       assert.strictEqual(yield* saves.backup({ ...input, parent: OLD }), NEW);
       const first = calls.at(-1)!;
+      // The time of the snapshot, in the time zone of restic, and not that of the upload.
+      assert.strictEqual(first.args[first.args.indexOf("--time") + 1], "2026-12-27 12:00:00.250");
+      assert.strictEqual(first.env.TZ, "UTC");
       assert.strictEqual(first.repository, "saves-w1");
       assert.strictEqual(first.password, WorkspaceSaves.workspaceKey("owner", "w1"));
       assert.notInclude(first.args, "--parent");

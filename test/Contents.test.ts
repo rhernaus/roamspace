@@ -32,6 +32,21 @@ it.live("says what a machine without btrfs needs, and leaves nothing behind", ()
   ),
 );
 
+it.live("knows which folders share a disk, and where that is", () =>
+  withContents((contents, root) =>
+    Effect.gen(function* () {
+      yield* (yield* FileSystem.FileSystem).makeDirectory(`${root}/closed`, { mode: 0o100 });
+      const [one, two, other] = yield* Effect.all([contents.disk(root), contents.disk(`${root}/closed`), contents.disk("/proc")]);
+      assert.strictEqual(one.id, two.id);
+      assert.isTrue(root.startsWith(one.at));
+      assert.isAbove(one.free, 0);
+      assert.strictEqual(other.at, "/proc");
+      assert.notStrictEqual(other.id, one.id);
+      assert.include((yield* Effect.flip(contents.disk(`${root}/none`))).message, "Could not look at the disk");
+    }),
+  ),
+);
+
 it.live("touches nothing of this machine through a link in a workspace", () =>
   withContents((contents, root) =>
     Effect.gen(function* () {

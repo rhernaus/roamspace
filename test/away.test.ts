@@ -42,6 +42,8 @@ beforeEach(() => {
   env = {
     PATH: `${bin}:${process.env.PATH}`,
     HOME: world,
+    // In a workspace, Bash takes the socket of Node for an SSH session, and then sets the real PATH, unless this is there.
+    CLAUDE_CONFIG_DIR: path.join(world, "claude"),
     TMPDIR: world,
     AWAY_DIR: path.join(world, "work"),
     AWAY_DOORS: path.dirname(dir),
@@ -52,9 +54,12 @@ beforeEach(() => {
     AWAY_LOAD: "0",
     AWAY_READY_MS: "3000",
     AWAY_PRESSURE: path.join(world, "pressure"),
+    AWAY_APT: path.join(world, "apt"),
   };
   script("ssh", `[ -e "${world}/down" ] && { echo "ssh: connect to host there: Connection refused" >&2; exit 255; }
-while [ "$1" != there ]; do shift; done; shift; echo "$*" >> "${world}/calls"; exec bash -c "$*"`);
+while [ "$1" != there ]; do shift; done; shift; echo "$*" >> "${world}/calls"; exec enter "$*"`);
+  // On a machine of the owner, SSH ends in the container. For a test, that is the same as what Docker enters.
+  script("enter", `[[ "$1" = docker* ]] && exec bash -c "$1"; exec bash -c "docker exec -i away $1"`);
   script("docker", `shift 3; export AWAY_PREFIX="${there}"; exec "$@"`);
   script("away", `exec "${process.execPath}" "${AWAY}" "$@"`);
   // Not with mkdir: the one of Ubuntu 26.04 lets two of them win.
@@ -62,7 +67,7 @@ while [ "$1" != there ]; do shift; done; shift; echo "$*" >> "${world}/calls"; e
     script("flock", `[ "$1" = --close ] && shift; until (set -C; : > "$1.held") 2> /dev/null; do sleep 0.05; done; trap 'rm -f "$1.held"' EXIT; "\${@:2}"`);
   fs.writeFileSync(path.join(dir, "ssh_config"), "");
   fs.writeFileSync(path.join(dir, "known_hosts"), "there KEY1\n");
-  fs.writeFileSync(path.join(dir, "label"), "one");
+  for (const file of ["own", "label"]) fs.writeFileSync(path.join(dir, file), "one");
   git("init", "-q", "-b", "main");
   git("config", "user.name", "T");
   git("config", "user.email", "t@example.invalid");
@@ -124,7 +129,7 @@ it("sends an ignored file only when it is named, and then it stays there", () =>
   const outside = away(["--send", "../dir", "true"]);
   assert.strictEqual(outside.code, 75);
   assert.include(outside.said, "Copy what the command needs from it");
-  assert.include(away(["--back", "../dir", "true"]).said, "../dir is not in this project. Nothing ran.");
+  assert.include(away(["--back", "../dir", "true"]).said, "../dir is not in this project.\naway: nothing ran");
   for (const flag of ["--send", "--back"]) {
     const all = away([flag, ".", "true"]);
     assert.strictEqual(all.code, 75);
@@ -320,7 +325,7 @@ it("brings back nothing from a command that was cut off", async () => {
 case "$*" in *"--there run"*) "$@" < <(until [ -e "${copy("again")}" ]; do sleep 0.1; done; exec sleep 0.3 2> /dev/null); exit 255;; *) exec "$@";; esac`);
   const { code, said } = away(["--back", "a.txt", command.replace("touch up", "touch again")]);
   assert.strictEqual(code, 75);
-  assert.include(said, "not known how far");
+  assert.include(said, "nobody knows how far the command got");
   assert.strictEqual(read("a.txt"), "one\n");
 });
 
@@ -460,7 +465,7 @@ it("copes with an answer that makes no sense", () => {
     hostile({ packed: `echo '${text}'` });
     const { code, said } = away(["--back", "dist", "mkdir -p dist; echo x > dist/x; exit 3"]);
     assert.strictEqual(code, 3, said);
-    assert.include(said, "nothing came back: the rented machine one gave an answer that makes no sense.");
+    assert.include(said, "nothing came back: one gave an answer that makes no sense.");
   }
 });
 
@@ -728,7 +733,7 @@ it("never replaces a file here with an older one that was sent before", () => {
   assert.deepStrictEqual([idle.code, read("dist/in"), read("dist/out")], [0, "newer\n", "made\n"], idle.said);
   const both = away(["--back", "dist", "echo there >> dist/in"]);
   assert.strictEqual(both.code, 75);
-  assert.include(both.said, "dist/in is another version here than the one that the command started with.");
+  assert.include(both.said, "dist/in is another version here than the one that the command started with. The one of the command is in dist/in.from-one");
   assert.strictEqual(read("dist/in"), "newer\n");
   // Sent again, it comes back, also twice in a row.
   assert.strictEqual(away(["--send", "dist", "--back", "dist", "echo 1 >> dist/in"]).code, 0);
@@ -767,7 +772,7 @@ it("sends nothing through a link that leads out of the project", () => {
   fs.symlinkSync("../../secrets", path.join(home, "dist/out"));
   const through = away(["--send", "dist/out/token", "true"]);
   assert.strictEqual(through.code, 75);
-  assert.include(through.said, "is behind a link here. Nothing ran.");
+  assert.include(through.said, "is behind a link here.\naway: nothing ran");
   // The link itself goes, and not what it leads to.
   write("dist/.credentials.json", "sign-in\n");
   const linked = away(["--send", "dist", "ls -A dist; cat dist/out/token"]);
@@ -1042,7 +1047,7 @@ it("says why it cannot use the machine from a restricted thread, and what is mis
   fs.chmodSync(work, 0o700);
   assert.strictEqual(code, 75);
   assert.include(said, "without full access");
-  assert.include(away(["no-such-program"]).said, "away mise");
+  assert.include(away(["no-such-program"]).said, "Nothing else comes along, such as from npm, pip or uv.");
   script("mise", `[ "$1" = ls ] && echo "node  18.20.8 (missing)  $PWD/.nvmrc  18"`);
   assert.include(away(["true"]).said, "not there: node 18.20.8.");
 });
@@ -1064,7 +1069,7 @@ it("wants the innermost risky name, and copes with broken links and closed folde
   fs.chmodSync(path.join(home, "sub/dist/closed"), 0o700);
   assert.include(result.said, "sub/broken/x is behind a link here");
   assert.strictEqual(read("sub/b.txt"), "y\n");
-  assert.include(away(["--back", "sub/broken/x", "true"]).said, "Nothing ran");
+  assert.include(away(["--back", "sub/broken/x", "true"]).said, "nothing ran");
 });
 
 it("starts with a clean Git there, whatever an earlier command did to it", () => {
@@ -1107,7 +1112,7 @@ it("ends with nothing left behind, also what does not want to stop", async () =>
 
 it("goes on sending when an agent gives up on a slow first command", async () => {
   script("ssh", `case "$*" in *git-receive-pack*) sleep 3; echo "Warning: slow" >&2;; esac
-while [ "$1" != there ]; do shift; done; shift; echo "$*" >> "${home}/../calls"; exec bash -c "$*"`);
+while [ "$1" != there ]; do shift; done; shift; echo "$*" >> "${home}/../calls"; exec enter "$*"`);
   const child = spawn(process.execPath, [AWAY, "echo done"], { cwd: home, env, detached: true, stdio: "ignore" });
   const calls = () => fs.readFileSync(path.join(home, "../calls"), "utf8").match(/git-receive-pack/gu)?.length ?? 0;
   const pushing = () => spawnSync("pgrep", ["-f", `/ssh_config-${child.pid}`]).status === 0;
@@ -1125,7 +1130,7 @@ while [ "$1" != there ]; do shift; done; shift; echo "$*" >> "${home}/../calls";
 
 it("shows that it is in use while it sends much", async () => {
   script("ssh", `case "$*" in *git-receive-pack*) sleep 7;; esac
-while [ "$1" != there ]; do shift; done; shift; exec bash -c "$*"`);
+while [ "$1" != there ]; do shift; done; shift; exec enter "$*"`);
   fs.mkdirSync(path.join(env.AWAY_ASKS!, "in"), { recursive: true });
   const running = later(["true"]);
   const used = () => fs.statSync(path.join(env.AWAY_ASKS!, "in/used/roamspace-1"), { throwIfNoEntry: false })?.mtimeMs ?? 0;
@@ -1164,7 +1169,7 @@ case "$*" in *"--there run"*) ${text};; *) exec "$@";; esac`);
   // It did not end by itself.
   assert.isBelow(Date.now() - start, 15_000);
   assert.strictEqual(unknown.code, 75);
-  assert.include(unknown.said, "not known how far");
+  assert.match(unknown.said, /nobody knows how far the command got\. Nothing here changed\. Run it again only if doing it twice does no harm\.$/u);
   const pid = Number(fs.readFileSync(copy("pid"), "utf8"));
   await until(() => {
     try {
@@ -1180,16 +1185,17 @@ const serve = (answers: Array<object | object[]>) => {
   const [into, out] = ["in", "out"].map((side) => path.join(env.AWAY_ASKS!, side)) as [string, string];
   for (const side of [into, out]) fs.mkdirSync(side, { recursive: true });
   const asked: Array<Record<string, unknown>> = [];
+  const answering: Array<NodeJS.Timeout> = [];
   const timer = setInterval(() => {
     for (const file of fs.readdirSync(into).filter((name) => name.endsWith(".json"))) {
       asked.push(JSON.parse(fs.readFileSync(path.join(into, file), "utf8")));
       fs.rmSync(path.join(into, file));
       [answers.shift() ?? { state: "failed" }].flat().forEach((answer, i) =>
-        setTimeout(() => fs.writeFileSync(path.join(out, file), JSON.stringify(answer)), i * 800),
+        answering.push(setTimeout(() => fs.writeFileSync(path.join(out, file), JSON.stringify(answer)), i * 800)),
       );
     }
   }, 50);
-  return { asked, stop: () => clearInterval(timer) };
+  return { asked, stop: () => [timer, ...answering].forEach((one) => clearTimeout(one)) };
 };
 const OFFERS = [
   { size: "small", cpus: 2, memoryGb: 4, price: 18_000, unavailable: null },
@@ -1202,10 +1208,14 @@ const overload = () => {
 };
 
 it("shows how busy this machine is, and what can be rented", async () => {
-  const service = serve([{ state: "done", status: MAY }]);
-  const free = await later(["--status"]);
+  const service = serve([{ state: "done", status: MAY }, { state: "done", status: MAY }]);
+  const short = await later(["--status"]);
+  // The machines, and one line about renting.
+  assert.match(short.out, /^home {2}CPU 0 of \d+ busy {2}load 0\.0 \d+\.\d \d+\.\d {2}memory \d+ of \d+ GB used {2}this machine$/mu);
+  assert.match(short.out, /^home .* this machine\none .* in use by this workspace\.\nRun a command on one of them: away --on <name> <command>\nYou can rent one\. Left this month: \$4\.928 of \$5\.00\. Sizes and prices: away --rent$/u);
+  const free = await later(["--rent"]);
   assert.strictEqual(free.code, 0);
-  assert.match(free.out, /^home {2}CPU 0 of \d+ busy {2}load 0\.0 \d+\.\d \d+\.\d {2}memory \d+ of \d+ GB used {2}this machine$/mu);
+  assert.match(short.out, /^home {2}CPU 0 of \d+ busy {2}load 0\.0 \d+\.\d \d+\.\d {2}memory \d+ of \d+ GB used {2}this machine$/mu);
   assert.include(free.out, "$4.928 of $5.00 is left this month, 2 h at a time at most.");
   assert.match(free.out, /small +2 CPUs +4 GB {2}\$0\.018 per hour/u);
   assert.include(free.out, "not now: needs another plan");
@@ -1218,11 +1228,13 @@ it("shows how busy this machine is, and what can be rented", async () => {
     { state: "done", status: { ...MAY, offers: [{ ...OFFERS[0], cpus: os.cpus().length }] } },
     { state: "done", status: { ...MAY, offers: [OFFERS[1]] } },
   ]);
-  assert.include((await later(["--status"])).out, "none of these is faster");
-  const none = await later(["--status"]);
+  assert.include((await later(["--rent"])).out, "none of these is faster");
+  const none = await later(["--rent"]);
   quiet.stop();
   assert.notInclude(none.out, "faster");
   assert.notInclude(none.out, "away --rent");
+  // This only shows them.
+  assert.deepStrictEqual(quiet.asked.map(({ ask }) => ask), ["status", "status"]);
   const again = serve([{ state: "done", status: { ...MAY, closed: "Not allowed." } }, { state: "done", status: { ...MAY, used: [{ label: "one", isOwn: false, text: "is getting ready." }] } }, { state: "refused", text: "The owner's storage does not answer now." }, { state: "done", status: MAY }]);
   overload();
   const busy = await later(["--status"]);
@@ -1246,16 +1258,15 @@ it("shows how busy this machine is, and what can be rented", async () => {
   assert.match(silent.out, new RegExp(`^one +CPU ${cpus} of ${cpus} busy .* in use by this workspace.$`, "mu"));
   assert.include(silent.out, "Other machines: The owner's storage does not answer now.");
   assert.match(odd.out, /^one +CPU unknown +load unknown +memory unknown +in use by this workspace\.$/mu);
-  assert.include(odd.out, "$4.928 of $5.00 is left");
+  assert.include(odd.out, "Left this month: $4.928 of $5.00.");
   for (const one of [closed, wrong]) {
     assert.strictEqual(one.code, 0, one.said);
     assert.match(one.out, /^one +CPU unknown +load unknown +memory unknown/mu);
   }
-  assert.include(rented.out, "$4.928 of $5.00 is left");
+  assert.include(rented.out, "Left this month: $4.928 of $5.00.");
   assert.include(busy.out, `CPU ${cpus} of ${cpus} busy`);
   assert.include(busy.out, `this machine, overloaded. Work here gets about ${Math.max(Math.round(cpus / 4), 1)} CPUs`);
-  assert.include(busy.out, "Not allowed.\nThe owner can rent one with `roamspace burst <workspace> --size <size>`:");
-  assert.notInclude(busy.out, "away --rent");
+  assert.include(busy.out, "Not allowed. Sizes and prices: away --rent");
   assert.deepInclude(service.asked[0], { ask: "status" });
   // Without a service, the load is still there.
   fs.rmSync(env.AWAY_ASKS!, { recursive: true });
@@ -1269,25 +1280,33 @@ it("shows each provider with its own budget and sizes, and what all may cost tog
   const providers = [
     { cloud: "boat", currency: "$", left: 4_928_000, month: 5_000_000, hours: 2, offers: [OFFERS[0]], others: ["large", "xlarge"], note: "5 hours are left" },
     { cloud: "aws", currency: "$", left: 0, month: 3_000_000, hours: 4, offers: [{ size: "c7i.xlarge", cpus: 4, memoryGb: 8, price: 203_565, unavailable: "over the budget, so the user has to approve it", asks: true }], note: null },
-    { cloud: "google", left: 1, month: 1, hours: 1, offers: [] },
+    { cloud: "google", left: 1, month: 1, hours: 1, offers: [], problem: "Google answered: no such project" },
     { cloud: "new", currency: "$", offers: [OFFERS[0], OFFERS[1]], note: "not for agents" },
   ];
   const total = { left: 1_500_000, month: 6_000_000, currency: "$" };
   const service = serve([
     { state: "done", status: { ...MAY, providers, total } },
+    { state: "done", status: { ...MAY, providers } },
+    { state: "done", status: { ...MAY, providers, total } },
     { state: "done", status: { ...MAY, providers: providers.map(({ left, month, hours, ...one }) => one), closed: "Not allowed." } },
   ]);
-  const { out } = await later(["--status"]);
-  const closed = await later(["--status"]);
+  const short = await later(["--status"]);
+  const each = await later(["--status"]);
+  const { out } = await later(["--rent"]);
+  const closed = await later(["--rent"]);
   service.stop();
+  assert.match(short.out, /\nYou can rent one\. Left this month: \$1\.50 of \$6\.00\. google cannot be used now: Google answered: no such project\. Sizes and prices: away --rent$/u);
+  assert.notMatch(short.out, /small|boat/u);
+  // Without a maximum for all, each has its own.
+  assert.include(each.out, "You can rent one. Left this month: boat $4.928 of $5.00, aws $0.00 of $3.00. google cannot");
   assert.include(out, "You may rent for this workspace. For all providers together, $1.50 of $6.00 is left this month.");
   assert.match(out, /^boat: \$4\.928 of \$5\.00 is left this month, 2 h at a time at most\.\n {2}small +2 CPUs .*\n {2}Not allowed for this workspace: large, xlarge\.\n {2}5 hours are left\.$/mu);
   assert.match(out, /^aws: \$0\.00 of \$3\.00 is left this month, 4 h at a time at most\.\n {2}c7i\.xlarge +4 CPUs .*\(not now: over the budget, so the user has to approve it\)$/mu);
-  assert.include(out, "google: does not answer now.");
+  assert.include(out, "google cannot be used now: Google answered: no such project.");
   assert.include(out, "new: not allowed for this workspace. It has small, huge. The user can allow that with `roamspace cloud budget new`.");
   assert.include(out, "question card");
   assert.include(closed.out, "`roamspace burst <workspace> --cloud <provider> --size <size>`:\nboat:\n  small");
-  assert.notInclude(closed.out, "google");
+  assert.include(closed.out, "google cannot be used now");
   assert.notInclude(closed.out, "away --rent");
 });
 
@@ -1311,7 +1330,7 @@ it("rents, and tells why not", async () => {
   assert.notProperty(service.asked[1], "hours");
   assert.notProperty(service.asked[1], "thread");
   assert.include((await later(["--rent", "small"])).said, "It did not get ready.");
-  assert.include((await later(["--stop-renting"])).said, "It is over.");
+  assert.include((await later(["--stop"])).said, "It is over.");
   service.stop();
   // A service that restarts knows nothing about the question. Then only the overview is right.
   const slow = serve([{ state: "working" }, { state: "done", status: { ...MAY, used: [{ label: "small", isOwn: false, text: "is getting ready." }] } }, { state: "working" }, { state: "done", status: MAY }]);
@@ -1322,7 +1341,7 @@ it("rents, and tells why not", async () => {
   slow.stop();
   assert.strictEqual(gone.code, 75);
   assert.include(gone.said, "did not get ready, and is gone");
-  for (const wrong of [["--rent"], ["--rent", "small", "--hours", "x"], ["--rent", "small", "--hours", "0"], ["--rent", "small", "--hours", "73"], ["--rent", "../x"], ["--rent", "small", "more"], ["--status", "x"]])
+  for (const wrong of [["--rent", "--hours", "2"], ["--rent", "small", "--hours", "x"], ["--rent", "small", "--hours", "0"], ["--rent", "small", "--hours", "73"], ["--rent", "../x"], ["--rent", "small", "more"], ["--status", "x"]])
     assert.notStrictEqual(away(wrong).code, 0, wrong.join(" "));
   // Nobody pays for a machine that no command can use.
   const nowhere = away(["--rent", "small"], fs.realpathSync(path.join(home, "..")));
@@ -1331,25 +1350,29 @@ it("rents, and tells why not", async () => {
   const more = serve([{ state: "ready", text: "small-2 is ready." }, { state: "done", text: "It is over." }, { state: "refused", text: "Over the budget. Ask:\n\n  Approve $1 for small (K7QF)" }]);
   await later(["--rent", "small", "--another", "--hours", "1"]);
   await later(["--stop", "small-2"]);
-  // What the user approves is in the thread of the agent that asks.
-  env.T3CODE_THREAD_ID = "thread-1";
+  // What the user approves is in the thread of the agent that asks. This is what T3 Code calls a delegated one.
+  const thread = "thread:delegated-task:command%3Amcp%3Abbc7b6dc-a866-4593-b968-fe0651af7b04%3Adelegate-task%3Abuild-1";
+  env.T3CODE_THREAD_ID = thread;
   const over = await later(["--rent", "small"]);
   delete env.T3CODE_THREAD_ID;
   assert.strictEqual(over.code, 75);
   assert.include(over.said, "\n  Approve $1 for small (K7QF)");
-  assert.deepInclude(more.asked[2], { ask: "rent", size: "small", thread: "thread-1" });
+  assert.deepInclude(more.asked[2], { ask: "rent", size: "small", thread });
   more.stop();
   assert.deepInclude(more.asked[0], { ask: "rent", size: "small", another: true, hours: 1 });
   assert.deepInclude(more.asked[1], { ask: "stop", size: "small-2" });
   // `away` is also a word that a command can start with.
   assert.strictEqual(away(["echo", "--status"]).out, "--status");
+  // The old name of --stop.
+  assert.strictEqual(away(["--stop-renting"]).code, 64);
 });
 
 it("runs in the container of the owner's own machine, where no Docker is", () => {
+  fs.rmSync(path.join(dir, "own"));
   script("docker", "echo no docker here >&2; exit 1");
   // There, SSH ends in the container.
   script("ssh", `while [ "$1" != there ]; do shift; done; shift; export AWAY_PREFIX="${there}"; exec bash -c "$*"`);
-  assert.strictEqual(away(["true"]).code, 75);
+  assert.strictEqual(away(["--on", "one", "true"]).code, 75);
   for (const file of ["own", "label"]) fs.writeFileSync(path.join(dir, file), "big");
   write("a.txt", "two\n");
   const { out, code, said } = away(["--back", "sub", "cat a.txt; echo there > sub/new.txt"]);
@@ -1371,10 +1394,9 @@ it("shows the owner's other machines, and which work is faster there", async () 
   const faster = await later(["--status"]);
   assert.match(faster.out, new RegExp(`^big +CPU 2 of ${4 * cpus} busy +load 1\\.6 12\\.3 0\\.4 +memory 6 of 31 GB used +free to use, with up to 15 GB$`, "mu"));
   assert.include(faster.out, "not now: it has too little free memory");
-  assert.include(faster.out, `faster on big: ${4 * cpus - 2} CPUs, against ${cpus} here`);
-  assert.include(faster.out, "away --on <name>");
+  assert.include(faster.out, `faster on big, with ${4 * cpus - 2} CPUs against ${cpus} here: away --on big <command>`);
   assert.include(faster.out, "Not allowed.");
-  assert.include((await later(["--status"])).out, "is not faster there");
+  assert.include((await later(["--status"])).out, "not faster there, but more can run at the same time: away --on <name> <command>");
   const none = await later(["--status"]);
   service.stop();
   // Also while it is in use.
@@ -1407,12 +1429,12 @@ it("sends a project again to the next machine", () => {
 });
 
 /** A second machine. The stand-in for ssh finds its disk in the configuration. */
-const addMachine = (label: string, isOwn = true) => {
+const addMachine = (label: string) => {
   const machine = `roamspace-${label}`;
   const [door, disk] = [path.join(dir, "..", machine), path.join(there, "..", `there-${label}`)];
   // What runs there is noted in /tmp, which two machines do not share.
   for (const folder of [door, disk, path.join(disk, "tmp")]) fs.mkdirSync(folder, { recursive: true });
-  for (const [file, text] of Object.entries({ known_hosts: `there ${label}\n`, label, ...(isOwn ? { own: label } : {}), ssh_config: disk }))
+  for (const [file, text] of Object.entries({ known_hosts: `there ${label}\n`, label, own: label, ssh_config: disk }))
     fs.writeFileSync(path.join(door, file), text);
   // Both ends know the store by the same path, and here that has to be another one for each machine.
   script("ssh", `disk=$(cat "$2"); while [ "$1" != there ]; do shift; done; shift; what="$*"
@@ -1422,8 +1444,9 @@ if [ -n "$disk" ]; then
   if [[ "$what" =~ $there ]]; then
     what="\${BASH_REMATCH[1]} $(base64 -d <<< "\${BASH_REMATCH[2]}" | sed "s#$from#$AWAY_STORE#g" | base64 | tr -d '\\n')\${BASH_REMATCH[3]}"
   else what="\${what//"$from"/$AWAY_STORE}"; fi
+  exec bash -c "$what"
 fi
-exec bash -c "$what"`);
+exec enter "$what"`);
   return { machine, door, disk };
 };
 
@@ -1444,8 +1467,8 @@ it("stays on the machine that a project used last, and takes the quietest one fo
   const two = addMachine("two");
   assert.include(away(["--on=two", "touch dist"]).said, "ran on two for");
   assert.include(away(["ls dist"]).said, "ran on two for");
-  assert.include(away(["--on", "one", "true"]).said, "ran on the rented machine one for");
-  assert.include(away(["true"]).said, "ran on the rented machine one for");
+  assert.include(away(["--on", "one", "true"]).said, "ran on one for");
+  assert.include(away(["true"]).said, "ran on one for");
   // Nothing ran on this one for the longest time.
   const used = path.join(env.AWAY_ASKS!, "in/used");
   fs.utimesSync(path.join(used, two.machine), 1, 1);
@@ -1479,9 +1502,9 @@ it("gets a machine of the owner that is named, and runs nothing elsewhere if it 
   const slow = await later(["--on", "three", "touch ran"]);
   service.stop();
   assert.deepStrictEqual([slow.code, slow.out], [75, ""]);
-  assert.include(slow.said, "three is not ready yet. Nothing ran.");
+  assert.include(slow.said, "three is not ready yet. Run the same again in a minute.\naway: nothing ran");
   const plain = fs.realpathSync(path.join(home, ".."));
-  assert.include(away(["--on", "two", "touch ran"], plain).said, "it cannot go to two. Nothing ran.");
+  assert.include(away(["--on", "two", "touch ran"], plain).said, "it cannot go to two.\naway: nothing ran");
   for (const folder of [home, plain]) assert.isFalse(fs.existsSync(path.join(folder, "ran")));
   for (const wrong of [["--on"], ["--on", "../x", "true"], ["--on", "", "true"]]) assert.strictEqual(away(wrong).code, 75);
 }, 30_000);
@@ -1554,6 +1577,233 @@ it("brings the tools that were installed here, also later ones, and installs wha
   assert.strictEqual(there(), '[tools]\njq = "1.7"\n');
   assert.strictEqual(fs.readFileSync(log, "utf8"), "install\ninstall\n");
 }, 30_000);
+
+/** What apt knows about a machine: its packages, and which of them came along with another one. */
+const installed = (root: string, names: string[], along: string[] = []) => {
+  const text = (name: string, line: string) => `Package: ${name.replace(/:.*/u, "")}\n${line}\nArchitecture: ${name.split(":")[1] ?? "amd64"}\nVersion: 1\n\n`;
+  for (const [file, all] of [["dpkg/status", names.map((name) => text(name, "Status: install ok installed"))], ["apt/extended_states", along.map((name) => text(name, "Auto-Installed: 1"))]] as const) {
+    fs.mkdirSync(path.dirname(path.join(root, file)), { recursive: true });
+    fs.writeFileSync(path.join(root, file), all.join(""));
+  }
+};
+/** What the image of this workspace had. */
+const list = (...names: string[]) => {
+  fs.mkdirSync(path.join(env.AWAY_APT!, "roamspace"), { recursive: true });
+  fs.writeFileSync(path.join(env.AWAY_APT!, "roamspace/packages"), `${names.join("\n")}\n`);
+};
+/** An apt there, which knows only these. The answer is what it was asked since the last time. */
+const apt = (known: string, more = "") => {
+  const [log, status] = [path.join(home, "../apt-log"), path.join(there, "apt/dpkg/status")];
+  script("docker", `shift 3; export AWAY_PREFIX="${there}" AWAY_APT="${there}/apt"; exec "$@"`);
+  script("sudo", `shift; echo "$*" >> "${log}"`);
+  script("apt-cache", `printf '%s\\n' ${known}`);
+  script("apt-get", `[[ " $* " != *" update "* ]] || { echo update >> "${log}"; echo "Err:1 https://dl.google.com/linux stable InRelease"; [ ! -e "${there}/offline" ] || echo "Err:2 http://archive.ubuntu.com/ubuntu resolute InRelease"; exit 100; }
+[[ " $* " = *" --no-remove "* ]] || { echo "this can remove something" >&2; exit 100; }
+while [ "$1" != -- ]; do shift; done; shift; echo "$*" >> "${log}"; ${more}
+for one; do printf 'Package: %s\\nStatus: install ok installed\\nArchitecture: amd64\\n\\n' "$one" >> "${status}"; done`);
+  return () => {
+    const asked = fs.existsSync(log) ? fs.readFileSync(log, "utf8") : "";
+    fs.rmSync(log, { force: true });
+    return asked;
+  };
+};
+const REPAIR = "dpkg --force-confold --configure -a\n";
+/** For what is tried again after an hour. */
+const hourLater = () => {
+  const then = new Date(Date.now() - 61 * 60_000);
+  fs.utimesSync(path.join(env.AWAY_STORE!, "packages-failed"), then, then);
+};
+
+it("installs the packages there that this workspace has too, once for each machine", () => {
+  installed(path.join(there, "apt"), ["git", "curl"]);
+  installed(env.AWAY_APT!, ["git", "libuv1", "cmake", "g++"], ["libuv1"]);
+  list("git");
+  const asked = apt("cmake g++ ninja-build");
+  setup(`grep -c cmake "${there}/apt/dpkg/status" > dist`);
+  // Before all else, because a setup can need them.
+  const first = away(["cat dist"]);
+  assert.deepStrictEqual([first.code, first.out], [0, "1"], first.said);
+  assert.include(first.said, "installs them there first, once: cmake g++.");
+  assert.strictEqual(asked(), `${REPAIR}cmake g++\n`);
+  assert.notInclude(away(["true"]).said, "packages");
+  // Nor in another project, but later ones do come.
+  const second = path.join(home, "../second");
+  git("clone", "-q", home, second);
+  assert.notInclude(away(["true"], fs.realpathSync(second)).said, "packages");
+  installed(env.AWAY_APT!, ["git", "cmake", "ninja-build"]);
+  assert.include(away(["true"]).said, "once: ninja-build.");
+  assert.strictEqual(asked(), `${REPAIR}ninja-build\n`);
+});
+
+it("sends a list of packages that is too long for an argument, and does without one there that takes none", () => {
+  installed(path.join(there, "apt"), ["git"]);
+  const many = Array.from({ length: 5000 }, (_, i) => `a-package-with-a-long-name-${i}`);
+  installed(env.AWAY_APT!, ["git", ...many]);
+  list("git");
+  const asked = apt("git", "");
+  script("apt-cache", `cat "${env.AWAY_APT}/roamspace/known"`);
+  fs.writeFileSync(path.join(env.AWAY_APT!, "roamspace/known"), "git\n");
+  const { code, out, said } = away(["cat a.txt"]);
+  assert.deepStrictEqual([code, out], [0, "one"], said.slice(0, 1000));
+  assert.include(said, "a-package-with-a-long-name-79 and 4920 more");
+  assert.isBelow(said.length, 10_000);
+  assert.strictEqual(asked(), `${REPAIR}update\n`);
+  // It goes there only when it changed.
+  const calls = () => fs.readFileSync(path.join(home, "../calls"), "utf8").match(/--there packages/gu)?.length;
+  away(["true"]);
+  assert.strictEqual(calls(), 1);
+  // An older version there.
+  installed(env.AWAY_APT!, ["git", "cmake"]);
+  script("away", `[ "$2" != packages ] || { echo "TypeError: there[mode] is not a function" >&2; exit 1; }; exec "${process.execPath}" "${AWAY}" "$@"`);
+  const one = away(["cat a.txt"]);
+  assert.deepStrictEqual([one.code, one.out], [0, "one"], one.said);
+  assert.notInclude(one.said, "cmake");
+  const none = away(["no-such-program"]);
+  assert.strictEqual(none.code, 127);
+  assert.include(none.said, "one takes no packages of this workspace, because its roamspace is older or the list did not get there.");
+  assert.include(none.said, "`away sudo apt-get install -y <package>`");
+  script("away", `exec "${process.execPath}" "${AWAY}" "$@"`);
+  assert.include(away(["true"]).said, "once: cmake.");
+});
+
+it("asks only for exact names, and again after an hour for one that Ubuntu does not have", () => {
+  installed(path.join(there, "apt"), ["git"]);
+  // Apt would take the second for "remove git", and the third for a pattern.
+  installed(env.AWAY_APT!, ["git", "git-", "app+1", "cmake", "wine32:i386"]);
+  list("git");
+  const asked = apt("git cmake");
+  const first = away(["cat a.txt"]);
+  assert.deepStrictEqual([first.code, first.out], [0, "one"], first.said);
+  assert.include(first.said, "not installed there: git- app+1 wine32:i386. Commands run without that, and this tries it again in an hour. Ubuntu does not have git- app+1 wine32:i386: install that there with `away` from its own source");
+  // The others are there, and nobody waits for these again.
+  assert.strictEqual(asked(), `${REPAIR}update\ncmake\n`);
+  assert.notInclude(away(["true"]).said, "packages");
+  assert.include(away(["exit 3"]).said, "that machine does not: git- app+1 wine32:i386. If the command needs one: `away sudo apt-get install -y <package>`.");
+  assert.strictEqual(asked(), "");
+  // Its lists had arrived only partly, or someone added a source.
+  hourLater();
+  apt("git cmake app+1");
+  away(["true"]);
+  assert.strictEqual(asked(), `${REPAIR}update\napp+1\n`);
+});
+
+it("installs the others if one package fails, and tries that one again after an hour", () => {
+  installed(path.join(there, "apt"), ["git"]);
+  installed(env.AWAY_APT!, ["git", "cmake", "broken", "meson"]);
+  list("git");
+  const asked = apt("cmake broken meson", '[[ " $* " != *" broken "* ]] || { echo "E: broken has a conflict" >&2; exit 100; }');
+  const first = away(["cat a.txt"]);
+  assert.deepStrictEqual([first.code, first.out], [0, "one"], first.said);
+  assert.match(first.said, /not installed there: broken\. Commands run without that, and this tries it again in an hour\. .*broken has a conflict/u);
+  assert.notInclude(first.said, "Ubuntu does not have");
+  assert.strictEqual(asked(), `${REPAIR}cmake broken meson\nupdate\ncmake\nbroken\nmeson\n`);
+  assert.notInclude(away(["true"]).said, "packages");
+  assert.strictEqual(asked(), "");
+  hourLater();
+  apt("cmake broken meson");
+  assert.include(away(["true"]).said, "once: broken.");
+  assert.strictEqual(asked(), `${REPAIR}broken\n`);
+  assert.notInclude(away(["exit 1"]).said, "packages");
+});
+
+it("without a connection, or without an answer from apt, does not try packages one by one, and forgets none of them", () => {
+  installed(path.join(there, "apt"), ["git"]);
+  installed(env.AWAY_APT!, ["git", "cmake", "meson"]);
+  list("git");
+  fs.writeFileSync(path.join(there, "offline"), "");
+  // Without its lists, apt knows no package at all.
+  const asked = apt("");
+  const first = away(["cat a.txt"]);
+  assert.deepStrictEqual([first.code, first.out], [0, "one"], first.said);
+  assert.include(first.said, "not installed there: cmake meson. Commands run without that, and this tries it again in an hour. The newest lists of packages did not arrive.");
+  assert.strictEqual(asked(), `${REPAIR}update\n`);
+  hourLater();
+  apt("cmake meson", 'echo "E: Failed to fetch: Temporary failure resolving" >&2; exit 100;');
+  assert.include(away(["true"]).said, "not installed there: cmake meson.");
+  assert.strictEqual(asked(), `${REPAIR}cmake meson\nupdate\n`);
+  hourLater();
+  fs.rmSync(path.join(there, "offline"));
+  apt("cmake meson");
+  script("apt-cache", 'echo "E: The package cache file is corrupted" >&2; exit 100');
+  const { said } = away(["true"]);
+  assert.include(said, "The package cache file is corrupted");
+  assert.notInclude(said, "Ubuntu does not have");
+  assert.strictEqual(asked(), `${REPAIR}update\n`);
+  hourLater();
+  apt("cmake meson");
+  assert.notInclude(away(["true"]).said, "not installed");
+  assert.strictEqual(asked(), `${REPAIR}cmake meson\n`);
+});
+
+it("stops an installation that does not end, says meanwhile that it goes on, and then runs the command", () => {
+  installed(path.join(there, "apt"), ["git"]);
+  installed(env.AWAY_APT!, ["git", "cmake", "meson"]);
+  list("git");
+  const asked = apt("cmake meson", "exec sleep 60;");
+  Object.assign(env, { AWAY_SETUP_MS: "3000", AWAY_ALIVE_MS: "200" });
+  const { code, out, said } = away(["cat a.txt"]);
+  assert.deepStrictEqual([code, out], [0, "one"], said);
+  assert.include(said, "still installing packages there…");
+  assert.include(said, "not installed there: cmake meson.");
+  assert.include(said, "It did not end in time.");
+  // The limit is for all of them together.
+  assert.strictEqual(asked(), `${REPAIR}cmake meson\n`);
+});
+
+it("does not install all that an older system has, and says so once, and each time that a command is not there", () => {
+  installed(path.join(there, "apt"), ["git", "curl"]);
+  const asked = apt("mousepad cmake");
+  installed(env.AWAY_APT!, ["git", "curl", "cmake", "libssl-dev", "coreutils-from-gnu", "mousepad"]);
+  assert.include(away(["true"]).said, "once: mousepad.");
+  const lacking = "this workspace has these packages, and that machine does not: cmake libssl-dev. If the command needs one: `away sudo apt-get install -y <package>`.";
+  assert.include(away(["exit 1"]).said, lacking);
+  assert.notInclude(away(["exit 1"]).said, "libssl-dev");
+  assert.include(away(["no-such-program"]).said, lacking);
+  assert.strictEqual(asked(), `${REPAIR}mousepad\n`);
+  // A newer system says itself what its image had. There, someone chose cmake, and another image can have less than git.
+  list("curl", "git", "libssl-dev");
+  const newer = away(["exit 1"]).said;
+  assert.include(newer, "once: cmake.");
+  fs.rmSync(path.join(env.AWAY_STORE!, "packages-told"));
+  assert.notInclude(away(["no-such-program"]).said, "libssl-dev");
+});
+
+it("installs packages once for two projects that start at the same time, and goes on when an agent stops waiting", async () => {
+  installed(path.join(there, "apt"), ["git"]);
+  installed(env.AWAY_APT!, ["git", "cmake"]);
+  list("git");
+  const asked = apt("cmake", `touch "${there}/began"; until [ -e "${there}/go" ]; do sleep 0.05; done;`);
+  const second = path.join(home, "../second");
+  git("clone", "-q", home, second);
+  const has = `grep -c cmake "${there}/apt/dpkg/status"`;
+  const first = spawn(process.execPath, [AWAY, "true"], { cwd: home, env, stdio: "ignore" });
+  await until(() => fs.existsSync(path.join(there, "began")));
+  first.kill("SIGTERM");
+  await new Promise((resolve) => first.on("close", resolve));
+  const heard = ["", ""];
+  const waiting = [later([has], home, (said) => (heard[0] = said)), later([has], fs.realpathSync(second), (said) => (heard[1] = said))];
+  await until(() => heard.every((said) => said.includes("packages that are not there yet")));
+  // The first one still has the lock, and the other project waits for it.
+  await until(() => Number(spawnSync("pgrep", ["-fc", `flock --close ${env.AWAY_STORE}/packages.lock`], { encoding: "utf8" }).stdout) >= 2);
+  fs.writeFileSync(path.join(there, "go"), "");
+  for (const { code, out, said } of await Promise.all(waiting)) assert.deepStrictEqual([code, out], [0, "1"], said);
+  assert.strictEqual(asked(), `${REPAIR}cmake\n`);
+});
+
+it("installs new packages while another command runs in the same copy, and runs beside it", async () => {
+  installed(path.join(there, "apt"), ["git"]);
+  installed(env.AWAY_APT!, ["git"]);
+  list("git");
+  apt("cmake");
+  const first = later([`touch "${there}/began"; until [ -e "${there}/go" ]; do sleep 0.05; done`]);
+  await until(() => fs.existsSync(path.join(there, "began")));
+  installed(env.AWAY_APT!, ["git", "cmake"]);
+  // It ends while the first one still runs.
+  const second = await later([`grep -c cmake "${there}/apt/dpkg/status"; touch "${there}/go"`]);
+  assert.deepStrictEqual([second.code, second.out], [0, "1"], second.said);
+  assert.notInclude(second.said, "waiting for another command");
+  assert.strictEqual((await first).code, 0);
+});
 
 it("runs the Setup action also if a tool cannot be installed, and says why", () => {
   script("mise", 'case "$1" in ls) echo "x  1 (missing)";; install) echo "no such tool"; exit 5;; esac');
@@ -1637,7 +1887,7 @@ it("asks for a free machine of the owner when this one is overloaded, and waits 
   service.stop();
   // What the user did not want does not come back by itself.
   const ending = serve([[{ state: "working" }, { state: "done", text: "It is over." }]]);
-  await later(["--stop-renting"]);
+  await later(["--stop"]);
   assert.notInclude((await later(["true"])).said, "overloaded");
   ending.stop();
   assert.deepStrictEqual(ending.asked.map((one) => one.ask), ["stop"]);
@@ -1661,3 +1911,190 @@ it("says that this machine is overloaded, but not every time", () => {
   assert.notInclude(away(["true"]).said, "overloaded");
 });
 
+it("goes to a rented machine only by name, and says how", async () => {
+  const two = addMachine("two");
+  fs.rmSync(path.join(dir, "own"));
+  // This project used the rented one last, and still does not go there by itself.
+  assert.include(away(["touch dist"]).said, "ran on two for");
+  assert.include(away(["--on", "one", "true"]).said, "ran on the rented machine one for");
+  assert.strictEqual(away(["ls dist"]).out, "dist");
+  fs.rmSync(two.door, { recursive: true });
+  const here = away(["--back", "a.txt", "pwd", "it's"], path.join(home, "sub"));
+  assert.strictEqual(here.out, path.join(home, "sub"), here.said);
+  assert.include(here.said, "this runs here. one is rented, so its provider sees what goes there. To use it: away --on one --back a.txt pwd 'it'\\''s'");
+  assert.isFalse(fs.existsSync(path.join(there, home, "..", "ran")));
+  const [, same] = /To use it: (.*)$/mu.exec(here.said)!;
+  assert.strictEqual(spawnSync("bash", ["-c", same!], { cwd: path.join(home, "sub"), env, encoding: "utf8" }).stdout.trim(), copy("sub"));
+  // One line, whatever the command is.
+  assert.include(away(["echo 1\necho 2"]).said, "To use it: away --on one <the same>\n".trim());
+  // Nor from a folder without Git, and it says what is needed.
+  const plain = path.join(env.AWAY_PROJECTS!, "plain");
+  fs.mkdirSync(plain, { recursive: true });
+  assert.include(away(["true"], plain).said, "To run it on one, add --on with that name, and name what it needs with --send.");
+  // It is no reason to leave a machine of the owner alone.
+  overload();
+  const service = serve([]);
+  assert.include((await later(["true"])).said, "this machine is overloaded");
+  await until(() => service.asked.length === 1);
+  service.stop();
+  assert.deepInclude(service.asked[0], { ask: "borrow" });
+  // An older system here has a package that is not there.
+  installed(path.join(there, "apt"), ["git"]);
+  installed(env.AWAY_APT!, ["git", "cmake"]);
+  apt("");
+  assert.include(away(["--on", "one", "no-such-program"]).said, "not: cmake. If the command needs one: `away --on one sudo apt-get install -y <package>`");
+});
+
+it("says in its last line what came of it, and whether to run it again", async () => {
+  const last = ({ said }: { said: string }) => said.trim().split("\n").at(-1)!;
+  const itself = away(["exit 75"]);
+  assert.strictEqual(itself.code, 75);
+  assert.match(last(itself), /^away: ran on one for \d+ s, exit code 75\. That is from the command itself\.$/u);
+  assert.match(last(away(["true"])), /^away: ran on one for \d+ s, exit code 0\.$/u);
+  const nothing = away(["--send", "dist/none", "true"]);
+  assert.strictEqual(nothing.code, 75);
+  assert.strictEqual(nothing.said, "away: dist/none does not exist.\naway: nothing ran, and nothing here changed. Solve that and run it again, or run it without `away`.");
+  const worked = away(["--back", "sub", "echo x > sub/new; ln -s x sub/link; ln -s x sub/other"]);
+  assert.strictEqual(worked.code, 75);
+  assert.match(last(worked), /^away: ran on one for \d+ s, exit code 0\. The command worked and need not run again, but 2 files stayed there: see above\.$/u);
+  const failed = away(["--back", "sub", "ln -s x sub/more; exit 3"]);
+  assert.strictEqual(failed.code, 3);
+  assert.match(last(failed), /exit code 3\. That is from the command itself\. Also, \d files? stayed there: see above\.$/u);
+  hostile({ packed: "echo hello" });
+  const none = away(["--back", "sub", "true"]);
+  assert.strictEqual(none.code, 75);
+  assert.match(last(none), /The command worked and need not run again, unless you need its files, but none of its files came back: see above\.$/u);
+  // Stopped from here.
+  const child = spawn(process.execPath, [AWAY, "echo up; sleep 60"], { cwd: home, env });
+  let said = "";
+  child.stderr.on("data", (data) => (said += data));
+  await new Promise((resolve) => child.stdout.on("data", resolve));
+  child.kill("SIGTERM");
+  assert.strictEqual(await new Promise((resolve) => child.on("close", resolve)), 143);
+  assert.include(last({ said }), "nobody knows how far the command got");
+  // Without another machine, a command that works says nothing more than where it runs.
+  fs.rmSync(path.join(dir, "ssh_config"));
+  assert.strictEqual(last(away(["exit 75"])), "away: ran here, exit code 75. That is from the command itself.");
+  assert.strictEqual(away(["true"]).said.split("\n").length, 1);
+});
+
+it("puts a file beside the one that changed here, and writes nothing else", () => {
+  write("dist/report.pdf", "old\n");
+  fs.chmodSync(path.join(home, "dist/report.pdf"), 0o600);
+  const here = (file: string, text = "here") => `echo ${text} > '${home}/${file}'`;
+  const command = `echo there > dist/report.pdf; chmod +x dist/report.pdf; echo there > a.txt; echo there > sub/both; ${here("dist/report.pdf")}; ${here("a.txt")}; ${here("sub/both")}`;
+  const one = away(["--send", "dist", "--back", "dist", "--back", "a.txt", "--back", "sub", command]);
+  assert.strictEqual(one.code, 75);
+  for (const file of ["dist/report.pdf", "a.txt", "sub/both"]) {
+    assert.strictEqual(read(file) + read(`${file}.from-one`), "here\nthere\n");
+    assert.include(one.said, `${file} changed here meanwhile. The one of the command is in ${file}.from-one\n`);
+  }
+  // It can be as private as the one here, and nothing starts it.
+  assert.strictEqual(fs.statSync(path.join(home, "dist/report.pdf.from-one")).mode & 0o777, 0o600);
+  assert.match(one.said, /need not run again, but 3 files came beside yours: see above\.$/u);
+  assert.include(one.said, "they also go along with the next command");
+  assert.strictEqual(away(["cat a.txt a.txt.from-one"]).out, "here\nthere");
+  // The same result is there already. Another one gets its own name, and nothing here is ever replaced.
+  for (const [text, name] of [["there", "a.txt.from-one"], ["other", "a.txt.from-one-2"]] as const) {
+    const next = away(["--back", "a.txt", `echo ${text} > a.txt; ${here("a.txt", `edit-${text}`)}`]);
+    assert.include(next.said, `The one of the command is in ${name}\n`);
+    assert.strictEqual(read("a.txt") + read(name), `edit-${text}\n${text}\n`);
+  }
+  assert.strictEqual(read("a.txt.from-one"), "there\n");
+  // Not through a link that has that name.
+  const victim = path.join(home, "../victim");
+  fs.symlinkSync(victim, path.join(home, "sub/b.txt.from-one"));
+  away(["--back", "sub/b.txt", `echo there > sub/b.txt; ${here("sub/b.txt")}`]);
+  assert.isFalse(fs.existsSync(victim));
+  assert.strictEqual(read("sub/b.txt.from-one-2"), "there\n");
+  // One that was removed here does not come back under its name.
+  const gone = away(["--back", "sub/b.txt", `echo again > sub/b.txt; rm '${home}/sub/b.txt'`]);
+  assert.include(gone.said, "sub/b.txt changed here meanwhile. The one of the command is in sub/b.txt.from-one-3");
+  assert.isFalse(fs.existsSync(path.join(home, "sub/b.txt")));
+});
+
+it("puts nothing beside what can start programs or hold secrets, a link, or what would not come back anyway", () => {
+  const files = [".env.test", ".husky/pre-commit", "dist/server.key"];
+  for (const file of files) write(file, "old\n");
+  write("sub/dist/cache", "old\n");
+  const all = [...files, "sub/dist/cache"];
+  const { code, said } = away([
+    ...files.flatMap((file) => ["--send", file, "--back", file]), "--back", "sub",
+    `mkdir -p sub/dist; ${all.map((file) => `echo there > ${file}; echo here > '${home}/${file}'`).join("; ")}`,
+  ]);
+  assert.strictEqual(code, 75);
+  for (const file of files) assert.include(said, `not brought back: ${file} changed here meanwhile. To get it, first remove it here.`);
+  for (const file of all) assert.strictEqual(read(file), "here\n");
+  const long = "x".repeat(250);
+  write(`dist/${long}`, "old\n");
+  assert.include(away(["--send", "dist", "--back", "dist", `echo there > dist/${long}; echo here > '${home}/dist/${long}'`]).said, `not brought back: dist/${long} changed here meanwhile`);
+  fs.rmSync(path.join(home, "sub/b.txt"));
+  const link = away(["--back", "sub/b.txt", `echo there > sub/b.txt; ln -s ../a.txt '${home}/sub/b.txt'`]);
+  assert.include(link.said, "sub/b.txt changed here meanwhile. To get it, first remove it here.");
+  assert.strictEqual(read("a.txt"), "one\n");
+  const left = fs.readdirSync(home, { recursive: true }).map(String).filter((file) => file.includes(".from-"));
+  assert.deepStrictEqual(left, []);
+});
+
+it("gives a command a variable from here, and shows its value to nobody", async () => {
+  // Every program that starts, on both sides, with its arguments.
+  const log = path.join(home, "../programs");
+  for (const name of ["ssh", "docker", "enter", "away"]) {
+    const file = path.join(bin, name);
+    fs.writeFileSync(file, fs.readFileSync(file, "utf8").replace("\n", `\nprintf '%s ' "$0" "$@" >> "${log}"; for one in "$@"; do base64 -d <<< "\${one##* }" >> "${log}" 2> /dev/null; done\n`));
+  }
+  const value = "s3cret 'of\nthe \u00e9 user'";
+  Object.assign(env, { TOKEN: value, EMPTY: "", OTHER: "stays" });
+  const { code, out, said } = away(["--env", "TOKEN", "--env=EMPTY", 'printf "%s|%s|%s" "$TOKEN" "${EMPTY-unset}" "${OTHER-unset}"']);
+  // Both ends share the variables of this test, except those that the other end does not get.
+  assert.strictEqual(code, 0, said);
+  assert.isTrue(out.startsWith(`${value}||`), out);
+  const seen = fs.readFileSync(log, "utf8");
+  assert.include(seen, "TOKEN");
+  assert.notInclude(seen + said, "s3cret");
+  const kept = [env.AWAY_DIR!, path.join(there, "store")].flatMap((folder) => fs.readdirSync(folder, { recursive: true }).map((one) => path.join(folder, String(one))));
+  for (const file of kept) if (fs.statSync(file, { throwIfNoEntry: false })?.isFile()) assert.notInclude(fs.readFileSync(file, "utf8"), "s3cret", file);
+  // It can still be stopped, and brings back files.
+  assert.strictEqual(away(["--env", "TOKEN", "--back", "sub", 'printf %s "$TOKEN" > sub/token']).code, 0);
+  assert.strictEqual(read("sub/token"), value);
+  const child = spawn(process.execPath, [AWAY, "--env", "TOKEN", "echo $$ > pid; echo up; sleep 60"], { cwd: home, env });
+  await new Promise((resolve) => child.stdout.on("data", resolve));
+  child.kill("SIGTERM");
+  assert.strictEqual(await new Promise((resolve) => child.on("close", resolve)), 143);
+  for (const [name, why] of [["TOKEN=1", "only the name"], ["", "only the name"], ["NOT_THERE", "NOT_THERE is not set here"]] as const) {
+    const wrong = away(["--env", name, "touch ran"]);
+    assert.strictEqual(wrong.code, 75);
+    assert.include(wrong.said, why);
+  }
+  // Here, it has them all.
+  fs.rmSync(path.join(dir, "ssh_config"));
+  assert.strictEqual(away(["--env", "TOKEN", 'printf %s "$TOKEN"']).out, value);
+});
+
+it("gives a variable only to a command that names it", () => {
+  // The other end has an environment of its own.
+  script("docker", `shift 3; exec env -u TOKEN AWAY_PREFIX="${there}" "$@"`);
+  env.TOKEN = "x";
+  assert.strictEqual(away(['echo "${TOKEN-unset}"']).out, "unset");
+  assert.strictEqual(away(["--env", "TOKEN", 'echo "${TOKEN-unset}"']).out, "x");
+  assert.strictEqual(away(['echo "${TOKEN-unset}"']).out, "unset");
+});
+
+it("says once that a new copy without a setup may need packages", () => {
+  const hint = "this copy is new, and the project has no Setup action in t3.json. Packages may have to be installed there first, with: away <install command>";
+  assert.include(away(["true"]).said, hint);
+  assert.notInclude(away(["true"]).said, "this copy is new");
+  const plain = path.join(env.AWAY_PROJECTS!, "plain");
+  fs.mkdirSync(plain, { recursive: true });
+  fs.writeFileSync(path.join(plain, "a.txt"), "a");
+  assert.include(away(["--send", ".", "true"], plain).said, hint);
+  assert.notInclude(away(["--send", ".", "true"], plain).said, "this copy is new");
+  git("worktree", "add", "-q", "../tree", "-b", "other");
+  const tree = fs.realpathSync(path.join(home, "../tree"));
+  fs.writeFileSync(path.join(tree, "t3.json"), JSON.stringify({ scripts: [{ runOnWorktreeCreate: true, command: "true" }] }));
+  assert.notInclude(away(["true"], tree).said, "no Setup action");
+  // On a rented one, only with its name.
+  fs.rmSync(path.join(dir, "own"));
+  git("worktree", "add", "-q", "../rented", "-b", "rented");
+  assert.include(away(["--on", "one", "true"], fs.realpathSync(path.join(home, "../rented"))).said, "with: away --on one <install command>");
+});

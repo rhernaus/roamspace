@@ -31,6 +31,15 @@ export interface WorkspaceRuns {
   readonly total: number;
 }
 
+export interface Disk {
+  /** The same for all folders on it, also in other subvolumes and mounts. */
+  readonly id: string;
+  /** Where it is mounted, to name it to people. */
+  readonly at: string;
+  /** In bytes. */
+  readonly free: number;
+}
+
 /** Reads and copies a workspace's state directory from outside its container. */
 export class WorkspaceContents extends Context.Service<
   WorkspaceContents,
@@ -50,6 +59,8 @@ export class WorkspaceContents extends Context.Service<
     readonly create: (directory: string) => Effect.Effect<void, WorkspaceContentsError>;
     /** Fails if `create` would, in this folder. */
     readonly canCreate: (parent: string) => Effect.Effect<void, WorkspaceContentsError>;
+    /** Which disk a folder is on. Fails if this user may not look there. */
+    readonly disk: (directory: string) => Effect.Effect<Disk, WorkspaceContentsError>;
     /**
      * Where this user may delete subvolumes, a program in one workspace can delete those of others by their number,
      * without seeing them. Not if the folder that they are in cannot be written to.
@@ -102,6 +113,20 @@ const isOnBtrfs = (directory: string) => {
     return NodeFS.statfsSync(directory).type === BTRFS;
   } catch {
     return false;
+  }
+};
+/** Of Linux on x64. It opens a folder only to ask about it, which needs no right to read it. */
+const O_PATH = 0x200000;
+const diskOf = (directory: string): Disk => {
+  const { bavail, bsize } = NodeFS.statfsSync(directory);
+  const file = NodeFS.openSync(directory, O_PATH);
+  try {
+    const mount = /^mnt_id:\s*(\d+)$/mu.exec(NodeFS.readFileSync(`/proc/self/fdinfo/${file}`, "utf8"))![1]!;
+    const line = NodeFS.readFileSync("/proc/self/mountinfo", "utf8").split("\n").find((one) => one.startsWith(`${mount} `))!;
+    const [, , id, , at] = line.split(" ");
+    return { id: id!, at: at!.replace(/\\(\d{3})/gu, (_, code) => String.fromCharCode(parseInt(code, 8))), free: bavail * bsize };
+  } finally {
+    NodeFS.closeSync(file);
   }
 };
 const isSubvolume = (directory: string) => {
@@ -222,6 +247,8 @@ const make = Effect.gen(function* () {
     yield* Effect.ignore(fs.remove(probe, { recursive: true, force: true }));
     return yield* new WorkspaceContentsError({ detail: `${SETUP} Its mount option user_subvol_rm_allowed is missing.` });
   });
+  const disk = (directory: string) =>
+    Effect.try({ try: () => diskOf(directory), catch: (cause) => failed(`Could not look at the disk of ${directory}.`)(cause as Error) });
   const protect = (parent: string, open?: "open") =>
     Effect.suspend(() => (isOnBtrfs(parent) ? fs.chmod(parent, open === undefined ? 0o500 : 0o700) : Effect.void)).pipe(
       Effect.mapError((cause) => new WorkspaceContentsError({ detail: `Could not protect ${parent}. ${cause.message}`, cause })),
@@ -292,6 +319,7 @@ const make = Effect.gen(function* () {
     check,
     create,
     canCreate,
+    disk,
     protect,
     snapshot,
     mustBeWhole,

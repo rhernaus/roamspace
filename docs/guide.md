@@ -14,7 +14,7 @@
 ![Three steps: roamspace setup, roamspace create, and roamspace connect.](images/setup.svg)
 
 **You need** Linux x64 with Podman and `crun`, a systemd user session, `libatomic1`, 30 GB of free disk, and [a disk with
-btrfs](#a-disk-with-btrfs), which can be a file. The first start builds the workspace image of about 6 GB, which takes several
+btrfs](#a-disk-with-btrfs), which can be a file. The first start builds the workspace image of about 4.5 GB, which takes several
 minutes. A machine that only [lends](#run-commands-on-other-machines) needs no btrfs, and can have Docker instead.
 
 **1 and 2. Set up and create:**
@@ -145,7 +145,7 @@ does not.
 | Works | From anywhere | From your own tailnet, without a T3 account |
 | Notifications on your phone | Yes | No |
 | Run | `roamspace connect demo --for you@example.com` | `roamspace connect demo --tailscale` |
-| Then | In T3 Code: **Settings → your account picture → Manage account → T3 Connect**. Check the code and add it | Sign in with the first link, or pass `--auth-key <file>`. Then open the second link, to pair T3 Code |
+| Then | In T3 Code: **Settings → your account picture → Manage account → T3 Connect**. Check the code and add it | Sign in with the first link, or pass `--auth-key <file>`. Then open the second link, to pair T3 Code. It only shows links in a terminal, so that they do not end up in the chat of an agent |
 | Know | Each workspace counts as one machine in your T3 Connect plan | Needs [MagicDNS and HTTPS](https://tailscale.com/docs/how-to/set-up-https-certificates). Not with an *ephemeral* key. If its key expires, run the command again |
 
 **From T3 Connect to Tailscale:** run the Tailscale command as well. Then open **Settings → Environments → demo → Add
@@ -168,7 +168,7 @@ roamspace move demo my-server
 ```
 
 - `my-server` is a host from your SSH config, with its own hostname, that asks for no password. `machine add` shows the
-  name to use with `move`.
+  name to use with `move`. If the machine can only lend, it says what is missing.
 - **The new machine can read and change all your workspaces**, because it gets the storage's keys and the save key. With
   `--share-login`, it also gets your agents' API keys.
 - A move is refused while an agent works or waits for your answer. Running programs stop.
@@ -212,8 +212,8 @@ tar -c notes | ssh my-server '~/.local/bin/roamspace exec demo -- tar -x -C /sta
 
 Work goes on during a save: roamspace takes a snapshot of the workspace's disk, and uploads what changed.
 
-`roamspace save demo` shows the last save and any problem. If the storage cannot be reached, work goes on and saves resume
-later. Old saves stay there, so you can [get a file back](#get-a-file-or-folder-back). To limit how many, [delete old
+`roamspace save demo` shows until when the last save has your work, and any problem. If the storage cannot be reached, work goes
+on and saves resume later. Old saves stay there, so you can [get a file back](#get-a-file-or-folder-back). To limit how many, [delete old
 ones](#delete-old-saves).
 
 **Every file is saved and moves,** wherever it is in the workspace, also sign-ins. Only `/tmp` is not. Most caches are there, so
@@ -264,7 +264,7 @@ every hour. `roamspace thin --off` keeps all saves again.
 
 ### A disk with btrfs
 
-Each workspace has a disk of its own, with a system of about 5 GB. For that, `~/.roamspace/workspaces` has to be on btrfs. You set
+Each workspace has a disk of its own, with a system of about 4.5 GB. For that, `~/.roamspace/workspaces` has to be on btrfs. You set
 this up once per machine, with `sudo` and the package `btrfs-progs`. An extra disk is not needed: btrfs can be in a file on the disk
 that you have.
 
@@ -343,16 +343,27 @@ Agents put `away` in front of heavy commands. You can do the same in a T3 Code t
 
 | Command | What it does |
 | --- | --- |
-| `away pnpm test` | Runs on the machine that this project used last. Without an extra machine, it runs at home |
+| `away pnpm test` | Runs on the machine of yours that this project used last. If the workspace uses none, it runs at home |
 | `away --on my-server pnpm test` | Runs there, and gets that machine first if needed. Several can run at the same time |
-| `away --status` | Shows CPU, load over 1, 5 and 15 minutes, and memory of all machines, and which are free |
+| `away --on rented-large pnpm test` | Runs on a rented machine. Commands only go there by name |
+| `away --status` | Shows CPU, load over 1, 5 and 15 minutes, and memory of all machines, which are free, and what is left to rent for |
 | `away --back dist pnpm build` | Also brings back what changed in `dist` |
 | `away --send data python train.py` | Also sends `data`, which Git ignores |
+| `away --env NPM_TOKEN pnpm publish` | Gives the command this variable from home. Nobody sees its value in a list of processes or a log |
 | `away 'pnpm build && pnpm test'` | Use quotes for more than one command |
 
 Agents can use several machines at the same time, and several workspaces can use the same machine:
 
 ![Two workspaces on your machine. Agents in demo run a part of the tests on my-server, a part on old-pc and a build on a rented machine, all at the same time. Agents in site use my-server too. Each workspace has its own container there.](images/machines.svg)
+
+**The last line of `away` says what came of it**, and whether to run it again. Only a command that ran at home and worked has
+no such line. The exit code alone does not say it:
+
+| Exit code | What the last line says |
+| --- | --- |
+| 0 | It worked |
+| 75 | Nothing ran, or nobody knows how far it got, or it worked and not all files came back as asked |
+| Any, also 75 | The command itself ended with it |
 
 This is what happens with one command:
 
@@ -363,16 +374,23 @@ This is what happens with one command:
 ![Tracked files, new files and the Git history go along by themselves. What Git ignores, and new files with names such as .env, go only if you name them with --send. Nothing outside the project goes. The output comes back, and files that you name with --back.](images/files.svg)
 
 - **The first command** in a project sends its whole Git history. After that, only changes go.
-- **A copy gets the same tools:** those that you installed in the workspace with `mise use -g`, and those that the
-  project asks for, in files such as `rust-toolchain.toml` and `.nvmrc`.
+- **The machine gets the same software:** what was installed in the workspace with `apt-get` and `mise use -g`, before the
+  first command there. A copy also gets the tools that the project asks for, in files such as `rust-toolchain.toml` and `.nvmrc`.
+- **`away` names what it could not install,** such as a package that Ubuntu does not have. What npm, pip or uv installed in the
+  system does not go along. A workspace that was made with an older version has more software than other machines: `away` names
+  that when a command fails.
 - **A new copy sets itself up, once.** It runs the Setup action from
   [`t3.json`](https://github.com/pingdotgg/t3code/blob/main/docs/user/t3-json.md) (`runOnWorktreeCreate`). If there is
-  none, run the install with `away`. Do that again when packages change.
+  none, `away` says so once: then run the install with `away`. Do that again when packages change.
 - **Each machine has its own copy**, with what was installed there. So a project stays on one machine, unless `--on`
   says otherwise.
 - **Every command starts with your files as they are at home.** Commands in one project can wait for each other if
   files or the branch changed in between, or with `--back` or `--send`.
-- **A file that also changed at home stays as it is**, and nothing at home is ever removed.
+- **A file that also changed at home stays as it is**, and nothing at home is ever removed. With `--back`, the one of
+  the command comes beside it, such as `report.pdf.from-my-server`. That is a new file of the project, so it also goes
+  along with the next command until you remove it. Files that can start programs or hold secrets do not come beside
+  another one.
+- **Variables do not go along**, unless you name them with `--env`.
 - **When a machine ends, its copies are deleted**, with everything that you did not get with `--back`.
 - **`away` looks at names, not at contents.** It keeps new files such as `.env` or `*.pem` at home. A password in any
   other file goes along, and so does what was committed once.
@@ -392,7 +410,8 @@ roamspace machine lend --off   # to stop, also during a command
 ```
 
 Agents in all your workspaces can then use it, for free. If a workspace has no extra machine and its own one is
-overloaded, `away` gets the best free one by itself, for the next commands. It never rents by itself.
+overloaded, `away` gets the best free one by itself, for the next commands. It never rents by itself, and never uses a
+rented machine by itself.
 
 | | |
 | --- | --- |
@@ -433,6 +452,9 @@ roamspace burst demo --size large --hours 2   # or --on my-server instead of --s
 roamspace burst demo --stop                   # or --stop --on rented-large
 ```
 
+Then tell your agent to use it, such as "run the tests on rented-large". It runs `away --on rented-large pnpm test`. Agents
+also see it in `away --status`, and when a command runs at home while it is there.
+
 **Agents can rent only within a budget:**
 
 ```sh
@@ -441,8 +463,9 @@ roamspace cloud budget aws --month 5 --sizes c7i-flex.large,c7i.xlarge --for dem
 roamspace cloud budget --total 8 --for demo   # at most, for all providers together. To end that: --total none
 ```
 
-Agents rent with `away --rent default`, and use it with `away --on rented-default <command>`. Asking again for the same
-size gives the same machine, unless they add `--another`. [How that works](how-it-works.md#how-an-agent-gets-one)
+Agents see sizes and prices with `away --rent`, rent with `away --rent default`, and use it with
+`away --on rented-default <command>`. Asking again for the same size gives the same machine, unless they add `--another`.
+[How that works](how-it-works.md#how-an-agent-gets-one)
 
 | | You, with `burst` | Agents, with `--rent` |
 | --- | --- | --- |
@@ -453,13 +476,15 @@ size gives the same machine, unless they add `--another`. [How that works](how-i
 
 - **If it goes over the budget or the maximum,** the agent asks you with a card in the chat, such as **Approve $0.41 for
   c7i.xlarge at aws, 2 h (K7QF)**. That is for this one machine. If you see no card, type `approve $0.41 K7QF`. A size or number
-  of hours that you did not allow needs another budget. [How that works](how-it-works.md#how-an-agent-gets-one)
+  of hours that you did not allow needs another budget. Did your agent delegate the work to another thread? Then you can
+  answer in both. [How that works](how-it-works.md#how-an-agent-gets-one)
 - **`--for demo,site`** gives each workspace this budget for itself. `roamspace cloud budget` shows all budgets, what
   agents rented and what it cost. Months are in UTC, and a rental that goes past the end of one counts in full in both.
 - **To stop it,** use `roamspace cloud budget --off`, or name a provider, or add `--for demo` for one workspace. What
   agents rented is then deleted, also during a command.
-- **The provider sees the projects that go there**, with their Git history. Agents with a budget send them without
-  asking you. So keep a project that must stay on your machines in a workspace for which nobody rents.
+- **The provider sees the projects that go there**, with their Git history. A project only goes there if a command names
+  the rented machine, with `--on`. But agents can do that without asking you. So keep a project that must stay on your
+  machines in a workspace for which nobody rents.
 - **The budget is no limit on your bill.** It counts the price per hour of what agents rent, not taxes, the plan, or
   your own `burst`. At AWS and Google, data that leaves the machine can cost extra. Check the provider's dashboard
   now and then. Agents only rent at Boat while it cannot charge for extra starts. Boat's own tool turns that off:
@@ -565,9 +590,10 @@ Command:    truncate -s 0 /var/log/shop/debug.log
 
 `roamspace relay demo` shows what was asked, what the second AI said, and what you decided.
 
-- **What you asked for** is what you wrote in the thread until then, and what you gave to `roamspace relay`. The last
-  words count most. "Yes" agrees to what the agent proposed right before it, once, and to no more. Your answer on a
-  question card counts too, and the question on it counts as the agent's words.
+- **What you asked for** is what you wrote until then in the thread, or in the one that delegated the work to it, and
+  what you gave to `roamspace relay`. The last words count most. "Yes" agrees to what the agent proposed right before
+  it, once, and to no more. Your answer on a question card counts too, and the question on it counts as the agent's
+  words.
 - **A command that you asked for also runs by itself if its risk is high.** Is that not what you want? Choose `e`.
 - **The second AI can be wrong**, and it never sees output. It is Claude Code in the workspace, with your sign-in.
   Without a sign-in, everything needs your approval.
@@ -659,12 +685,12 @@ packages, change files in `/etc` and start services, as on a computer of their o
 | **Other running programs** | Gone. An agent hears that when you go on with its thread |
 | **Long jobs** with `systemd-run --user` | Gone too, but what they printed is in `/state/logs` |
 
-- **A command that is not there** says how to get it. About 45 well-known tools, such as `kubectl` and `terraform`, are
-  installed at their first use.
-- **It has a system of its own,** which updates itself with `apt`. A new roamspace version brings new versions of roamspace's own
+- **The image has only the basics.** Agents install what your project needs, such as Go, `cmake` or Postgres, and it stays. A
+  command that is not there says how to get it.
+- **It has a system of its own,** which gets [security fixes by itself](#automatic-updates). A new roamspace version brings new versions of roamspace's own
   programs and T3 Code, and changes nothing else in it.
 - **Did an agent break the system?** Then [get the files back](#get-a-file-or-folder-back) from a save of before that.
-- **Other machines do not have these changes.** There, use `away sudo apt-get install -y <package>`.
+- **Other machines get the packages too,** when [a command goes there](#what-goes-along), but not other changes.
 
 ## Docker in a workspace
 
@@ -707,9 +733,10 @@ A workspace updates itself while it runs, so that you do not have to:
 
 | What | When |
 | --- | --- |
-| **The system**, also Chrome while it is not open | Each day |
+| **Security fixes of Ubuntu**, and Google Chrome while it is not open | Each day |
 | **Claude Code, Codex and OpenCode** | Each hour, but not while that agent runs |
 | **roamspace** | Never by itself. An agent tells you about a new version, and you run `roamspace update` on the machine |
+| **All other packages and tools** | Never by themselves. An agent hears once a day what waits, and can install it or tell you |
 | **T3 Code** | [When you choose](updates.md#t3-code-in-a-workspace) |
 
 To turn this off for a workspace, run `touch /state/no-updates` in it.
@@ -721,8 +748,8 @@ roamspace status    # where each workspace runs, its last save and any problem. 
 roamspace doctor
 ```
 
-`doctor` checks this machine and the workspaces on it, changes nothing, and says what to do about each problem. Agents can run
-`workspace-doctor`. See also the [known problems](known-problems.md).
+`doctor` checks this machine, each disk that roamspace uses, and the workspaces on it. It changes nothing, and says what to do
+about each problem. Agents can run `workspace-doctor`. See also the [known problems](known-problems.md).
 
 The service `roamspace` on each machine runs `roamspace run`, which keeps the workspaces running and saves them. Its log is in
 `journalctl --user -u roamspace`.
@@ -742,7 +769,7 @@ after the change is still at the old moment, because T3 Code planned that one al
 
 ## Your own image
 
-For what is not in Ubuntu, or if commands on other machines need it too, start from the image that roamspace built (`podman images localhost/roamspace`):
+For what is not in Ubuntu, or takes long to install on each other machine, start from the image that roamspace built (`podman images localhost/roamspace`):
 
 ```dockerfile
 FROM localhost/roamspace:<tag>
