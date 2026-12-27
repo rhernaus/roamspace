@@ -354,7 +354,7 @@ it("starts nothing that the policy forbids while a package installs, and does no
 });
 
 it("says how to get a command that is not there, and installs nothing", () => {
-  write("lib/commands", "dot graphviz\ncargo cargo\ncargo rustup\ngofmt golang-go\nact artemis\npsql postgresql-client-common\ngsutil gsutil\n");
+  write("lib/commands", "dot graphviz\ncargo cargo\ncargo rustup\ngofmt golang-go\nact artemis\npsql postgresql-client-common\npg_dump postgresql-client-common\npg_createcluster postgresql-common\ngsutil gsutil\n");
   write("lib/descriptions", "artemis\tgenome browser\nrustup\tthe installer of Rust\n");
   program("mise", `[ "$1 $2" = "registry --" ] || { touch "${home}/installed"; exit; }; case $3 in go | rust | kubectl | act | gcloud) ;; *) exit 1 ;; esac`);
   const missing = (name: string) => {
@@ -370,7 +370,11 @@ it("says how to get a command that is not there, and installs nothing", () => {
     ["gofmt", "Install it with: apt-get install -y golang-go, or: mise use -g go"],
     ["rustfmt", "Install it with: mise use -g rust"],
     ["psql", "Install it with: apt-get install -y postgresql-client"],
+    ["pg_dump", "Install it with: apt-get install -y postgresql-client"],
+    ["pg_createcluster", "Install it with: apt-get install -y postgresql"],
     ["pg_ctl", "Install it with: apt-get install -y postgresql. Then it is in /usr/lib/postgresql/18/bin"],
+    ["postgres", "Install it with: apt-get install -y postgresql. Then it is in /usr/lib/postgresql/18/bin"],
+    ["initdb", "Install it with: apt-get install -y postgresql. Then it is in /usr/lib/postgresql/18/bin"],
     ["gsutil", "Install it with: mise use -g gcloud"],
   ] as const)
     assert.strictEqual(missing(name), hint);

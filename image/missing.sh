@@ -1,11 +1,13 @@
 #!/bin/bash
 # A command that is not there. This only says how to get it.
 name=$1 tool=$1 lib=/opt/roamspace/lib where=
-packages=$(awk -v name="$name" '$1 == name {print $2}' $lib/commands 2> /dev/null | head -n 4)
+# In the two of Postgres, there are only wrappers for the real programs.
+packages=$(awk -v name="$name" '$1 == name {print $2}' $lib/commands 2> /dev/null | head -n 4 | sed 's/^\(postgresql\(-client\)\?\)-common$/\1/')
+case $name:$packages in
+  # Ubuntu names no package for these, because they are not in PATH.
+  initdb: | postgres: | pg_*:) packages=postgresql where=". Then it is in /usr/lib/postgresql/18/bin" ;;
+esac
 case $name in
-  # Ubuntu names a package here that has only a wrapper, or none.
-  psql) packages=postgresql-client ;;
-  initdb | pg_ctl) packages=postgresql where=". Then it is in /usr/lib/postgresql/18/bin" ;;
   # This one of Ubuntu is for telephones.
   gsutil) tool=gcloud packages= ;;
   # Where mise has another name for it.
