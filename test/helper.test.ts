@@ -420,21 +420,33 @@ it("`docker` in a workspace waits for the engine, or says what is wrong", async 
   const at = (name: string) => path.join(root, name);
   const script = fs.readFileSync("image/docker.sh", "utf8").replace("/opt/roamspace/docker/docker", at("real")).replace("/tmp/docker.sock", at("docker.sock")).replace("/run/away/out/docker", at("state"));
   fs.writeFileSync(at("docker"), script, { mode: 0o755 });
-  fs.writeFileSync(at("real"), '#!/bin/sh\necho "real $*"\n', { mode: 0o755 });
+  // Only `ps` and `run` need the engine, and `run` can also fail for another reason.
+  fs.writeFileSync(at("real"), '#!/bin/sh\necho "real $*"\ncase "$*" in *ps*) exit 1 ;; *run*) exit 125 ;; esac\n', { mode: 0o755 });
+  const ours = `unix://${at("docker.sock")}`;
   const run = (state: string | null, ...args: string[]) => {
     if (state === null) fs.rmSync(at("state"), { force: true });
     else fs.writeFileSync(at("state"), `${state}\n`);
-    const { stdout, stderr, status } = spawnSync(at("docker"), args, { encoding: "utf8", env: { ...process.env, DOCKER_HOST: `unix://${at("docker.sock")}` } });
+    // It gives up at once, so that a test which waits in vain ends.
+    const { stdout, stderr, status } = spawnSync(at("docker"), args, { encoding: "utf8", timeout: 10_000, env: { ...process.env, DOCKER_HOST: args.includes("elsewhere") ? "ssh://elsewhere" : ours } });
     return [status, `${stdout}${stderr}`.trim()];
   };
   assert.deepStrictEqual(run("off", "--version"), [0, "real --version"]);
   // Such as in a container on a machine that lends.
-  assert.deepStrictEqual(run(null, "ps", "-a"), [0, "real ps -a"]);
-  assert.include(String(run("off", "ps")[1]), "Docker is off in this workspace");
-  assert.deepStrictEqual(run("Docker does not work in this workspace. It needs crun.", "ps"), [1, "Docker does not work in this workspace. It needs crun."]);
+  assert.deepStrictEqual(run(null, "ps", "-a"), [1, "real ps -a"]);
+  const broken = "Docker does not work in this workspace. It needs crun.";
+  assert.match(String(run("off", "ps")), /^1,real ps\nDocker is off in this workspace\./u);
+  assert.deepStrictEqual(run(broken, "--log-level", "debug", "--tls", "run", "-c", "5"), [125, `real --log-level debug --tls run -c 5\n${broken}`]);
+  // Much of it needs no engine.
+  for (const state of ["off", broken])
+    for (const text of ["context ls", "compose config", "buildx version", "build --help"]) assert.deepStrictEqual(run(state, ...text.split(" ")), [0, `real ${text}`]);
+  // It says nothing about another engine, and never waits for one.
+  for (const state of ["off", "starting", broken])
+    for (const text of ["--context other ps", "--context=other ps", "-c other ps", "--debug -H ssh://other ps", "--config x --host=ssh://other ps", "ps elsewhere"])
+      assert.deepStrictEqual(run(state, ...text.split(" ")), [1, `real ${text}`]);
   // It becomes ready while it waits.
   const later = spawnSync("bash", ["-c", `echo starting > "$1"; (sleep 1; python3 -c 'import socket, sys; socket.socket(socket.AF_UNIX).bind(sys.argv[1])' "$2") & "$3" ps; wait`, "sh", at("state"), at("docker.sock"), at("docker")], { encoding: "utf8", env: { ...process.env, DOCKER_HOST: `unix://${at("docker.sock")}` } });
   assert.strictEqual(later.stdout, "real ps\n");
+  assert.strictEqual(later.stderr, "");
 });
 
 it("has the same version of Docker inside and beside a workspace", () => {
@@ -445,6 +457,7 @@ it("has the same version of Docker inside and beside a workspace", () => {
 
 it("finds the files of a volume in a save, under the name that Docker gives them", () => {
   assert.strictEqual(placeIn({ whole: true }, "/images/volumes/db/_data/x"), "/volumes/db/_data/x");
+  assert.strictEqual(placeIn({ whole: true }, "/images/volumes"), "/volumes");
   assert.strictEqual(placeIn({ whole: true }, "/images/volumes-of-mine"), "/system/images/volumes-of-mine");
   assert.isUndefined(placeIn({ whole: false }, "/images/volumes/db"));
 });

@@ -54,7 +54,8 @@ case $1 in
     ;;
   after)
     install_once
-    [ ! -e /state/startup.sh ] || bash /state/startup.sh || echo "/state/startup.sh failed."
+    # With the newest commands of roamspace. Such as `docker`, of which an older workspace has another one in /usr/local.
+    [ ! -e /state/startup.sh ] || PATH=/opt/roamspace/bin:$PATH bash /state/startup.sh || echo "/state/startup.sh failed."
     touch "$own/installed"
     ;;
 esac
