@@ -97,6 +97,9 @@ After [a lost machine](guide.md#when-a-machine-is-lost), two more rules hold for
   a workspace decides where the service writes. The service deletes its copy after that, or after an hour.
 - **It needs room twice** for a moment: with the files of roamspace, and on the disk of the workspace. It refuses if one of them does not
   have that, and says which.
+- **`workspace-restore --missing` compares in the workspace.** The service only hands over the names in the save, in one file. The
+  list leaves out what Git, SQLite and Claude Code tidy up themselves, as long as the folder or database is there: an old branch or
+  journal would do harm beside the newer files.
 - **A search looks at the last 1,000 saves.**
 - **Your choice is one object in the storage.** Each machine looks at it every five minutes. If it cannot be read, nothing
   is deleted.

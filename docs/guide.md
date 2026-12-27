@@ -233,6 +233,7 @@ is done.
 | `workspace-restore docs` | Puts the folder `docs` back from the newest save that has it. Is it still there? Then the older one comes beside it, as `docs.from-1a2b3c4d` |
 | `workspace-restore --list notes.md` | Shows the versions of a file, or saves that can have a folder |
 | `workspace-restore --save 1a2b3c4d notes.md` | Gets the version of that save |
+| `workspace-restore --missing` | After something was deleted by accident: lists all that the last save has and the workspace has not. With `--apply`, it puts that back, and nothing else. Add a path for only a part, and `--save` for a save from before the accident |
 | `workspace-save` | Makes a save now, such as before something risky |
 
 **Or do it yourself,** on any machine that you added. This also works if the workspace runs elsewhere, or not at all:
@@ -240,6 +241,16 @@ is done.
 ```sh
 roamspace restore demo workspaces/site/notes.md                 # shows its versions
 roamspace restore demo workspaces/site/notes.md --to ~/restored # add --save <id> for an older one
+```
+
+**Does no agent start anymore?** Then run the first two on the machine that has the workspace. They work as long as it runs, also if
+`/usr/local` is gone. If it does not run either, the last two put your projects in a new workspace:
+
+```sh
+roamspace exec demo -- workspace-restore --missing         # look at the list
+roamspace exec demo -- workspace-restore --missing --apply # put it back
+roamspace restore demo workspaces --to ~/restored
+tar -c -C ~/restored workspaces | roamspace exec new -- tar -x -C /state
 ```
 
 It can be any file, such as `/etc/hosts`. Without a slash at the start, a path is in `/state`. What came and went between two saves
@@ -284,7 +295,7 @@ that you have.
      systemctl --user stop roamspace 2> /dev/null || true
      mv workspaces workspaces.old
      sudo mkdir workspaces # Of root, so nothing gets in here while btrfs is not mounted.
-     echo "$PWD/workspaces.btrfs $PWD/workspaces btrfs loop,noatime,nofail,user_subvol_rm_allowed 0 0" | sudo tee -a /etc/fstab
+     echo "$PWD/workspaces.btrfs $PWD/workspaces btrfs loop,noatime,nofail,user_subvol_rm_allowed,flushoncommit 0 0" | sudo tee -a /etc/fstab
      sudo systemctl daemon-reload
      sudo mount "$PWD/workspaces"
      sudo chown "$(id -u):$(id -g)" workspaces
@@ -311,8 +322,8 @@ out `fallocate`, give `mkfs.btrfs` and `/etc/fstab` that disk instead of the fil
 **After a restart of the machine,** `sudo mount ~/.roamspace/workspaces` helps if `roamspace start` says `permission
 denied`. Then btrfs was not mounted. Until it is, workspaces that belong here do not run.
 
-**Is your home folder on btrfs already?** Then you only need the mount option `user_subvol_rm_allowed` for it, so that roamspace can
-delete its snapshots.
+**Is your home folder on btrfs already?** Then you only need two mount options for it: `user_subvol_rm_allowed`, so that roamspace can
+delete its snapshots, and `flushoncommit`, so that no save has an empty file in place of one that was just written.
 
 ## When a machine is lost
 
