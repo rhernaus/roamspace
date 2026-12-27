@@ -27,6 +27,8 @@ keeps_t3() {
 }
 case "${1:-}" in
   workspace-daemon) daemon ;;
+  # It can stop, such as when the memory was full. A workspace can also join later.
+  workspace-keep) while sleep 60; do [ ! -e /state/tailscale/tailscaled.state ] || daemon || true; done ;;
   # workspace-join <device name>, with an auth key on standard input or nothing to sign in by link.
   workspace-join)
     daemon

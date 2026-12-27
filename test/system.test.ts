@@ -472,3 +472,29 @@ it("keeps port 443 on Tailscale for T3 Code", () => {
   for (const args of fine) assert.strictEqual(call(args).status, 0, args.join(" "));
   assert.deepStrictEqual(asked(), fine.map((args) => `tailscale --socket=${at("tailscaled.sock")} ${args.join(" ")}`));
 });
+
+it("starts Tailscale again if it stopped, and leaves it alone while it runs", async () => {
+  const script = tailscale();
+  // It makes its socket, and answers for as long as the socket is there. A minute is short here.
+  write("tailscale/tailscaled", `#!/bin/bash\necho "tailscaled $*" >> "${home}/tailscale/asked"\nexec python3 -c 'import socket; socket.socket(socket.AF_UNIX).bind("${home}/tailscaled.sock")'\n`, 0o755);
+  program("sleep", 'exec /usr/bin/sleep 0.05');
+  const starts = () => asked().filter((line) => line.startsWith("tailscaled ")).length;
+  const looks = () => asked().length;
+  const until = async (done: () => boolean) => {
+    for (const end = Date.now() + 300_000; !done(); ) {
+      assert.isBelow(Date.now(), end);
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    }
+  };
+  const keeps = spawn("bash", ["-c", script, "tailscale", "workspace-keep"], { env: settings(), stdio: "ignore" });
+  const ended = new Promise((resolve) => keeps.once("exit", resolve));
+  try {
+    await until(() => starts() === 1 && looks() >= 5);
+    assert.strictEqual(starts(), 1);
+    fs.rmSync(at("tailscaled.sock"));
+    await until(() => starts() === 2);
+  } finally {
+    keeps.kill();
+    await ended;
+  }
+}, 700_000);
