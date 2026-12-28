@@ -7,20 +7,17 @@ import * as Effect from "effect/Effect";
 import { type Answer, type Ask, RESTORED } from "./asks.ts";
 import type { WorkspaceHost } from "./Host.ts";
 import type { Answer as SaveAnswer } from "./saveNow.ts";
-import type { Save } from "./Saves.ts";
+import { type Save, shortId } from "./Saves.ts";
 
 type Trouble = { readonly message: string };
 
 export interface SavedPorts {
   readonly workspaces: Pick<WorkspaceHost["Service"], "status" | "history" | "names" | "bring" | "erase">;
   /** Makes a save that has all work until now, and waits for it. */
-  readonly save: (name: string) => Effect.Effect<SaveAnswer, Trouble>;
+  readonly save: (name: string, note?: string) => Effect.Effect<SaveAnswer, Trouble>;
   /** A folder that the workspace can only read. So nothing in it decides where the service writes. */
   readonly out: (name: string) => string;
 }
-
-/** How a save is named to people. */
-export const shortId = (id: string) => id.slice(0, 8);
 
 /** The file with all names in a save. */
 const NAMES = "names.gz";
@@ -36,7 +33,7 @@ export const placeOf = (text: string): { readonly file: string } | { readonly pr
   return { file };
 };
 
-/** A few of many saves, the newest first: the last ones, and then fewer the older they are. */
+/** A few of many saves, the newest first: the last ones, and then fewer the older they are. And the last ones with a note. */
 export const someOf = (saves: ReadonlyArray<Save>, most = 20): ReadonlyArray<Save> => {
   const newest = saves.at(-1);
   if (newest === undefined) return [];
@@ -48,7 +45,8 @@ export const someOf = (saves: ReadonlyArray<Save>, most = 20): ReadonlyArray<Sav
     some.push(save);
     next = age * 1.5;
   }
-  return some.slice(0, most);
+  const shown = new Set([...some.slice(0, most), ...saves.filter(({ note }) => note !== undefined).slice(-most)]);
+  return saves.filter((save) => shown.has(save)).toReversed();
 };
 
 const PULSE = "10 seconds";
@@ -80,11 +78,11 @@ export const answerSaved = Effect.fn("saved.answerSaved")(
     if (record?.state !== "active" || !owned) return yield* refuse("This workspace is not active here.");
 
     if (question.ask === "save") {
-      const { problem, until, save } = yield* patiently(ports.save(name));
+      const { problem, until, save, note } = yield* patiently(ports.save(name, question.note));
       if (problem !== null) return yield* reply({ state: "failed", text: `Not saved. ${problem}` });
       return yield* reply({
         state: "done",
-        saved: { until, ...(save === undefined ? {} : { save: shortId(save) }) },
+        saved: { until, ...(save === undefined ? {} : { save: shortId(save) }), ...(note === undefined ? {} : { note }) },
       });
     }
 

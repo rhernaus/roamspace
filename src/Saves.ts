@@ -34,7 +34,11 @@ export interface Save {
   readonly at: number;
   /** It has the whole disk. One from before 0.18.0 only has what was in `/state`. */
   readonly whole: boolean;
+  /** What someone called it. */
+  readonly note?: string;
 }
+/** How a save is named to people. */
+export const shortId = (id: string) => id.slice(0, 8);
 /** What a save has at some path. */
 export interface Entry {
   readonly kind: "file" | "folder" | "other";
@@ -57,8 +61,10 @@ export class WorkspaceSaves extends Context.Service<
       readonly whole: boolean;
       /** In milliseconds. The work until then is in it, and the save gets this time. */
       readonly at: number;
+      /** Then it is a save of its own, also if nothing changed. */
+      readonly note?: string | undefined;
     }) => Effect.Effect<string, SaveError>;
-    /** `directory` is empty. Tells whether it is a whole disk now. */
+    /** Makes `directory` as the save is, whatever is in it. Only what differs is downloaded. Tells whether it is a whole disk now. */
     readonly restore: (
       workspace: string,
       snapshot: string,
@@ -145,6 +151,8 @@ const RESTIC_IMAGE =
 const WHOLE = "disk";
 /** Marked a save of files that changed meanwhile, before 0.18.0. Nobody can restore from it. */
 const LIVE = "live";
+/** Before what someone called a save. Encoded, because restic takes a comma for the start of another tag. */
+const NOTE = "note:";
 /** The next save does not need it after this. */
 const LIVE_MS = 24 * 3_600_000;
 /** At a time, so that no save waits for long. The rest goes the next day. */
@@ -222,9 +230,10 @@ export const sizeOf = (bytes: number) => {
 
 /**
  * What `keep` does not need of these, the oldest first. Never the newest one, and never the last one from before `days`:
- * after a rest, that is how the workspace was until just now.
+ * after a rest, that is how the workspace was until just now. One with a note stays as long as the oldest that `keep` needs.
  */
 export const surplusOf = (saves: ReadonlyArray<Save>, keep: Keep, now: number): ReadonlyArray<Save> => {
+  const longest = Math.max(keep.days, keep.daily, keep.monthly * 31) * DAY_MS;
   const [days, months] = [new Map<string, Save>(), new Map<string, Save>()];
   // The later ones replace the earlier ones, so what stays is the last of each.
   for (const save of saves) {
@@ -239,6 +248,7 @@ export const surplusOf = (saves: ReadonlyArray<Save>, keep: Keep, now: number): 
   const before = saves.findLast(({ at }) => now - at > keep.days * DAY_MS);
   return saves.filter((save) => {
     const age = now - save.at;
+    if (save.note !== undefined && age <= longest) return false;
     return save !== saves.at(-1) && save !== before && age > keep.days * DAY_MS && !lasts.some((last) => age <= last.until && last.saves.has(save));
   });
 };
@@ -407,7 +417,7 @@ const make = Effect.fn("WorkspaceSaves.make")(function* (options: {
     return known.get(snapshot);
   });
   const backup: WorkspaceSaves["Service"]["backup"] = Effect.fn("WorkspaceSaves.backup")(
-    function* ({ name, workspace, directory, parent: before, whole, at }) {
+    function* ({ name, workspace, directory, parent: before, whole, at, note }) {
       if (!opened.has(workspace)) {
         yield* open({ workspace });
         opened.add(workspace);
@@ -425,11 +435,11 @@ const make = Effect.fn("WorkspaceSaves.make")(function* (options: {
           "--host",
           name,
           "--tag",
-          whole ? `${workspace},${WHOLE}` : workspace,
+          [workspace, ...(whole ? [WHOLE] : []), ...(note === undefined ? [] : [`${NOTE}${encodeURIComponent(note)}`])].join(","),
           // Otherwise it takes the moment at which it starts itself.
           "--time",
           new Date(at).toISOString().replace("T", " ").replace("Z", ""),
-          ...(parent === null ? ["--force"] : ["--parent", parent, "--skip-if-unchanged"]),
+          ...(parent === null ? ["--force"] : ["--parent", parent, ...(note === undefined ? ["--skip-if-unchanged"] : [])]),
           // Until its first restart with 0.18.0, a workspace can have gigabytes there that no save ever had.
           ...(whole ? [] : [`--exclude=${directory}/cache`]),
           ".",
@@ -453,14 +463,17 @@ const make = Effect.fn("WorkspaceSaves.make")(function* (options: {
     const whole = yield* isWhole(workspace, snapshot);
     const repository = whole === undefined ? "shared" : { workspace };
     // A machine that was lost while it deleted old saves left a lock behind.
-    yield* restic("restore", repository, ["restore", "--no-lock", "--target", directory, "--", snapshot], { asRoot: whole === true });
+    yield* restic("restore", repository, ["restore", "--no-lock", "--delete", "--target", directory, "--", snapshot], { asRoot: whole === true });
     return whole === true;
   });
 
   const isLive = ({ tags }: typeof Listed.Type) => tags?.includes(LIVE) === true;
   const dated = (listed: ReadonlyArray<typeof Listed.Type>) =>
     listed
-      .map(({ id, time, tags }) => ({ id, at: Date.parse(time ?? ""), whole: tags?.includes(WHOLE) === true }))
+      .map(({ id, time, tags }): Save => {
+        const note = tags?.find((tag) => tag.startsWith(NOTE))?.slice(NOTE.length);
+        return { id, at: Date.parse(time ?? ""), whole: tags?.includes(WHOLE) === true, ...(note === undefined ? {} : { note: decodeURIComponent(note) }) };
+      })
       .filter(({ at }) => !Number.isNaN(at))
       .sort((a, b) => a.at - b.at);
   const all: WorkspaceSaves["Service"]["all"] = Effect.fn("WorkspaceSaves.all")(function* (workspace) {

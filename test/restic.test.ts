@@ -12,6 +12,7 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { afterAll, assert, beforeAll, describe, it } from "@effect/vitest";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
 import * as Scope from "effect/Scope";
 
@@ -169,6 +170,66 @@ describe.skipIf(RESTIC === undefined)("restic", () => {
     assert.deepStrictEqual((await Effect.runPromise(saves.all("w2"))).map(({ at }) => at), [one.at]);
     assert.strictEqual(await Effect.runPromise(saves.backup({ ...one, parent: first })), first);
     assert.deepStrictEqual((await Effect.runPromise(saves.all("w2"))).map(({ id }) => id), [first]);
+  });
+
+  it("a save with a note is always a save of its own, whatever is in the note", async () => {
+    const one = { ...input, workspace: "w4", whole: true };
+    const first = await Effect.runPromise(saves.backup({ ...one, at: 1000 }));
+    const note = "before the upgrade, to Postgres 19: 50% “done” é";
+    // Nothing changed since.
+    const noted = await Effect.runPromise(saves.backup({ ...one, at: 2000, parent: first, note }));
+    assert.notStrictEqual(noted, first);
+    assert.deepStrictEqual(await Effect.runPromise(saves.all("w4")), [{ id: first, at: 1000, whole: true }, { id: noted, at: 2000, whole: true, note }]);
+  });
+
+  it("restores over a copy of the disk, so that it is as in the save, and touches nothing outside", async () => {
+    const [disk, outside] = [NodePath.join(root, "disk"), NodePath.join(root, "outside")];
+    const inDisk = (...parts: string[]) => NodePath.join(disk, ...parts);
+    for (const folder of [inDisk("system/etc"), inDisk("state/new-to-old"), outside]) NodeFS.mkdirSync(folder, { recursive: true });
+    const write = (file: string, text: string) => NodeFS.writeFileSync(file, text);
+    write(inDisk("system/etc/hosts"), "old");
+    write(inDisk("system/etc/same"), "same");
+    NodeFS.linkSync(inDisk("system/etc/same"), inDisk("system/etc/hard"));
+    write(inDisk("state/gone"), "comes back");
+    NodeFS.symlinkSync("gone", inDisk("state/link"));
+    for (const name of ["file", "folder/a"]) {
+      NodeFS.mkdirSync(NodePath.dirname(NodePath.join(outside, name)), { recursive: true });
+      write(NodePath.join(outside, name), "not of the workspace");
+    }
+    write(inDisk("state/file"), "of the save");
+    NodeFS.mkdirSync(inDisk("state/folder"));
+    write(inDisk("state/folder/a"), "of the save");
+    const one = { ...input, workspace: "w5", whole: true, directory: disk };
+    const old = await Effect.runPromise(saves.backup(one));
+    const listing = (of: string) =>
+      NodeFS.readdirSync(of, { recursive: true, encoding: "utf8" }).sort().map((name) => {
+        const stat = NodeFS.lstatSync(NodePath.join(of, name));
+        const what = stat.isSymbolicLink() ? NodeFS.readlinkSync(NodePath.join(of, name)) : stat.isFile() ? NodeFS.readFileSync(NodePath.join(of, name), "utf8") : "";
+        return [name, stat.mode, stat.nlink, stat.isDirectory() ? 0 : stat.mtimeMs, what].join(" ");
+      });
+    const before = listing(disk);
+
+    write(inDisk("system/etc/hosts"), "new");
+    write(inDisk("system/etc/extra"), "only new");
+    NodeFS.rmSync(inDisk("state/gone"));
+    // An agent put links there that lead out of it.
+    for (const name of ["file", "folder"]) {
+      NodeFS.rmSync(inDisk("state", name), { recursive: true });
+      NodeFS.symlinkSync(NodePath.join(outside, name), inDisk("state", name));
+    }
+    assert.isTrue(await Effect.runPromise(saves.restore("w5", old, disk)));
+    assert.deepStrictEqual(listing(disk), before);
+    for (const name of ["file", "folder/a"]) assert.strictEqual(NodeFS.readFileSync(NodePath.join(outside, name), "utf8"), "not of the workspace");
+
+    // As after a change from pnpm to npm. restic cannot do this one, so Host.ts then restores into an empty folder.
+    NodeFS.rmSync(inDisk("state/link"));
+    NodeFS.mkdirSync(inDisk("state/link"));
+    write(inDisk("state/link/a"), "a file");
+    assert.isTrue(Exit.isFailure(await Effect.runPromiseExit(saves.restore("w5", old, disk))));
+    const empty = NodePath.join(root, "empty");
+    NodeFS.mkdirSync(empty);
+    await Effect.runPromise(saves.restore("w5", old, empty));
+    assert.deepStrictEqual(listing(empty), before);
   });
 
   it("a check finds damage in the part that it reads, and new saves in an empty place are whole again", async () => {

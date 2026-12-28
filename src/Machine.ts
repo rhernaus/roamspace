@@ -1507,8 +1507,9 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
       name: string,
       state: Progress,
       runs: WorkspaceRuns,
+      note: string | undefined,
     ) {
-      const result = yield* Effect.result(workspaces.save(name));
+      const result = yield* Effect.result(workspaces.save(name, note));
       const now = yield* Clock.currentTimeMillis;
       if (result._tag === "Failure") {
         // A restart or an image change here. The next step saves the new copy.
@@ -1527,7 +1528,7 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
       if (runs.busy === 0) state.savedRuns = runs.total;
       yield* Effect.logInfo("Workspace saved", { name, snapshot: result.success.id.slice(0, 12) });
       yield* report(name, state, null);
-      return { until: result.success.at, problem: null, save: result.success.id };
+      return { until: result.success.at, problem: null, save: result.success.id, ...(note === undefined ? {} : { note }) };
     });
 
     /** What each workspace knows of this service. */
@@ -1593,7 +1594,8 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
       if (state.savingSince !== null) return;
       state.savingSince = now;
       yield* Effect.forkDetach(
-        save(name, state, runs).pipe(
+        saveAsks.noteOf(name, asked).pipe(
+          Effect.flatMap((note) => save(name, state, runs, note)),
           Effect.flatMap((answer) => saveAsks.answer(name, asked, answer)),
           Effect.ensuring(
             Effect.sync(() => {
@@ -1727,8 +1729,8 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
     };
     const savedPorts: SavedPorts = {
       workspaces,
-      save: Effect.fnUntraced(function* (name: string) {
-        const id = yield* saveAsks.ask(name);
+      save: Effect.fnUntraced(function* (name: string, note?: string) {
+        const id = yield* saveAsks.ask(name, note);
         return yield* Effect.gen(function* () {
           for (;;) {
             const answer = yield* saveAsks.hear(name, id);

@@ -116,6 +116,18 @@ After [a lost machine](guide.md#when-a-machine-is-lost), two more rules hold for
 - **Was a machine lost while it did this?** The next one can start the workspace at once, but its first new save can take
   half an hour. Until then, restic respects the lock of the lost machine.
 
+### Going back to an older save
+
+- **"How it is now" is an ordinary save.** The workspace stops, and only when that save is in the storage does its new disk get made. If
+  something fails before the new start, the old disk goes on. The next save deletes it.
+- **Only what differs is downloaded.** The new disk begins as a snapshot of the current one, and restic makes it like the save.
+  If restic cannot do that, it gets the whole save in an empty folder.
+- **No turn goes on by itself.** T3 Code continues a turn that a restart cut short. A save is often made during one, such as just before
+  what broke the workspace. So roamspace marks the agent sessions in the restored copy as stopped.
+- **The containers of Docker go,** because a newer database that starts by itself could upgrade the older volume at once.
+- **It counts as a newer save.** So no other machine takes its own later copy for the newest. Events get new numbers, as after a
+  lost machine.
+
 ## Moving
 
 ![Eight steps: roamspace on machine A stops the workspace, uploads the save and releases ownership, then asks machine B over SSH to start it. Machine B downloads the save, claims ownership and starts it.](images/move.svg)

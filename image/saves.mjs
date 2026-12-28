@@ -8,6 +8,7 @@
 import { spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import * as fs from "node:fs";
+import { hostname } from "node:os";
 import * as path from "node:path";
 import { createInterface } from "node:readline";
 import { parseArgs } from "node:util";
@@ -21,11 +22,14 @@ const TELL_MS = 60_000;
 const NOT_DONE = 75;
 const isSave = path.basename(process.argv[1]).startsWith("workspace-save");
 const USAGE = isSave
-  ? `Usage: workspace-save
+  ? `Usage: workspace-save [--note <text>]
 
 Saves this whole workspace now, and waits until that is done. Use it before something that could go wrong and that Git
 does not cover, such as a change to a database. It is also saved by itself: when all agents are done, and about every
 five minutes. The save has every file, wherever it is, except in /tmp.
+
+  --note <text>  what this save is, such as "before the upgrade to Postgres 19". It is then easy to find, and stays for as long as
+                 the oldest saves that the user keeps. The user can take the whole workspace back to it
 
 To get something back from a save: workspace-restore --help`
   : `Usage: workspace-restore <path>
@@ -142,10 +146,23 @@ const realPath = (given) => {
   }
 };
 
+/** One line, without signs that hide something on a screen. src/asks.ts has the same. */
+const NOTE = /^(?=.*\S)[^\p{C}\p{Zl}\p{Zp}]{1,200}$/u;
+const noted = ({ note }) => (note === undefined ? "" : `  ${note}`);
 const save = async (args) => {
-  if (args.length > 0) throw new Failure(USAGE);
-  const { saved, text } = await ask({ ask: "save" }, "Still saving. It goes on, also if you stop waiting.");
-  console.log(`Saved, with all work until ${time(saved.until)}.${saved.save === undefined ? "" : ` This is save ${saved.save}.`}${text === undefined ? "" : ` ${text}`}`);
+  let given;
+  try {
+    given = parseArgs({ args, options: { note: { type: "string" } } }).values.note;
+  } catch {
+    throw new Failure(USAGE);
+  }
+  if (given !== undefined && !NOTE.test(given)) throw new Failure("A note is one line of at most 200 characters. Nothing was saved.");
+  const { saved, text } = await ask({ ask: "save", ...(given === undefined ? {} : { note: given }) }, "Still saving. It goes on, also if you stop waiting.");
+  const called = saved.note === undefined ? "" : `, "${saved.note}"`;
+  console.log(`Saved, with all work until ${time(saved.until)}.${saved.save === undefined ? "" : ` This is save ${saved.save}${called}.`}${text === undefined ? "" : ` ${text}`}`);
+  if (given === undefined) return;
+  if (saved.note === undefined) console.log("The save has no note: roamspace on the user's machine is older than this. The user can update it.");
+  else console.log(`If it goes wrong, the user can take the whole workspace back to it, on the machine: roamspace start ${hostname()} --save ${saved.save}`);
 };
 
 const list = async (question, file) => {
@@ -153,10 +170,10 @@ const list = async (question, file) => {
   const { kind, versions, saves, more } = history;
   if (versions.length > 0) {
     console.log(`Versions of ${file}, the newest first:`);
-    for (const { id, at, size } of versions) console.log(`  ${id}  saved ${time(at)}  ${size} bytes`);
+    for (const one of versions) console.log(`  ${one.id}  saved ${time(one.at)}  ${one.size} bytes${noted(one)}`);
   } else {
     console.log(`The newest save with this ${kind === "folder" ? "folder" : "item"} is the first one. Some that are older:`);
-    for (const { id, at } of saves) console.log(`  ${id}  saved ${time(at)}`);
+    for (const one of saves) console.log(`  ${one.id}  saved ${time(one.at)}${noted(one)}`);
   }
   if (more) console.log("  There are older ones too.");
   console.log(`Get one with: workspace-restore --save <id> ${file}`);

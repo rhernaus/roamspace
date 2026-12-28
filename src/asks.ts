@@ -20,6 +20,9 @@ export const USED = "used";
 export const RESTORED = "restored";
 const ID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/u;
 
+/** What someone calls a save: one line, without signs that hide something on a screen. image/saves.mjs has the same. */
+const NOTE = /^(?=.*\S)[^\p{C}\p{Zl}\p{Zp}]{1,200}$/u;
+
 /** The owner has to see exactly what it is, so nothing in it can hide or move something on a screen. */
 const Command = Schema.String.check(Schema.isPattern(/^(?=\s*\S)[\n\x20-\x7e]{1,16000}$/u));
 
@@ -51,6 +54,8 @@ const Ask = Schema.Struct({
   save: Schema.optionalKey(Schema.String.check(Schema.isPattern(/^[0-9a-f]{8,64}$/u))),
   /** For `restore`: only saves until then, in milliseconds. */
   before: Schema.optionalKey(Schema.Finite),
+  /** For `save`. */
+  note: Schema.optionalKey(Schema.String.check(Schema.isPattern(NOTE))),
   /** For `restored`: the question whose files are copied. */
   id: Schema.optionalKey(Schema.String.check(Schema.isPattern(ID))),
 });
@@ -70,7 +75,7 @@ export interface Answer {
     /** The user has to hear that this needs their approval, so nobody waits before they do. */
     readonly tellUser: boolean;
   };
-  readonly saved?: { readonly until: number; readonly save?: string };
+  readonly saved?: { readonly until: number; readonly save?: string; readonly note?: string };
   /** `id` is the folder in `RESTORED`, and `name` what is in it. Empty for `paths`: then it has the folders of the save itself. */
   readonly restored?: {
     readonly id: string;
@@ -82,9 +87,9 @@ export interface Answer {
   readonly history?: {
     readonly kind: string;
     /** Of a file. */
-    readonly versions: ReadonlyArray<{ readonly id: string; readonly at: number; readonly size: number }>;
+    readonly versions: ReadonlyArray<{ readonly id: string; readonly at: number; readonly size: number; readonly note?: string }>;
     /** Of anything else: some of the saves that can have it. */
-    readonly saves: ReadonlyArray<{ readonly id: string; readonly at: number }>;
+    readonly saves: ReadonlyArray<{ readonly id: string; readonly at: number; readonly note?: string }>;
     readonly more: boolean;
   };
   readonly status?: {

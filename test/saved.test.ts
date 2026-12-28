@@ -282,6 +282,37 @@ it("saves at once, and says what went wrong", async () => {
   for (const args of [[], ["a", "b"], ["--save"], ["--to", "b", "a"], ["--apply", "a"], ["--missing", "--list", "a"]]) assert.strictEqual((await run("workspace-restore", args)).code, 64);
 });
 
+it("a save with a note says how to go back to it, or that the service is too old for that", async () => {
+  const asked: Array<string | undefined> = [];
+  const note = "before the upgrade, to Postgres 19";
+  ports = { ...ports, save: (_name, given) => Effect.sync(() => (asked.push(given), { until: AT, problem: null, save: SAVE, ...(given === undefined ? {} : { note: given }) })) };
+  assert.deepStrictEqual((await run("workspace-save", ["--note", note])).out.split("\n"), [
+    `Saved, with all work until 2026-12-26 12:00:00. This is save abababab, "${note}".`,
+    `If it goes wrong, the user can take the whole workspace back to it, on the machine: roamspace start ${os.hostname()} --save abababab`,
+    "",
+  ]);
+  assert.deepStrictEqual(asked, [note]);
+  for (const wrong of ["", "  ", "two\nlines", "x".repeat(201), "\u202eback"]) {
+    const { code, errors } = await run("workspace-save", ["--note", wrong]);
+    assert.deepStrictEqual([code, errors], [75, "A note is one line of at most 200 characters. Nothing was saved.\n"], wrong);
+  }
+  assert.lengthOf(asked, 1);
+  // It has its own check, because a workspace can write anything.
+  fs.writeFileSync(path.join(root, "asks/demo/in/00000000-0000-4000-8000-000000000001.json"), JSON.stringify({ at: Date.now(), ask: "save", note: "two\nlines" }));
+  assert.deepStrictEqual(Effect.runSync(asks.take("demo", Date.now())).map(({ ask }) => ask), [null]);
+  // A service from before this does not know what a note is.
+  ports = { ...ports, save: () => Effect.succeed({ until: AT, problem: null, save: SAVE }) };
+  const old = (await run("workspace-save", ["--note", note])).out;
+  assert.include(old, "This is save abababab.\nThe save has no note:");
+  assert.notInclude(old, "roamspace start");
+
+  // The list shows them too.
+  fs.mkdirSync(path.join(saved, "docs"));
+  const { history } = ports.workspaces;
+  ports = { ...ports, workspaces: { ...ports.workspaces, history: (...args) => Effect.map(history(...args), (found) => ({ ...found, saves: found.saves.map((one) => (one.id === SAVE ? { ...one, note } : one)) })) } };
+  assert.include((await run("workspace-restore", ["--list", "docs"])).out, `  abababab  saved 2026-12-26 12:00:00  ${note}\n`);
+});
+
 it("files that nobody fetched do not stay", async () => {
   const folder = path.join(root, "asks/demo/out/restored");
   for (const one of ["one/deep", "two.part"]) fs.mkdirSync(path.join(folder, one), { recursive: true });
@@ -325,6 +356,20 @@ it("keeps every save of the last days, then the last of each day, then of each m
   for (let i = 1000; i <= saves.length; i += 4) daily = left({ days: 2, daily: 30, monthly: 12 }, [...daily, ...saves.slice(i, i + 4)], saves[Math.min(i + 3, saves.length - 1)]!.at);
   assert.deepStrictEqual(daily.map(({ id }) => id), left({ days: 2, daily: 30, monthly: 12 }).map(({ id }) => id));
   assert.deepStrictEqual(surplusOf([], { days: 1, daily: 0, monthly: 0 }, newest), []);
+
+  // One with a note stays as long as the oldest of the others.
+  const noted = saves.map((one, i) => (i % 100 === 1 ? { ...one, note: "a note" } : one));
+  const days = (keep: Parameters<typeof surplusOf>[1]) => left(keep, noted).flatMap((one) => ("note" in one ? [(newest - one.at) / 24 / hour] : []));
+  const all = noted.flatMap((one) => ("note" in one ? [(newest - one.at) / 24 / hour] : []));
+  assert.deepStrictEqual(days({ days: 2, daily: 30, monthly: 12 }), all.filter((age) => age <= 372));
+  assert.deepStrictEqual(days({ days: 2, daily: 90, monthly: 0 }), all.filter((age) => age <= 90));
+  assert.deepStrictEqual(days({ days: 120, daily: 0, monthly: 0 }), all.filter((age) => age <= 120));
+
+  // The list always has the last ones with a note, each once and in order.
+  const listed = someOf(saves.map((one, i) => (i % 50 === 1 ? { ...one, note: "a note" } : one)));
+  assert.lengthOf(listed.filter((one) => one.note !== undefined), 20);
+  assert.includeMembers(listed.map(({ id }) => id), someOf(saves).map(({ id }) => id));
+  assert.deepStrictEqual(listed.map(({ at }) => at), [...new Set(listed.map(({ at }) => at))].sort((a, b) => b - a));
 
   const some = someOf(saves);
   assert.lengthOf(some, 20);

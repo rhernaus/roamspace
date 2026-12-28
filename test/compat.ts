@@ -20,6 +20,23 @@ switch (check) {
     const runs = open(true).prepare("SELECT payload_json AS payload FROM orchestration_v2_projection_runs").all();
     process.exit(runs.some(({ payload }) => JSON.parse(String(payload)).restartContinuationOfRunId !== undefined) ? 0 : 1);
   }
+  // An older save, which was made during a turn. See `endTurns`.
+  case "end":
+    T3.endTurns(open(false), new Date().toISOString());
+    break;
+  case "again": {
+    // The turn from the save is over, and the agent has the message from after it.
+    const db = open(true);
+    const count = (sql: string) => Number(db.prepare(`SELECT count(*) AS n FROM orchestration_v2_projection_${sql}`).get()?.n);
+    process.exit(count("runs WHERE status = 'cancelled'") > 0 && count("runs") > 1 && count("provider_turns WHERE status = 'running'") > 0 ? 0 : 1);
+  }
+  case "ended": {
+    // Nothing went on, and all that would is gone.
+    const db = open(true);
+    const waiting = db.prepare("SELECT 1 FROM orchestration_v2_effect_outbox WHERE effect_type = 'provider-runtime.continue' AND status <> 'cancelled'").get();
+    const runs = db.prepare("SELECT payload_json AS payload FROM orchestration_v2_projection_runs").all();
+    process.exit(waiting === undefined && runs.every(({ payload }) => JSON.parse(String(payload)).restartContinuationOfRunId === undefined) ? 0 : 1);
+  }
   case "continue":
     T3.startHistoryAt(open(false), START, new Date().toISOString());
     break;

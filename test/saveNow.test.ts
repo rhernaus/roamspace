@@ -33,6 +33,19 @@ it.effect("a save answers whoever asked before it began, and nobody else", () =>
   ),
 );
 
+it.effect("the note of whoever asked goes to the save, also of two at the same time", () =>
+  inFolder((saves) =>
+    Effect.gen(function* () {
+      const plain = yield* saves.ask(NAME);
+      assert.isUndefined(yield* saves.noteOf(NAME, yield* saves.pending(NAME)));
+      const one = yield* saves.ask(NAME, "before the upgrade, really");
+      assert.strictEqual(yield* saves.noteOf(NAME, [plain, one]), "before the upgrade, really");
+      const two = yield* saves.ask(NAME, "é");
+      assert.strictEqual(yield* saves.noteOf(NAME, [one, two]), "before the upgrade, really; é");
+    }),
+  ),
+);
+
 it.effect("nobody waits forever, and no question leads to more than one save", () =>
   inFolder((saves, folder) =>
     Effect.gen(function* () {
