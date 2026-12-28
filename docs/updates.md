@@ -4,7 +4,8 @@
 
 Do this on all machines at the same time. They all need the same version.
 
-**From 0.21.0 on,** read the notes, do step 2, and run this on one of them. It does steps 3 and 4 on all machines:
+**From 0.21.0 on,** read the notes, do step 2, and run this on the machine where you added the others. It does steps 3 and 4 on
+all of them:
 
 ```sh
 roamspace update --all --restart
