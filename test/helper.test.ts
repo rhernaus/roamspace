@@ -46,6 +46,29 @@ it("takes the volumes from before 0.20.0 along to the disk, and deletes none tha
   assert.strictEqual(fs.readFileSync(path.join(to, "metadata.db"), "utf8"), "labels");
 });
 
+it.effect("counts what systemd-run started as a job, and not what never ends, an agent's screen, or a name that can hide something", () =>
+  Effect.gen(function* () {
+    const unit = (id: string, { transient = "yes", restart = "no", slice = "app.slice" } = {}) => `Id=${id}\nTransient=${transient}\nRestart=${restart}\nSlice=${slice}\n`;
+    const units = [
+      ...[unit("convert.service"), unit("away-1a2b3c4d.service", { restart: "on-failure" }), unit("server.service", { restart: "always" })],
+      ...[unit("mine.service", { transient: "no" }), unit("screen-1-ab.service", { slice: "screen-1.slice" }), unit("x\u001b[2J.service")],
+    ].join("\n");
+    const jobs = (code: number) =>
+      Effect.gen(function* () {
+        return yield* (yield* WorkspaceContainers.WorkspaceContainers).jobs("one");
+      }).pipe(
+        Effect.provide(
+          WorkspaceContainers.layer({
+            ...{ engine: ["podman"], dns: [], loginFile: "", asks: makeAsks(root), buildDir: root, helperDir: root, programsDir: root, user: "1000:1000" },
+          }).pipe(Layer.provide(Layer.mergeAll(NodeServices.layer, Layer.succeed(ProcessRunner.ProcessRunner, { run: () => Effect.succeed({ code, stdout: units, stderr: "" }), show: () => Effect.succeed(0) })))),
+        ),
+      );
+    assert.deepStrictEqual(yield* jobs(0), ["convert", "away-1a2b3c4d"]);
+    // Such as after an agent broke its system. A restart can be what helps.
+    assert.deepStrictEqual(yield* jobs(127), []);
+  }),
+);
+
 it.effect("says what a machine misses for Docker, and why one stopped, and tries again later", () =>
   Effect.gen(function* () {
     const file = (...names: string[]) => path.join(root, "machine", ...names);

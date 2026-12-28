@@ -277,6 +277,8 @@ it.live("old copies go after a question, and ones with work that no save has onl
 
 it.live("an update never waits for an answer that nobody can give", () =>
   Effect.gen(function* () {
+    // It looks where the workspaces run.
+    const changed = () => ran().filter((line) => !line.startsWith("podman ps "));
     const refusal = "refused: Not a terminal, so nothing changed. Confirm with --yes.";
     assert.include(yield* run(["update"]), `roamspace 99.0.0 is out. Here is ${version}.`);
     // Also with the newest one, and for the other machines.
@@ -285,12 +287,12 @@ it.live("an update never waits for an answer that nobody can give", () =>
         release.newest = newest;
         assert.include(yield* run(["update", ...all]), refusal);
       }
-    assert.deepStrictEqual([release.installed, ran()], [[], []]);
+    assert.deepStrictEqual([release.installed, changed()], [[], []]);
     release.newest = "99.0.0";
     // Someone who presses Ctrl-C.
     terminal(true);
     assert.match(yield* run(["update"], { platform: Layer.mergeAll(NodeServices.layer, pressing()) }), /Left as is\.$/u);
-    assert.deepStrictEqual([release.installed, ran()], [[], []]);
+    assert.deepStrictEqual([release.installed, changed()], [[], []]);
   }),
 );
 
@@ -306,6 +308,70 @@ it.live("an update lets the new program restart what runs, here and on the other
     assert.strictEqual(refreshes(), 3);
     process.env.FAKE_CODE = "1";
     assert.include(yield* run(["update", "--yes"]), "refused: This machine has 99.0.0, but the update is not finished.");
+  }),
+);
+
+/** A workspace whose agent is done after `looks` looks. */
+const quietAfter = (looks: number, acts: string[]) => {
+  services();
+  let count = 0;
+  return {
+    status: () => Effect.succeed({ name: "demo", owned: true, container: "running", record: RECORD }),
+    prepare: () => Effect.sync(() => void acts.push("prepare")),
+    busy: () => Effect.sync(() => ((count += 1) > looks ? null : "A turn in demo is running.")),
+    start: () => Effect.sync(() => (acts.push(`start after ${count}`), { continuedFrom: null })),
+    release: () => Effect.sync(() => void acts.push(`release after ${count}`)),
+    docker: () => Effect.succeed("ready"),
+  };
+};
+
+it.live("--wait does it once no agent is busy, says what it waits for, and Ctrl-C changes nothing", () =>
+  Effect.gen(function* () {
+    put("home/machines.json", JSON.stringify({ server: { target: "server", command: at("roamspace") } }));
+    const waiting = "Waiting until no agent in demo is busy. Ctrl-C ends that, and changes nothing.\n  A turn in demo is running.\n";
+    for (const [args, acts, says] of [
+      [["restart", "demo"], ["prepare", "start after 2"], "✓ demo is running here"],
+      [["release", "demo"], ["release after 2"], "✓ demo is saved and released."],
+      [["move", "demo", "server"], ["release after 2"], "✓ demo is running on server."],
+    ] as const) {
+      const did: string[] = [];
+      stand.host = quietAfter(1, did);
+      const shown = yield* run([...args, "--wait"]);
+      assert.isTrue(shown.startsWith(waiting), shown);
+      assert.include(shown, says);
+      assert.deepStrictEqual(did, [...acts]);
+      did.length = 0;
+      stand.host = quietAfter(Infinity, did);
+      assert.isTrue(Option.isNone(yield* Effect.timeoutOption(run([...args, "--wait"]), "1 second")));
+      assert.deepStrictEqual(did.filter((one) => one !== "prepare"), []);
+    }
+    assert.include(yield* run(["restart", "demo", "--wait", "--interrupt"]), "refused: Use --wait or --interrupt, not both.");
+  }),
+);
+
+it.live("an update with --restart asks each machine for its restarts, and says how they went", () =>
+  Effect.gen(function* () {
+    const update = () => run(["update", "--yes", "--all", "--restart"]);
+    const answers = (first: string, then: string) => `restarts*--ask*) echo '${first}';; restarts*) echo '${then}';;`;
+    const program_ = (name: string, cases: string) => program(name, `case "$*" in *--version) echo "roamspace v99.0.0";; ${cases} esac`);
+    put("home/machines.json", JSON.stringify({ server: { target: "server", command: '"$HOME/.local/bin/roamspace"' } }));
+    // Copying the program there would replace it by the one from here.
+    program("bin/ssh", `case "$*" in *restarts*) exec sh -c "HOME=${at("there")}; \${@: -1}";; *--version) echo "roamspace v99.0.0";; *uname*) echo Linux x86_64;; *) cat > /dev/null;; esac`);
+    program_("roamspace", answers('[{"name":"demo","isDone":false}]', '[{"name":"demo","isDone":true}]'));
+    program_("there/.local/bin/roamspace", answers('[{"name":"lab","isDone":false}]', '[{"name":"lab","isDone":false,"problem":"No room."}]'));
+    const shown = yield* update();
+    assert.include(shown, "Restarting demo, lab, each as soon as no agent in it is busy.");
+    assert.include(shown, "✓ demo restarted.");
+    assert.include(shown, "\nRestarted: demo.\nrefused: Not restarted:\n  lab on server: No room.\n    Solve that. Then run on server: roamspace restart lab --wait");
+    assert.notInclude(shown, "Not included");
+    // On a machine that did not add the one with a workspace, nothing else would tell that it stays behind.
+    const left = yield* run(["update", "--all", "--restart"], { bucket: bucketOf(new Map([["/b/p/workspaces/far.json", JSON.stringify({ ...RECORD, machine: "attic" })]])) });
+    assert.include(left, "Not included, because they were not added from here: attic. If you still have them, run this on the machine that added the others instead.\nrefused: Not a terminal");
+    // What the program on each machine answers.
+    stand.host = { ...quietAfter(0, []), local: Effect.succeed(["demo"]) };
+    assert.strictEqual(yield* run(["restarts", "--ask"]), '[{"name":"demo","isDone":false}]');
+    assert.deepInclude(JSON.parse(NodeFS.readFileSync(at("home/workspaces/demo/restart.json"), "utf8")), { epoch: 1, by: "update" });
+    assert.include(yield* run(["update", "--yes", "--restart"]), "refused: All your machines need the same version before a restart.");
   }),
 );
 
@@ -542,5 +608,11 @@ it.live("list shows a problem of Docker beside one of the saves", () =>
     const docker = "Docker does not work in it. It needs crun.";
     put("home/workspaces/demo/problem.json", JSON.stringify({ detail: "No room.", docker }));
     assert.include(yield* run(["list"]), `\n  problem: No room.\n  problem: ${docker}`);
+    // The service tried it, with nobody there. After another restart, it is over.
+    for (const [epoch, isShown] of [[1, true], [0, false]] as const) {
+      put("home/workspaces/demo/restart.json", JSON.stringify({ epoch, by: "agent", problem: "No such image." }));
+      const text = "\n  problem: It did not restart by itself. No such image. Solve that, and run: roamspace restart demo --wait";
+      assert.strictEqual((yield* run(["list"])).includes(text), isShown);
+    }
   }),
 );

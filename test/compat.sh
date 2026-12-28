@@ -100,6 +100,11 @@ for word in secret_request secretStatus responseCapability dynamic_tool_call aut
   inside sh -c "grep -qaF $word /opt/roamspace/t3/t3 || grep -rqaF $word /opt/roamspace/t3" || fail "T3 Code still calls it $word"
 done
 ok "questions for the user can be counted"
+probe awaited || fail "work in the background can be counted"
+while read -r rule; do
+  inside sh -c "grep -qaE '$rule' /opt/roamspace/t3/t3" < /dev/null || fail "T3 Code still keeps work in the background like this: $rule"
+done <<< "$(probe awaits)"
+ok "work in the background that an agent waits for can be counted"
 session=$(probe session)
 inside sh -c "grep -qaF $session /opt/roamspace/t3/t3 || grep -rqaF $session /opt/roamspace/t3" || fail "T3 Code still marks the processes of a Claude session"
 texts=$(probe texts)

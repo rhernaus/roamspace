@@ -215,6 +215,7 @@ describe.skipIf(IMAGE === undefined || DISK === undefined)("a workspace", () => 
         erase: (directory) => Effect.promise(() => use((containers) => containers.erase(directory))),
       },
       save: () => Effect.succeed({ until: Date.now(), problem: null, save: save.id }),
+      restart: () => Effect.die("not asked for"),
       out: (name) => asks.folders(name).out,
     };
     const script = "mkdir -p /state/workspaces/saved && cd /state/workspaces/saved && workspace-save && workspace-restore gone && cat gone/a && sudo $(command -v workspace-restore) by-root && stat -c %U by-root/a";
@@ -647,6 +648,12 @@ describe.skipIf(IMAGE === undefined || DISK === undefined)("a workspace", () => 
     sh(`apt-get install -y cowsay && mkdir -p ~/.config/systemd/user && printf '[Service]\\nExecStart=/bin/sh -c "/usr/games/cowsay began && exec sleep 9999"\\nStandardOutput=append:/state/logs/mine.log\\n[Install]\\nWantedBy=default.target\\n' > ~/.config/systemd/user/mine.service && mkdir -p /state/logs && systemctl --user daemon-reload && systemctl --user enable --now mine`);
     // It counts as active before it has written anything.
     assert.isTrue(await until(() => sh("systemctl --user is-active mine; grep -c began /state/logs/mine.log") === "active\n1"));
+    // What ends by itself holds up a restart, and that service does not.
+    sh("systemd-run --user --unit=long -d sleep 9999 && systemd-run --user --unit=server -p Restart=always -d sleep 9999");
+    assert.deepStrictEqual(await use((containers) => containers.jobs(ID)), ["long"]);
+    sh("systemctl --user stop long server");
+    assert.deepStrictEqual(await use((containers) => containers.jobs(ID)), []);
+    assert.include(sh("workspace-restart --help"), "Usage: workspace-restart");
     // Its command is cut off, and the job is not.
     const job = inside("bash", "-c", "bash -c 'systemd-run --user --unit=convert -d -E PATH bash -c \"echo one; sleep 3; echo two >&2; exit 4\"; touch /tmp/given; sleep 999' & until [ -e /tmp/given ]; do sleep 0.1; done; pkill -P $!; kill $!");
     assert.include(job.errors, "/state/logs/convert.log");

@@ -4,7 +4,17 @@
 
 Do this on all machines at the same time. They all need the same version.
 
-From 0.17.0 on, `roamspace update --all` does step 3 on all of them, after you read the notes and did step 2. In a script, add `--yes`.
+**From 0.21.0 on,** read the notes, do step 2, and run this on the machine where you added the others. It does steps 3 and 4 on
+all of them:
+
+```sh
+roamspace update --all --restart
+```
+
+Each workspace restarts as soon as no agent in it is busy. At the end, it says which ones restarted, and what to do about the others. The
+machines restart them by themselves, so you can stop looking with Ctrl-C. In a script, add `--yes`.
+
+From 0.17.0 to 0.20.0, `roamspace update --all` does step 3 on all of them.
 
 1. Read [the notes](#notes-for-each-version) between your version and the new one. Some need a step before the update.
 2. End what is in use on other machines: `roamspace burst demo --stop`. Wait until `roamspace list` shows none.
@@ -18,8 +28,8 @@ From 0.17.0 on, `roamspace update --all` does step 3 on all of them, after you r
      ~/.local/bin/roamspace refresh
    ```
 
-4. Restart each workspace once: `roamspace restart demo`. That gives it the new image, with the newest `away`. Is an agent
-   busy? Then wait, or [interrupt it](#restart-while-an-agent-is-busy).
+4. Restart each workspace once: `roamspace restart demo --wait`. That gives it the new image, with the newest `away`. It waits
+   until no agent is busy. You can also [interrupt them](#restart-while-an-agent-is-busy).
 
 A workspace with [your own image](guide.md#your-own-image) keeps that one. Build it again from the new version's image,
 push it under a new tag, and start the workspace with `--image`.
@@ -40,20 +50,25 @@ update.
 
 ## Restart while an agent is busy
 
-`roamspace restart demo` refuses while an agent is busy. To restart anyway:
+`roamspace restart demo` refuses while an agent is busy. Then choose:
 
 ```sh
-roamspace restart demo --interrupt
+roamspace restart demo --wait       # as soon as no agent is busy. Ctrl-C changes nothing
+roamspace restart demo --interrupt  # now
 ```
 
-T3 Code then continues the turn by itself, and tells the agent that it was cut short. This was tested with T3 Code 0.1.18.
+**Work in the background counts too,** also after the turn that started it: a test or a subagent that an agent waits for, and a
+long job that it runs with `systemd-run --user`. The message says which of the two, and how to stop it. A server that an agent
+started in its thread and does not wait for, or that it enabled as a service, does not count.
+
+**With `--interrupt`,** T3 Code continues the turn by itself, and tells the agent that it was cut short. This was tested with T3 Code 0.1.18.
 **Commands that run are cut off**, such as a long test, and so are subagents. The agent has to start them again.
 
 - **Does an agent wait for your answer or approval?** Then it still refuses, because that turn would not continue.
 - **What you have to resume yourself:** messages that wait in a queue, and threads that you snoozed or settled. Also a turn
   that asked for approval in the last moment before the stop: tell the agent to continue.
 - **Keep the setting on** in T3 Code, also for each project: **Settings → Maintenance → Continue threads after restarts**.
-- **Not for a move:** `roamspace move` and `roamspace release` refuse while an agent is busy.
+- **Not for a move:** `roamspace move` and `roamspace release` refuse while an agent is busy. They have `--wait` too.
 
 ## To 0.20.0
 
