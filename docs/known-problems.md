@@ -20,3 +20,4 @@ machine, or `workspace-doctor` in the workspace.
 your yes, it opens a [public issue](https://github.com/rhernaus/roamspace/issues), with `gh issue create -R rhernaus/roamspace`. Names, addresses
 and code stay out of it. It uses the headings of [the form](https://github.com/rhernaus/roamspace/issues/new?template=problem.yml): What happened,
 What you expected, How to make it happen again, Versions, Checks and logs, Screenshots.
+Pictures you drag in yourself, on the website.

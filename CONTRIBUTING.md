@@ -12,7 +12,7 @@ and use each `label` as a heading, in the same order. First show the user the te
 
 ## Open a pull request
 
-- **A new feature?** First open an issue, so that you do not make something that does not fit.
+- **A new feature that the owner did not ask for?** First open an issue, so that you do not make something that does not fit.
 - **One subject in each pull request.** Another fix or a cleanup gets its own.
 - **The title** says in plain words what gets better, such as "Moving back to a machine downloads only what differs".
 - **The text** follows [the template](.github/pull_request_template.md). GitHub fills it in on the website. `gh` and the tools of agents often do not: then
@@ -40,4 +40,7 @@ Is it new? Then only after. Is it about movement or time? Add a short video. Do 
 gh pr create --title "<title>" --body-file body.md --attach ./before.png --attach ./after.png
 ```
 
-`gh pr edit`, `gh pr comment` and `gh issue create` have `--attach` too. Use example names such as `demo` and `laptop` in what you show.
+`gh pr edit`, `gh pr comment` and `gh issue create` have `--attach` too. It only works with write access to this repository. Without that, leave the
+pictures out of the text, and ask the user to drag them in on the website.
+
+Use example names such as `demo` and `laptop` in what you show.
