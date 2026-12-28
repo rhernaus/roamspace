@@ -117,7 +117,7 @@ export const staysInside = (directory: string, file: string) => {
 const BTRFS = 0x9123683e;
 /** What btrfs gives the top folder of each subvolume. */
 const TOP = 256;
-const isOnBtrfs = (directory: string) => {
+export const isOnBtrfs = (directory: string) => {
   try {
     return NodeFS.statfsSync(directory).type === BTRFS;
   } catch {
@@ -247,10 +247,11 @@ const make = Effect.gen(function* () {
     );
   const failed = (detail: string) => (cause: { readonly message: string }) =>
     new WorkspaceContentsError({ detail: `${detail} ${cause.message}`, cause });
-  const SETUP = "A workspace needs a disk with btrfs, where you may delete subvolumes. See \"A disk with btrfs\" in the guide.";
   const create = Effect.fn("WorkspaceContents.create")(function* (directory: string) {
-    const problem = isOnBtrfs(path.dirname(directory)) ? yield* btrfs("create", directory) : "This is another disk.";
-    if (problem !== null) return yield* new WorkspaceContentsError({ detail: `${SETUP} ${problem}` });
+    if (!isOnBtrfs(path.dirname(directory)))
+      return yield* new WorkspaceContentsError({ detail: "Workspaces need a disk with btrfs. `roamspace setup` makes one if you add `--disk 100G` to it, in a file of that size." });
+    const problem = yield* btrfs("create", directory);
+    if (problem !== null) return yield* new WorkspaceContentsError({ detail: `Could not make a disk for the workspace. ${problem}` });
     yield* Effect.mapError(fs.chmod(directory, 0o700), failed("Could not make a disk for the workspace."));
   });
   const canCreate = Effect.fn("WorkspaceContents.canCreate")(function* (parent: string) {
@@ -259,7 +260,10 @@ const make = Effect.gen(function* () {
     yield* create(probe);
     if (yield* drop(probe)) return;
     yield* Effect.ignore(fs.remove(probe, { recursive: true, force: true }));
-    return yield* new WorkspaceContentsError({ detail: `${SETUP} Its mount option user_subvol_rm_allowed is missing.` });
+    const at = yield* Effect.match(disk(parent), { onSuccess: ({ at }) => at, onFailure: () => parent });
+    return yield* new WorkspaceContentsError({
+      detail: `The disk at ${at} has btrfs, but its mount option user_subvol_rm_allowed is missing. Run \`sudo mount -o remount,user_subvol_rm_allowed,flushoncommit '${at}'\`, and add both options to its line in /etc/fstab.`,
+    });
   });
   const disk = (directory: string) =>
     Effect.try({ try: () => diskOf(directory), catch: (cause) => failed(`Could not look at the disk of ${directory}.`)(cause as Error) });
