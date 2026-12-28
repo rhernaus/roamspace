@@ -185,7 +185,7 @@ roamspace move demo my-server
   name to use with `move`. If the machine can only lend, it says what is missing.
 - **The new machine can read and change all your workspaces**, because it gets the storage's keys and the save key. With
   `--share-login`, it also gets your agents' API keys.
-- A move is refused while an agent works or waits for your answer, or while [a long job](updates.md#restart-while-an-agent-is-busy) runs.
+- A move is refused while an agent works or waits for your answer, or while [its work in the background](updates.md#restart-while-an-agent-is-busy) runs.
   With `--wait`, it begins as soon as that is over. Running programs stop.
 - No SSH between the machines, and an S3 bucket? Set the other one up with
   `roamspace setup --storage bucket.json --save-key <file>`. Then

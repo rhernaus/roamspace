@@ -155,6 +155,19 @@ it("ends the turns in a copy, also one that T3 Code wanted to continue", () => {
   assert.deepStrictEqual(effects.map(({ status, at }) => [status, at]), [["cancelled", "now"], ["succeeded", "before"], ["pending", "before"]]);
 });
 
+it("only what an agent waits for after its turn counts as work in the background", () => {
+  const db = new DatabaseSync(":memory:");
+  db.exec("CREATE TABLE orchestration_v2_projection_provider_threads (payload_json TEXT)");
+  const add = (...tasks: object[]) => db.prepare("INSERT INTO orchestration_v2_projection_provider_threads VALUES (?)").run(JSON.stringify({ pendingBackgroundTasks: tasks }));
+  db.prepare("INSERT INTO orchestration_v2_projection_provider_threads VALUES ('{}')").run();
+  // Such as a server.
+  add({ kind: "command" }, { kind: "monitor" });
+  assert.strictEqual(T3.countAwaited(db), 0);
+  add({ kind: "command", awaited: true }, { kind: "subagent" });
+  add({ kind: "background_task" });
+  assert.strictEqual(T3.countAwaited(db), 3);
+});
+
 it("away asks for the thread that T3 Code names", () => {
   assert.include(fs.readFileSync("image/away.mjs", "utf8"), `process.env.${T3.THREAD}`);
 });

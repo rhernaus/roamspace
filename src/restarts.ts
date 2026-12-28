@@ -8,6 +8,7 @@ import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 
 import { type WorkspaceHost, type WorkspaceHostError, WorkspaceRefusedError } from "./Host.ts";
+import { StorageUnavailableError } from "./Records.ts";
 
 type Host = WorkspaceHost["Service"];
 
@@ -67,6 +68,12 @@ export const makeRestarts = (root: string) => {
     ask: (name: string, epoch: number, by: Restart["by"]) =>
       Effect.try({ try: () => write(name, { epoch, by }), catch: (cause) => new Error(`Could not ask for a restart. ${(cause as Error).message}`) }),
     read: (name: string) => Effect.sync(() => read(name)),
+    /** Why it did not restart. Not after another restart. */
+    problem: (name: string, epoch: number) =>
+      Effect.sync(() => {
+        const restart = read(name);
+        return restart?.epoch === epoch ? restart.problem : undefined;
+      }),
     /** Whether it still has to be carried out. */
     waits: (name: string) =>
       Effect.sync(() => {
@@ -88,7 +95,7 @@ export const makeRestarts = (root: string) => {
       /** Its image, as long as it still has to restart. */
       const image = Effect.gen(function* () {
         const { record, owned } = yield* host.status(name);
-        if (record === undefined) return yield* Effect.fail(new Error("The storage does not answer."));
+        if (record === undefined) return yield* new StorageUnavailableError({ detail: "no answer", rejected: false });
         return owned && record?.state === "active" && record.epoch === epoch ? record.image : undefined;
       });
       const restart = Effect.gen(function* () {
@@ -105,7 +112,12 @@ export const makeRestarts = (root: string) => {
         }
         yield* change(null);
       }).pipe(
-        Effect.catch(({ message }) => Effect.andThen(Effect.logWarning("Workspace did not restart", { name, detail: message }), change({ problem: message }))),
+        Effect.catch((error) => {
+          const { message } = error;
+          // The service soon tries again.
+          if (error instanceof StorageUnavailableError && !error.rejected) return change({ waits: message });
+          return Effect.andThen(Effect.logWarning("Workspace did not restart", { name, detail: message }), change({ problem: message }));
+        }),
       );
     }),
   };

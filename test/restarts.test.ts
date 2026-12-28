@@ -139,6 +139,23 @@ it.effect("a restart that waited when the service ended, such as in an update, g
   }),
 );
 
+it.effect("a restart goes on after a lost connection to the storage", () =>
+  Effect.gen(function* () {
+    const { write, now, did, read, during } = yield* service;
+    write("workspaces/demo/restart.json", { epoch: 4, by: "update" });
+    const { record } = now;
+    now.record = undefined as never;
+    yield* during(() =>
+      Effect.gen(function* () {
+        yield* until(() => read()?.waits?.startsWith("Cannot reach the storage"));
+        now.record = record;
+        yield* until(() => read() === undefined);
+      }),
+    );
+    assert.deepStrictEqual(did, ["prepare", START]);
+  }),
+);
+
 it.effect("a restart that someone did already, or of a workspace that left, does not happen again", () =>
   Effect.gen(function* () {
     const { write, now, did, read, during } = yield* service;

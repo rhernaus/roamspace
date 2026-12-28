@@ -12,6 +12,12 @@ const START = 4_000_000_000;
 switch (check) {
   case "busy":
     process.exit(T3.countRuns(open(true)).busy > 0 ? 0 : 1);
+  case "awaited":
+    process.exit(T3.countAwaited(open(true)) === 0 ? 0 : 1);
+  case "awaits":
+    // Its rule for a thread that still works after its turn.
+    console.log(`awaited===!0.{1,40}\n[.]pendingBackgroundTasks\ncase["\`]subagent["\`]:case["\`]background_task["\`]:return!0`);
+    break;
   case "delivered":
     process.exit(open(true).prepare("SELECT 1 FROM orchestration_v2_projection_provider_turns WHERE status = 'running'").get() ? 0 : 1);
   case "asking":

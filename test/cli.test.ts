@@ -608,5 +608,11 @@ it.live("list shows a problem of Docker beside one of the saves", () =>
     const docker = "Docker does not work in it. It needs crun.";
     put("home/workspaces/demo/problem.json", JSON.stringify({ detail: "No room.", docker }));
     assert.include(yield* run(["list"]), `\n  problem: No room.\n  problem: ${docker}`);
+    // The service tried it, with nobody there. After another restart, it is over.
+    for (const [epoch, isShown] of [[1, true], [0, false]] as const) {
+      put("home/workspaces/demo/restart.json", JSON.stringify({ epoch, by: "agent", problem: "No such image." }));
+      const text = "\n  problem: It did not restart by itself. No such image. Solve that, and run: roamspace restart demo --wait";
+      assert.strictEqual((yield* run(["list"])).includes(text), isShown);
+    }
   }),
 );

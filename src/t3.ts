@@ -164,6 +164,23 @@ export function countRuns(db: DatabaseSync): { readonly busy: number; readonly t
 }
 
 /**
+ * What agents left running when their turn ended, and T3 Code wakes them for: a stop cuts it off, and then nothing wakes them. The
+ * rule is T3 Code's own for a thread that still works. So a server that an agent started, and does not wait for, does not count.
+ */
+export function countAwaited(db: DatabaseSync): number {
+  const table = "orchestration_v2_projection_provider_threads";
+  mustBeTable(db, table);
+  return Number(
+    db
+      .prepare(
+        `SELECT count(*) AS n FROM ${table} AS thread, json_each(thread.payload_json, '$.pendingBackgroundTasks') AS task
+         WHERE json_extract(task.value, '$.awaited') OR json_extract(task.value, '$.kind') IN ('subagent', 'background_task')`,
+      )
+      .get()?.n,
+  );
+}
+
+/**
  * Questions, approvals and secrets that a turn waits for. After a restart, T3 Code continues a turn that was cut short, but
  * not one of these: approvals and secrets are cancelled. A question that is a message stays, and holds nothing up.
  */
