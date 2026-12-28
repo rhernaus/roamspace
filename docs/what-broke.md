@@ -66,10 +66,6 @@ each restart.
 roamspace setup --storage bucket.json
 ```
 
-**Does it say that the storage still works?** Then the place of the old bucket still answers. Is that bucket empty? Run
-`roamspace storage move --storage bucket.json`. Was it deleted? Run `mv ~/.roamspace/storage.json ~/.roamspace/storage-old.json`, and the
-command above again.
-
 **Then, on that same machine:**
 
 1. Run `roamspace machine add <machine>` for each of your others.
