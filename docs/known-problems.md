@@ -21,3 +21,5 @@ your yes, it opens a [public issue](https://github.com/rhernaus/roamspace/issues
 and code stay out of it. It uses the headings of [the form](https://github.com/rhernaus/roamspace/issues/new?template=problem.yml): What happened,
 What you expected, How to make it happen again, Versions, Checks and logs, Screenshots.
 Pictures you drag in yourself, on the website.
+
+**A security problem?** Never in a public issue: [report it privately](https://github.com/rhernaus/roamspace/security/advisories/new).
