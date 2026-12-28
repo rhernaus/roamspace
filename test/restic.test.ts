@@ -171,6 +171,16 @@ describe.skipIf(RESTIC === undefined)("restic", () => {
     assert.deepStrictEqual((await Effect.runPromise(saves.all("w2"))).map(({ id }) => id), [first]);
   });
 
+  it("a save with a note is always a save of its own, whatever is in the note", async () => {
+    const one = { ...input, workspace: "w4", whole: true };
+    const first = await Effect.runPromise(saves.backup({ ...one, at: 1000 }));
+    const note = "before the upgrade, to Postgres 19: 50% “done” é";
+    // Nothing changed since.
+    const noted = await Effect.runPromise(saves.backup({ ...one, at: 2000, parent: first, note }));
+    assert.notStrictEqual(noted, first);
+    assert.deepStrictEqual(await Effect.runPromise(saves.all("w4")), [{ id: first, at: 1000, whole: true }, { id: noted, at: 2000, whole: true, note }]);
+  });
+
   it("a check finds damage in the part that it reads, and new saves in an empty place are whole again", async () => {
     const one = { ...input, workspace: "w3" };
     const repository = NodePath.join(root, "saves-w3");

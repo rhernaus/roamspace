@@ -247,7 +247,7 @@ is done.
 | `workspace-restore --save 1a2b3c4d notes.md` | Gets the version of that save |
 | `workspace-restore --before "2026-12-20 15:00" notes.md` | Gets it from the newest save before that time that has it, in the time zone of the workspace. `yesterday` and `"3 hours ago"` work too |
 | `workspace-restore --missing` | After something was deleted by accident: lists all that the last save has and the workspace has not. With `--apply`, it puts that back, and nothing else. Add a path for only a part, and `--before "1 hour ago"` if a save was made since the accident |
-| `workspace-save` | Makes a save now, such as before something risky |
+| `workspace-save` | Makes a save now, such as before something risky. With `--note "before the upgrade"`, it is easy to find |
 
 **Or do it yourself,** on any machine that you added. This also works if the workspace runs elsewhere, or not at all:
 
@@ -282,7 +282,8 @@ roamspace thin --days 2 --daily 30 --monthly 12
 ```
 
 It keeps all saves of the last 2 days, then the last one of each day for 30 days, and then the last one of each month for
-12 months. The newest save of a workspace always stays, and so does the last one from before those 2 days. If you run it, it first says how many saves
+12 months. The newest save of a workspace always stays, and so does the last one from before those 2 days. A save with a note
+stays as long as the oldest of the others, here 12 months. If you run it, it first says how many saves
 this deletes, and asks.
 
 **roamspace then does it every day,** on the machine that has the workspace. `roamspace thin` shows your choice, and

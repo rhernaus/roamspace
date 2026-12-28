@@ -28,8 +28,8 @@ import { describeImage, imageForT3 } from "./image.ts";
 import { OWN, SILENT_MS } from "./pool.ts";
 import { CLOUDS } from "./providers.ts";
 import { labelOf, type Rental } from "./Rentals.ts";
-import { notThere, placeOf, shortId, someOf } from "./saved.ts";
-import { sizeOf } from "./Saves.ts";
+import { notThere, placeOf, someOf } from "./saved.ts";
+import { type Save, shortId, sizeOf } from "./Saves.ts";
 import * as ProcessRunner from "./ProcessRunner.ts";
 import * as WorkspaceMachine from "./Machine.ts";
 import { WorkspaceStorage } from "./Records.ts";
@@ -667,8 +667,7 @@ const restoreCommand = Command.make("restore", {
         const { name } = flags;
         yield* checkName(name);
         const host = yield* machine.host;
-        const line = (one: { readonly id: string; readonly at: number }, more = "") =>
-          `  ${shortId(one.id)}  ${clockTime(one.at)}${more}`;
+        const line = (one: Save, more = "") => `  ${shortId(one.id)}  ${clockTime(one.at)}${more}${one.note === undefined ? "" : `  ${one.note}`}`;
         if (Option.isNone(flags.path)) {
           if ([flags.to, flags.save, flags.before].some(Option.isSome)) return yield* usage("Name the file or folder to restore.");
           const { saves } = yield* host.history(name);

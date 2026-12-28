@@ -6,6 +6,7 @@ import * as NodePath from "node:path";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
+import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import { HttpClient, HttpClientResponse } from "effect/http";
@@ -83,6 +84,7 @@ it.effect(
       const commands: string[] = [];
       let isLocked = true;
       let made = 0;
+      const noted: string[] = [];
       /** What restic does now. A save fails during a prune, and two at once use the same folder. */
       const busy = new Set<string>();
       let overlaps = "";
@@ -120,6 +122,7 @@ it.effect(
           if (plain[0] === "backup") {
             const time = new Date(`${plain[plain.indexOf("--time") + 1]!.replace(" ", "T")}Z`).toISOString();
             const one = { id: `f${String((made += 1)).padStart(63, "0")}`, time, tags: [workspace] };
+            if (plain.some((arg) => arg.includes("note:before%20the%20upgrade"))) noted.push(one.id);
             mine.push(one);
             return answer(JSON.stringify({ message_type: "summary", snapshot_id: one.id }));
           }
@@ -167,6 +170,14 @@ it.effect(
           const { savedAt } = JSON.parse(bucket.get("workspaces/demo")!.text);
           return savedAt === saves.get(workspaceOf.demo)!.at(-1)!.time && heard() === `${Math.floor(Date.parse(savedAt) / 1000)}\n\n`;
         });
+        // An agent asks for one with a note.
+        const question = "00000000-0000-4000-8000-000000000001";
+        NodeFS.mkdirSync(NodePath.join(home, "asks/demo/in"), { recursive: true });
+        NodeFS.writeFileSync(NodePath.join(home, `asks/demo/in/${question}.json`), JSON.stringify({ at: yield* Clock.currentTimeMillis, ask: "save", note: "before the upgrade" }));
+        const reply = NodePath.join(home, `asks/demo/out/${question}.json`);
+        yield* until(() => NodeFS.existsSync(reply) && JSON.parse(NodeFS.readFileSync(reply, "utf8")).state === "done");
+        assert.strictEqual(JSON.parse(NodeFS.readFileSync(reply, "utf8")).saved.note, "before the upgrade");
+        assert.lengthOf(noted, 1);
         // And it is still saved after that.
         const count = made;
         yield* until(() => made > count);

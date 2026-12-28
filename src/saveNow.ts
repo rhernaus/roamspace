@@ -13,6 +13,8 @@ const Answer = Schema.fromJsonString(
     problem: Schema.NullOr(Schema.String),
     /** Its ID. */
     save: Schema.optionalKey(Schema.String),
+    /** What it is called now. */
+    note: Schema.optionalKey(Schema.String),
   }),
 );
 export type Answer = typeof Answer.Type;
@@ -21,7 +23,7 @@ const KEEP_ANSWERS_MS = 24 * 3_600_000;
 
 /**
  * How `roamspace save --now` asks the service for a save. Only the service saves, so that no two saves of a workspace
- * meet. Each question is a file of its own. The service answers those that were there when a save began.
+ * meet. Each question is a file of its own, with a note for the save in it, or nothing. The service answers those that were there when a save began.
  */
 export const makeSaveNow = (root: string) => {
   const folder = (name: string) => NodePath.join(root, name, "save-now");
@@ -39,7 +41,7 @@ export const makeSaveNow = (root: string) => {
     }
   };
   return {
-    ask: (name: string) =>
+    ask: (name: string, note = "") =>
       Effect.try({
         try: () => {
           const id = NodeCrypto.randomUUID();
@@ -50,7 +52,8 @@ export const makeSaveNow = (root: string) => {
               const path = NodePath.join(folder(name), old);
               if (Date.now() - NodeFS.statSync(path).mtimeMs > KEEP_ANSWERS_MS) NodeFS.unlinkSync(path);
             });
-          NodeFS.writeFileSync(file(name, id, "ask"), "", { mode: 0o600 });
+          NodeFS.writeFileSync(`${file(name, id, "ask")}.next`, note, { mode: 0o600 });
+          NodeFS.renameSync(`${file(name, id, "ask")}.next`, file(name, id, "ask"));
           return id;
         },
         catch: (cause) => new Error(String(cause)),
@@ -58,6 +61,18 @@ export const makeSaveNow = (root: string) => {
     /** The questions that nobody answered yet. */
     pending: (name: string) =>
       Effect.sync(() => list(name).flatMap((one) => (one.endsWith(".ask") ? [one.slice(0, -".ask".length)] : []))),
+    /** What the save that answers these is called. Two agents can ask at the same time. */
+    noteOf: (name: string, ids: ReadonlyArray<string>) =>
+      Effect.sync(() => {
+        const notes = ids.flatMap((id) => {
+          try {
+            return [NodeFS.readFileSync(file(name, id, "ask"), "utf8")];
+          } catch {
+            return [];
+          }
+        });
+        return [...new Set(notes)].filter((note) => note !== "").join("; ") || undefined;
+      }),
     answer: (name: string, ids: ReadonlyArray<string>, answer: Answer) =>
       Effect.sync(() => {
         for (const id of ids) {

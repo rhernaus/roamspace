@@ -216,7 +216,7 @@ export class WorkspaceHost extends Context.Service<
     /** Saves it, and lets another machine continue with it. */
     readonly release: (name: string) => Effect.Effect<void, WorkspaceHostError>;
     /** Saves without stopping. A running turn is saved as if the machine had lost power. */
-    readonly save: (name: string) => Effect.Effect<Saved, WorkspaceHostError>;
+    readonly save: (name: string, note?: string) => Effect.Effect<Saved, WorkspaceHostError>;
     /** What its saves have at `file`, or all of them without one. Also of a workspace on another machine. */
     readonly history: (name: string, file?: string) => Effect.Effect<History, WorkspaceHostError>;
     /**
@@ -925,7 +925,7 @@ const make = Effect.fn("WorkspaceHost.make")(function* (options: {
     return { record: stored.record, whole: lease.current!.disk === true, directory: stateDir(name, lease.current!.state) };
   });
 
-  const save = Effect.fn("WorkspaceHost.save")(function* (name: string) {
+  const save = Effect.fn("WorkspaceHost.save")(function* (name: string, note?: string) {
     const stage = stageDir(name);
     const { record, whole, at } = yield* exclusively(
       name,
@@ -947,7 +947,7 @@ const make = Effect.fn("WorkspaceHost.make")(function* (options: {
     );
     // Not under the lock: a slow upload must not delay the ownership check.
     const id = yield* saves
-      .backup({ name, workspace: record.workspace, directory: stage, parent: record.snapshot, whole, at })
+      .backup({ name, workspace: record.workspace, directory: stage, parent: record.snapshot, whole, at, note })
       .pipe(Effect.ensuring(Effect.ignore(discard(stage))));
     yield* exclusively(
       name,
