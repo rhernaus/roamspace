@@ -352,7 +352,11 @@ it.live("old copies go after a question, and ones with work that no save has onl
     program("bin/podman", `case "$1 $2 $3" in "unshare btrfs filesystem") echo "     Total   Exclusive  Set shared  Filename"; for one in "\${@:6}"; do echo " 3221225472  2147483648  1073741824  $one"; done;; "unshare sh "*) shift; exec "$@";; esac`);
     put("home/restic", `#!/bin/bash\necho '${JSON.stringify([{ id: save, time: RECORD.savedAt, tags: [RECORD.workspace] }])}'\n`, 0o700);
     const copy = (name: string) => at("home/workspaces/demo/states", name);
-    const make = (name: string) => put(`home/workspaces/demo/states/${name}/work`, "work");
+    const make = (name: string) => {
+      // On btrfs, deleting one closes that.
+      if (NodeFS.existsSync(at("home/workspaces/demo/states"))) NodeFS.chmodSync(at("home/workspaces/demo/states"), 0o700);
+      put(`home/workspaces/demo/states/${name}/work`, "work");
+    };
     make("s");
     lease({});
     assert.include(yield* run(["list"], { records }), `demo: on other, with the image own:1\n  last save: `);
