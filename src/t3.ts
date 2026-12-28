@@ -168,15 +168,19 @@ export function countRuns(db: DatabaseSync): { readonly busy: number; readonly t
  * rule is T3 Code's own for a thread that still works. So a server that an agent started, and does not wait for, does not count.
  */
 export function countAwaited(db: DatabaseSync): number {
-  const table = "orchestration_v2_projection_provider_threads";
-  mustBeTable(db, table);
-  return Number(
-    db
-      .prepare(
-        `SELECT count(*) AS n FROM ${table} AS thread, json_each(thread.payload_json, '$.pendingBackgroundTasks') AS task
-         WHERE json_extract(task.value, '$.awaited') OR json_extract(task.value, '$.kind') IN ('subagent', 'background_task')`,
-      )
-      .get()?.n,
+  const [threads, items] = ["orchestration_v2_projection_provider_threads", "orchestration_v2_projection_turn_items"] as const;
+  for (const table of [threads, items]) mustBeTable(db, table);
+  const count = (sql: string) => Number(db.prepare(sql).get()?.n);
+  return (
+    count(
+      `SELECT count(*) AS n FROM ${threads} AS thread, json_each(thread.payload_json, '$.pendingBackgroundTasks') AS task
+       WHERE json_extract(task.value, '$.awaited') OR json_extract(task.value, '$.kind') IN ('subagent', 'background_task')`,
+    ) +
+    // Those of Codex are only here. A delegated one has a thread with runs of its own.
+    count(
+      `SELECT count(*) AS n FROM ${items} WHERE type = 'subagent' AND status IN ('pending', 'running', 'waiting')
+       AND json_extract(payload_json, '$.origin') = 'provider_native'`,
+    )
   );
 }
 
