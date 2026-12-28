@@ -96,7 +96,7 @@ On Linux, leave out the two `--no-…` options. Each repository in the folder ca
 1. Install the packages of the project again, such as with `pnpm install`. The workspace has Python 3.14. For another one,
    run `uv python install 3.13`.
 2. Add each project that you want to see in T3 Code: `t3 project add /state/workspaces/my-project`.
-3. On `my-server`, run `roamspace save demo --now`. It waits for a save that has all of the copy. The first one can take
+3. On `my-server`, run `roamspace save demo`. It waits for a save that has all of the copy. The first one can take
    long.
 
 Keep the old folder until you have worked in the new one for a while.

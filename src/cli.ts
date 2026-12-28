@@ -779,12 +779,10 @@ const waitForSave = Effect.fnUntraced(function* (
 const saveCommand = Command.make("save", {
   ...homeFlag,
   name: nameArgument,
-  now: Flag.Boolean("now").pipe(
-    Flag.withDescription("Save it now, and wait until that save is done. It has all work from before this command."),
-    Flag.withDefault(false),
-  ),
+  // Until 0.21, `save` without it only showed the last save. Scripts can still have it.
+  now: Flag.Boolean("now").pipe(Flag.withHidden, Flag.withDefault(false)),
 }).pipe(
-  Command.withDescription("Show when a workspace was last saved. It is saved by itself, or at once with --now."),
+  Command.withDescription("Save a workspace now, and wait until that is done. The save has all work from before this command. It is also saved by itself, about every five minutes."),
   Command.withHandler((flags) =>
     withMachine(
       flags,
@@ -793,27 +791,13 @@ const saveCommand = Command.make("save", {
         yield* checkName(name);
         const status = yield* (yield* machine.host).status(name);
         const { record, owned } = status;
-        if (record === undefined) return yield* usage("The storage does not answer, so the last save is unknown.");
-        if (isGone(record))
-          return yield* usage(`There is no workspace named ${name}.`);
-        if (flags.now && record.state !== "saved") {
-          if (yield* doneThere(machine, status)) return;
-          if (!owned) return yield* usage(`${name} is on ${record.machine}. Run this there.`);
-          return yield* waitForSave(machine, name);
-        }
-        const problem = yield* problemOf(machine, status);
-        yield* Console.log(
-          [
-            `Last save of ${name}: ${lastSave(record)}.${problem === undefined ? "" : ` ${problem}`}`,
-            ...(record.state === "saved"
-              ? ["It has not run since."]
-              : [
-                  `roamspace saves it by itself: when its agents are done, and about every five minutes. To save it now, use --now.`,
-                  `To save it and stop it, run \`roamspace release ${name}\`${owned ? "" : ` on ${record.machine}, where it runs`}.`,
-                ]),
-            `A workspace continues from its last save. To get a file or folder from an older one: \`roamspace restore ${name} <path>\`.`,
-          ].join("\n"),
-        );
+        if (record === undefined) return yield* usage(`${name} was not saved. ${status.silence}`);
+        if (isGone(record)) return yield* usage(`There is no workspace named ${name}.`);
+        if (yield* doneThere(machine, status)) return;
+        if (flags.now) yield* Console.log(`--now is not needed anymore: \`roamspace save ${name}\` does the same. Leave it out, because a later version refuses it.`);
+        if (record.state === "saved") return yield* Console.log(`${name} does not run, so there is nothing new to save. Last save: ${lastSave(record)}.`);
+        if (!owned) return yield* usage(`${name} is on ${record.machine}. Run this there.`);
+        yield* waitForSave(machine, name);
       }),
     ),
   ),

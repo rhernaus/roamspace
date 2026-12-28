@@ -36,6 +36,7 @@ vi.mock("../src/Host.ts", async (real) => {
 });
 const { command, version } = await import("../src/cli.ts");
 const { SERVER_VERSION } = await import("../src/ownStorage.ts");
+const { makeSaveNow } = await import("../src/saveNow.ts");
 
 const before = { path: process.env.PATH, home: process.env.HOME, execPath: process.execPath, argv: process.argv };
 let root = "";
@@ -238,6 +239,32 @@ it.live("the status of one workspace asks for that one only, and says until when
     const silent = yield* run(["status", "demo"], { records: { demo: {} } });
     assert.include(silent, "the ownership record of demo is unreadable");
     assert.include(silent, "demo: the storage does not answer. Here: ");
+  }),
+);
+
+it.live("save makes a save now, also with the --now of an older script", () =>
+  Effect.gen(function* () {
+    services();
+    const saves = makeSaveNow(at("home/workspaces"));
+    /** The service, which answers whoever asks. */
+    const service = Effect.gen(function* () {
+      for (;;) {
+        const asked = yield* saves.pending("demo");
+        if (asked.length > 0) yield* saves.answer("demo", asked, { until: Date.parse("2026-12-20T14:31:00Z"), problem: null });
+        yield* Effect.sleep("20 millis");
+      }
+    });
+    const save = (...args: string[]) => Effect.raceFirst(run(["save", "demo", ...args]), service) as Effect.Effect<string>;
+    const done = /^Saving demo\. .*\n✓ demo is saved, with the work until 20 Dec 2026/mu;
+    const plain = yield* save();
+    assert.match(plain, done);
+    assert.notInclude(plain, "--now");
+    const old = yield* save("--now");
+    assert.match(old, done);
+    assert.include(old, "--now is not needed anymore: `roamspace save demo` does the same.");
+    const records = { demo: { ...RECORD, state: "saved" } };
+    assert.match(yield* run(["save", "demo"], { records }), /^demo does not run, so there is nothing new to save\. Last save: work until \d/u);
+    assert.include(yield* run(["save", "demo"], { records: { demo: {} } }), "refused: demo was not saved. ");
   }),
 );
 
@@ -880,7 +907,7 @@ it.live("save, restart and burst run on the machine that has the workspace", () 
   Effect.gen(function* () {
     const what = threeMachines("server");
     const ssh = () => NodeFS.readFileSync(at("ssh"), "utf8").trim().split("\n").at(-1)!;
-    for (const args of [["save", "demo", "--now"], ["restart", "demo", "--interrupt"], ["burst", "demo"], ["burst", "demo", "--on", "my big one", "--hours", "2"], ["burst", "demo", "--stop"]]) {
+    for (const args of [["save", "demo"], ["restart", "demo", "--interrupt"], ["burst", "demo"], ["burst", "demo", "--on", "my big one", "--hours", "2"], ["burst", "demo", "--stop"]]) {
       assert.strictEqual(yield* run(args), "demo is on server, so this runs there.");
       assert.deepStrictEqual(what(), ["server: --version", `server: ${args.join(" ")}`]);
       assert.notInclude(ssh(), " -t ");
@@ -898,11 +925,11 @@ it.live("save, restart and burst run on the machine that has the workspace", () 
     what();
 
     process.env.FAKE_VERSION = "0.1.0";
-    assert.include(yield* run(["save", "demo", "--now"]), "refused: demo is on server. Run this there. From here, it does not work: Nothing changed, because server has roamspace 0.1.0");
+    assert.include(yield* run(["save", "demo"]), "refused: demo is on server. Run this there. From here, it does not work: Nothing changed, because server has roamspace 0.1.0");
     // One that was not added here.
     threeMachines("attic");
     what();
-    assert.include(yield* run(["save", "demo", "--now"]), "refused: demo is on attic. Run this there.");
+    assert.include(yield* run(["save", "demo"]), "refused: demo is on attic. Run this there.");
     assert.include(yield* run(["burst", "demo"], { bucket: bucketOf(new Map()) }), "It is on attic. Run this there.");
     // This one has it.
     threeMachines("home");
