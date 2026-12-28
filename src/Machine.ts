@@ -35,7 +35,7 @@ import { PREPARED_WITHIN_MS, type Rental } from "./Rentals.ts";
 import { type AgentPorts, answerAsk, endUnready, forbid, FREE, makeBudgetPort } from "./agents.ts";
 import { makeApprovals } from "./approvals.ts";
 import { type Answer, makeAsks } from "./asks.ts";
-import { type Budget, type BudgetError, type Cap, type Limits, makeBudgets, type Policy } from "./budget.ts";
+import { type Budget, type BudgetError, type Cap, type Limits, makeBudgets, type Policy, spentIn } from "./budget.ts";
 import { localImage } from "./image.ts";
 import { type Lending, makeLender } from "./lending.ts";
 import {
@@ -270,8 +270,11 @@ export class WorkspaceMachine extends Context.Service<
       >,
       WorkspaceSetupError | BudgetError
     >;
-    /** Who has a budget where. Needs no key and no provider. */
-    readonly mayRent: Effect.Effect<ReadonlyArray<string>, WorkspaceSetupError | BudgetError>;
+    /** Who has a budget where, and what is spent of it this month. Needs no key and no provider. */
+    readonly mayRent: Effect.Effect<
+      ReadonlyArray<Pick<Policy, "name" | "month"> & { readonly cloud: string; readonly spent: number }>,
+      WorkspaceSetupError | BudgetError
+    >;
     /**
      * Lets agents in these workspaces rent by themselves, each within these limits, wherever it runs.
      * Without limits, that ends, and so does what they rented. Null is every workspace.
@@ -332,8 +335,10 @@ export class WorkspaceMachine extends Context.Service<
       boolean,
       WorkspaceSetupError | CloudError | WorkspaceContainers.ContainerError
     >;
-    /** Undefined if this machine does not lend. */
-    readonly lending: Effect.Effect<Lender | "unknown" | undefined, WorkspaceSetupError>;
+    /** The owner's machines that lend, by name. Undefined if the storage does not say yet that this one does. */
+    readonly lenders: Effect.Effect<ReadonlyArray<readonly [name: string, lender: Lender | undefined]>, WorkspaceSetupError>;
+    /** How much room the storage of all workspaces takes, in bytes. */
+    readonly storageSize: Effect.Effect<number, WorkspaceSetupError | WorkspaceRecords.StorageUnavailableError>;
     /** For commands on a machine that only the owner can reach. See src/relay.ts. */
     readonly relay: Effect.Effect<ReturnType<typeof makeRelay>, WorkspaceSetupError>;
     /** Machines this one rented that are not deleted yet. */
@@ -822,14 +827,12 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
   const known = Effect.gen(function* () {
     const { machine, storage } = yield* configured;
     const ports = yield* built;
-    const [added, { workspaces, missing }, { lenders }, now] = [
+    // If the storage does not answer, `missing` says so.
+    const [added, { workspaces, missing }, lending] = [
       yield* peers,
       yield* Context.get(ports, WorkspaceHost.WorkspaceHost).all,
-      // If it does not answer, `missing` says so.
-      yield* Effect.orElseSucceed(poolOf(ports).read, () => ({ lenders: {} as Record<string, Lender> })),
-      yield* Clock.currentTimeMillis,
+      yield* lenders,
     ];
-    const lending = Object.entries(lenders).filter(([, { at }]) => now - at < FORGET_MS);
     const active = workspaces.flatMap(({ name, record }) => (record?.state === "active" ? [{ name, on: record.machine }] : []));
     const names = new Set([machine.name, ...Object.keys(added), ...lending.map(([name]) => name), ...active.map(({ on }) => on)]);
     const keeper =
@@ -1183,8 +1186,14 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
   });
   const mayRent: WorkspaceMachine["Service"]["mayRent"] = Effect.gen(function* () {
     const budgets = budgetsOf(yield* built);
-    const all = yield* Effect.forEach(Object.keys(CLOUDS), (cloud) =>
-      Effect.map(budgets.read(cloud), ({ policies }) => policies.map(({ name }) => `${name} at ${cloud}`)),
+    const now = yield* Clock.currentTimeMillis;
+    const all = yield* Effect.forEach(
+      Object.keys(CLOUDS),
+      (cloud) =>
+        Effect.map(budgets.read(cloud), ({ policies, rentals }) =>
+          policies.map(({ name, workspace, month }) => ({ name, cloud, month, spent: spentIn({ rentals }, workspace, now) })),
+        ),
+      { concurrency: "unbounded" },
     );
     return all.flat();
   });
@@ -1496,10 +1505,12 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
     }
     return false;
   });
-  const lendingNow = Effect.gen(function* () {
-    if ((yield* lending) === undefined) return undefined;
-    const pool = yield* Effect.orElseSucceed(poolOf(yield* built).read, () => undefined);
-    return pool?.lenders[NodeOS.hostname()] ?? ("unknown" as const);
+  const lenders: WorkspaceMachine["Service"]["lenders"] = Effect.gen(function* () {
+    const known = yield* Effect.orElseSucceed(poolOf(yield* built).read, () => ({ lenders: {} as Record<string, Lender> }));
+    const now = yield* Clock.currentTimeMillis;
+    const all = Object.entries(known.lenders).filter(([, { at }]) => now - at < FORGET_MS);
+    const here = NodeOS.hostname();
+    return (yield* lending) === undefined || all.some(([name]) => name === here) ? all : [...all, [here, undefined]];
   });
 
   const problemFile = (name: string) => path.join(files.workspaces, name, "problem.json");
@@ -2071,7 +2082,8 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
       Rentals.stop({ files: rentalFiles, door: Rentals.makeDoor(fs, asks.folders) }, rental),
     lend,
     stopLending,
-    lending: lendingNow,
+    lenders,
+    storageSize: Effect.flatMap(built, (ports) => Context.get(ports, WorkspaceRecords.WorkspaceRecords).size),
     relay: Effect.map(built, relayOf),
     policy: Effect.map(built, policyOf),
     rentals: rentalFiles.all,

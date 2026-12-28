@@ -22,7 +22,7 @@ export type Answer = typeof Answer.Type;
 const KEEP_ANSWERS_MS = 24 * 3_600_000;
 
 /**
- * How `roamspace save --now` asks the service for a save. Only the service saves, so that no two saves of a workspace
+ * How `roamspace save` asks the service for a save. Only the service saves, so that no two saves of a workspace
  * meet. Each question is a file of its own, with a note for the save in it, or nothing. The service answers those that were there when a save began.
  */
 export const makeSaveNow = (root: string) => {
