@@ -485,7 +485,7 @@ it.effect("a machine is deleted by its ID, also while the provider cannot say wh
 );
 
 it.effect("a full disk here does not keep a machine", () =>
-  withWorld(({ machines, files, file, ports, rent, tend }) =>
+  withWorld(({ machines, files, file, ports, rent, tend, use }) =>
     Effect.gen(function* () {
       yield* rent;
       yield* TestClock.adjust("2 hours");
@@ -495,6 +495,14 @@ it.effect("a full disk here does not keep a machine", () =>
       // Once there is room again.
       yield* tend;
       assert.isUndefined(yield* file);
+      // One of an agent, that nobody uses.
+      yield* rent;
+      yield* use;
+      const from = yield* Clock.currentTimeMillis;
+      yield* files.change((yield* file)!, { agent: { size: "large", price: 1, from } });
+      yield* TestClock.adjust("45 minutes");
+      yield* Effect.exit(Rentals.tend({ ...ports, files: { ...files, change: full, forget: full } }, (yield* file)!));
+      assert.strictEqual(machines.size, 0);
     }),
   ),
 );

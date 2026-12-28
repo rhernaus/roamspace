@@ -364,7 +364,8 @@ export const tend = Effect.fn("Rentals.tend")(function* (ports: RentalPorts, bef
     // If the clock was set back, it stays unknown how long this machine exists.
     const ran = now - from < ranMs ? Math.max(ranMs, all) : now - from;
     if (ran - ranMs >= LOOK_EVERY_MS)
-      rental = (yield* files.change(rental, { ranMs: ran })) ?? rental;
+      // On a full disk it cannot, and the rest has to go on.
+      rental = (yield* Effect.orElseSucceed(files.change(rental, { ranMs: ran }), () => undefined)) ?? rental;
   }
   if (rental.ending || now > rental.until) return yield* end(ports, rental);
   // The owner can take the permission away on any machine. Without an answer, the time limit holds.
