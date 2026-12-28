@@ -25,7 +25,7 @@ machines restart them by themselves, so you can stop looking with Ctrl-C. In a s
 
 From 0.17.0 to 0.20.0, `roamspace update --all` does step 3 below on all of them.
 
-1. Read [the notes](#notes-for-each-version) between your version and the new one, also [the older ones](older-versions.md) if you come from before 0.20.0.
+1. Read [the notes](#notes-for-each-version) between your version and the new one, also [the older ones](older-versions.md) if you come from before 0.21.0.
    Some need a step before the update.
 2. End what is in use on other machines: `roamspace burst demo --stop`. Wait until `roamspace list` shows none.
 3. Install the new version. Your workspaces keep running.
@@ -80,20 +80,11 @@ started in its thread and does not wait for, or that it enabled as a service, do
 - **Keep the setting on** in T3 Code, also for each project: **Settings → Maintenance → Continue threads after restarts**.
 - **Not for a move:** `roamspace move` and `roamspace release` refuse while an agent is busy. They have `--wait` too.
 
-## To 0.21.0
-
-Update all machines at the same time: a move, and a command for a workspace on another machine, need the same version on both.
-
-- **`--restart` does not work for this update itself,** because your old version does it. Run `roamspace update --all`, and then
-  once more `roamspace update --all --restart`, on the machine where you added the others.
-- **A server that an agent started with `systemd-run` holds up a restart,** until someone stops it. The message says which one, and how. An
-  agent can put a unit in `~/.config/systemd/user` instead: that server starts again with the workspace.
-
 ## Notes for each version
 
 | From | What changes |
 | --- | --- |
+| **0.23.0** | **[Relay](guide.md#run-commands-where-only-you-can-log-in) is easier to use.** It has a full screen with a timer and colors, and the agent tells you in the chat when a question there waits for you. `y` runs a command, shows you the output and asks whether to send it. `s` runs it and sends the output without asking. `h` hides lines, `n` and `x` can say why, and only `q` ends the session. A command that is older than 15 minutes runs after a typed `yes`. `p` goes to the plain view. The line to paste gets `relay.sh` from your own storage instead of from GitHub. **Does a session run during the update? Start it again after it,** with a new line from `roamspace relay`. **To report a problem or an idea,** GitHub now has a form, and a private one for a security problem: see [known problems](known-problems.md) |
 | **0.22.0** | **After the update, run `roamspace doctor` on each machine that has workspaces.** Is their disk a file, as `roamspace setup --disk` makes? Then it gives [one command that makes that faster](guide.md#a-disk-with-btrfs), so that workspaces do not stop for a minute when agents read a lot. **[A second copy](guide.md#a-second-copy) of all saves:** `roamspace storage copy --to <folder> --nightly` keeps one on another disk or machine, or in a bucket with `--storage <file>`. `roamspace status` says until when it has all. **You can [move the storage](guide.md#move-the-storage)** with `roamspace storage move`, to another machine, to a bucket or back. First update all machines, and start `relay.sh` again after a move. **[What broke?](what-broke.md)** says what to do after you lost a machine, the storage or everything, or after a theft. **`roamspace status` says in one look whether all is well,** also who uses the machines that lend, and what is wrong with the second copy. `roamspace save demo` now saves at once. So leave out `--now`: it still works, but a later version refuses it. **A workspace that comes back to a machine downloads only what differs** from the old copy there. `roamspace delete demo --old-copies` still makes room, but then a return downloads everything. **For agents:** the note about their workspace is half as long, and the docs of their version are in `/opt/roamspace/docs`. `sudo service postgresql start` works. New pages: [all commands](commands.md), and [known problems](known-problems.md) by their message. **From before 0.14.0?** [First update to 0.21.0](#roamspace-itself) |
-| **0.21.0** | [What to know for the update](#to-0210). **Restarts wait for your agents:** `roamspace update --all --restart` also restarts each workspace, as soon as its agents are done, and `restart`, `release` and `move` have [`--wait`](#restart-while-an-agent-is-busy). What an agent still runs in the background after its turn now counts as work, so a restart no longer ends it without a word. Agents can ask for a restart with `workspace-restart`. **You can [take a whole workspace back to an older save](guide.md#go-back-to-an-older-save)**, also if it does not start anymore: `roamspace start demo --save <id>`, or `--before "<time>"`. It first saves how the workspace is now, so you can return. Agents can give a save a name with `workspace-save --note`. **[`roamspace move`](guide.md#add-a-machine-move-a-workspace) first checks whether the other machine can run the workspace**, and shows each step. `move`, `save --now`, `restart` and `burst` now work from any of your machines that reaches the one with the workspace. **For a new machine,** `roamspace setup --disk 100G` makes [the disk with btrfs](guide.md#a-disk-with-btrfs), and `roamspace doctor` says what it needs before you set it up. The commands of agents work after a restart of the workspace |
 
-<a id="to-0200"></a><a id="to-0190"></a><a id="to-0180"></a>**From before 0.20.0?** Read [the notes for older versions](older-versions.md) too.
+<a id="to-0210"></a><a id="to-0200"></a><a id="to-0190"></a><a id="to-0180"></a>**From before 0.21.0?** Read [the notes for older versions](older-versions.md) too.
