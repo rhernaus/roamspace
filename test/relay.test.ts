@@ -1448,7 +1448,8 @@ describe.skipIf(process.platform !== "linux")("with the other machine", () => {
     from = screen.length;
     const early = away("--why", "x", "echo early");
     for (let i = 0; i < 40 && !screen.slice(from).includes("echo early"); i += 1) (type("x"), await sleep(50));
-    await press("because you pressed a key.\nAgent says", "y", from);
+    // The last x can come after the question. Ctrl-U clears the line.
+    await press("because you pressed a key.\nAgent says", "\x15y", from);
     await press("Exit code", "s", from);
     assert.strictEqual((await early).out, "early\n");
     // Who ends a command wants to look at it, and at what comes next.
