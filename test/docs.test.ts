@@ -204,6 +204,11 @@ it("a link to the notes of a version still works after they moved", () => {
   assert.include(moved, "to-0180");
 });
 
+it("the headings that messages of released versions name are still in the guide", () => {
+  const anchors = anchorsIn(read(GUIDE));
+  assert.deepStrictEqual(["when-a-machine-is-lost", "use-the-second-copy", "a-second-copy", "damaged-saves", "a-disk-with-btrfs"].filter((one) => !anchors.has(one)), []);
+});
+
 it("each link to a file or a heading leads somewhere, also those that the programs show", () => {
   const programs = ["relay.sh", ...["src", "image"].flatMap((folder) => fs.readdirSync(folder).map((name) => `${folder}/${name}`))].filter((file) => !DOCS.includes(file) && fs.statSync(file).isFile());
   assert.deepStrictEqual(DOCS.flatMap((file) => brokenLinks(file, read(file))), []);

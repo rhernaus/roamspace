@@ -6,7 +6,7 @@ machine, or `workspace-doctor` in the workspace.
 | You see | What to do |
 | --- | --- |
 | **"too many open files"** | A dev server needs more file watchers than the machine allows. `roamspace doctor` shows the command for it |
-| **"Cannot reach the storage of your workspaces"**, or **"The storage cannot be reached"** | Work goes on, and saves wait. Does one of your machines keep [the storage](guide.md#your-own-storage)? Then that one has to be on, with Tailscale on both. `roamspace doctor` there says what is wrong |
+| **"Cannot reach the storage of your workspaces"**, or **"The storage cannot be reached"** | Work goes on, and saves wait. Does one of your machines keep [the storage](guide.md#your-own-storage)? Then that one has to be on, with Tailscale on both. `roamspace doctor` there says what is wrong. Is that machine or the storage gone for good? [What broke?](what-broke.md) |
 | **"The storage refuses this machine's credentials"** | The storage got new keys while this machine was off, by `roamspace machine remove`. Run `roamspace machine add` for this machine on the one that keeps the storage. With [an S3 bucket](guide.md#an-s3-bucket-instead), run `roamspace setup --storage bucket.json` here, with the new key |
 | **"No newer save is done yet"**, or **"has taken more than 15 minutes"** | Normal for a first save, and after you added a lot: it goes on by itself. If it stays, `journalctl --user -u roamspace` on the machine says why |
 | **"it stopped during startup"**, or **"T3 Code inside it was not ready in time"** | Did an agent change the system? [Take the workspace back to a save](guide.md#go-back-to-an-older-save) of before that. It is first saved as it is now |

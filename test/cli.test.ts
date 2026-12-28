@@ -1111,7 +1111,7 @@ it.live("a second copy says what it has and how to use it, and status says how i
     assert.match(yield* shows({ until: Date.now() - 9 * day, nightly: false }), /^Second copy: until /u);
 
     const silent = yield* run(["status"]);
-    assert.match(silent, /\nThe second copy has all until \d.*\. It is in second at s3\.example\.com\. Is the storage gone\? This says how to use the copy:\n {2}https:.*#use-the-second-copy$/u);
+    assert.match(silent, /\nThe second copy has all until \d.*\. It is in second at s3\.example\.com\. Is the storage gone\? This says how to use the copy:\n {2}https:.*what-broke\.md#the-storage-is-lost$/u);
     assert.strictEqual(yield* copy("--off"), "✓ This machine makes no second copy anymore. The files stay in second at s3.example.com.");
     assert.notInclude(yield* status(), "copy");
     assert.include(yield* run(["status"]), "Run `roamspace status` on the machine that makes that.");

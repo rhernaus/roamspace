@@ -29,7 +29,7 @@ You run `roamspace` on a machine itself, not in a workspace.
 | `roamspace machine add my-server` | [Adds a machine](guide.md#add-a-machine-move-a-workspace) | One that is set up. Always the same one is easiest |
 | `roamspace machine list` | [Shows your machines](guide.md#check-your-machines) and what they can do | Any |
 | `roamspace machine lend` | [Lets your other machines use this one](guide.md#lend-your-own-machines) | The one that lends |
-| `roamspace machine remove my-server` | [Takes its access to your saves away](guide.md#when-a-machine-is-lost) | The one that keeps the storage. With an S3 bucket, any |
+| `roamspace machine remove my-server` | [Takes its access to your saves away](what-broke.md#a-machine-is-stolen-or-sold) | The one that keeps the storage. With an S3 bucket, any |
 | `roamspace storage copy --to <folder>` | [Makes a second copy](guide.md#a-second-copy) of the storage, also every night | The one that has the disk for it |
 | `roamspace storage move --here` | [Moves the storage](guide.md#move-the-storage), once | The one that will keep it. To an S3 bucket, any |
 | `roamspace cloud add boat` | [Adds a cloud provider](guide.md#rent-a-machine) | Each one that may rent |
