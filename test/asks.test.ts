@@ -25,7 +25,7 @@ beforeEach(async () => {
 });
 
 it("takes a question once, and only a fresh one", () => {
-  // `away` of 0.6.0, in a workspace that was not restarted yet, also names a project.
+  // An `away` of another version can say more.
   put(1, { at: Date.now(), ask: "rent", size: "small", hours: 1, project: "/p" });
   put(2, { at: Date.now() - 61_000, ask: "status" });
   assert.deepStrictEqual(take().map(({ id, ask }) => [id, ask?.ask, ask?.size]), [[`${ID}1`, "rent", "small"]]);

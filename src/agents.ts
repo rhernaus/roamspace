@@ -10,7 +10,7 @@ import type { CloudError, Offer, Offers } from "./clouds.ts";
 import type { WorkspaceHost } from "./Host.ts";
 import { OWN, RENTED } from "./pool.ts";
 import { type Said, THREAD } from "./t3.ts";
-import { billOf, isOver, isSame, labelOf, type Rental, type RentalPorts } from "./Rentals.ts";
+import { billOf, isOver, isSame, type Rental, type RentalPorts } from "./Rentals.ts";
 
 type Trouble = { readonly message: string };
 
@@ -194,7 +194,7 @@ export const answerAsk = Effect.fn("agents.answerAsk")(function* (
       if (other?.access && (yield* ports.isOpen(other)))
         return yield* reply({
           state: "ready",
-          text: `This workspace has ${labelOf(other)} already. It ${stateOf(other, now)}${other.cloud === OWN ? "" : " For one more of that size, add --another."}`,
+          text: `This workspace has ${other.label} already. It ${stateOf(other, now)}${other.cloud === OWN ? "" : " For one more of that size, add --another."}`,
         });
       if (!told) yield* reply({ state: "working", text: `${what} is getting ready already.` });
       told = true;
@@ -208,7 +208,7 @@ export const answerAsk = Effect.fn("agents.answerAsk")(function* (
     if (size === undefined) ports.stops.set(name, stops() + 1);
     const early = getting().filter((one) => size === undefined || (!one.another && nameOf(one) === size));
     for (const one of early) one.isOver = true;
-    const meant = (yield* all).filter((one) => size === undefined || labelOf(one) === size);
+    const meant = (yield* all).filter((one) => size === undefined || one.label === size);
     const theirs = meant.filter((one) => one.agent !== undefined);
     if (theirs.length + early.length === 0)
       return yield* refuse(
@@ -216,7 +216,7 @@ export const answerAsk = Effect.fn("agents.answerAsk")(function* (
           ? "The owner got this machine, so only the owner ends it."
           : `This workspace has no ${size === undefined ? "extra machine" : `machine ${size}`}.`,
       );
-    const names = [...theirs.map(labelOf), ...early.map(nameOf)].join(", ");
+    const names = [...theirs.map(({ label }) => label), ...early.map(nameOf)].join(", ");
     const stopped = yield* Effect.forEach(theirs, ports.stop, { concurrency: "unbounded" });
     return yield* reply({
       state: "done",
@@ -239,7 +239,7 @@ export const answerAsk = Effect.fn("agents.answerAsk")(function* (
   const freeInWords = free.length > 0 ? ` These are free: ${free.map((one) => one.size).join(", ")}.` : "";
   let mine = own.find((one) => one.size === question.size);
   if (ask === "borrow" && question.size === undefined) {
-    const used = (yield* all).filter((one) => one.cloud === OWN).map(labelOf);
+    const used = (yield* all).filter((one) => one.cloud === OWN).map(({ label }) => label);
     mine = free
       .filter((one) => !used.includes(one.size) && restOf(one) > (question.above ?? 0))
       .sort((a, b) => restOf(b) - restOf(a))[0];
@@ -247,7 +247,7 @@ export const answerAsk = Effect.fn("agents.answerAsk")(function* (
   // Someone rented it already, and it is not there yet. This waits for it, and rents nothing.
   if (ask === "borrow" && question.size?.startsWith(RENTED) === true) {
     const wanted = question.size;
-    const isIt = (one: Rental) => labelOf(one) === wanted;
+    const isIt = (one: Rental) => one.label === wanted;
     const isComing = (one: Getting) => !one.another && nameOf(one) === wanted;
     if (getting().some(isComing) || (yield* all).some(isIt)) return yield* share(wanted, isIt, isComing);
   }
@@ -325,18 +325,15 @@ export const answerAsk = Effect.fn("agents.answerAsk")(function* (
       together,
     );
     const used = rentals.map((one) => ({
-      label: labelOf(one),
+      label: one.label,
       isOwn: one.cloud === OWN,
       text: stateOf(one, now, markets.find(({ cloud }) => cloud === one.cloud)?.currency),
     }));
-    /** For an older `away`, which knows one provider. */
     const mayRent = allowed.length === 0 ? markets : markets.filter((one) => "month" in one);
-    const first = mayRent.find(({ currency }) => currency !== undefined) ?? mayRent[0];
     return yield* reply({
       state: "done",
       status: {
         machine: ports.machine,
-        rented: null,
         ...(relay === undefined ? {} : { relay }),
         own,
         used: [
@@ -353,7 +350,6 @@ export const answerAsk = Effect.fn("agents.answerAsk")(function* (
               : mayNot(clouds),
         providers: markets,
         ...(total === undefined ? {} : { total: { left: Math.max(total.month - total.at(now), 0), month: total.month, currency: CAP_CURRENCY } }),
-        ...(first === undefined ? {} : { ...first, provider: first.note ?? null }),
       },
     });
   }
@@ -437,7 +433,7 @@ export const answerAsk = Effect.fn("agents.answerAsk")(function* (
       tell: (text) => Effect.logInfo(text, { name }),
     })
     .pipe(
-      Effect.flatMap((rental) => reply({ state: "ready", text: `${labelOf(rental)} is ready. ${most}` })),
+      Effect.flatMap((rental) => reply({ state: "ready", text: `${rental.label} is ready. ${most}` })),
       Effect.catch((error) =>
         // The rest can hold what the machine printed at its start.
         error instanceof BudgetError || mine !== undefined

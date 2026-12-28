@@ -362,8 +362,7 @@ const askStatus = async () => {
   try {
     const { state, text, status } = (await ask({ ask: "status" }))();
     if (state !== "done") return { trouble: text ?? "the service could not answer.", status: {} };
-    /** An older service knows one provider, and not its name. */
-    return { status: { ...status, providers: status.providers ?? [{ ...status, offers: status.offers ?? [], note: status.provider }] } };
+    return { status };
   } catch (error) {
     if (!(error instanceof Failure)) throw error;
     return { trouble: error.message, status: {} };
@@ -446,18 +445,17 @@ const showOffers = async () => {
     print(`The owner can rent one with \`roamspace burst <workspace> ${providers.length > 1 ? "--cloud <provider> " : ""}--size <size>\`:`);
   const width = Math.max(10, ...offers.map(({ size }) => size.length));
   for (const { cloud, currency, month, hours, note, others = [], ...one } of providers) {
-    const name = cloud === undefined ? "" : `${cloud}: `;
     // What they may not rent, they can still suggest.
     if (closed === null && month === undefined) {
-      if (one.offers.length > 0) print(`${name}not allowed for this workspace. It has ${one.offers.map(({ size }) => size).join(", ")}. The user can allow that with \`roamspace cloud budget ${cloud}\`.`);
+      if (one.offers.length > 0) print(`${cloud}: not allowed for this workspace. It has ${one.offers.map(({ size }) => size).join(", ")}. The user can allow that with \`roamspace cloud budget ${cloud}\`.`);
       continue;
     }
     if (currency === undefined) {
-      if (cloud !== undefined) print(silent({ cloud, problem: one.problem }));
+      print(silent({ cloud, problem: one.problem }));
       continue;
     }
-    if (closed === null) print(`${name}${leftOf({ ...one, month, currency })}, ${hours} h at a time at most.`);
-    else if (name && one.offers.length > 0) print(name.trim());
+    if (closed === null) print(`${cloud}: ${leftOf({ ...one, month, currency })}, ${hours} h at a time at most.`);
+    else if (one.offers.length > 0) print(`${cloud}:`);
     for (const { size, cpus: there, memoryGb, price, unavailable } of one.offers)
       print(
         `  ${size.padEnd(width)}${String(there).padStart(3)} CPUs ${String(memoryGb).padStart(4)} GB  ${price === null ? "price unknown" : `${amount(price, currency)} per hour`}${unavailable === null ? "" : `  (not now: ${unavailable})`}`,

@@ -23,8 +23,8 @@ export const Rental = Schema.Struct({
   name: Schema.NonEmptyString,
   workspace: Schema.NonEmptyString,
   machine: Schema.NonEmptyString,
-  /** What agents call it. Rentals from before 0.8.0 have none. */
-  label: Schema.optionalKey(Schema.NonEmptyString),
+  /** What agents call it. */
+  label: Schema.NonEmptyString,
   /** The provider's name for its size, if whoever rented it named one. */
   size: Schema.optionalKey(Schema.NonEmptyString),
   cloud: Schema.NonEmptyString,
@@ -88,14 +88,12 @@ export class RentalFileError extends Schema.TaggedError<RentalFileError>()("Rent
 const trouble = (cause: unknown) =>
   new RentalFileError({ detail: (cause as { message?: string }).message ?? "", cause });
 
-export const labelOf = ({ label, cloud, agent, access }: Rental) =>
-  label ?? (cloud === OWN ? (access?.own ?? "machine") : `${RENTED}${agent?.size ?? "machine"}`);
 /**
  * Whether it is what someone asks for. The owner's machine is known by its name, and a rented one by its size.
  * If nobody knows the size, it counts too: the owner pays for it already.
  */
 export const isSame = (rental: Rental, size: string, isOwn: boolean) =>
-  (rental.cloud === OWN) === isOwn && (isOwn ? labelOf(rental) : (rental.size ?? rental.agent?.size ?? size)) === size;
+  (rental.cloud === OWN) === isOwn && (isOwn ? rental.label : (rental.size ?? size)) === size;
 /** The first name that is not taken: `rented-small`, `rented-small-2` and so on. */
 const freeLabel = (label: string, taken: ReadonlyArray<string>) => {
   for (let i = 1; ; i += 1) {
@@ -118,7 +116,7 @@ export const makeFiles = (fs: FileSystem.FileSystem, directory: string) => {
       Effect.mapError(
         (cause) =>
           new RentalFileError({
-            detail: `${file} is unreadable. If roamspace 0.3.0 made it, end that rental with 0.3.0 first.`,
+            detail: `${file} is unreadable. If a roamspace from before 0.14.0 made it, look at your provider whether that machine is gone, and delete this file.`,
             cause,
           }),
       ),
@@ -152,9 +150,6 @@ export const makeFiles = (fs: FileSystem.FileSystem, directory: string) => {
         Effect.catch((error) => Effect.as(Effect.logWarning(error.message), undefined)),
       );
       if (rental === undefined) continue;
-      // Until 0.7.1, the file had the name of the workspace.
-      if (entry !== `${rental.machine}.json`)
-        yield* Effect.ignore(fs.rename(NodePath.join(directory, entry), fileOf(rental.machine)));
       found.push(rental);
     }
     return found;
@@ -177,14 +172,14 @@ export const makeFiles = (fs: FileSystem.FileSystem, directory: string) => {
      * Writes a new one, and gives it a name that no other machine of its workspace has. Undefined if there is
      * the same one, and it may not be `another`. A command and the service can do this at the same time.
      */
-    add: (rental: Rental, another: boolean) =>
+    add: (rental: Omit<Rental, "label">, another: boolean) =>
       withLock(`${rental.name}.new`, () =>
         Effect.gen(function* () {
           const { size = "machine", cloud, name } = rental;
           const others = (yield* all).filter((one) => one.name === name);
           const isOwn = cloud === OWN;
           const now = yield* Clock.currentTimeMillis;
-          const taken = others.map(labelOf);
+          const taken = others.map(({ label }) => label);
           // The owner has only one with that name, also while it ends.
           const isThere = isOwn
             ? taken.includes(size)
@@ -210,9 +205,6 @@ type Place = Pick<Rental, "name" | "machine">;
 export const makeDoor = (fs: FileSystem.FileSystem, folders: Asks["folders"]) => {
   const at = ({ name, machine }: Place, file = "") => NodePath.join(folders(name).out, "doors", machine, file);
   const run = <A>(effect: Effect.Effect<A, unknown>) => Effect.mapError(effect, trouble);
-  /** Until 0.7.1, there was one. A workspace that was not restarted yet would still try to use it. */
-  const removeOld = (name: string) =>
-    fs.remove(NodePath.join(folders(name).out, "door"), { recursive: true, force: true });
   const timeOf = (file: string) =>
     Effect.sync(() => {
       try {
@@ -228,7 +220,6 @@ export const makeDoor = (fs: FileSystem.FileSystem, folders: Asks["folders"]) =>
         Effect.gen(function* () {
           const { ssh_config, ...files } = sshFiles(access, `${ASKS}/out/doors/${place.machine}`);
           const now = yield* Effect.orElseSucceed(fs.readFileString(at(place, "ssh_config")), () => "");
-          yield* removeOld(place.name);
           if (now === ssh_config) return;
           yield* fs.remove(at(place), { recursive: true, force: true });
           yield* fs.makeDirectory(at(place), { recursive: true, mode: 0o700 });
@@ -247,7 +238,6 @@ export const makeDoor = (fs: FileSystem.FileSystem, folders: Asks["folders"]) =>
         Effect.all([
           fs.remove(at(place, "ssh_config"), { force: true }),
           fs.remove(at(place), { recursive: true, force: true }),
-          removeOld(place.name),
         ], { discard: true }),
       ),
     /**
@@ -403,7 +393,7 @@ export const tend = Effect.fn("Rentals.tend")(function* (ports: RentalPorts, bef
   if (used !== undefined && now - used > rental.idleMs) return yield* end(ports, rental);
   // Without an answer from the bucket, this can be another workspace with the same name.
   if (record !== undefined)
-    yield* files.unlessEnded(rental, door.open(rental, labelOf(rental), rental.access));
+    yield* files.unlessEnded(rental, door.open(rental, rental.label, rental.access));
   // Also after the clock was set back.
   if (Math.abs(now - rental.seenAt) < LOOK_EVERY_MS) return;
   if ((yield* cloud.find(rental.machine)) === undefined) return yield* end(ports, rental);
