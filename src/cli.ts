@@ -6,6 +6,7 @@ import * as NodePath from "node:path";
 
 import * as Clock from "effect/Clock";
 import * as Console from "effect/Console";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -36,6 +37,7 @@ import * as WorkspaceMachine from "./Machine.ts";
 import { WorkspaceStorage } from "./Records.ts";
 import { lineFor } from "./relay.ts";
 import { Asked, restartAll, whenQuiet } from "./restarts.ts";
+import { isStep, makeShow, step, Steps } from "./steps.ts";
 import { TESTED_T3 } from "./t3.ts";
 import { type Keep, KEEP } from "./thinning.ts";
 
@@ -94,6 +96,7 @@ const withMachine = Effect.fn("cli.withMachine")(function* <A, E extends Error, 
   );
   return yield* WorkspaceMachine.WorkspaceMachine.pipe(
     Effect.flatMap(use),
+    Effect.provideService(Steps, makeShow(isTerminal(), (line) => console.log(line))),
     // Refusals and unreachable machines are expected. Print the message, not a stack.
     Effect.mapError((cause) => new CliError.UserError({ cause, userMessage: cause.message })),
     Effect.provide(
@@ -465,9 +468,10 @@ const restartCommand = Command.make("restart", {
         if (wait && interrupt) return yield* usage("Use --wait or --interrupt, not both.");
         yield* machine.ensureService;
         const host = yield* machine.host;
-        const { record } = yield* host.status(name);
+        const status = yield* host.status(name);
+        if (yield* doneThere(machine, status)) return;
         // Building an image takes minutes. Then nobody has to wait for that once it is quiet.
-        if (wait && record?.state === "active") yield* host.prepare(record.image);
+        if (wait && status.owned && status.record?.state === "active") yield* host.prepare(status.record.image);
         const restart = Effect.gen(function* () {
           // Someone can have released it while this waited.
           if ((yield* host.status(name)).record?.state === "saved")
@@ -574,6 +578,7 @@ const deleteCommand = Command.make("delete", {
 
 const quote = (value: string) => `'${value.replaceAll("'", "'\\''")}'`;
 
+const SSH = ["-o", "BatchMode=yes", "-o", "ServerAliveInterval=15", "-o", "ConnectTimeout=15"];
 const runOn = Effect.fn("cli.runOn")(function* (
   target: string,
   command: string,
@@ -583,11 +588,16 @@ const runOn = Effect.fn("cli.runOn")(function* (
 ) {
   if (target.startsWith("-")) return yield* usage(`${target} is not an SSH host.`);
   const runner = yield* ProcessRunner.ProcessRunner;
+  const tell = yield* Steps;
   const result = yield* runner.run({
     command: "ssh",
-    args: ["-o", "BatchMode=yes", "-o", "ServerAliveInterval=15", "-o", "ConnectTimeout=15", target, command],
-    // Building an image or fetching a large save takes a while.
-    timeout: "1 hour",
+    args: [...SSH, target, command],
+    lines: (line) => {
+      if (isStep(line)) tell?.(`  ${line}`);
+      return true;
+    },
+    // Building an image or fetching a large save takes as long as it takes. SSH itself notices a lost connection.
+    timeout: Duration.infinity,
     ...(stdin === undefined ? {} : { stdin }),
     ...(apart ? { group: true } : {}),
   });
@@ -599,47 +609,125 @@ const runOn = Effect.fn("cli.runOn")(function* (
   return result.stdout.trim();
 });
 
+const on = (peer: Peer, ...args: ReadonlyArray<string>) => runOn(peer.target, [peer.command, ...args.map(quote)].join(" "));
+type Peer = { readonly target: string; readonly command: string };
+/** The same, but with what it prints there on this screen. Gives its exit code. */
+const showOn = Effect.fnUntraced(function* (peer: Peer, ...args: ReadonlyArray<string>) {
+  // With a terminal of its own there, a question and Ctrl-C work as they do here.
+  const isAsked = isTerminal();
+  const runner = yield* ProcessRunner.ProcessRunner;
+  return yield* runner.show({
+    command: "ssh",
+    args: [...SSH, ...(isAsked ? ["-t", "-o", "LogLevel=ERROR"] : []), peer.target, [peer.command, ...args.map(quote)].join(" ")],
+    timeout: Duration.infinity,
+    ...(isAsked ? { stdin: { caller: true } } : {}),
+  });
+});
+const versionOf = (peer: Peer) => runOn(peer.target, `${peer.command} --version`).pipe(Effect.map((text) => /(\d+\.\d+\.\d+)\s*$/u.exec(text)?.[1] ?? "unknown"));
+/** Another version may not know a command, or do it in another way. */
+const mustBeSame = Effect.fnUntraced(function* (name: string, peer: Peer) {
+  const there = yield* versionOf(peer);
+  if (there !== version)
+    return yield* usage(`Nothing changed, because ${name} has roamspace ${there}, and this machine has ${version}. All your machines need the same version: roamspace update --all`);
+});
+/** What a machine says about itself. Older ones do not know the workspace. */
+const askAbout = (peer: Peer, name?: string) =>
+  on(peer, "about", ...(name === undefined ? [] : ["--for", name])).pipe(Effect.flatMap((reply) => Schema.decodeEffect(About)(reply.split("\n").at(-1) ?? "")));
+
+/** What was typed after `roamspace`, without the folder, which is of this machine. */
+const typed = Effect.map(Effect.flatMap(Stdio.Stdio, ({ args }) => args), (args) =>
+  args.filter((one, i) => !/^--home(?:=|$)/u.test(one) && args[i - 1] !== "--home"),
+);
+/** Does what was typed on the machine that has the workspace. False if that is this one, or one that it cannot reach. */
+const doneThere = Effect.fnUntraced(function* (machine: WorkspaceMachine.WorkspaceMachine["Service"], { name, record, owned }: WorkspaceStatus) {
+  if (record?.state !== "active" || owned) return false;
+  const peer = (yield* machine.peers)[record.machine];
+  if (peer === undefined) return false;
+  yield* mustBeSame(record.machine, peer).pipe(
+    Effect.catch((error) => usage(`${name} is on ${record.machine}. Run this there. From here, it does not work: ${reasonOf(error)}`)),
+  );
+  yield* Console.log(`${name} is on ${record.machine}, so this runs there.`);
+  process.exitCode = yield* showOn(peer, ...(yield* typed));
+  return true;
+});
+
 const moveCommand = Command.make("move", {
   ...homeFlag,
   name: nameArgument,
   machine: Argument.String("machine").pipe(
-    Argument.withDescription("A machine added with `roamspace machine add`."),
+    Argument.withDescription("A machine added with `roamspace machine add`, or this one."),
   ),
   wait: waitFlag,
 }).pipe(
-  Command.withDescription("Release a workspace here and start it on another of your machines. Its extra machines end."),
+  Command.withDescription("Release a workspace, and start it on another of your machines. Its extra machines end."),
   Command.withHandler((flags) =>
     withMachine(
       flags,
       Effect.fnUntraced(function* (machine) {
-        yield* checkName(flags.name);
+        const { name, machine: target } = flags;
+        yield* checkName(name);
         const peers = yield* machine.peers;
-        const peer = peers[flags.machine];
-        if (peer === undefined)
-          return yield* usage(
-            `There is no machine named ${flags.machine}. Known: ${Object.keys(peers).join(", ") || "none"}.`,
-          );
+        const to = peers[target];
         const host = yield* machine.host;
-        const { record } = yield* host.status(flags.name);
-        // Building an image takes minutes. Do it while the workspace still runs here.
-        if (record) yield* runOn(peer.target, `${peer.command} prepare ${quote(record.image)}`);
-        const extra = yield* extraOf(machine, flags.name);
-        yield* orWait(flags.wait, host, flags.name, host.release(flags.name));
-        yield* Console.log(`✓ Saved. Starting on ${flags.machine}…`);
-        yield* tellEnded(extra);
-        yield* runOn(peer.target, `${peer.command} start ${flags.name}`).pipe(
+        const status = yield* host.status(name);
+        const { record, owned } = status;
+        if (to === undefined && target !== (yield* machine.name)) {
+          // The machine that has it can know more of them.
+          if (yield* doneThere(machine, status)) return;
+          return yield* usage(
+            `There is no machine named ${target}. Known: ${Object.keys(peers).join(", ") || "none"}.`,
+          );
+        }
+        if (record === undefined) return yield* usage(`Nothing changed. ${status.silence}`);
+        if (isGone(record)) return yield* usage(`There is no workspace named ${name}.`);
+        const isActive = record.state === "active";
+        if (isActive && record.machine === target && (owned || to !== undefined)) return yield* Console.log(`${name} is on ${target} already.`);
+        const from = owned || !isActive ? undefined : peers[record.machine];
+        if (isActive && !owned && from === undefined) return yield* usage(`${name} is on ${record.machine}. Run this there.`);
+
+        // All that can go wrong or takes long, while the workspace goes on.
+        yield* step(`Checking if ${target} can run ${name}`);
+        if (from !== undefined) yield* mustBeSame(record.machine, from);
+        if (to !== undefined) yield* mustBeSame(target, to);
+        const lacks = to === undefined ? yield* machine.lacksFor(name) : (yield* askAbout(to, name)).lacks;
+        if (lacks.length > 0)
+          return yield* usage(`Nothing changed, because ${target} cannot run ${name} yet. For that:\n${lacks.map((one) => `  - ${one}`).join("\n")}\nThen try again.`);
+        yield* step(`Getting ${target} ready`);
+        yield* to === undefined ? Effect.andThen(machine.ensureService, machine.prepareImage(record.image)) : on(to, "prepare", record.image);
+
+        if (from !== undefined) {
+          yield* step(`Stopping ${name} on ${record.machine}`);
+          // It says there what it waits for, and which machines end.
+          if ((yield* showOn(from, "release", name, ...(flags.wait ? ["--wait"] : []))) !== 0) return yield* usage(`${name} did not move. Solve that, and run this again.`);
+        } else if (owned) {
+          const extra = yield* extraOf(machine, name);
+          yield* orWait(flags.wait, host, name, host.release(name));
+          yield* Console.log("✓ Saved.");
+          yield* tellEnded(extra);
+        }
+        yield* step(`Starting ${name} on ${target}`);
+        const startOn = Effect.fnUntraced(function* (peer: Peer | undefined) {
+          if (peer === undefined) yield* host.start({ name });
+          else yield* on(peer, "start", name);
+        });
+        yield* startOn(to).pipe(
           Effect.tapError(() =>
             // Refused if it did start there and only the connection was lost.
-            host.start({ name: flags.name }).pipe(
+            startOn(from).pipe(
               Effect.matchEffect({
-                onSuccess: () => Console.error(`${flags.name} is running here again.`),
+                onSuccess: () => Console.error(`${name} is running ${from === undefined ? "here" : `on ${record.machine}`} again.`),
                 onFailure: (error) =>
-                  Console.error(`${flags.name} did not start here either. ${error.message}`),
+                  Console.error(`${name} did not start ${from === undefined ? "here" : `on ${record.machine}`} either. ${reasonOf(error)}`),
               }),
+              Effect.when(Effect.succeed(isActive)),
             ),
           ),
+          Effect.onInterrupt(() =>
+            Console.error(`\n${name} is saved, and does not run where it was anymore. It can still start on ${target}: look with \`roamspace list\`. If it does not, run this again.`),
+          ),
         );
-        yield* Console.log(`✓ ${flags.name} is running on ${flags.machine}.`);
+        yield* Console.log(`✓ ${name} is running on ${target}.`);
+        if (to === undefined) yield* tellDocker(host, name);
       }),
     ),
   ),
@@ -709,6 +797,7 @@ const saveCommand = Command.make("save", {
         if (isGone(record))
           return yield* usage(`There is no workspace named ${name}.`);
         if (flags.now && record.state !== "saved") {
+          if (yield* doneThere(machine, status)) return;
           if (!owned) return yield* usage(`${name} is on ${record.machine}. Run this there.`);
           return yield* waitForSave(machine, name);
         }
@@ -719,7 +808,7 @@ const saveCommand = Command.make("save", {
             ...(record.state === "saved"
               ? ["It has not run since."]
               : [
-                  `roamspace saves it by itself: when its agents are done, and about every five minutes. To save it now, use --now${owned ? "" : ` on ${record.machine}, where it runs`}.`,
+                  `roamspace saves it by itself: when its agents are done, and about every five minutes. To save it now, use --now.`,
                   `To save it and stop it, run \`roamspace release ${name}\`${owned ? "" : ` on ${record.machine}, where it runs`}.`,
                 ]),
             `A workspace continues from its last save. To get a file or folder from an older one: \`roamspace restore ${name} <path>\`.`,
@@ -1175,8 +1264,6 @@ const updateCommand = Command.make("update", {
           );
         const peers = Object.entries(yield* machine.peers);
         if (flags.restart && !flags.all && peers.length > 0) return yield* usage("All your machines need the same version before a restart. Use --all with --restart.");
-        const versionOf = (peer: { readonly target: string; readonly command: string }) =>
-          runOn(peer.target, `${peer.command} --version`).pipe(Effect.map((text) => /(\d+\.\d+\.\d+)\s*$/u.exec(text)?.[1] ?? "unknown"));
         if (flags.all)
           for (const [name, peer] of peers)
             yield* versionOf(peer).pipe(
@@ -1525,6 +1612,7 @@ const burstCommand = Command.make("burst", {
       Effect.fnUntraced(function* (machine) {
         const { name } = flags;
         yield* checkName(name);
+        if (yield* doneThere(machine, yield* (yield* machine.host).status(name))) return;
         if (flags.stop) {
           if (Option.isSome(flags.size) || Option.isSome(flags.cloud))
             return yield* usage("To end one of them, name it with --on. `roamspace list` shows the names.");
@@ -1676,6 +1764,7 @@ const copyTo = Effect.fn("cli.copyTo")(function* (target: string, executable: st
   if (executable === null)
     return yield* usage("This is not the packaged program, so it cannot be copied. Pass --command.");
   const sh = (script: string) => `sh -c ${quote(script)}`;
+  yield* step(`Looking at ${target}`);
   const [system, theirs] = (yield* runOn(
     target,
     sh(`uname -sm; sha256sum ${REMOTE} 2>/dev/null || true`),
@@ -1684,7 +1773,7 @@ const copyTo = Effect.fn("cli.copyTo")(function* (target: string, executable: st
     return yield* usage(`${target} is ${system}. Workspaces need Linux on x86_64.`);
   const ours = NodeCrypto.createHash("sha256").update(NodeFS.readFileSync(executable)).digest("hex");
   if (theirs?.split(" ")[0] !== ours) {
-    yield* Console.log(`Copying roamspace to ${target}…`);
+    yield* step(`Copying roamspace to ${target}`);
     // A running service keeps the old file until it restarts.
     yield* runOn(
       target,
@@ -1723,6 +1812,7 @@ const machineAddCommand = Command.make("add", {
         const command = Option.isSome(flags.command)
           ? flags.command.value
           : yield* copyTo(flags.target, machine.executable);
+        yield* step(`Setting up ${flags.target}`);
         const reply = yield* runOn(flags.target, `${command} join`, invite);
         const joined = yield* decodeJoinReply(reply.split("\n").at(-1) ?? "");
         yield* machine.addPeer(joined.name, { target: flags.target, command: joined.command });
@@ -1798,8 +1888,7 @@ const machineListCommand = Command.make("list", homeFlag).pipe(
                 ? yield* machine.lacks
                 : peer === undefined
                   ? []
-                  : yield* runOn(peer.target, `${peer.command} about`).pipe(
-                      Effect.flatMap((reply) => Schema.decodeEffect(About)(reply.split("\n").at(-1) ?? "")),
+                  : yield* askAbout(peer).pipe(
                       Effect.map((about) => about.lacks),
                       Effect.orElseSucceed(() => undefined),
                     );
@@ -1971,11 +2060,11 @@ const joinCommand = Command.make("join", homeFlag).pipe(
   ),
 );
 
-const aboutCommand = Command.make("about", homeFlag).pipe(
+const aboutCommand = Command.make("about", { ...homeFlag, for: Flag.String("for").pipe(Flag.optional) }).pipe(
   Command.unlisted,
   Command.withHandler((flags) =>
     withMachine(flags, (machine) =>
-      machine.lacks.pipe(
+      (Option.isNone(flags.for) ? machine.lacks : machine.lacksFor(flags.for.value)).pipe(
         Effect.flatMap((lacks) => Schema.encodeEffect(About)({ lacks })),
         Effect.flatMap((text) => Console.log(text)),
       ),
@@ -2010,7 +2099,7 @@ const runCommand = Command.make("run", homeFlag).pipe(
   Command.withDescription(
     "Keep this machine's workspaces running and saved. The background service runs this.",
   ),
-  Command.withHandler((flags) => withMachine(flags, (machine) => machine.run)),
+  Command.withHandler((flags) => withMachine(flags, (machine) => Effect.provideService(machine.run, Steps, undefined))),
 );
 
 export const command = Command.make("roamspace").pipe(

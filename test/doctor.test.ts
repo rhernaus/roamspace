@@ -19,6 +19,7 @@ const bad = (facts: Partial<Facts>) => judge({ ...good, ...facts }).filter(({ st
 it("finds nothing on a good machine, and each problem on another", () => {
   assert.deepStrictEqual(bad({}), []);
   assert.deepStrictEqual(bad({ storage: true }), []);
+  assert.deepStrictEqual(bad({ comes: 94 * GB }), []);
   // It only lends.
   assert.deepStrictEqual(bad({ engine: "Docker", runs: false }), []);
   const cases: ReadonlyArray<readonly [Partial<Facts>, string, string]> = [
@@ -44,6 +45,11 @@ it("finds nothing on a good machine, and each problem on another", () => {
     [{ isRoot: true }, "fail", "ordinary user"],
     [{ runtime: "runc" }, "warn", "sudo apt-get install -y crun"],
     [{ hasTools: false }, "fail", "sudo apt-get install -y btrfs-progs"],
+    // About to move here. The doctor itself does not look at that.
+    [{ comes: 95.5 * GB }, "fail", "The workspace needs 96 GB, and 5 GB more has to stay free. Make room."],
+    [{ silence: "Cannot reach the storage." }, "fail", "the storage does not answer\n      Cannot reach the storage."],
+    // One problem, and not two.
+    [{ storage: false, silence: "Cannot reach the storage." }, "fail", "start roamspace-storage"],
     [{ noDisk: "Its mount option is missing." }, "fail", "Its mount option is missing."],
   ];
   for (const [facts, state, says] of cases) {

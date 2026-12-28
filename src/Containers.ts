@@ -14,6 +14,7 @@ import { ASKS, type Asks, RESTORED } from "./asks.ts";
 import { staysInside } from "./Contents.ts";
 import { HELPER_IMAGE, HELPER_RECIPE, localImage, RECIPE } from "./image.ts";
 import * as ProcessRunner from "./ProcessRunner.ts";
+import { stepOrLog } from "./steps.ts";
 import * as T3 from "./t3.ts";
 
 export class ContainerError extends Schema.TaggedError<ContainerError>()("ContainerError", {
@@ -288,9 +289,10 @@ const make = Effect.fn("WorkspaceContainers.make")(function* (options: Container
     operation: string,
     args: ReadonlyArray<string>,
     timeout: "2 minutes" | "30 minutes" = "2 minutes",
+    hear?: (line: string) => void,
   ) {
     const result = yield* runner
-      .run({ command: command!, args: [...prefix, ...args], timeout })
+      .run({ command: command!, args: [...prefix, ...args], timeout, ...(hear === undefined ? {} : { lines: (line: string) => (hear(line), true) }) })
       .pipe(
         Effect.mapError(
           (cause) => new ContainerError({ operation, detail: "it did not answer", cause }),
@@ -786,7 +788,7 @@ const make = Effect.fn("WorkspaceContainers.make")(function* (options: Container
 
   const prepareHelper = Effect.gen(function* () {
     if (yield* isPresent(HELPER_IMAGE)) return;
-    yield* Effect.logInfo("Getting Docker for the workspaces on this machine. This takes a minute, once per version.");
+    yield* stepOrLog("Getting Docker for the workspaces on this machine. This takes a minute, once per version");
     yield* writeFiles("build the Docker helper", options.helperDir, HELPER_RECIPE);
     yield* call("build the Docker helper", ["build", "-t", HELPER_IMAGE, options.helperDir], "30 minutes");
     yield* mapUsers(HELPER_IMAGE);
@@ -819,12 +821,16 @@ const make = Effect.fn("WorkspaceContainers.make")(function* (options: Container
     const { tag, build } = localImage(image);
     if (yield* isPresent(tag)) return;
     if (build === null) {
+      yield* stepOrLog(`Getting the image ${tag}`);
       yield* call(`get the image ${tag}`, ["pull", tag], "30 minutes");
       return yield* mapUsers(tag);
     }
-    yield* Effect.logInfo("Building the workspace image. This takes a few minutes, once per version.");
+    const far = yield* stepOrLog("Building the workspace image. This takes minutes, once per version");
     yield* writeFiles("build the image", options.buildDir, RECIPE);
-    yield* call("build the image", ["build", ...build, "-t", tag, options.buildDir], "30 minutes");
+    yield* call("build the image", ["build", ...build, "-t", tag, options.buildDir], "30 minutes", (line) => {
+      const [, now, all] = /^STEP (\d+)\/(\d+):/u.exec(line) ?? [];
+      if (now !== undefined) far?.((Number(now) - 1) / Number(all));
+    });
     yield* mapUsers(tag);
   });
 

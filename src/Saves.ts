@@ -11,6 +11,7 @@ import * as Semaphore from "effect/Semaphore";
 
 import * as ProcessRunner from "./ProcessRunner.ts";
 import * as WorkspaceContainers from "./Containers.ts";
+import { step } from "./steps.ts";
 import { installTool } from "./tool.ts";
 import { WorkspaceStorage } from "./Records.ts";
 import type { Keep } from "./thinning.ts";
@@ -80,11 +81,11 @@ export class WorkspaceSaves extends Context.Service<
     ) => Effect.Effect<ReadonlyMap<string, Entry>, SaveError>;
     /** Writes the names of all that is in a save to `target`: a line of JSON for each, packed with gzip. A folder comes before what is in it. */
     readonly list: (workspace: string, save: Save, target: string) => Effect.Effect<void, SaveError>;
-    /** How much room `bring` needs there, in bytes. */
+    /** How much room `bring` needs there, in bytes. Null is all of the save, for `restore`. */
     readonly weigh: (
       workspace: string,
       save: Save,
-      file: string | ReadonlyArray<string>,
+      file: string | ReadonlyArray<string> | null,
       directory: string,
     ) => Effect.Effect<number, SaveError>;
     /** Puts one file or folder of a save in `directory`, which is empty, under its own name. Several come with the folders above them. */
@@ -208,8 +209,15 @@ const Listed = Schema.Struct({
   id: Schema.String,
   time: Schema.optionalKey(Schema.String),
   tags: Schema.optionalKey(Schema.NullOr(Schema.Array(Schema.String))),
+  summary: Schema.optionalKey(Schema.Struct({ total_bytes_processed: Schema.optionalKey(Schema.Number) })),
 });
 const snapshotList = Schema.decodeUnknownEffect(Schema.fromJsonString(Schema.Array(Listed)));
+/** What `backup` and `restore` say on the way, from 0 to 1. A backup does not know how much there is. Undefined for any other line. */
+const doneIn = (line: string, total = Infinity): number | undefined => {
+  if (!line.startsWith('{"message_type":"status"')) return undefined;
+  const { percent_done = 0, bytes_done = 0 } = JSON.parse(line);
+  return percent_done || bytes_done / total;
+};
 /** The last line of `restore --json`. */
 const restored = Schema.decodeUnknownEffect(
   Schema.fromJsonString(
@@ -270,7 +278,7 @@ const make = Effect.fn("WorkspaceSaves.make")(function* (options: {
   const containers = yield* WorkspaceContainers.WorkspaceContainers;
   const installing = yield* Semaphore.make(1);
   const install = installing.withPermits(1)(
-    installTool(fs, containers, { image: RESTIC_IMAGE, source: "/usr/bin/restic", binary: options.binary }).pipe(
+    installTool(fs, containers, { name: "the save tool", image: RESTIC_IMAGE, source: "/usr/bin/restic", binary: options.binary }).pipe(
       Effect.mapError(
         (cause) =>
           new SaveError({ operation: "fetch the save tool for", detail: cause.message, cause }),
@@ -338,9 +346,17 @@ const make = Effect.fn("WorkspaceSaves.make")(function* (options: {
       readonly most?: number;
       /** Writes the output there, packed. */
       readonly into?: string;
+      /** For whoever waits. `total` is about how many bytes there are, if restic does not say. */
+      readonly step?: { readonly text: string; readonly total?: number | undefined };
     },
   ) {
     yield* install;
+    const far = scope?.step === undefined ? undefined : yield* step(scope.step.text);
+    const hear = (line: string) => {
+      const done = doneIn(line, scope?.step?.total);
+      if (done !== undefined) far!(done);
+      return done === undefined;
+    };
     const settings = yield* access(repository);
     const pack = scope?.into === undefined ? [] : ["bash", "-o", "pipefail", "-c", '"${@:2}" | gzip -1 > "$1"', "bash", scope.into];
     const [command, ...prefix] = [...pack, ...(scope?.asRoot === true ? containers.asRoot : []), options.binary];
@@ -350,13 +366,14 @@ const make = Effect.fn("WorkspaceSaves.make")(function* (options: {
           command: command!,
           args: [...prefix, ...attemptArgs],
           ...(scope?.cwd === undefined ? {} : { cwd: scope.cwd }),
-          ...(scope?.lines === undefined ? {} : { lines: scope.lines }),
+          ...(far !== undefined ? { lines: hear } : scope?.lines === undefined ? {} : { lines: scope.lines }),
           ...(scope?.most === undefined ? {} : { most: scope.most }),
           timeout: scope?.timeout ?? "12 hours",
           env: {
             ...(scope?.asRoot === true ? withOwn({}) : { PATH: "/usr/bin:/bin", HOME: options.cacheDir }),
             ...scope?.env,
             ...settings,
+            ...(far === undefined ? {} : { RESTIC_PROGRESS_FPS: "1" }),
           },
           // Or restic itself would go on.
           ...(scope?.asRoot === true ? { group: true } : {}),
@@ -409,11 +426,11 @@ const make = Effect.fn("WorkspaceSaves.make")(function* (options: {
     );
   });
   // A save never changes. "Not there" is asked again: restic also says it when it could not look.
-  const known = new Map<string, boolean>();
-  /** Whether it has a whole disk. Undefined for one from before each workspace had its own repository. */
-  const isWhole = Effect.fn("WorkspaceSaves.isWhole")(function* (workspace: string, snapshot: string) {
+  const known = new Map<string, { readonly whole: boolean; readonly bytes?: number | undefined }>();
+  /** Whether it has a whole disk, and how large it is. Undefined for one from before each workspace had its own repository. */
+  const lookAt = Effect.fn("WorkspaceSaves.lookAt")(function* (workspace: string, snapshot: string) {
     const [found] = known.has(snapshot) ? [] : yield* list({ workspace }, ["--", snapshot]);
-    if (found !== undefined) known.set(snapshot, found.tags?.includes(WHOLE) === true);
+    if (found !== undefined) known.set(snapshot, { whole: found.tags?.includes(WHOLE) === true, bytes: found.summary?.total_bytes_processed });
     return known.get(snapshot);
   });
   const backup: WorkspaceSaves["Service"]["backup"] = Effect.fn("WorkspaceSaves.backup")(
@@ -423,7 +440,8 @@ const make = Effect.fn("WorkspaceSaves.make")(function* (options: {
         opened.add(workspace);
       }
       // One that is in the repository of before counts for nothing.
-      const parent = before !== null && (yield* isWhole(workspace, before)) !== undefined ? before : null;
+      const last = before === null ? undefined : yield* lookAt(workspace, before);
+      const parent = last === undefined ? null : before;
       const output = yield* restic(
         "save",
         { workspace },
@@ -444,13 +462,13 @@ const make = Effect.fn("WorkspaceSaves.make")(function* (options: {
           ...(whole ? [] : [`--exclude=${directory}/cache`]),
           ".",
         ],
-        { cwd: directory, asRoot: true, env: { TZ: "UTC" } },
+        { cwd: directory, asRoot: true, env: { TZ: "UTC" }, step: { text: `Saving ${name}`, total: last?.bytes } },
       );
       const summary = yield* parse("save", summaryLine(output.trim().split("\n").at(-1)));
       const saved = summary.snapshot_id || parent;
       if (saved === null)
         return yield* new SaveError({ operation: "save", detail: "restic named no save" });
-      known.set(saved, whole);
+      known.set(saved, { whole });
       return saved;
     },
   );
@@ -460,10 +478,10 @@ const make = Effect.fn("WorkspaceSaves.make")(function* (options: {
     snapshot: string,
     directory: string,
   ) {
-    const whole = yield* isWhole(workspace, snapshot);
+    const whole = (yield* lookAt(workspace, snapshot))?.whole;
     const repository = whole === undefined ? "shared" : { workspace };
     // A machine that was lost while it deleted old saves left a lock behind.
-    yield* restic("restore", repository, ["restore", "--no-lock", "--delete", "--target", directory, "--", snapshot], { asRoot: whole === true });
+    yield* restic("restore", repository, ["restore", "--json", "--no-lock", "--delete", "--target", directory, "--", snapshot], { asRoot: whole === true, step: { text: "Getting the save" } });
     return whole === true;
   });
 
@@ -510,8 +528,9 @@ const make = Effect.fn("WorkspaceSaves.make")(function* (options: {
   );
   const listNames: WorkspaceSaves["Service"]["list"] = (workspace, save, target) =>
     Effect.asVoid(restic("look in the saves of", { workspace }, ["ls", "--no-lock", "--json", "--", save.id], { timeout: "30 minutes", into: target }));
-  /** One item of a save, without the folders above it. Or several, with those. */
-  const only = (save: Save, file: string | ReadonlyArray<string>) => {
+  /** One item of a save, without the folders above it. Or several, with those. Null is all of it. */
+  const only = (save: Save, file: string | ReadonlyArray<string> | null) => {
+    if (file === null) return ["--no-lock", "--", save.id];
     if (typeof file !== "string")
       return ["--no-lock", ...file.flatMap((one) => ["--include", escape(placeIn(save, one) ?? one)]), "--", save.id];
     const place = placeIn(save, file) ?? file;

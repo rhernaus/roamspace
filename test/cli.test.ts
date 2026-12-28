@@ -9,6 +9,7 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { afterEach, assert, beforeEach, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
@@ -36,7 +37,7 @@ vi.mock("../src/Host.ts", async (real) => {
 const { command, version } = await import("../src/cli.ts");
 const { SERVER_VERSION } = await import("../src/ownStorage.ts");
 
-const before = { path: process.env.PATH, home: process.env.HOME, execPath: process.execPath };
+const before = { path: process.env.PATH, home: process.env.HOME, execPath: process.execPath, argv: process.argv };
 let root = "";
 const at = (...parts: string[]) => NodePath.join(root, ...parts);
 const put = (file: string, text: string, mode = 0o600) => {
@@ -79,6 +80,8 @@ afterEach(() => {
   process.env.PATH = before.path;
   process.env.HOME = before.home;
   process.execPath = before.execPath;
+  process.argv = before.argv;
+  process.exitCode = 0;
   for (const name of ["FAKE_CODE", "FAKE_VERSION"]) delete process.env[name];
   for (const one of [process.stdin, process.stdout]) delete (one as { isTTY?: boolean }).isTTY;
   // On btrfs, a start closes that.
@@ -130,6 +133,7 @@ const bucketOf = (objects: Map<string, string>) =>
 /** Runs a command, with a bucket that has these records. Gives what it printed, also if it refused. */
 const run = (args: ReadonlyArray<string>, { records = { demo: RECORD } as Record<string, object>, asked = [] as string[], bucket = undefined as HttpClient.HttpClient | undefined, platform = NodeServices.layer as Layer.Layer<any> } = {}) =>
   Effect.gen(function* () {
+    process.argv = [process.execPath, "roamspace", ...args, "--home", at("home")];
     const http = HttpClient.make((request) =>
       Effect.sync(() => {
         const { pathname } = new URL(request.url);
@@ -329,6 +333,7 @@ const quietAfter = (looks: number, acts: string[]) => {
 it.live("--wait does it once no agent is busy, says what it waits for, and Ctrl-C changes nothing", () =>
   Effect.gen(function* () {
     put("home/machines.json", JSON.stringify({ server: { target: "server", command: at("roamspace") } }));
+    program("roamspace", `case "$1" in --version) echo "roamspace v${version}";; about) echo '{"lacks":[]}';; esac`);
     const waiting = "Waiting until no agent in demo is busy. Ctrl-C ends that, and changes nothing.\n  A turn in demo is running.\n";
     for (const [args, acts, says] of [
       [["restart", "demo"], ["prepare", "start after 2"], "✓ demo is running here"],
@@ -338,7 +343,7 @@ it.live("--wait does it once no agent is busy, says what it waits for, and Ctrl-
       const did: string[] = [];
       stand.host = quietAfter(1, did);
       const shown = yield* run([...args, "--wait"]);
-      assert.isTrue(shown.startsWith(waiting), shown);
+      assert.include(shown, waiting);
       assert.include(shown, says);
       assert.deepStrictEqual(did, [...acts]);
       did.length = 0;
@@ -716,4 +721,192 @@ it.live("setup makes the disk last, and says it if that fails", () =>
     assert.match(shown, /\nNow the disk:\n✓ .* is set up[^]*\n\nStart what you released:\n {2}roamspace start demo\n\nThe files of before are in .*workspaces\.old\./u);
     assert.include(NodeFS.readFileSync(at("fstab"), "utf8"), `${at("home/workspaces.btrfs")} ${at("home/workspaces")} btrfs loop,`);
   }).pipe(Effect.scoped),
+);
+
+/** demo is on `machine`. This one is home, and it added server and office. All that runs is in `ran`, with the machine before it. */
+const threeMachines = (machine: string, state = "active") => {
+  services();
+  put("home/restic", "#!/bin/sh\n", 0o755);
+  put("home/machines.json", JSON.stringify(Object.fromEntries(["server", "office"].map((name) => [name, { target: name, command: at("roamspace") }]))));
+  process.env.FAKE_VERSION = version;
+  put("bin/ssh", `#!/bin/bash\necho "$*" >> "${at("ssh")}"\nON=\${@: -2:1} exec sh -c "\${@: -1}"\n`, 0o755);
+  put("roamspace", `#!/bin/bash
+echo "$ON: $*" >> "${at("ran")}"
+[ ! -e "${at("fails")}" ] || [ "$ON $1" != "$(cat "${at("fails")}")" ] || { echo "No, because." >&2; exit 1; }
+case "$1" in
+  --version) echo "roamspace v$FAKE_VERSION";;
+  about) echo "Getting the save tool…"; cat "${at("reply")}";;
+  start) printf 'Getting the save…\nGetting the save… 50%%\n✓ demo is running here, with T3 Code 9.0.0.\n';;
+esac
+`, 0o755);
+  put("reply", '{"lacks":[]}');
+  const here = (what: string) => Effect.sync(() => NodeFS.appendFileSync(at("ran"), `home: ${what}\n`));
+  stand.host = {
+    status: () => Effect.succeed({ name: "demo", owned: machine === "home", container: "running", record: { ...RECORD, machine, state } }),
+    release: () => here("release"),
+    prepare: () => here("prepare"),
+    start: () => Effect.as(here("start"), { continuedFrom: null }),
+    docker: () => Effect.succeed("ready"),
+    local: Effect.succeed([]),
+    weigh: () => Effect.succeed(1),
+  };
+  /** What ran since the last time. */
+  return () => {
+    const all = ran();
+    NodeFS.rmSync(at("ran"), { force: true });
+    return all.filter((line) => /^(?:home|server|office): /u.test(line));
+  };
+};
+
+it.live("a move first asks the other machine, and changes nothing if that misses something", () =>
+  Effect.gen(function* () {
+    const what = threeMachines("home");
+    put("reply", JSON.stringify({ lacks: ["no Podman. Install it.", "disk at /, with workspaces: 3 GB free. Make room."] }));
+    const refused = yield* run(["move", "demo", "server"]);
+    assert.include(refused, "refused: Nothing changed, because server cannot run demo yet. For that:\n  - no Podman. Install it.\n  - disk at /, with workspaces: 3 GB free. Make room.\nThen try again.");
+    assert.deepStrictEqual(what(), ["server: --version", "server: about --for demo"]);
+
+    process.env.FAKE_VERSION = "0.1.0";
+    assert.include(yield* run(["move", "demo", "server"]), `refused: Nothing changed, because server has roamspace 0.1.0, and this machine has ${version}. All your machines need the same version: roamspace update --all`);
+    assert.deepStrictEqual(what(), ["server: --version"]);
+    // The one that has it, too.
+    threeMachines("office");
+    process.env.FAKE_VERSION = "0.1.0";
+    assert.include(yield* run(["move", "demo", "server"]), "refused: Nothing changed, because office has roamspace 0.1.0");
+    assert.deepStrictEqual(what(), ["office: --version"]);
+  }),
+);
+
+it.live("a move says each step, also those on the other machine", () =>
+  Effect.gen(function* () {
+    const what = threeMachines("home");
+    const lines = (again = "") => [
+      "Checking if server can run demo…",
+      "  Getting the save tool…",
+      "Getting server ready…",
+      "✓ Saved.",
+      "Starting demo on server…",
+      "  Getting the save…",
+      `${again}  Getting the save… 50%`,
+      "✓ demo is running on server.",
+    ].join("\n");
+    assert.strictEqual(yield* run(["move", "demo", "server"]), lines());
+    assert.deepStrictEqual(what(), ["server: --version", "server: about --for demo", "server: prepare own:1", "home: release", "server: start demo"]);
+    terminal(true);
+    assert.strictEqual(yield* run(["move", "demo", "server"]), lines("\u001b[1A\u001b[2K"));
+    terminal(false);
+    what();
+    put("fails", "server start");
+    assert.include(yield* run(["move", "demo", "server"]), "refused: server answered: No, because.");
+    assert.deepStrictEqual(what().slice(-3), ["home: release", "server: start demo", "home: start"]);
+  }),
+);
+
+it.live("Ctrl-C while the other machine starts it says where the workspace is", () =>
+  Effect.gen(function* () {
+    const what = threeMachines("home");
+    program("roamspace", `echo "$ON: $*" >> "${at("ran")}"; case "$1" in --version) echo "roamspace v${version}";; about) echo '{"lacks":[]}';; start) exec sleep 60;; esac`);
+    const said: string[] = [];
+    const error = vi.spyOn(console, "error").mockImplementation((line) => void said.push(String(line)));
+    const move = yield* Effect.forkChild(run(["move", "demo", "server"]));
+    while (!ran().includes("server: start demo")) yield* Effect.sleep("50 millis");
+    yield* Fiber.interrupt(move);
+    error.mockRestore();
+    assert.include(said.join("\n"), "demo is saved, and does not run where it was anymore. It can still start on server: look with `roamspace list`. If it does not, run this again.");
+    // Not here again, because two machines would then start it.
+    assert.strictEqual(what().at(-1), "server: start demo");
+  }),
+);
+
+it.live("a move works from any machine that reaches both", () =>
+  Effect.gen(function* () {
+    const what = threeMachines("office");
+    const move = (target: string, ...more: string[]) => run(["move", "demo", target, ...more]);
+    const shown = yield* move("server", "--wait");
+    assert.include(shown, "\nStopping demo on office…\nStarting demo on server…\n");
+    assert.deepStrictEqual(what(), ["office: --version", "server: --version", "server: about --for demo", "server: prepare own:1", "office: release demo --wait", "server: start demo"]);
+    put("fails", "office release");
+    assert.include(yield* move("server"), "refused: demo did not move. Solve that, and run this again.");
+    assert.strictEqual(what().at(-1), "office: release demo");
+    put("fails", "server start");
+    yield* move("server");
+    assert.deepStrictEqual(what().slice(-2), ["server: start demo", "office: start demo"]);
+    NodeFS.rmSync(at("fails"));
+
+    assert.strictEqual(yield* move("office"), "demo is on office already.");
+    // Only the machine that has it can know this one.
+    assert.include(yield* move("attic"), "demo is on office, so this runs there.");
+    assert.deepStrictEqual(what(), ["office: --version", "office: move demo attic"]);
+    threeMachines("attic");
+    assert.include(yield* move("server"), "refused: demo is on attic. Run this there.");
+    assert.include(yield* move("nobody"), "refused: There is no machine named nobody. Known: server, office.");
+    assert.deepStrictEqual(what(), []);
+    // Nothing has to stop first, and nothing goes back if it does not start.
+    threeMachines("attic", "saved");
+    put("fails", "server start");
+    yield* move("server");
+    assert.deepStrictEqual(what().slice(-2), ["server: prepare own:1", "server: start demo"]);
+  }),
+);
+
+it.live("a move can bring a workspace here, if this machine can run it", () =>
+  Effect.gen(function* () {
+    const what = threeMachines("office");
+    program("bin/podman", `case "$*" in *OCIRuntime*) echo "crun 1 65536 / 1 65536";; esac`);
+    program("bin/btrfs", `case "$2" in create) mkdir "$3";; delete) rmdir "$3";; esac`);
+    program("bin/mkfs.btrfs", "");
+    const bucket = bucketOf(new Map());
+    const move = () => run(["move", "demo", "home"], { bucket });
+    // The number of the top folder of a subvolume. That is how a start sees whether it may delete one.
+    const real = nodeFs.lstatSync;
+    nodeFs.lstatSync = ((file: string, options: object) => {
+      const found = real(file, options);
+      return found !== undefined && file.includes(".probe-") ? Object.assign(found, { ino: 256 }) : found;
+    }) as typeof real;
+    yield* Effect.addFinalizer(() => Effect.sync(() => {
+      nodeFs.lstatSync = real;
+      syncBuiltinESMExports();
+    }));
+    yield* onDisk({ type: () => BTRFS, free: 5 });
+    assert.match(yield* move(), /refused: Nothing changed, because home cannot run demo yet\. For that:\n {2}- disk at \S+, with workspaces.*: 5 GB free\. The workspace needs 1 GB, and 5 GB more has to stay free\. Make room\.\nThen try again\./u);
+    assert.deepStrictEqual(what(), ["office: --version"]);
+    yield* onDisk({ type: () => BTRFS });
+    assert.match(yield* move(), /✓ demo is running on home\.$/u);
+    assert.deepStrictEqual(what(), ["office: --version", "home: prepare", "office: release demo", "home: start"]);
+  }).pipe(Effect.scoped),
+);
+
+it.live("save, restart and burst run on the machine that has the workspace", () =>
+  Effect.gen(function* () {
+    const what = threeMachines("server");
+    const ssh = () => NodeFS.readFileSync(at("ssh"), "utf8").trim().split("\n").at(-1)!;
+    for (const args of [["save", "demo", "--now"], ["restart", "demo", "--interrupt"], ["burst", "demo"], ["burst", "demo", "--on", "my big one", "--hours", "2"], ["burst", "demo", "--stop"]]) {
+      assert.strictEqual(yield* run(args), "demo is on server, so this runs there.");
+      assert.deepStrictEqual(what(), ["server: --version", `server: ${args.join(" ")}`]);
+      assert.notInclude(ssh(), " -t ");
+    }
+    assert.include(ssh(), "'burst' 'demo' '--stop'");
+    // It can ask something there, and hears Ctrl-C.
+    terminal(true);
+    yield* run(["restart", "demo"]);
+    assert.include(ssh(), " -t ");
+    terminal(false);
+    put("fails", "server restart");
+    process.exitCode = 0;
+    yield* run(["restart", "demo"]);
+    assert.strictEqual(process.exitCode, 1);
+    what();
+
+    process.env.FAKE_VERSION = "0.1.0";
+    assert.include(yield* run(["save", "demo", "--now"]), "refused: demo is on server. Run this there. From here, it does not work: Nothing changed, because server has roamspace 0.1.0");
+    // One that was not added here.
+    threeMachines("attic");
+    what();
+    assert.include(yield* run(["save", "demo", "--now"]), "refused: demo is on attic. Run this there.");
+    assert.include(yield* run(["burst", "demo"], { bucket: bucketOf(new Map()) }), "It is on attic. Run this there.");
+    // This one has it.
+    threeMachines("home");
+    assert.include(yield* run(["restart", "demo"]), "✓ demo is running here");
+    assert.deepStrictEqual(what(), ["home: start"]);
+  }),
 );

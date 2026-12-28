@@ -12,6 +12,7 @@ import { makeAsks } from "../src/asks.ts";
 import * as WorkspaceContainers from "../src/Containers.ts";
 import { HELPER_IMAGE, imageForT3, localImage } from "../src/image.ts";
 import * as ProcessRunner from "../src/ProcessRunner.ts";
+import { Steps } from "../src/steps.ts";
 import * as T3 from "../src/t3.ts";
 
 let root = "";
@@ -25,11 +26,12 @@ const use = <A>(
 ) =>
   Effect.gen(function* () {
     const ran: string[] = [];
-    const run: ProcessRunner.ProcessRunner["Service"]["run"] = ({ args }) =>
+    const run: ProcessRunner.ProcessRunner["Service"]["run"] = ({ args, lines }) =>
       Effect.sync(() => {
         const line = args.join(" ");
         ran.push(line);
         const stdout = answer(line);
+        stdout?.split("\n").forEach((one) => lines?.(one));
         return { code: stdout === undefined ? 1 : 0, stdout: stdout ?? "", stderr: "" };
       });
     yield* Effect.flatMap(WorkspaceContainers.WorkspaceContainers, what).pipe(
@@ -103,5 +105,23 @@ it.live("all containers are in the group with the limit, if systemd makes the gr
       // A build in Docker ends before T3 Code does.
       assert.include(started[1], "--oom-score-adj=300");
     }
+  }),
+);
+
+it.live("whoever waits for a new image hears how far it is", () =>
+  Effect.gen(function* () {
+    const heard: string[] = [];
+    // What Podman 5.7 says.
+    const says = "STEP 1/4: FROM scratch\nSTEP 2/4: LABEL a=1\n--> 057524a45068\nSTEP 4/4: ENV c=2\nCOMMIT t";
+    let isThere = false;
+    const answer = (args: string) => {
+      if (args.startsWith("image inspect")) return isThere ? "" : undefined;
+      if (!args.startsWith("build ")) return "";
+      isThere = true;
+      return says;
+    };
+    yield* use(answer, (containers) => Effect.provideService(containers.fetch(imageForT3("9.0.0")), Steps, (line) => void heard.push(line)));
+    const text = "Building the workspace image. This takes minutes, once per version…";
+    assert.deepStrictEqual(heard, [text, `${text} 20%`, `${text} 70%`]);
   }),
 );

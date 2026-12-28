@@ -46,6 +46,10 @@ export interface Facts extends Needs {
   readonly clock: number | undefined;
   /** It has workspaces, and does not only lend. */
   readonly runs: boolean;
+  /** Why the storage of all workspaces does not answer. */
+  readonly silence?: string | undefined;
+  /** How much room a workspace needs that is about to move here, in bytes. */
+  readonly comes?: number | undefined;
 }
 
 const GB = 1024 ** 3;
@@ -106,11 +110,13 @@ export const judge = (facts: Facts): ReadonlyArray<Finding> => {
             ? ok("the service runs")
             : bad("fail", "the service does not run", "Nothing is saved. See `systemctl --user status roamspace`."),
         ]),
-    ...(facts.storage === undefined
-      ? []
-      : facts.storage
-        ? [ok("the storage runs")]
-        : [bad("fail", "the storage does not run", "No machine can save or start a workspace. Run `systemctl --user start roamspace-storage`.")]),
+    ...(facts.storage !== false && facts.silence !== undefined
+      ? [bad("fail", "the storage does not answer", facts.silence)]
+      : facts.storage === undefined
+        ? facts.service === undefined ? [] : [ok("the storage answers")]
+        : facts.storage
+          ? [ok("the storage runs")]
+          : [bad("fail", "the storage does not run", "No machine can save or start a workspace. Run `systemctl --user start roamspace-storage`.")]),
     /\bmemory\b/u.test(facts.controllers)
       ? ok("control groups")
       : bad("warn", "control groups", "This user may not divide memory between programs, so workspaces can take all of it, and agents may have no screens."),
@@ -123,6 +129,9 @@ export const judge = (facts: Facts): ReadonlyArray<Finding> => {
         ),
     ...facts.disks.map(({ at, free, has }) => {
       const about = `disk at ${at}, with ${has.join(" and ")}: ${gb(free)} free`;
+      const comes = has.includes("workspaces") ? (facts.comes ?? 0) : 0;
+      if (comes > 0 && free < comes + 5 * GB)
+        return bad("fail", about, `The workspace needs ${Math.ceil(comes / GB)} GB, and 5 GB more has to stay free. Make room.`);
       if (free < 5 * GB) return bad("fail", about, has.includes("workspaces") ? "Work in the workspaces, and saves, can fail. Make room." : "Saves and new images can fail. Make room.");
       if (free >= 20 * GB) return ok(about);
       if (has.includes("images")) return bad("warn", about, "A new image needs about 15 GB for a moment.");

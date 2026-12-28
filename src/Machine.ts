@@ -21,7 +21,7 @@ import { HttpClient } from "effect/http";
 import packageJson from "../package.json" with { type: "json" };
 import type { CloudError, Offers } from "./clouds.ts";
 import { type DiskPlan, isInFstab, planOf, tooLarge } from "./disk.ts";
-import { type Facts, failsIn, freeIdIn, judgeBase, judgeSession, judgeWorkspaces, memory, type Needs, numberIn, textIn } from "./doctor.ts";
+import { type Facts, failsIn, freeIdIn, judge, judgeBase, judgeSession, judgeWorkspaces, memory, type Needs, numberIn, textIn } from "./doctor.ts";
 import * as ProcessRunner from "./ProcessRunner.ts";
 import { makeRelay, REVIEWER, startOf } from "./relay.ts";
 import * as WorkspaceContainers from "./Containers.ts";
@@ -62,6 +62,7 @@ import { type Answer as SaveAnswer, makeSaveNow } from "./saveNow.ts";
 import { Checked, makeChecking } from "./checking.ts";
 import { makePolicy, makeThinning } from "./thinning.ts";
 import * as WorkspaceSaves from "./Saves.ts";
+import { step } from "./steps.ts";
 import { installTool } from "./tool.ts";
 
 const Machine = Schema.Struct({
@@ -210,6 +211,8 @@ export class WorkspaceMachine extends Context.Service<
     readonly host: Effect.Effect<WorkspaceHost.WorkspaceHost["Service"], WorkspaceSetupError>;
     /** Gets an image ahead of time. */
     readonly prepareImage: (image: string) => Effect.Effect<void, WorkspaceSetupError | WorkspaceHost.WorkspaceHostError>;
+    /** What this machine is called in the records. */
+    readonly name: Effect.Effect<string, WorkspaceSetupError>;
     readonly peers: Effect.Effect<typeof Peers.Type, WorkspaceSetupError>;
     readonly addPeer: (
       name: string,
@@ -341,6 +344,8 @@ export class WorkspaceMachine extends Context.Service<
     readonly command: string;
     /** What this machine needs before it can run workspaces. Empty if it can. */
     readonly lacks: Effect.Effect<ReadonlyArray<string>, WorkspaceSetupError>;
+    /** The same for this workspace, which runs elsewhere: also room for it, and the storage. */
+    readonly lacksFor: (name: string) => Effect.Effect<ReadonlyArray<string>, WorkspaceSetupError | WorkspaceHost.WorkspaceHostError>;
     /** Fails if this machine cannot have a new disk for its workspaces, or needs none. It changes nothing. */
     readonly planDisk: (size: number) => Effect.Effect<DiskPlan, WorkspaceSetupError>;
     /** After `setup`. If it fails, all is as it was. */
@@ -902,7 +907,7 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
     const binary = path.join(files.ownStorage, `versitygw-${SERVER_VERSION}`);
     const data = path.join(files.ownStorage, "data");
     const settings = path.join(files.ownStorage, "server.env");
-    yield* installTool(fs, containers, { image: SERVER_IMAGE, source: SERVER_PATH, binary }).pipe(
+    yield* installTool(fs, containers, { name: "the storage server", image: SERVER_IMAGE, source: SERVER_PATH, binary }).pipe(
       Effect.mapError(failed("Could not get the storage server.")),
     );
     const before = yield* fs.readFileString(settings).pipe(Effect.orElseSucceed(() => ""));
@@ -1004,6 +1009,7 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
       if (free === undefined) return yield* refuse("Tailscale already serves something else on every port that roamspace would use for the storage.");
       const serve = serveCommand("serve", free, own.port);
       // It asks for a click in the browser if the tailnet has no HTTPS yet, and waits for that.
+      yield* step("Giving the storage an address on your tailnet");
       yield* succeeds(serve);
       ({ address } = yield* look);
       if (address === undefined)
@@ -2005,9 +2011,18 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
       const { headers } = await fetch("https://www.cloudflare.com", { method: "HEAD", signal: AbortSignal.timeout(10_000) });
       return (Date.parse(headers.get("date") ?? "") - (began + Date.now()) / 2) / 1000;
     }).pipe(Effect.orElseSucceed(() => undefined));
+    const silence =
+      enrolled === undefined
+        ? undefined
+        : yield* Effect.match(Context.get(yield* built, WorkspaceRecords.WorkspaceRecords).names, {
+            onSuccess: () => undefined,
+            onFailure: ({ message, rejected }) =>
+              rejected ? message : `${message} Is this machine online? If another machine of yours keeps the storage, that one has to be on, and Tailscale has to work on both.`,
+          });
     const user = process.getuid?.() ?? 1000;
     return {
       ...needs,
+      silence,
       service: enrolled === undefined ? undefined : yield* succeeds(["systemctl", "--user", "is-active", SERVICE]),
       storage:
         enrolled === undefined || (yield* keptHere) === undefined ? undefined : yield* succeeds(["systemctl", "--user", "is-active", STORAGE_SERVICE]),
@@ -2022,6 +2037,16 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
     };
   });
 
+  const lacksFor = Effect.fn("WorkspaceMachine.lacksFor")(function* (name: string) {
+    const now = yield* facts;
+    const fails = (comes?: number) =>
+      // A start also starts the service.
+      judge({ ...now, runs: true, service: undefined, comes }).flatMap(({ state, about, detail }) => (state === "fail" ? [`${about}. ${detail}`] : []));
+    const without = fails();
+    // Only a machine that can read the save knows how large it is.
+    return without.length > 0 ? without : fails(yield* Effect.flatMap(host, (workspaces) => workspaces.weigh(name)));
+  });
+
   const command = ["env", `ROAMSPACE_HOME=${options.home}`, ...program].map(quoteShell).join(" ");
 
   return WorkspaceMachine.of({
@@ -2031,6 +2056,7 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
     invite,
     host,
     prepareImage,
+    name: Effect.map(configured, ({ machine }) => machine.name),
     peers,
     addPeer,
     known,
@@ -2066,6 +2092,7 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
     rentals: rentalFiles.all,
     command,
     lacks,
+    lacksFor,
     facts,
     refresh,
     executable: isSea() ? process.execPath : null,

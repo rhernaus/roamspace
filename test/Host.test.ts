@@ -415,6 +415,7 @@ const makeWorld = Effect.gen(function* () {
       bring: (wanted: string, to: string, save?: string, before?: number) =>
         use((host) => host.bring({ name: NAME, file: wanted, save, before, directory: to, for: "workspace" })),
       check: use((host) => host.check(NAME, 3)),
+      weigh: use((host) => host.weigh(NAME)),
       weighKeep: use((host) => host.weighKeep(NAME, KEEP)),
       thin: use((host) => host.thin(NAME, KEEP)),
       enter: use((host) => host.enter(NAME, ["true"], false)),
@@ -2512,6 +2513,7 @@ it.effect("a file comes back from the newest save that has it, on any machine", 
       const fs = yield* FileSystem.FileSystem;
       const [a, b] = [world.machine("a"), world.machine("b")];
       yield* a.start({ create: { image } });
+      assert.strictEqual(yield* b.weigh, 0, "a machine that gets it now needs no room for a save");
       const [container] = yield* a.running;
       const work = (text: string) =>
         Effect.andThen(fs.writeFileString(`${container!.directory}/state/work.txt`, text), a.save);
@@ -2520,6 +2522,7 @@ it.effect("a file comes back from the newest save that has it, on any machine", 
       const { saves, newest, versions } = yield* b.history("/state/notes");
       assert.lengthOf(saves, 11);
       assert.strictEqual(newest?.at, 4);
+      assert.strictEqual(yield* b.weigh, 1);
       // Each version once, with the first save that has it.
       assert.deepStrictEqual(versions.map(({ at }) => at), [4, 2]);
       // First in the last one, then in the four before it, and then in the rest.

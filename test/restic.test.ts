@@ -154,6 +154,13 @@ describe.skipIf(RESTIC === undefined)("restic", () => {
       ["/system/usr/folder/deep", "dir", undefined],
       ["/system/usr/folder/deep/b", "file", 24],
     ]);
+    // All of it, for a move. A second name for the same file takes no room, and nothing is made there.
+    const none = NodePath.join(root, "none");
+    const all = await Effect.runPromise(saves.weigh("w1", disk, null, none));
+    NodeFS.linkSync(at("system/usr/a [1]*.txt"), at("system/usr/again"));
+    assert.strictEqual(await Effect.runPromise(saves.weigh("w1", await save(true), null, none)), all + 4096);
+    NodeFS.unlinkSync(at("system/usr/again"));
+    assert.isFalse(NodeFS.existsSync(none));
     const to = NodeFS.mkdtempSync(NodePath.join(root, "several-"));
     const files = ["/usr/a [1]*.txt", "/usr/folder", "/state/c"];
     assert.strictEqual(await Effect.runPromise(saves.weigh("w1", disk, files, to)), 21 + 24 + 7 + 5 * 4096);
