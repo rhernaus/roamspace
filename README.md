@@ -95,7 +95,7 @@ roamspace connect demo --for you@example.com
 
 **Is the whole workspace broken?** [Take it back to an older save](docs/guide.md#go-back-to-an-older-save): `roamspace start demo --save <id>`.
 
-[What to do when a machine is lost](docs/guide.md#when-a-machine-is-lost) · [Get a file
+[What to do when a machine is lost or stolen](docs/what-broke.md) · [Get a file
 back](docs/guide.md#get-a-file-or-folder-back) · [Delete old saves](docs/guide.md#delete-old-saves)
 
 ### Run several workspaces on one machine
@@ -227,6 +227,7 @@ Is the folder on `my-server` itself? Then leave out `ssh my-server` and the quot
 - **[All commands](docs/commands.md):** what each does, and where you run it
 - **[How it works](docs/how-it-works.md):** what happens inside, the limits and security
 - **[Updating](docs/updates.md):** how to do it, and what changes
+- **[What broke?](docs/what-broke.md):** a machine or the storage is lost, or a machine is stolen
 - **[Known problems](docs/known-problems.md):** what to do about a message
 
 roamspace depends on a few details inside T3 Code, all in [`src/t3.ts`](src/t3.ts). [A daily

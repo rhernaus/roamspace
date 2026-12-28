@@ -1,0 +1,102 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="720" height="521" viewBox="0 0 720 521" role="img" aria-labelledby="title desc">
+  <title id="title">What to do after something broke</title>
+  <desc id="desc">Four things can have happened. A machine is lost: if it did not keep the storage, continue its workspaces on another machine. If it did, or if only the storage is lost, use the second copy, and then continue the workspaces of the lost machine. Without a second copy, copy your work out of the workspaces that still run. All machines are lost: with the save key, and a second copy or an S3 bucket, start again on a new machine. Without those, only what is elsewhere is left, such as in Git. A machine is stolen or sold: take its access away.</desc>
+  <style>
+    text { font-family: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", system-ui, sans-serif; fill: #f5f5f5; }
+    .label { font-size: 16px; font-weight: 600; }
+    .note { font-size: 13px; fill: #a3a3a3; }
+    .word { font-size: 13px; font-weight: 600; fill: #d4d4d4; }
+    .no { font-size: 13px; font-weight: 600; fill: #f87171; }
+    .name { fill: #f5f5f5; font-weight: 600; }
+    .num { font-size: 12px; font-weight: 600; text-anchor: middle; }
+    .code { font-size: 12.5px; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; fill: #d4d4d4; }
+    .good { font-size: 13px; font-weight: 600; fill: #2dd4bf; }
+    .paid { font-size: 13px; font-weight: 600; fill: #fbbf24; }
+    .card { fill: #141414; stroke: #3a3a3a; }
+    .space { fill: #10201d; stroke: #2dd4bf; }
+    .next { fill: #080808; stroke: #2dd4bf; stroke-dasharray: 4 4; }
+    .off { fill: #080808; stroke: #3a3a3a; stroke-dasharray: 4 4; }
+    .host { fill: #080808; stroke: #2a2a2a; }
+    .lost { fill: #080808; stroke: #4a4a4a; stroke-dasharray: 4 4; }
+    .money { fill: #1c1608; stroke: #fbbf24; stroke-dasharray: 4 4; }
+    .step { fill: #000; stroke: #737373; }
+    .empty { fill: #262626; }
+    .full { fill: #2dd4bf; }
+    .busy { fill: #f87171; }
+    .spent { fill: #fbbf24; }
+    .dot { fill: #2dd4bf; }
+    .go { fill: none; stroke: #2dd4bf; stroke-width: 2.5; stroke-linecap: round; }
+    .bad { fill: none; stroke: #f87171; stroke-width: 2.5; stroke-linecap: round; }
+    .line { fill: none; stroke: #737373; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
+    .later { fill: none; stroke: #737373; stroke-width: 1.5; stroke-dasharray: 4 5; stroke-linecap: round; }
+  </style>
+  <rect width="720" height="521" rx="16" fill="#000"/>
+  <rect x="16.5" y="16.5" width="172" height="64" rx="10" class="card"/>
+  <text x="30" y="42.5" class="label">A machine is lost</text>
+  <text x="30" y="62.5" class="note">Broken, or gone</text>
+  <rect x="16.5" y="100.5" width="172" height="64" rx="10" class="card"/>
+  <text x="30" y="126.5" class="label">The storage is lost</text>
+  <text x="30" y="146.5" class="note">The machines work</text>
+  <rect x="16.5" y="268.5" width="172" height="64" rx="10" class="card"/>
+  <text x="30" y="294.5" class="label">Everything is lost</text>
+  <text x="30" y="314.5" class="note">All your machines</text>
+  <rect x="16.5" y="436.5" width="172" height="64" rx="10" class="card"/>
+  <text x="30" y="462.5" class="label">Stolen, or sold</text>
+  <text x="30" y="482.5" class="note">Someone else has it</text>
+  <rect x="262.5" y="16.5" width="190" height="64" rx="10" class="card"/>
+  <text x="276" y="42.5" class="label">Had the storage?</text>
+  <text x="276" y="62.5" class="note">Not if that is a bucket</text>
+  <rect x="262.5" y="100.5" width="190" height="64" rx="10" class="card"/>
+  <text x="276" y="126.5" class="label">A second copy?</text>
+  <text x="276" y="146.5" class="note">On a disk or in a bucket</text>
+  <rect x="262.5" y="268.5" width="190" height="64" rx="10" class="card"/>
+  <text x="276" y="294.5" class="label">Save key and saves?</text>
+  <text x="276" y="314.5" class="note">A second copy, or a bucket</text>
+  <rect x="531.5" y="16.5" width="172" height="64" rx="10" class="space"/>
+  <text x="545" y="42.5" class="label">Continue</text>
+  <text x="545" y="62.5" class="note">On another machine</text>
+  <rect x="531.5" y="100.5" width="172" height="64" rx="10" class="space"/>
+  <text x="545" y="126.5" class="label">Use the copy</text>
+  <text x="545" y="146.5" class="note">It becomes the storage</text>
+  <rect x="531.5" y="184.5" width="172" height="64" rx="10" class="next"/>
+  <text x="545" y="210.5" class="label">Copy your work</text>
+  <text x="545" y="230.5" class="note">Out of what still runs</text>
+  <rect x="531.5" y="268.5" width="172" height="64" rx="10" class="space"/>
+  <text x="545" y="294.5" class="label">Start again</text>
+  <text x="545" y="314.5" class="note">On a new machine</text>
+  <rect x="531.5" y="352.5" width="172" height="64" rx="10" class="off"/>
+  <text x="545" y="378.5" class="label">What is elsewhere</text>
+  <text x="545" y="398.5" class="note">Such as in Git</text>
+  <rect x="531.5" y="436.5" width="172" height="64" rx="10" class="space"/>
+  <text x="545" y="462.5" class="label">Take access away</text>
+  <text x="545" y="482.5" class="note">And replace sign-ins</text>
+  <path d="M189.5 48.5 L261.5 48.5" class="line"/>
+  <path d="M256 43 L261.5 48.5 L256 54" class="line"/>
+  <path d="M189.5 132.5 L261.5 132.5" class="line"/>
+  <path d="M256 127 L261.5 132.5 L256 138" class="line"/>
+  <path d="M189.5 300.5 L261.5 300.5" class="line"/>
+  <path d="M256 295 L261.5 300.5 L256 306" class="line"/>
+  <path d="M453.5 48.5 L530.5 48.5" class="line"/>
+  <path d="M525 43 L530.5 48.5 L525 54" class="line"/>
+  <text x="491.5" y="39.5" class="word" text-anchor="middle">no</text>
+  <path d="M453.5 132.5 L530.5 132.5" class="line"/>
+  <path d="M525 127 L530.5 132.5 L525 138" class="line"/>
+  <text x="491.5" y="123.5" class="word" text-anchor="middle">yes</text>
+  <path d="M453.5 300.5 L530.5 300.5" class="line"/>
+  <path d="M525 295 L530.5 300.5 L525 306" class="line"/>
+  <text x="491.5" y="291.5" class="word" text-anchor="middle">yes</text>
+  <path d="M357.5 81.5 L357.5 99.5" class="line"/>
+  <path d="M352 94 L357.5 99.5 L363 94" class="line"/>
+  <text x="366" y="95" class="word" text-anchor="start">yes</text>
+  <path d="M357.5 165.5 L357.5 208.5 Q357.5 216.5 365.5 216.5 L530.5 216.5" class="line"/>
+  <path d="M525 211 L530.5 216.5 L525 222" class="line"/>
+  <text x="491.5" y="207.5" class="word" text-anchor="middle">no</text>
+  <path d="M357.5 333.5 L357.5 376.5 Q357.5 384.5 365.5 384.5 L530.5 384.5" class="line"/>
+  <path d="M525 379 L530.5 384.5 L525 390" class="line"/>
+  <text x="491.5" y="375.5" class="word" text-anchor="middle">no</text>
+  <path d="M617.5 99.5 L617.5 81.5" class="line"/>
+  <path d="M623 87 L617.5 81.5 L612 87" class="line"/>
+  <text x="626" y="95" class="word" text-anchor="start">then</text>
+  <path d="M189.5 468.5 L530.5 468.5" class="line"/>
+  <path d="M525 463 L530.5 468.5 L525 474" class="line"/>
+</svg>

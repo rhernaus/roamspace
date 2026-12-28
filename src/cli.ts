@@ -1104,7 +1104,7 @@ const listCommand = Command.make("list", {
           return yield* Console.log(
             own === undefined || own.until === null
               ? "Is it gone, and did you make a second copy? Run `roamspace status` on the machine that makes that. It says where it is."
-              : `The second copy has all until ${clockTime(own.until)}. It is in ${own.place}. Is the storage gone? This says how to use the copy:\n  https://github.com/rhernaus/roamspace/blob/main/docs/guide.md#use-the-second-copy`,
+              : `The second copy has all until ${clockTime(own.until)}. It is in ${own.place}. Is the storage gone? This says how to use the copy:\n  https://github.com/rhernaus/roamspace/blob/main/docs/what-broke.md#the-storage-is-lost`,
           );
         }
         const spending = yield* Fiber.join(rest.spending);
@@ -2099,7 +2099,7 @@ const machineRemoveCommand = Command.make("remove", {
         for (const one of has)
           yield* Console.log(`Continue ${one} from its last save: roamspace start ${one} --${CONTINUE_FLAG}`);
         yield* Console.log(
-          `${name} still has what was on it: the save key, your agents' API keys, and the files and sign-ins of workspaces that ran there.\nIs it stolen? This says what to replace: https://github.com/rhernaus/roamspace/blob/main/docs/guide.md#when-a-machine-is-lost`,
+          `${name} still has what was on it: the save key, your agents' API keys, and the files and sign-ins of workspaces that ran there.\nIs it stolen? This says what to replace: https://github.com/rhernaus/roamspace/blob/main/docs/what-broke.md#a-machine-is-stolen-or-sold`,
         );
         if (isBucket)
           yield* Console.log(
@@ -2144,7 +2144,7 @@ const storageCopyCommand = Command.make("copy", {
         else yield* Console.log(`✓ ${place} has all saves of your ${workspaces === 1 ? "workspace" : `${workspaces} workspaces`}, until ${clockTime(until)}: ${sizeOf(size)}, of which ${sizeOf(added)} is new.`);
         if (isPlaced || flags.nightly)
           yield* Console.log(
-            `${nightly ? "This machine does it every night now. End that with: roamspace storage copy --off" : "To do this every night: roamspace storage copy --nightly"}\nYou need the save key to use it. It is not in the copy, so keep it somewhere else too.\nHow to get everything back: https://github.com/rhernaus/roamspace/blob/main/docs/guide.md#use-the-second-copy`,
+            `${nightly ? "This machine does it every night now. End that with: roamspace storage copy --off" : "To do this every night: roamspace storage copy --nightly"}\nYou need the save key to use it. It is not in the copy, so keep it somewhere else too.\nHow to get everything back: https://github.com/rhernaus/roamspace/blob/main/docs/what-broke.md#the-storage-is-lost`,
           );
         if (problem !== null) process.exitCode = 1;
       }),

@@ -86,7 +86,9 @@ Docker runs in a second container, the helper, with the network and `/state` of 
   it](guide.md#make-room-on-a-machine).
 - **A deletion leaves a mark.** So a machine that was away does not bring the workspace back.
 
-After [a lost machine](guide.md#when-a-machine-is-lost), two more rules hold for the new copy:
+After [a lost machine](what-broke.md#a-machine-is-lost), two more rules hold for the new copy:
+
+![You continue from the last save on machine B and give the new copy an address. If machine A returns, its service sees that it lost ownership and stops the old copy, keeping its files.](images/lost-machine.svg)
 
 - **It gets no address by itself.** The lost machine may still have the old one, and your devices could reach either
   copy.

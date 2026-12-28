@@ -5,9 +5,10 @@
 | Start | [Set up](#set-up-the-first-machine) · [Your own storage](#your-own-storage) · [Reach a workspace](#reach-a-workspace) · [An example without code](https://github.com/rhernaus/roamspace#try-it-without-code) |
 | Find a command | [All commands](commands.md), and where you run them |
 | Work faster | [Commands on other machines](#run-commands-on-other-machines) · [Lend](#lend-your-own-machines) · [Rent](#rent-a-machine) |
-| Change machines | [Move](#add-a-machine-move-a-workspace) · [Bring projects and threads](#bring-projects-and-threads-along) · [Bring a large project](import.md) · [After a breakdown](#when-a-machine-is-lost) |
+| Change machines | [Move](#add-a-machine-move-a-workspace) · [Bring projects and threads](#bring-projects-and-threads-along) · [Bring a large project](import.md) |
 | Work elsewhere | [Commands where only you can log in](#run-commands-where-only-you-can-log-in) |
 | Change a workspace | [Agents](#other-agents-and-accounts) · [Screens](#screens-for-agents) · [What agents can change](#what-agents-can-change) · [GPU](#gpu-and-virtual-machines) · [Automatic updates](#automatic-updates) · [Docker](#docker-in-a-workspace) · [Your own image](#your-own-image) |
+| After a breakdown | [What broke?](what-broke.md) A machine or the storage is lost, or a machine is stolen |
 | Look after it | [Update](updates.md) · [Check](#check-your-machines) · [Known problems](known-problems.md) · [Make room](#make-room-on-a-machine) · [Delete](#delete) · [Remove roamspace](#remove-roamspace) |
 
 ## Set up the first machine
@@ -38,8 +39,8 @@ roamspace create demo
 - **Is this machine on your tailnet,** and do your agents or projects use addresses that only exist there? Then add
   `--dns 100.100.100.100 --dns 1.1.1.1` to `setup`.
 
-**Keep the save key that setup shows.** Nobody can recover it. If you ever lose every machine, set up a new one with
-`--save-key <file>`, and `--storage` or [your second copy](#use-the-second-copy). You can delete `agents.env` afterwards: roamspace has its own copy in `~/.roamspace`.
+**Keep the save key that setup shows.** Nobody can recover it, and you need it if you ever [lose every
+machine](what-broke.md#everything-is-lost). You can delete `agents.env` afterwards: roamspace has its own copy in `~/.roamspace`.
 
 **3. [Reach your workspace](#reach-a-workspace).** With a subscription, then sign in there, under **Settings →
 Providers**. The sign-in moves along.
@@ -82,31 +83,7 @@ You need [the save key](#set-up-the-first-machine) to use the copy, and it is no
 
 ### Use the second copy
 
-Nothing switches to it by itself. Is the storage gone for good? Then run this on the machine with the copy:
-
-```sh
-mkdir -p -m 700 ~/.roamspace && mv -T /mnt/disk/roamspace ~/.roamspace/storage && roamspace setup --save-key <file>
-```
-
-Or, with the copy in a bucket, on any machine:
-
-```sh
-roamspace setup --storage bucket.json --save-key <file>
-```
-
-`<file>` has [your save key](#set-up-the-first-machine). A machine that you added before has that key already: leave out
-`--save-key` there. Then run `roamspace machine add <machine>` for each of your others, and make a new second copy.
-
-**No room for the folder on the main disk?** Use `ln -s /mnt/disk/roamspace ~/.roamspace/storage` instead of `mv`. That disk then has to
-be there after each restart.
-
-**The copy is older than your work.** A workspace on another machine goes on and saves again. One that
-you created, moved or restarted after the copy cannot: it stops, or says that its record is gone. Its files stay on its
-machine, and `roamspace list` there shows where. Now [continue the workspaces](#when-a-machine-is-lost) of the machine that broke.
-
-**Does that machine come back later?** It then starts its old copies of them, with its old storage. So first run
-`systemctl --user disable --now roamspace roamspace-storage` there, and then `roamspace machine add` for it, on the machine that has the
-storage now.
+[What to do when the storage is lost](what-broke.md#the-storage-is-lost).
 
 ### Move the storage
 
@@ -321,7 +298,7 @@ mistake? Then the same command with that ID brings all of it back.
 | **What agents did elsewhere**, such as pushed commits | Stays |
 
 - **Is an agent busy?** Then it refuses. With `--interrupt`, it goes on, also if an agent waits for your answer.
-- **Is the workspace released?** Then it works on any of your machines. If a machine is lost, first [continue there](#when-a-machine-is-lost), and then go back.
+- **Is the workspace released?** Then it works on any of your machines. If its machine is lost, first [continue it there](what-broke.md#a-machine-is-lost), and then go back.
 - **Does something go wrong,** such as a full disk? Then the workspace goes on as it was.
 - **Agents cannot do this,** because it stops their workspace. Before something risky, they can run
   `workspace-save --note "before the upgrade"`, which prints the command for you.
@@ -412,39 +389,8 @@ delete its snapshots, and `flushoncommit`, so that no save has an empty file in 
 
 ## When a machine is lost
 
-![You continue from the last save on machine B and give the new copy an address. If machine A returns, its service sees that it lost ownership and stops the old copy, keeping its files.](images/lost-machine.svg)
-
-Nothing takes over by itself, because a silent machine may still be working. If it is really gone, and it kept the storage, first
-[use the second copy](#use-the-second-copy). Then:
-
-1. On another machine, run `roamspace start demo --continue-from-last-save`.
-2. Remove the old address. T3 Connect: **Settings → your account picture → Manage account → T3 Connect → Deregister**.
-   Tailscale: remove the device under [Machines](https://login.tailscale.com/admin/machines).
-3. Run `roamspace connect demo` again, with the option you used before. If a device still shows the workspace as
-   offline, press **Reconnect**.
-
-If the lost machine returns, it stops its copy and keeps the files. `roamspace list` there shows where, and [this deletes
-them](#make-room-on-a-machine). If it also had the storage, it [needs your help for that](#use-the-second-copy).
-
-**Was it stolen, or do you not use it anymore?** Then take away its access to your saves. On the machine that keeps the storage now, or
-on any if you have an S3 bucket:
-
-```sh
-roamspace machine remove my-server
-```
-
-- **The storage gets new keys,** and so do your other machines, over SSH. If one is off, or was not added from here, this says
-  what to run for it. Until then it goes on working, but saves nothing.
-- **With [an S3 bucket](#an-s3-bucket-instead),** only your provider can make keys. Make a second key for the same bucket, put it
-  in a file such as `bucket.json`, and add `--storage bucket.json`. Delete the old key at your provider when this says so.
-- **It can be a machine that is not in `roamspace machine list`,** such as the one that added all others. This then asks if the
-  name is right.
-- **It deletes nothing on that machine.** If you still have it, first run `roamspace release` there for each workspace, and then
-  [remove roamspace](#remove-roamspace).
-
-**If it was stolen,** also remove it from your tailnet, replace your agents' API keys and sign-ins and the key of your cloud
-provider, and revoke its devices under **Settings → Sharing & access**. The save key stays the same: it opens the saves, but
-nobody can get those without the storage's keys.
+[What broke?](what-broke.md) says what to do: a machine or the storage is lost, or all of it, or a machine is stolen or sold. Do you not use a
+machine anymore? [`roamspace machine remove my-server`](what-broke.md#a-machine-is-stolen-or-sold) takes its access to your saves away.
 
 ## Run commands on other machines
 
@@ -910,7 +856,7 @@ such as a build. The workspace and T3 Code go on.
 
 ## Make room on a machine
 
-**Old copies of workspaces** stay when one moves away or is [continued elsewhere](#when-a-machine-is-lost). `roamspace list` shows
+**Old copies of workspaces** stay when one moves away or is [continued elsewhere](what-broke.md#a-machine-is-lost). `roamspace list` shows
 them. On that machine:
 
 ```sh

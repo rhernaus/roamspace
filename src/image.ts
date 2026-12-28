@@ -41,6 +41,7 @@ import importing from "../docs/import.md" with { type: "text" };
 import knownProblems from "../docs/known-problems.md" with { type: "text" };
 import olderVersions from "../docs/older-versions.md" with { type: "text" };
 import updates from "../docs/updates.md" with { type: "text" };
+import whatBroke from "../docs/what-broke.md" with { type: "text" };
 import { TESTED_T3 } from "./t3.ts";
 
 export const RECIPE: Readonly<Record<string, string>> = {
@@ -86,6 +87,7 @@ export const RECIPE: Readonly<Record<string, string>> = {
   "docs/known-problems.md": knownProblems,
   "docs/older-versions.md": olderVersions,
   "docs/updates.md": updates,
+  "docs/what-broke.md": whatBroke,
 };
 
 const TESTED_T3_SHA256 = "f0e117ca1fd9319a6161db432f99db7f51ef26d59e1efdb5dd3001eab97f75b2";

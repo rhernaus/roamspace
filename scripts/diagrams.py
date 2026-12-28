@@ -542,6 +542,37 @@ def relay():
     f.save()
 
 
+def broke():
+    f = Fig("what-broke", 521, "What to do after something broke",
+            "Four things can have happened. A machine is lost: if it did not keep the storage, continue its workspaces on another machine. If it did, or if only the storage is lost, use the second copy, and then continue the workspaces of the lost machine. Without a second copy, copy your work out of the workspaces that still run. All machines are lost: with the save key, and a second copy or an S3 bucket, start again on a new machine. Without those, only what is elsewhere is left, such as in Git. A machine is stolen or sold: take its access away.")
+    A, B, C = (16.5, 188.5), (262.5, 452.5), (531.5, 703.5)
+    y = [16.5 + 84 * i for i in range(6)]
+    mid = [one + 32 for one in y]
+    f.card("A machine is lost", "Broken, or gone", A[0], y[0], A[1])
+    f.card("The storage is lost", "The machines work", A[0], y[1], A[1])
+    f.card("Everything is lost", "All your machines", A[0], y[3], A[1])
+    f.card("Stolen, or sold", "Someone else has it", A[0], y[5], A[1])
+    f.card("Had the storage?", "Not if that is a bucket", B[0], y[0], B[1])
+    f.card("A second copy?", "On a disk or in a bucket", B[0], y[1], B[1])
+    f.card("Save key and saves?", "A second copy, or a bucket", B[0], y[3], B[1])
+    f.card("Continue", "On another machine", C[0], y[0], C[1], cls="space")
+    f.card("Use the copy", "It becomes the storage", C[0], y[1], C[1], cls="space")
+    f.card("Copy your work", "Out of what still runs", C[0], y[2], C[1], cls="next")
+    f.card("Start again", "On a new machine", C[0], y[3], C[1], cls="space")
+    f.card("What is elsewhere", "Such as in Git", C[0], y[4], C[1], cls="off")
+    f.card("Take access away", "And replace sign-ins", C[0], y[5], C[1], cls="space")
+    for i in (0, 1, 3):
+        f.line((A[1] + 1, mid[i]), (B[0] - 1, mid[i]))
+    for i, word in ((0, "no"), (1, "yes"), (3, "yes")):
+        f.line((B[1] + 1, mid[i]), (C[0] - 1, mid[i])); f.word(word, 491.5, mid[i] + 7)
+    f.line((357.5, y[0] + 65), (357.5, y[1] - 1)); f.word("yes", 349, y[0] + 74, "right")
+    for i in (1, 3):
+        f.line((357.5, y[i] + 65), (357.5, mid[i + 1]), (C[0] - 1, mid[i + 1])); f.word("no", 491.5, mid[i + 1] + 7)
+    f.line((617.5, y[1] - 1), (617.5, y[0] + 65)); f.word("then", 609, y[0] + 74, "right")
+    f.line((A[1] + 1, mid[5]), (C[0] - 1, mid[5]))
+    f.save()
+
+
 overview(); feature_move(); feature_restore(); feature_several(); feature_lend(); feature_rent(); feature_screens(); feature_relay()
 setup(); moving(); saves(); machines(); files()
-parts(); owner(); move(); lost(); command(); agents(); rented(); relay()
+parts(); owner(); move(); lost(); broke(); command(); agents(); rented(); relay()
