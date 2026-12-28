@@ -34,10 +34,12 @@ import tint2rc from "../image/tint2rc" with { type: "text" };
 import upkeep from "../image/upkeep.sh" with { type: "text" };
 import xterm from "../image/xterm" with { type: "text" };
 import agentSetup from "../docs/agent-setup.md" with { type: "text" };
+import commands from "../docs/commands.md" with { type: "text" };
 import guide from "../docs/guide.md" with { type: "text" };
 import howItWorks from "../docs/how-it-works.md" with { type: "text" };
 import importing from "../docs/import.md" with { type: "text" };
 import knownProblems from "../docs/known-problems.md" with { type: "text" };
+import olderVersions from "../docs/older-versions.md" with { type: "text" };
 import updates from "../docs/updates.md" with { type: "text" };
 import { TESTED_T3 } from "./t3.ts";
 
@@ -77,10 +79,12 @@ export const RECIPE: Readonly<Record<string, string>> = {
   xterm,
   // For agents, who read there what fits the version that they work in.
   "docs/agent-setup.md": agentSetup,
+  "docs/commands.md": commands,
   "docs/guide.md": guide,
   "docs/how-it-works.md": howItWorks,
   "docs/import.md": importing,
   "docs/known-problems.md": knownProblems,
+  "docs/older-versions.md": olderVersions,
   "docs/updates.md": updates,
 };
 
