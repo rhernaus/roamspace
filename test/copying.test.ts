@@ -102,10 +102,10 @@ it.effect("a copy has all, a second one only what is new, and messages of the mo
     const { from, to, demo } = begun();
     from.set(`saves-${DEMO}/locks/${"a".repeat(64)}`, bytesOf("who works there now"));
     from.set("relay/1/in", bytesOf("a message"));
-    from.set("copies.json", bytesOf("{}"));
+    for (const key of ["copies.json", "moved.json"]) from.set(key, bytesOf("{}"));
     const first = yield* copy(from, to);
     assert.deepStrictEqual([first.workspaces, first.problems, first.added], [2, [], first.size]);
-    const { [`saves-${DEMO}/locks/${"a".repeat(64)}`]: _lock, "relay/1/in": _message, ...all } = plain(from);
+    const { [`saves-${DEMO}/locks/${"a".repeat(64)}`]: _lock, "relay/1/in": _message, "moved.json": _moved, ...all } = plain(from);
     assert.deepStrictEqual(plain(to), all);
     assert.isUndefined(to.get("copies.json"));
     assert.deepStrictEqual(JSON.parse(textIn(to, PLACES)!), { from: [SOURCE], copy: { until: first.until } });

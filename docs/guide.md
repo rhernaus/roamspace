@@ -107,18 +107,18 @@ machine, and `roamspace list` there shows where. Now [continue the workspaces](#
 `systemctl --user disable --now roamspace roamspace-storage` there, and then `roamspace machine add` for it, on the machine that has the
 storage now.
 
-### Another machine for the storage
-
-**Only one may be in use,** or two machines can run the same workspace. So stop the old one first, copy its folder, and set that aside:
+### Move the storage
 
 ```sh
-systemctl --user disable --now roamspace-storage &&
-  rsync -aX --delete ~/.roamspace/storage/ my-server:roamspace-storage/ &&
-  mv ~/.roamspace/storage ~/.roamspace/storage-old
+roamspace storage move --here                   # this machine keeps it from now on
+roamspace storage move --storage bucket.json    # or it goes to an S3 bucket
 ```
 
-Then, on the other machine, `mv -T ~/roamspace-storage ~/.roamspace/storage && roamspace setup`, and `roamspace machine add` for each of your
-others.
+It first copies everything, while your work goes on. Then it says which workspaces you have to release. After that, run it again: it
+only copies what is new, asks you, and tells your other machines.
+
+**Was one of them off?** It starts nothing until you run `roamspace machine add` for it. Once all machines know the new place, you can
+delete the old one. The command says where it is. A `relay.sh` that runs has to be started again.
 
 ### An address on the internet
 
@@ -134,7 +134,7 @@ address, but only your machines have the keys. Your tailnet must
 
 ### An S3 bucket instead
 
-Choose this at the first `setup`, because you cannot change it later. Use a private bucket, such as one of Cloudflare R2,
+Choose this at the first `setup`, or [move there](#move-the-storage) later. Use a private bucket, such as one of Cloudflare R2,
 and a key that can only reach this bucket. Put them in `bucket.json`:
 
 ```json
@@ -983,5 +983,5 @@ rm -r ~/.roamspace ~/.local/bin/roamspace ~/.config/systemd/user/roamspace.{serv
 ```
 
 **Does this machine keep the storage?** Then this also deletes the saves of all your workspaces, so first
-[let another machine keep it](#another-machine-for-the-storage). Also run `systemctl --user disable --now roamspace-storage` and
+[move it](#move-the-storage). Also run `systemctl --user disable --now roamspace-storage` and
 `sudo tailscale serve --https=8443 off`, and remove `~/.config/systemd/user/roamspace-storage.service`. An S3 bucket is not touched.

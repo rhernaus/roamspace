@@ -48,9 +48,9 @@ export const WorkspaceRecord = Schema.Struct({
   timeZone: Schema.optionalKey(plain(/^[A-Za-z][\w+-]*(?:\/[\w+-]+)*$/u)),
   /**
    * `deleting` still has saves to remove. `deleted` stays in the bucket, so a machine that was
-   * away learns about it.
+   * away learns about it. `moved` is one that was `saved` when the whole storage went to another place, and is so there.
    */
-  state: Schema.Literals(["active", "saved", "deleting", "deleted"]),
+  state: Schema.Literals(["active", "saved", "moved", "deleting", "deleted"]),
   snapshot: Schema.NullOr(plain(/^[0-9a-f]{64}$/u)),
   /** The save has the work until then. Before 0.19.0, it was when the upload was done. */
   savedAt: Schema.NullOr(Schema.String),

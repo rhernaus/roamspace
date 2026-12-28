@@ -128,6 +128,9 @@ After [a lost machine](guide.md#when-a-machine-is-lost), two more rules hold for
   the last one. The name of each file is the hash of what is in it, so a damaged one is refused.
 - **A folder is served by the same small S3 server,** only while the copy runs, and with a new key each time. A machine that you removed never has that.
 - **Nobody writes over a storage that is in use.** A copy says of itself what it is a copy of, and `setup` ends that when it becomes the storage.
+- **`roamspace storage move` is such a copy, and then a switch.** Before the last round, the old storage says where the new one is, and each
+  released workspace is marked as moved there. So a machine that missed it starts and makes nothing in the old place. A start at the same
+  moment wins, and then the move stops. If it fails before the switch, it takes the marks away. If it was killed, the same command goes on.
 
 ### Going back to an older save
 

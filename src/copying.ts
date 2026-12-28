@@ -97,8 +97,10 @@ const partOf = (key: string) => NAMED.exec(key)?.[1];
 const isRestic = (folder: string) => folder === IMAGES || folder === "saves/" || folder.startsWith("saves-");
 /** Messages that nobody needs later, and what is copied after the saves that it names. */
 const APART = new Set(["workspaces/", "relay/", "reports/", "probe/"]);
+/** In a storage that is not used anymore, because all of it is at another place. */
+const MOVED = "moved";
 /** `copies.json` is about the copies of the storage, and not of this one. */
-const OWN = new Set([PLACES, "copies.json"]);
+const OWN = new Set([PLACES, "copies.json", `${MOVED}.json`]);
 const AT_ONCE = { concurrency: 8 } as const;
 /** A deletion of old saves can get in between. The next round only copies what is new, so it is short. */
 const MOST_ROUNDS = 5;
@@ -139,7 +141,7 @@ export const copyStorage = Effect.fn("copying.copyStorage")(function* (input: {
   readonly to: Pick<Records, "files">;
   /** See `idOf`. */
   readonly source: string;
-  /** It is a folder that someone copied from this storage. */
+  /** What is there may go: someone copied it from this storage, or it is a storage that moved. */
   readonly isKnown?: boolean;
   /** How much room there is, in bytes. */
   readonly room?: number;
@@ -214,7 +216,7 @@ export const copyStorage = Effect.fn("copying.copyStorage")(function* (input: {
       const writeRecord =
         record === undefined
           ? Effect.void
-          : Effect.flatMap(Effect.orDie(encodeRecord(record)), (text) => there(to.write(`workspaces/${name}.json`, new TextEncoder().encode(text))));
+          : Effect.flatMap(Effect.orDie(encodeRecord(record.state === "moved" ? { ...record, state: "saved" } : record)), (text) => there(to.write(`workspaces/${name}.json`, new TextEncoder().encode(text))));
       // Its saves are on their way out. The next copy knows how that went.
       if (record?.state === "deleting") return yield* writeRecord;
       const wanted = yield* listIn(from.files, folder, here);
@@ -261,3 +263,49 @@ export const copyStorage = Effect.fn("copying.copyStorage")(function* (input: {
   const workspaces = records.filter((stored) => stored !== undefined && stored.record.state !== "deleted" && stored.record.state !== "deleting").length;
   return { until, size, added, workspaces, problems } satisfies Copied;
 });
+
+const Moved = Schema.fromJsonString(Schema.Struct({ to: Schema.String }));
+type Closable = Pick<WorkspaceRecords["Service"], "files" | "read" | "names" | "write">;
+
+/** Where all of this storage is now, or undefined if it is in use. */
+export const movedTo = ({ readShared }: Pick<WorkspaceRecords["Service"], "readShared">) =>
+  Effect.flatMap(readShared(MOVED), (stored) =>
+    stored === undefined ? Effect.succeed(undefined) : Effect.match(Schema.decodeEffect(Moved)(stored.text), { onSuccess: ({ to }) => to, onFailure: () => "another place" }),
+  );
+export const sayMoved = (to: string) =>
+  `Your storage is at ${to} now. Run \`roamspace machine add\` for this machine on one that uses it, or, with a bucket, \`roamspace setup --storage <file>\` here. Did \`roamspace storage move\` not finish? Run it again.`;
+
+/** Why the storage cannot move now, for each workspace that has to be released first. */
+export const busyIn = Effect.fn("copying.busyIn")(function* ({ names, read }: Pick<Closable, "names" | "read">) {
+  const all = yield* Effect.forEach(yield* names, (name) => Effect.map(read(name), (stored) => ({ name, record: stored?.record })), AT_ONCE);
+  return all.flatMap(({ name, record }) =>
+    record?.state === "active"
+      ? [`${name} runs on ${record.machine}. Release it there: roamspace release ${name}`]
+      : record?.state === "deleting"
+        ? [`The deletion of ${name} was interrupted. Finish it: roamspace delete ${name}`]
+        : [],
+  );
+});
+
+/** From here on, nothing starts in this storage anymore. A start at the same moment wins, and then this fails. */
+export const closeStorage = Effect.fn("copying.closeStorage")(function* (records: Closable, to: string) {
+  // Before the list, so that no new workspace is missed.
+  yield* records.files.write(`${MOVED}.json`, new TextEncoder().encode(JSON.stringify({ to })));
+  for (const name of yield* records.names) {
+    const stored = yield* records.read(name);
+    if (stored?.record.state === "saved") yield* records.write(name, { ...stored.record, state: "moved" }, stored.etag);
+  }
+  // Those that were started, or that someone deletes.
+  const busy = yield* busyIn(records);
+  if (busy.length > 0) return yield* refuse(busy.join("\n"));
+});
+
+/** Undoes that. */
+export const openStorage = Effect.fn("copying.openStorage")(function* (records: Closable) {
+  for (const name of yield* records.names) {
+    const stored = yield* records.read(name);
+    if (stored?.record.state === "moved") yield* records.write(name, { ...stored.record, state: "saved" }, stored.etag);
+  }
+  yield* forgetMove(records);
+});
+export const forgetMove = ({ files }: Pick<Closable, "files">) => files.remove(`${MOVED}.json`);
