@@ -241,6 +241,8 @@ export class WorkspaceMachine extends Context.Service<
     /** Keeps this machine's workspaces running and saved. Never returns. */
     readonly run: Effect.Effect<never, WorkspaceSetupError>;
     readonly problem: (name: string) => Effect.Effect<{ readonly saves?: string; readonly docker?: string }>;
+    /** Why the service did not restart it, after an update or for an agent. `epoch` is from its record. */
+    readonly restartProblem: (name: string, epoch: number) => Effect.Effect<string | undefined>;
     /** Asks the service for a save that begins after this. `hear` has the answer once it is over. */
     readonly saveNow: (name: string) => Effect.Effect<
       {
@@ -2070,6 +2072,7 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
     problem,
     saveNow,
     restarts,
+    restartProblem: restartAsks.problem,
     addCloud,
     cloudNamed,
     budgets: budgetAt,

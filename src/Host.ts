@@ -662,6 +662,8 @@ const make = Effect.fn("WorkspaceHost.make")(function* (options: {
   const workIn = Effect.fn("WorkspaceHost.workIn")(function* (name: string, lease: Lease) {
     const runs = yield* contents.runs(homeDir(name, lease.current!));
     if (runs.busy > 0) return { runs, busy: { with: "turn" as const, text: `A turn in ${name} is running or waiting for you. Finish or stop it first.` } };
+    if ((yield* contents.awaited(homeDir(name, lease.current!))) > 0)
+      return { runs, busy: { with: "job" as const, text: `An agent in ${name} waits for something that it runs in the background, such as a test. Let that finish, or stop it in its thread first.` } };
     const jobs = yield* containers.jobs(lease.id);
     if (jobs.length === 0) return { runs, busy: null };
     const [what, it] = jobs.length === 1 ? ["job", "is running. Let it finish, or stop it"] : ["jobs", "are running. Let them finish, or stop them"];

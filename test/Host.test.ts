@@ -56,6 +56,7 @@ const makeWorld = Effect.gen(function* () {
   const held: Array<() => boolean> = [];
   let busy = 0;
   let asking = 0;
+  let awaited = 0;
   /** What `systemd-run` started in the workspace. */
   let jobs: ReadonlyArray<string> = [];
   const entered: string[] = [];
@@ -326,6 +327,7 @@ const makeWorld = Effect.gen(function* () {
             return { busy, total: (yield* readHome(state)).split("\n").length };
           }),
         asking: () => Effect.sync(() => asking),
+        awaited: () => Effect.sync(() => awaited),
         chat: () => Effect.succeed([]),
         check: () => Effect.void,
         protect: (parent, how) => Effect.sync(() => void (how === "open" ? open.add(parent) : open.delete(parent))),
@@ -506,6 +508,9 @@ const makeWorld = Effect.gen(function* () {
     missingImages,
     setBusy: (runs: number) => {
       busy = runs;
+    },
+    setAwaited: (tasks: number) => {
+      awaited = tasks;
     },
     setJobs: (names: ReadonlyArray<string>) => {
       jobs = names;
@@ -1280,6 +1285,11 @@ it.effect("a job counts as work, and after it a restart or release that breaks o
           if (what === "restart") yield* a.start({ restart: true, interrupt: true });
 
           world.setJobs([]);
+          // T3 Code would wake that agent, but not after a restart.
+          world.setAwaited(1);
+          const waits = yield* Effect.flip(act);
+          assert.include(waits.message, "An agent in demo waits for something that it runs in the background, such as a test. Let that finish, or stop it in its thread first. Or add --wait");
+          world.setAwaited(0);
           const crashed = yield* world.crashing(at, when, act);
           yield* a.supervise;
           if ((yield* a.running).length === 0) yield* a.start();

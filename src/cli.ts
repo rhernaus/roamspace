@@ -1043,7 +1043,12 @@ const listCommand = Command.make("list", {
         else if (workspaces.length === 0 && rentals.length === 0) yield* Console.log("No workspaces yet.");
         for (const workspace of workspaces) {
           const { name, record, owned, container, kept, old } = workspace;
-          const problems = [yield* problemOf(machine, workspace), (yield* machine.problem(name)).docker];
+          const restart = owned && record ? yield* machine.restartProblem(name, record.epoch) : undefined;
+          const problems = [
+            yield* problemOf(machine, workspace),
+            (yield* machine.problem(name)).docker,
+            restart && `It did not restart by itself. ${restart} Solve that, and run: roamspace restart ${name} --wait`,
+          ];
           const where =
             record === undefined
               ? `the storage does not answer. Here: ${container}`

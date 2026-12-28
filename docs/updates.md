@@ -57,9 +57,9 @@ roamspace restart demo --wait       # as soon as no agent is busy. Ctrl-C change
 roamspace restart demo --interrupt  # now
 ```
 
-**A long job counts as work too,** also after the turn that started it: what an agent runs with `systemd-run --user`, such as a
-conversion of hours. The message names it, with the command that stops it. A service that an agent enabled, such as a dev server, does
-not count, because it starts again with the workspace.
+**Work in the background counts too,** also after the turn that started it: a test or a subagent that an agent waits for, and a
+long job that it runs with `systemd-run --user`. The message says which of the two, and how to stop it. A server that an agent
+started in its thread and does not wait for, or that it enabled as a service, does not count.
 
 **With `--interrupt`,** T3 Code continues the turn by itself, and tells the agent that it was cut short. This was tested with T3 Code 0.1.18.
 **Commands that run are cut off**, such as a long test, and so are subagents. The agent has to start them again.
