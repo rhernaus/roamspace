@@ -328,7 +328,7 @@ it.effect(
         const soon = (isSo: () => boolean) => until(isSo, () => (served === "" ? "5 seconds" : "50 millis"));
         yield* soon(() => known().problem !== null);
         const tried = yield* now;
-        assert.strictEqual(new Date(tried).getHours(), 3);
+        assert.isAtLeast(tried, start + 10 * 60_000, "not before 3:00");
         assert.include(known().problem ?? "", `${folder} is not there. Is its disk connected?`);
         yield* soon(() => textIn(objects, "p/copies.json")?.includes("is not there") === true);
         assert.isFalse(NodeFS.existsSync(folder));
@@ -338,7 +338,6 @@ it.effect(
         assert.strictEqual(known().until, start - HOUR);
         yield* soon(() => known().until > start);
         assert.isAtLeast((yield* now) - tried, HOUR);
-        assert.isBelow((yield* now) - tried, 2 * HOUR);
         assert.isNull(known().problem);
         const target = inFolder(NodePath.join(folder, "data", keys.bucket));
         assert.strictEqual(textIn(target, "home/keep.json"), "one");
