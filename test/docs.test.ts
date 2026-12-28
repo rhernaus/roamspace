@@ -10,6 +10,7 @@ import type { Command, HelpDoc } from "effect/cli";
 import { command } from "../src/cli.ts";
 
 const GUIDE = "docs/guide.md";
+const COMMANDS = "docs/commands.md";
 const UPDATES = "docs/updates.md";
 const OLDER = "docs/older-versions.md";
 const DOCS = ["README.md", "image/agents.md", ...fs.readdirSync("docs").filter((name) => name.endsWith(".md")).map((name) => `docs/${name}`)];
@@ -178,6 +179,14 @@ const allCommands = (() => {
 it("each command is in the guide", () => {
   const used = linesIn(read(GUIDE)).map(({ program, words }) => `${[program, ...words].join(" ")} `);
   assert.deepStrictEqual(allCommands.filter((name) => !used.some((one) => one.startsWith(name))), []);
+});
+
+it("the table of all commands has each one, once", () => {
+  const rows = [...read(COMMANDS).matchAll(/^\| (`[^|]+) \|/gmu)].flatMap(([, cell]) => [...cell!.matchAll(/`([^`]+)`/gu)].map(([, one]) => `${one} `));
+  // This one has no options.
+  const all = [...allCommands, "workspace-doctor "];
+  assert.deepStrictEqual(all.filter((name) => rows.filter((row) => row.startsWith(name)).length !== 1), []);
+  assert.strictEqual(rows.length, all.length);
 });
 
 it("each message in the known problems is still one that a program shows", () => {

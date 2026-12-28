@@ -3,6 +3,7 @@
 | I want to | Go to |
 | --- | --- |
 | Start | [Set up](#set-up-the-first-machine) · [Your own storage](#your-own-storage) · [Reach a workspace](#reach-a-workspace) |
+| Find a command | [All commands](commands.md), and where you run them |
 | Work faster | [Commands on other machines](#run-commands-on-other-machines) · [Lend](#lend-your-own-machines) · [Rent](#rent-a-machine) |
 | Change machines | [Move](#add-a-machine-move-a-workspace) · [Bring projects and threads](#bring-projects-and-threads-along) · [Bring a large project](import.md) · [After a breakdown](#when-a-machine-is-lost) |
 | Work elsewhere | [Commands where only you can log in](#run-commands-where-only-you-can-log-in) |

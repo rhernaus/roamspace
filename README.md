@@ -197,6 +197,7 @@ step in the guide](docs/guide.md#set-up-the-first-machine)
 ## Read more
 
 - **[Guide](docs/guide.md):** how to do everything, step by step
+- **[All commands](docs/commands.md):** what each does, and where you run it
 - **[How it works](docs/how-it-works.md):** what happens inside, the limits and security
 - **[Updating](docs/updates.md):** how to do it, and what changes
 - **[Known problems](docs/known-problems.md):** what to do about a message
