@@ -204,3 +204,22 @@ export function startHistoryAt(db: DatabaseSync, minimum: number, now: string): 
   ).run(next, now);
   db.exec("COMMIT");
 }
+
+/**
+ * Marks the agent sessions in a copy as stopped, so that no turn of it goes on by itself: T3 Code continues a turn only if its
+ * session was open. When it stops during a turn, it also writes down that it has to continue that one, so that goes too. The turns
+ * are then cancelled at the next start, and a new message works.
+ */
+export function endTurns(db: DatabaseSync, now: string): void {
+  const [sessions, effects] = ["orchestration_v2_projection_provider_sessions", "orchestration_v2_effect_outbox"];
+  for (const table of [sessions, effects]) mustBeTable(db, table);
+  db.exec("BEGIN IMMEDIATE");
+  db.exec(
+    `UPDATE ${sessions} SET status = 'stopped', payload_json = json_set(payload_json, '$.status', 'stopped') WHERE status NOT IN ('stopped', 'error')`,
+  );
+  db.prepare(
+    `UPDATE ${effects} SET status = 'cancelled', lease_owner = NULL, completed_at = ?, updated_at = ?
+     WHERE effect_type = 'provider-runtime.continue' AND status IN ('pending', 'running')`,
+  ).run(now, now);
+  db.exec("COMMIT");
+}

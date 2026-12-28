@@ -93,6 +93,8 @@ roamspace connect demo --for you@example.com
 
 **Was only a file or folder deleted?** Ask an agent to put it back from a save, or run `roamspace restore demo <path>`.
 
+**Is the whole workspace broken?** [Take it back to an older save](docs/guide.md#go-back-to-an-older-save): `roamspace start demo --save <id>`.
+
 [What to do when a machine is lost](docs/guide.md#when-a-machine-is-lost) · [Get a file
 back](docs/guide.md#get-a-file-or-folder-back) · [Delete old saves](docs/guide.md#delete-old-saves)
 

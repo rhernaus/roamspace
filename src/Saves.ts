@@ -64,7 +64,7 @@ export class WorkspaceSaves extends Context.Service<
       /** Then it is a save of its own, also if nothing changed. */
       readonly note?: string | undefined;
     }) => Effect.Effect<string, SaveError>;
-    /** `directory` is empty. Tells whether it is a whole disk now. */
+    /** Makes `directory` as the save is, whatever is in it. Only what differs is downloaded. Tells whether it is a whole disk now. */
     readonly restore: (
       workspace: string,
       snapshot: string,
@@ -463,7 +463,7 @@ const make = Effect.fn("WorkspaceSaves.make")(function* (options: {
     const whole = yield* isWhole(workspace, snapshot);
     const repository = whole === undefined ? "shared" : { workspace };
     // A machine that was lost while it deleted old saves left a lock behind.
-    yield* restic("restore", repository, ["restore", "--no-lock", "--target", directory, "--", snapshot], { asRoot: whole === true });
+    yield* restic("restore", repository, ["restore", "--no-lock", "--delete", "--target", directory, "--", snapshot], { asRoot: whole === true });
     return whole === true;
   });
 

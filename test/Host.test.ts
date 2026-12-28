@@ -30,7 +30,7 @@ const makeWorld = Effect.gen(function* () {
   const context = yield* Effect.context<Path.Path | SecureRandom.SecureRandom>();
   const directory = yield* fs.makeTempDirectoryScoped();
   const objects = new Map<string, WorkspaceRecords.StoredRecord>();
-  const snapshots = new Map<string, { workspace: string; work: string; whole?: boolean }>();
+  const snapshots = new Map<string, { workspace: string; work: string; whole?: boolean; note?: string | undefined }>();
   const containers = new Map<string, { directory: string; status: "running" | "paused"; devices?: boolean | undefined; timeZone?: string | undefined }>();
   let backups = 0;
   let messageDuringStop = false;
@@ -40,7 +40,9 @@ const makeWorld = Effect.gen(function* () {
   /** The disk of each machine's workspaces, and the one with all other folders. */
   const room = { workspaces: 2 ** 40, other: 2 ** 40, isOne: false };
   /** What this machine cannot do. */
-  let cannot: "run" | "snapshot" | "see a subvolume" | "run Docker" | undefined;
+  let cannot: "run" | "snapshot" | "see a subvolume" | "run Docker" | "save" | "restore" | "restore over a copy" | undefined;
+  /** For each restore, whether it began with a copy of the disk that was there. */
+  const restores: Array<"copy" | "empty"> = [];
   /** Each upload, and whether it was of a whole disk. */
   const uploads: Array<{ directory: string; whole: boolean; at: number }> = [];
   const open = new Set<string>();
@@ -99,7 +101,7 @@ const makeWorld = Effect.gen(function* () {
       effect: Effect.Effect<A, WorkspaceRecords.StorageUnavailableError>,
     ): Effect.Effect<A, WorkspaceRecords.StorageUnavailableError> =>
       external(Effect.suspend(() => (offline.has(label) ? Effect.fail(unreachable) : effect)));
-    const engine = <A>(effect: Effect.Effect<A>) =>
+    const engine = <A>(effect: Effect.Effect<A, WorkspaceContainers.ContainerError>) =>
       external(
         Effect.suspend(() =>
           engineDown.has(label)
@@ -166,6 +168,9 @@ const makeWorld = Effect.gen(function* () {
               for (const part of ["system/etc", "state"])
                 assert.isTrue(yield* Effect.orDie(fs.exists(path.join(spec.directory, part))), `${part} is there`);
               assert.deepStrictEqual(yield* Effect.orDie(fs.readDirectory(spec.tmp)), []);
+              // An agent broke the system of this one.
+              if ((yield* readWork(spec.directory)).includes("broken"))
+                return yield* Effect.fail(new WorkspaceContainers.ContainerError({ operation: "start the workspace", detail: "it is broken" }));
               yield* Effect.orDie(fs.makeDirectory(path.join(spec.directory, "state/t3"), { recursive: true }));
               containers.set(spec.id, { directory: spec.directory, status: "running", devices: spec.devices, timeZone: spec.timeZone });
             }),
@@ -224,19 +229,25 @@ const makeWorld = Effect.gen(function* () {
       Layer.succeed(WorkspaceSaves.WorkspaceSaves, {
         backup: (input) =>
           external(
-            Effect.map(readWork(input.directory), (work) => {
+            cannot === "save" ? Effect.fail(new WorkspaceSaves.SaveError({ operation: "save", detail: "no room" })) : Effect.map(readWork(input.directory), (work) => {
               backups += 1;
               uploads.push({ directory: input.directory, whole: input.whole, at: input.at });
               const id = String(backups).padStart(64, "0");
-              snapshots.set(id, { workspace: input.workspace, work, whole: input.whole });
+              snapshots.set(id, { workspace: input.workspace, work, whole: input.whole, note: input.note });
               return id;
             }).pipe(Effect.tap(() => meanwhileUploading)),
           ),
         restore: (_workspace, snapshot, target) =>
           external(
-            Effect.orDie(
-              Effect.andThen(
-                fs.readDirectory(target).pipe(Effect.map((found) => assert.lengthOf(found, 0))),
+            Effect.andThen(
+              Effect.gen(function* () {
+                const isCopy = (yield* Effect.orDie(fs.readDirectory(target))).length > 0;
+                restores.push(isCopy ? "copy" : "empty");
+                if (cannot === "restore" || (cannot === "restore over a copy" && isCopy))
+                  return yield* new WorkspaceSaves.SaveError({ operation: "restore", detail: "directory not empty" });
+                for (const left of yield* Effect.orDie(fs.readDirectory(target))) yield* Effect.orDie(fs.remove(path.join(target, left), { recursive: true }));
+              }),
+              Effect.orDie(
                 Effect.gen(function* () {
                   const { work, whole = true } = snapshots.get(snapshot)!;
                   if (whole) yield* fs.makeDirectory(path.join(target, "system/etc"), { recursive: true });
@@ -358,6 +369,7 @@ const makeWorld = Effect.gen(function* () {
           Effect.orDie(fs.writeFileString(path.join(state, "unlinked"), "")),
         separateHistory: (state, epoch) =>
           Effect.orDie(fs.writeFileString(path.join(state, "separated"), String(epoch))),
+        endTurns: (state) => Effect.orDie(fs.writeFileString(path.join(state, "ended"), "")),
         sync: () => Effect.void,
       }),
     );
@@ -393,6 +405,7 @@ const makeWorld = Effect.gen(function* () {
         use((host) => host.start({ name: NAME, ...input })),
       release: use((host) => host.release(NAME)),
       save: use((host) => host.save(NAME)),
+      pick: (which: { save?: string; before?: number }) => use((host) => host.pick(NAME, which)),
       history: (wanted?: string) => use((host) => host.history(NAME, wanted)),
       bring: (wanted: string, to: string, save?: string, before?: number) =>
         use((host) => host.bring({ name: NAME, file: wanted, save, before, directory: to, for: "workspace" })),
@@ -468,6 +481,7 @@ const makeWorld = Effect.gen(function* () {
     },
     docker,
     volumes,
+    restores,
     uploads,
     subvolumes,
     makeUnable: (what: typeof cannot) => {
@@ -1233,6 +1247,220 @@ it.effect("a busy workspace restarts only if the user says so, and never if an a
       }),
     ),
   ).pipe(provide),
+);
+
+type World = Effect.Success<typeof makeWorld>;
+/** The last save with exactly this work. */
+const saveWith = (world: World, work: string) => [...world.snapshots].findLast(([, one]) => one.work === work)?.[0];
+const statesOf = (machine: Machine) => Effect.flatMap(FileSystem.FileSystem, (fs) => fs.readDirectory(`${machine.disk}/${NAME}/states`));
+
+it.effect("going back to a save loses nothing at any moment, and the way back is the same", () =>
+  atEveryStep((at, when) =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const world = yield* makeWorld;
+        const a = world.machine("a");
+        const label = `step ${at} ${when}`;
+        yield* a.start({ create: { image } });
+        yield* a.docker;
+        yield* a.write("one");
+        const { id: old } = yield* a.save;
+        yield* a.write("two");
+
+        const crashed = yield* world.crashing(at, when, a.start({ save: old }));
+        yield* a.supervise;
+        assert.lengthOf(yield* a.running, 1, label);
+        const seen = yield* a.work;
+        assert.include(["one\n", "one\ntwo\n"], seen, label);
+        if (seen === "one\n") assert.isDefined(saveWith(world, "one\ntwo\n"), label);
+
+        yield* a.start({ save: old });
+        assert.strictEqual(yield* a.work, "one\n", label);
+        const newest = saveWith(world, "one\ntwo\n");
+        assert.isDefined(newest, label);
+        yield* a.write("three");
+        const { before } = yield* a.start({ save: newest! });
+        assert.strictEqual(yield* a.work, "one\ntwo\n", label);
+        assert.strictEqual(world.snapshots.get(before!)!.work, "one\nthree\n", label);
+
+        yield* a.save;
+        assert.lengthOf(yield* statesOf(a), 1, label);
+        assert.deepStrictEqual((yield* a.status).kept, [], label);
+        return crashed;
+      }),
+    ),
+  ).pipe(provide),
+);
+
+it.effect("a workspace that does not start anymore goes back, and what broke it is in a save", () =>
+  atEveryStep((at, when) =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const world = yield* makeWorld;
+        const a = world.machine("a");
+        const label = `step ${at} ${when}`;
+        yield* a.start({ create: { image } });
+        yield* a.write("one");
+        const { id: old } = yield* a.save;
+        yield* a.write("broken");
+        // A turn that was cut off never ends there.
+        world.setBusy(1);
+        world.containers.clear();
+        assert.include((yield* Effect.flip(a.supervise)).message, "it is broken");
+
+        const crashed = yield* world.crashing(at, when, a.start({ save: old }));
+        yield* Effect.exit(a.supervise);
+        assert.include([undefined, "one\n"], yield* a.work, label);
+        yield* a.start({ save: old, interrupt: true });
+        assert.strictEqual(yield* a.work, "one\n", label);
+        assert.isDefined(saveWith(world, "one\nbroken\n"), label);
+        yield* a.save;
+        assert.lengthOf(yield* statesOf(a), 1, label);
+        assert.deepStrictEqual((yield* a.status).kept, [], label);
+        return crashed;
+      }),
+    ),
+  ).pipe(provide),
+);
+
+it.effect("a released workspace goes back on another machine, and the first one then gets the newest work", () =>
+  atEveryStep((at, when) =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const world = yield* makeWorld;
+        const [a, b] = [world.machine("a"), world.machine("b")];
+        const label = `step ${at} ${when}`;
+        yield* a.start({ create: { image } });
+        yield* a.write("one");
+        const { id: old } = yield* a.save;
+        yield* a.write("two");
+        yield* a.release;
+
+        const crashed = yield* world.crashing(at, when, b.start({ save: old }));
+        yield* b.supervise;
+        assert.strictEqual(yield* a.supervise, "not-here", label);
+        assert.lengthOf(yield* a.running, 0, label);
+        yield* b.start({ save: old });
+        assert.strictEqual(yield* b.work, "one\n", label);
+        assert.isDefined(saveWith(world, "one\ntwo\n"), label);
+        // Also before the next save, the first one does not take its later files for work that the storage lost.
+        assert.include((yield* Effect.flip(a.start())).message, "demo belongs to b", label);
+        assert.deepStrictEqual((yield* a.copies).copies.map(({ saved }) => saved), [true], label);
+        yield* b.write("three");
+        yield* b.release;
+        yield* a.start();
+        assert.strictEqual(yield* a.work, "one\nthree\n", label);
+        assert.deepStrictEqual((yield* a.status).kept, [], label);
+        return crashed;
+      }),
+    ),
+  ).pipe(provide),
+);
+
+it.effect("if the machine is lost right after it went back, another one continues from the save that was chosen", () =>
+  atEveryStep((at, when) =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const world = yield* makeWorld;
+        const [a, b] = [world.machine("a"), world.machine("b")];
+        const label = `step ${at} ${when}`;
+        yield* a.start({ create: { image } });
+        yield* a.write("one");
+        const { id: old } = yield* a.save;
+        yield* a.write("two");
+        yield* a.save;
+        const crashed = yield* world.crashing(at, when, a.start({ save: old }));
+        world.offline.add("a");
+        yield* b.start({ continueFromLastSave: true });
+        assert.include(crashed ? ["one\n", "one\ntwo\n"] : ["one\n"], yield* b.work, label);
+        assert.isDefined(saveWith(world, "one\ntwo\n"), label);
+        world.offline.delete("a");
+        yield* a.supervise;
+        assert.lengthOf(yield* a.running, 0, label);
+        assert.lengthOf(yield* b.running, 1, label);
+        return crashed;
+      }),
+    ),
+  ).pipe(provide),
+);
+
+it.effect("going back waits for a busy agent unless the user says so, and changes nothing if it fails", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const world = yield* makeWorld;
+    const a = world.machine("a");
+    yield* a.start({ create: { image } });
+    yield* a.docker;
+    yield* a.write("one");
+    const { id: old } = yield* a.save;
+    yield* a.write("two");
+    const { directory } = (yield* a.running)[0]!;
+    world.setBusy(1);
+    world.setAsking(1);
+    assert.include((yield* Effect.flip(a.start({ save: old }))).message, "--interrupt");
+    for (const [what, says] of [["save", "no room"], ["restore", "directory not empty"]] as const) {
+      world.makeUnable(what);
+      assert.include((yield* Effect.flip(a.start({ save: old, interrupt: true }))).message, says);
+      assert.strictEqual((yield* a.running)[0]!.directory, directory);
+      assert.strictEqual(yield* a.work, "one\ntwo\n");
+      assert.deepStrictEqual(yield* statesOf(a), [directory.split("/").at(-1)!]);
+      assert.strictEqual(world.volumes.size, 1);
+    }
+    assert.include((yield* Effect.flip(a.start({ save: "f".repeat(64) }))).message, "has no save");
+
+    // Its question goes away too. Only what differs is downloaded, and otherwise all of it.
+    world.restores.length = 0;
+    world.makeUnable("restore over a copy");
+    const { before, continuedFrom } = yield* a.start({ save: old, interrupt: true });
+    assert.deepStrictEqual([world.restores, continuedFrom], [["copy", "empty"], null]);
+    assert.strictEqual(yield* a.work, "one\n");
+    assert.match(world.snapshots.get(before!)!.note!, /^before going back to [0-9a-f]{8}$/u);
+    const home = `${(yield* a.running)[0]!.directory}/state`;
+    for (const [file, is] of [["ended", true], ["separated", true], ["unlinked", false]] as const) assert.strictEqual(yield* fs.exists(`${home}/${file}`), is, file);
+    // A container that starts by itself would open the older volume of its database.
+    assert.strictEqual(world.volumes.size, 0);
+
+    // Without Docker now, what it has stays for when it is on again.
+    world.makeUnable(undefined);
+    world.setAsking(0);
+    yield* a.docker;
+    yield* a.start({ docker: false, interrupt: true });
+    yield* a.start({ save: before!, interrupt: true });
+    assert.deepStrictEqual([yield* a.work, world.volumes.size, world.restores.at(-1)], ["one\ntwo\n", 1, "copy"]);
+  }).pipe(Effect.scoped, provide),
+);
+
+it.effect("a save from before 0.18.0 can be gone back to, and gets a system", () =>
+  Effect.gen(function* () {
+    const world = yield* makeWorld;
+    const a = world.machine("a");
+    yield* a.start({ create: { image } });
+    yield* a.write("one");
+    const { id: old } = yield* a.save;
+    world.snapshots.get(old)!.whole = false;
+    yield* a.write("two");
+    const { before } = yield* a.start({ save: old });
+    assert.deepStrictEqual([yield* a.work, world.restores], ["one\n", ["empty"]]);
+    assert.isTrue(yield* (yield* FileSystem.FileSystem).exists(`${(yield* a.running)[0]!.directory}/system/etc`));
+    yield* a.save;
+    assert.deepStrictEqual([(yield* a.status).kept, (yield* statesOf(a)).length], [[], 1]);
+    yield* a.start({ save: before! });
+    assert.strictEqual(yield* a.work, "one\ntwo\n");
+  }).pipe(Effect.scoped, provide),
+);
+
+it.effect("the save that someone means is that one, or the last one before a time", () =>
+  Effect.gen(function* () {
+    const world = yield* makeWorld;
+    const a = world.machine("a");
+    yield* a.start({ create: { image } });
+    const [one, two] = [yield* a.save, yield* a.save];
+    // Here, the time of a save is its number.
+    assert.strictEqual((yield* a.pick({ save: one.id })).id, one.id);
+    assert.strictEqual((yield* a.pick({ before: 1 })).id, one.id);
+    assert.strictEqual((yield* a.pick({ before: 5 })).id, two.id);
+    assert.include((yield* Effect.flip(a.pick({ before: 0 }))).message, "has no save from before that time");
+  }).pipe(Effect.scoped, provide),
 );
 
 it.effect("every machine sees all workspaces, also after the one that ran them is lost", () =>

@@ -160,6 +160,65 @@ it.live("restore says what is wrong with a time before it looks for anything", (
   }),
 );
 
+it.live("going back to a save first says what that means, and never happens without a yes", () =>
+  Effect.gen(function* () {
+    services();
+    const [old, now] = ["1a2b3c4d".padEnd(64, "0"), "9f8e7d6c".padEnd(64, "0")];
+    const at = Date.parse("2026-12-20T14:31:00Z");
+    const started: object[] = [];
+    let [note, whole, record] = ["before the upgrade" as string | undefined, true, { ...RECORD } as object];
+    const picked: object[] = [];
+    stand.host = {
+      status: () => Effect.sync(() => ({ name: "demo", owned: true, container: "running", record })),
+      pick: (_name: string, which: object) => Effect.sync(() => (picked.push(which), { id: old, at, whole, ...(note === undefined ? {} : { note }) })),
+      start: (input: object) => Effect.sync(() => (started.push(input), { continuedFrom: null, before: now })),
+      docker: () => Effect.succeed("ready"),
+      history: () => Effect.succeed({ saves: [{ id: old, at, whole: true, note }, { id: now, at: at + 1000, whole: true }], versions: [], hasOlder: false }),
+    };
+    const start = (...args: string[]) => run(["start", "demo", ...args]);
+    const asks = yield* start("--save", "1a2b3c4d");
+    assert.match(asks, /^This takes all of demo back to 20 Dec 2026, .*\(before the upgrade\): the system, files, databases, sign-ins and threads\.\n/u);
+    assert.include(asks, "They are first saved, so you can return to them.\nDocker's containers and images go, and are in no save. Its volumes are.");
+    assert.include(asks, "refused: Not a terminal, so nothing changed. Confirm with --yes.");
+    terminal(true);
+    const no = yield* run(["start", "demo", "--save", "1a2b3c4d"], { platform: Layer.merge(NodeServices.layer, pressing("n")) });
+    assert.isTrue(no.endsWith("Left as is."), no);
+    assert.lengthOf(started, 0);
+    terminal(false);
+
+    const done = yield* start("--save", "1a2b3c4d", "--yes", "--interrupt");
+    assert.deepInclude(started.at(-1), { name: "demo", save: old, interrupt: true, continueFromLastSave: false });
+    for (const line of [
+      /^✓ demo is running here/mu,
+      /^It is as it was on 20 Dec 2026, .* Turns that ran then do not go on by themselves: tell the agent what to do\.$/mu,
+      /^Start your containers again/mu,
+      /is save 9f8e7d6c: roamspace start demo --save 9f8e7d6c$/mu,
+      /roamspace restore demo <path> --save 9f8e7d6c --to <folder>$/mu,
+    ])
+      assert.match(done, line);
+
+    // Released, without Docker, and to a save of before 0.18.0.
+    [note, whole, record] = [undefined, false, { ...RECORD, state: "saved", docker: false }];
+    const released = yield* start("--before", "2026-12-20 15:00", "--yes");
+    assert.deepInclude(picked.at(-1), { save: undefined, before: new Date("2026-12-20 15:00").getTime() });
+    assert.include(released, "with a new system.\nMessages and work from after that are then not in it. They are in its last save");
+    assert.notInclude(released, "ontainers");
+
+    const count = started.length;
+    assert.include(yield* start("--save", "1a2b3c4d", "--before", "yesterday"), "refused: Use --save or --before, not both.");
+    assert.include(yield* start("--save", "nonsense"), "refused: nonsense is not the ID of a save.");
+    assert.include(yield* start("--save", "1a2b3c4d", "--continue-from-last-save"), "refused: First continue it with --continue-from-last-save, and then go back.");
+    assert.lengthOf(started, count);
+    // Without these, a workspace that runs stays as it is.
+    assert.include(yield* start("--yes"), "demo runs here already.");
+
+    note = "before the upgrade";
+    const list = yield* run(["restore", "demo"]);
+    assert.match(list, /^ {2}1a2b3c4d {2}20 Dec 2026, \S+ \S+ {2}before the upgrade$/mu);
+    assert.include(list, "Take the whole workspace back to one: roamspace start demo --save <id>");
+  }),
+);
+
 it.live("the status of one workspace asks for that one only, and says until when its last save goes", () =>
   Effect.gen(function* () {
     const asked: string[] = [];

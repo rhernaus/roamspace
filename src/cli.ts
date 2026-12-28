@@ -260,6 +260,23 @@ const interruptFlag = Flag.Boolean("interrupt").pipe(
   Flag.withDefault(false),
 );
 
+/** Says what going back changes, and asks. */
+const agreesToGoBack = Effect.fn("cli.agreesToGoBack")(function* (name: string, to: Save, { record }: WorkspaceStatus, yes: boolean) {
+  const isReleased = record?.state === "saved";
+  yield* Console.log(
+    [
+      `This takes all of ${name} back to ${clockTime(to.at)}${to.note === undefined ? "" : ` (${to.note})`}: ${to.whole ? "the system, files, databases, sign-ins and threads" : "the files of /state, sign-ins and threads, with a new system"}.`,
+      `Messages and work from after that are then not in it. They are ${isReleased ? "in its last save" : "first saved"}, so you can return to them.`,
+      ...(record?.docker === false ? [] : ["Docker's containers and images go, and are in no save. Its volumes are."]),
+    ].join("\n"),
+  );
+  if (yes) return true;
+  if (!isTerminal()) return yield* usage("Not a terminal, so nothing changed. Confirm with --yes.");
+  return yield* Prompt.run(Prompt.Confirm({ message: "Go back?", initial: false })).pipe(
+    Effect.catchTags({ QuitError: () => Effect.succeed(false) }),
+  );
+});
+
 const startCommand = Command.make("start", {
   ...homeFlag,
   name: nameArgument,
@@ -289,27 +306,43 @@ const startCommand = Command.make("start", {
     Flag.withDescription("Change its time zone, such as Europe/Amsterdam, also for scheduled tasks."),
     Flag.optional,
   ),
+  save: Flag.String("save").pipe(
+    Flag.withMetavar("id"),
+    Flag.withDescription("Take the whole workspace back to this older save. It first saves how it is now. `roamspace restore <workspace>` shows the saves."),
+    Flag.optional,
+  ),
+  before: Flag.String("before").pipe(
+    Flag.withMetavar("time"),
+    Flag.withDescription('The same, to the newest save before this time, such as "2026-12-20 15:00", yesterday or "3 hours ago". In the time zone of this machine.'),
+    Flag.optional,
+  ),
+  yes: Flag.Boolean("yes").pipe(Flag.withDescription("Go back without asking first. Required from a script."), Flag.withDefault(false)),
   interrupt: interruptFlag,
 }).pipe(
-  Command.withDescription("Run a saved workspace on this machine. Or change the T3 Code version, image, Docker, devices or time zone of one that runs here."),
+  Command.withDescription("Run a saved workspace on this machine, or take one back to an older save. Or change the T3 Code version, image, Docker, devices or time zone of one that runs here."),
   Command.withHandler((flags) =>
     withMachine(
       flags,
       Effect.fnUntraced(function* (machine) {
         yield* checkName(flags.name);
         const timeZone = yield* timeZoneIn(flags.timeZone);
+        const which = yield* saveIn(flags);
+        if (which !== undefined && flags.continueFromLastSave) return yield* usage(`First continue it with --${CONTINUE_FLAG}, and then go back.`);
         yield* machine.ensureService;
         const host = yield* machine.host;
         const before = yield* host.status(flags.name);
+        const back = which === undefined ? undefined : yield* host.pick(flags.name, which);
         const isSame =
           Option.isNone(flags.image) && Option.isNone(flags.t3) && Option.isNone(flags.docker) && Option.isNone(flags.devices) && Option.isNone(flags.timeZone);
-        if (isSame && before.owned && before.container === "running")
+        if (back === undefined && isSame && before.owned && before.container === "running")
           return yield* Console.log(
             `${flags.name} runs here already. To restart it:\n  roamspace restart ${flags.name}`,
           );
         yield* mustHaveDocker(host, flags.docker);
+        if (back !== undefined && !(yield* agreesToGoBack(flags.name, back, before, flags.yes))) return yield* Console.log("Left as is.");
         const started = yield* host.start({
           name: flags.name,
+          save: back?.id,
           continueFromLastSave: flags.continueFromLastSave,
           image: Option.getOrUndefined(
             Option.orElse(flags.image, () => Option.map(flags.t3, imageForT3)),
@@ -320,6 +353,17 @@ const startCommand = Command.make("start", {
           interrupt: flags.interrupt,
         });
         yield* tellRunning(host, flags.name);
+        if (back !== undefined && started.before !== undefined) {
+          const until = shortId(started.before);
+          yield* Console.log(
+            [
+              `It is as it was on ${clockTime(back.at)}. Turns that ran then do not go on by themselves: tell the agent what to do.`,
+              ...(before.record?.docker === false ? [] : ["Start your containers again, such as with `docker compose up -d`."]),
+              `Was this a mistake? What it was until now is save ${until}: roamspace start ${flags.name} --save ${until}`,
+              `Get only a file from after it: roamspace restore ${flags.name} <path> --save ${until} --to <folder>`,
+            ].join("\n"),
+          );
+        }
         if (started.continuedFrom !== null)
           yield* Console.log(
             `\nIt continues from the last save. If ${started.continuedFrom} comes back, it stops its copy and keeps that copy's files. Only if it also had the storage of all, first do what the guide says under Another machine for the storage.\n\nThis copy has no address yet, because the old one may still answer there. To give it one:\n  1. Remove ${flags.name} from T3 Connect in the app, or from your Tailscale machines. Skipping this leaves both copies reachable.\n  2. Run \`roamspace connect ${flags.name}\` again with --for or --tailscale.\n  3. If a device still shows it as offline, press Reconnect.`,
@@ -634,6 +678,15 @@ const timeIn = (text: string) =>
     return status === 0 ? Effect.succeed(Number(stdout) * 1000) : usage(`${text} is not a time. Use one such as "2026-12-20 15:00", yesterday or "3 hours ago".`);
   });
 
+/** Which save someone means. Undefined if they named none. */
+const saveIn = Effect.fnUntraced(function* (flags: { readonly save: Option.Option<string>; readonly before: Option.Option<string> }) {
+  const save = Option.getOrUndefined(flags.save);
+  if (save !== undefined && !/^[0-9a-f]{8,64}$/u.test(save)) return yield* usage(`${save} is not the ID of a save.`);
+  if (save !== undefined && Option.isSome(flags.before)) return yield* usage("Use --save or --before, not both.");
+  const before = Option.isNone(flags.before) ? undefined : yield* timeIn(flags.before.value);
+  return save === undefined && before === undefined ? undefined : { save, before };
+});
+
 const restoreCommand = Command.make("restore", {
   ...homeFlag,
   name: nameArgument,
@@ -677,6 +730,7 @@ const restoreCommand = Command.make("restore", {
               `${name} has ${saves.length} saves.${saves.length > 20 ? " Some of them:" : ""}`,
               ...someOf(saves).map((one) => line(one)),
               `See what they have of a file or folder: roamspace restore ${name} <path>`,
+              `Take the whole workspace back to one: roamspace start ${name} --save <id>`,
             ].join("\n"),
           );
         }
@@ -702,10 +756,7 @@ const restoreCommand = Command.make("restore", {
             ].join("\n"),
           );
         }
-        const save = Option.getOrUndefined(flags.save);
-        if (save !== undefined && !/^[0-9a-f]{8,64}$/u.test(save)) return yield* usage(`${save} is not the ID of a save.`);
-        if (save !== undefined && Option.isSome(flags.before)) return yield* usage("Use --save or --before, not both.");
-        const before = Option.isNone(flags.before) ? undefined : yield* timeIn(flags.before.value);
+        const which = yield* saveIn(flags);
         const folder = NodePath.resolve(flags.to.value);
         const target = NodePath.join(folder, NodePath.basename(file));
         if (NodeFS.lstatSync(target, { throwIfNoEntry: false }) !== undefined)
@@ -717,7 +768,7 @@ const restoreCommand = Command.make("restore", {
           return NodeFS.mkdtempSync(NodePath.join(folder, ".roamspace-"));
         });
         const found = yield* Effect.ensuring(
-          Effect.tap(host.bring({ name, file, save, before, directory: part, for: "owner" }), (found) =>
+          Effect.tap(host.bring({ name, file, ...which, directory: part, for: "owner" }), (found) =>
             local(() => {
               if (NodeFS.lstatSync(target, { throwIfNoEntry: false }) !== undefined) throw new Error(`${target} is there already now.`);
               const from = NodePath.join(part, NodePath.basename(file));

@@ -66,12 +66,13 @@ mkdir "$work/state"
 printf 'root:x:0:0:root:/root:/bin/bash\nt3:*:%s:%s::/state/home:/bin/bash\n' "$(id -u)" "$(id -g)" > "$work/passwd"
 chmod 644 "$work/passwd"
 start() {
+  local state=${1:-$work/state}
   docker rm -f "$name" > /dev/null 2>&1 || true
-  rm -f "$work/state/t3/userdata/server-runtime.json"
+  rm -f "$state/t3/userdata/server-runtime.json"
   docker run -d --name "$name" --user "$(id -u):$(id -g)" -v "$work/passwd:/etc/passwd:ro" --cap-add=SYS_PTRACE --cap-drop=MKNOD --security-opt=seccomp=unconfined \
-    --env-file "$work/login.env" -v "$work/state:/state" "$tag" > /dev/null
+    --env-file "$work/login.env" -v "$state:/state" "$tag" > /dev/null
   for _ in $(seq 600); do
-    [ -e "$work/state/t3/userdata/server-runtime.json" ] && return
+    [ -e "$state/t3/userdata/server-runtime.json" ] && return
     [ "$(docker inspect -f '{{.State.Running}}' "$name")" = true ] || break
     sleep 0.5
   done
@@ -80,9 +81,12 @@ start() {
 inside() { docker exec "$name" "$@"; }
 probe() { node test/compat.ts "$1" "$work/state" "${@:2}"; }
 
+# Accepts what an agent asks, and never answers.
+silent() { docker exec -d "$name" node -e 'require("net").createServer((socket) => socket.on("error", () => {})).listen(9099, "127.0.0.1")'; }
+
 start
 ok "the server reports that it is ready"
-docker exec -d "$name" node -e 'require("net").createServer((socket) => socket.on("error", () => {})).listen(9099, "127.0.0.1")'
+silent
 
 inside sh -c 'mkdir -p /state/workspaces/demo && cd /state/workspaces/demo && git init -q -b main && git -c user.name=C -c user.email=c@example.invalid commit -q --allow-empty -m Start'
 inside t3 project add /state/workspaces/demo --title Demo > /dev/null || fail "t3 project add"
@@ -137,7 +141,24 @@ ok "a device resumes from the server's own position"
 
 for _ in $(seq 600); do probe delivered && break; sleep 0.5; done
 probe delivered || fail "the agent gets the message"
+# Two older saves: one of a workspace that went on, and one of a workspace that was stopped to go back.
+docker pause "$name" > /dev/null
+cp -a "$work/state" "$work/running"
+docker unpause "$name" > /dev/null
 docker stop -t 30 "$name" > /dev/null
+cp -a "$work/state" "$work/stopped"
+thread=${variable#*=}
+for save in running stopped; do
+  node test/compat.ts end "$work/$save"
+  start "$work/$save"
+  silent
+  # It takes what waits in order. So once it has this message, it would have continued the turn too.
+  inside t3 thread send "$thread" "Again" > "$work/send.log" 2>&1 || { cat "$work/send.log"; fail "a message works after going back to a save"; }
+  for _ in $(seq 600); do node test/compat.ts again "$work/$save" && break; sleep 0.5; done
+  node test/compat.ts again "$work/$save" || fail "an agent gets a message after going back to a save"
+  node test/compat.ts ended "$work/$save" || fail "no turn goes on by itself after going back to a save of a workspace that was $save"
+done
+ok "no turn goes on by itself after going back to a save, and a new message works"
 probe continue
 mkdir -p "$work/state/home/.local/share/opencode"
 printf 'An older note\n' > "$work/state/codex/.roamspace-agents.md"

@@ -10,7 +10,7 @@ Agents look here too. Run `roamspace doctor` on the machine first. In a workspac
 | **"Docker does not work in it"** in `roamspace list` | The workspace works without. The text says what the machine misses, and [the guide](guide.md#docker-in-a-workspace) what to do |
 | **"Its saves in the storage are damaged"** in `roamspace list` | The workspace itself works. Leave it on its machine, and [make new saves](guide.md#damaged-saves) |
 | **No GPU or KVM, although you used `--devices`** | `roamspace start demo --devices` says what is missing. With Podman, your user needs the groups `kvm` and `render` |
-| **A workspace does not start anymore** after an agent changed the system | [Get the files back](guide.md#get-a-file-or-folder-back) that you need, and put them in a new workspace |
+| **A workspace does not start anymore** after an agent changed the system | [Take it back to a save](guide.md#go-back-to-an-older-save) of before that. It is first saved as it is now |
 | **`psql` or a Python environment breaks** after an update from before 0.17.0 | The system is Ubuntu 26.04 now, with Postgres 18 and Python 3.14. [What to do](updates.md#notes-for-each-version) |
 
 **Something else?** Ask an agent to "report this to roamspace". It writes the report and shows you the text. Only after

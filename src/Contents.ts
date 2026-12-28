@@ -93,6 +93,8 @@ export class WorkspaceContents extends Context.Service<
       directory: string,
       epoch: number,
     ) => Effect.Effect<void, WorkspaceContentsError>;
+    /** Of a copy from an older save: its turns do not go on by themselves, such as with what broke the workspace. */
+    readonly endTurns: (directory: string) => Effect.Effect<void, WorkspaceContentsError>;
     /** Forces a directory's files to disk. */
     readonly sync: (directory: string) => Effect.Effect<void, WorkspaceContentsError>;
   }
@@ -326,6 +328,12 @@ const make = Effect.gen(function* () {
     );
   });
 
+  const endTurns = Effect.fn("WorkspaceContents.endTurns")(function* (directory: string) {
+    if (!(yield* hasDatabase(directory))) return;
+    const now = DateTime.formatIso(yield* DateTime.now);
+    yield* query(directory, (db) => T3.endTurns(db, now), { readOnly: false });
+  });
+
   return WorkspaceContents.of({
     runs,
     asking,
@@ -341,6 +349,7 @@ const make = Effect.gen(function* () {
     drop,
     forgetAddresses,
     separateHistory,
+    endTurns,
     sync,
   });
 });

@@ -227,8 +227,8 @@ tar -c notes | ssh my-server '~/.local/bin/roamspace exec demo -- tar -x -C /sta
 Work goes on during a save: roamspace takes a snapshot of the workspace's disk, and uploads what changed.
 
 `roamspace save demo` shows until when the last save has your work, and any problem. If the storage cannot be reached, work goes
-on and saves resume later. From older saves, you can [get a file back](#get-a-file-or-folder-back). [Which of them stay](#delete-old-saves) is
-your choice.
+on and saves resume later. From older saves, you can [get a file back](#get-a-file-or-folder-back), or [take the whole workspace
+back](#go-back-to-an-older-save) to one. [Which of them stay](#delete-old-saves) is your choice.
 
 **Every file is saved and moves,** wherever it is in the workspace, also sign-ins. Only `/tmp` is not. Most caches are there, so
 downloads and builds can take longer after a restart.
@@ -271,6 +271,37 @@ tar -c -C ~/restored workspaces | roamspace exec new -- tar -x -C /state
 
 It can be any file, such as `/etc/hosts`. For `roamspace restore`, a path without a slash at the start is in `/state`. What came and
 went between two saves is in none. A save from before 0.18.0 only has `/state`.
+
+### Go back to an older save
+
+**Is more broken than a few files?** Then take the whole workspace back, on its machine. This also works if it does not start anymore:
+
+```sh
+roamspace restore demo                            # shows its saves, with their notes
+roamspace start demo --save 1a2b3c4d              # takes all of it back to that one
+roamspace start demo --before "2026-12-20 15:00"  # or to the newest save before that time
+```
+
+It says what changes, and asks. In a script, add `--yes`. **It first saves how the workspace is now**, and gives the ID of that save. Was it a
+mistake? Then the same command with that ID brings all of it back.
+
+| | After going back |
+| --- | --- |
+| **System, files, databases, volumes of Docker** | As in the save |
+| **Threads and messages** | As in the save. Newer ones are only in the save of how it was until now |
+| **A turn that ran during the save** | Does not go on by itself. Tell the agent what to do |
+| **Containers and images of Docker** | Gone. `docker compose up -d` gets them again |
+| **Sign-ins** | As in the save. Agents often have to sign in again, because theirs was renewed since |
+| **Devices, and the address** | The address stays. If you paired a device or ran `roamspace connect` after the save, do that again |
+| **What agents did elsewhere**, such as pushed commits | Stays |
+
+- **Is an agent busy?** Then it refuses. With `--interrupt`, it goes on, also if an agent waits for your answer.
+- **Is the workspace released?** Then it works on any of your machines. If a machine is lost, first [continue there](#when-a-machine-is-lost), and then go back.
+- **Does something go wrong,** such as a full disk? Then the workspace goes on as it was.
+- **Agents cannot do this,** because it stops their workspace. Before something risky, they can run
+  `workspace-save --note "before the upgrade"`, which prints the command for you.
+- **A save from before 0.20.0** has no volumes of Docker. One from before 0.18.0 only has `/state`, and gets a new system. The save of how
+  it was until now has the volumes: `roamspace restore demo /images/volumes/<volume> --save <id> --to <folder>`
 
 ### Delete old saves
 
@@ -772,7 +803,8 @@ packages, change files in `/etc` and start services, as on a computer of their o
   command that is not there says how to get it.
 - **It has a system of its own,** which gets [security fixes by itself](#automatic-updates). A new roamspace version brings new versions of roamspace's own
   programs and T3 Code, and changes nothing else in it.
-- **Did an agent break the system?** Then [get the files back](#get-a-file-or-folder-back) from a save of before that.
+- **Did an agent break the system?** Then [take the workspace back](#go-back-to-an-older-save) to a save of before that, or only [get some
+  files back](#get-a-file-or-folder-back).
 - **Other machines get the packages too,** when [a command goes there](#what-goes-along), but not other changes.
 
 ## Docker in a workspace

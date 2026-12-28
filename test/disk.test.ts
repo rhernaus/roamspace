@@ -213,6 +213,51 @@ describe.skipIf(IMAGE === undefined || DISK === undefined || RESTIC === undefine
     assert.strictEqual(a!.inside("gone", "git -C /state/workspaces/site status --short && git -C /state/workspaces/site fsck 2>&1"), "");
   });
 
+  it("goes back to an older save and returns, with its system and volumes, also if it does not start anymore", { timeout: 900_000 }, async () => {
+    const BUSYBOX = "docker.io/library/busybox:stable";
+    const volume = (script: string) => `docker run --rm -v data:/v ${BUSYBOX} sh -c '${script}' 2> /dev/null`;
+    const files = () => new Set(listing(a!.directory("back")).split("\n").filter((line) => /^(system\/(usr|data)|state\/workspaces|volumes\/data)\//u.test(line)));
+    /** What only one of them has, so that a failure names the files. */
+    const difference = (was: Set<string>, is: Set<string>) => [...[...was].filter((line) => !is.has(line)).map((line) => `gone: ${line}`), ...[...is].filter((line) => !was.has(line)).map((line) => `extra: ${line}`)].slice(0, 40);
+    await a!.use((host) => host.start({ name: "back", create: { image } }));
+    assert.strictEqual(await a!.docker("back"), "ready", "Docker before the save");
+    a!.inside("back", `sudo bash -ec 'mkdir /data; echo old > /data/file; ln /data/file /data/same; useradd -m bob; echo his > /data/his; chown bob /data/his; chmod 600 /data/his'
+      mkdir -p /state/workspaces/site/deps && echo dep > /state/workspaces/site/deps/a && echo old > /state/workspaces/site/work
+      ${volume("echo old > /v/file; chown 999:70 /v/file; chmod 600 /v/file")}`);
+    const old = files();
+    assert.isAbove(old.size, 1000);
+    const { id } = await a!.use((host) => host.save("back", "before the upgrade, to 19"));
+    assert.strictEqual((await a!.use((host) => host.pick("back", {}))).note, "before the upgrade, to 19");
+
+    // An agent breaks a lot. The container of a database would start by itself, and upgrade the older volume.
+    a!.inside("back", `sudo bash -ec 'rm -rf /usr/bin/git /usr/lib/git-core /data/same; echo new > /data/file; echo extra > /usr/bin/extra; userdel bob'
+      cd /state/workspaces/site && rm -rf deps && mkdir store && ln -s store deps && echo new > work
+      ${volume("echo new > /v/file")}
+      docker run -d --restart=always --name database -v data:/v ${BUSYBOX} sh -c 'echo upgraded >> /v/file; sleep 100000' > /dev/null 2>&1
+      for _ in $(seq 1200); do ${volume("grep -q upgraded /v/file")} && exit; sleep 0.25; done; echo 'the container did not write in its volume'; exit 1`);
+    const broken = files();
+    const { before } = await a!.use((host) => host.start({ name: "back", save: id }));
+    assert.deepStrictEqual(difference(old, files()), [], "all files are those of the save");
+    assert.strictEqual(a!.inside("back", "git --version | cut -c1-3; cat /data/file /state/workspaces/site/work /state/workspaces/site/deps/a; sudo stat -c '%U %a %h' /data/his /data/same; ls /usr/bin/extra 2> /dev/null || true"), "git\nold\nold\ndep\nbob 600 1\nroot 644 2");
+    assert.strictEqual(await a!.docker("back"), "ready", "Docker after going back");
+    assert.strictEqual(a!.inside("back", `docker ps -aq | wc -l; ${volume("cat /v/file; stat -c \"%u:%g %a\" /v/file")}`), "0\nold\n999:70 600");
+
+    // And it was a mistake. That save has a link where a folder with files is now, which restic cannot restore over.
+    await a!.use((host) => host.start({ name: "back", save: before! }));
+    assert.deepStrictEqual(difference(broken, files()), [], "all files are those from before going back");
+    assert.strictEqual(a!.inside("back", "command -v git || echo no git; cat /data/file /state/workspaces/site/work; readlink /state/workspaces/site/deps"), "no git\nnew\nnew\nstore");
+    assert.strictEqual(await a!.docker("back"), "ready", "Docker after the return");
+    assert.strictEqual(a!.inside("back", volume("cat /v/file")), "new\nupgraded");
+    await a!.use((host) => host.save("back"));
+    assert.lengthOf(fs.readdirSync(path.dirname(a!.directory("back"))), 1, "only one disk is left after the next save");
+
+    a!.inside("back", "sudo rm -rf /usr/bin");
+    const refused = await a!.use((host) => host.start({ name: "back", restart: true })).then(() => "it started without /usr/bin", () => undefined);
+    assert.isUndefined(refused);
+    await a!.use((host) => host.start({ name: "back", save: id }));
+    assert.strictEqual(a!.inside("back", "git --version | cut -c1-3; cat /state/workspaces/site/work"), "git\nold");
+  });
+
   it("is made from a workspace of roamspace 0.15.0, which loses nothing and gets its packages once", { timeout: 900_000 }, async () => {
     await a!.use((host) => host.start({ name: "old", create: { image } }));
     a!.inside("old", "mkdir -p /state/workspaces/site && echo work > /state/workspaces/site/a && ln -s site /state/workspaces/link && echo 'a note' > /state/claude/note");

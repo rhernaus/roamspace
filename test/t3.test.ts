@@ -135,6 +135,26 @@ it("counts what a turn waits for, and nothing else", () => {
   assert.strictEqual(T3.countAsking(db), 3);
 });
 
+it("ends the turns in a copy, also one that T3 Code wanted to continue", () => {
+  const db = new DatabaseSync(":memory:");
+  db.exec("CREATE TABLE orchestration_v2_projection_provider_sessions (status TEXT, payload_json TEXT)");
+  db.exec("CREATE TABLE orchestration_v2_effect_outbox (effect_type TEXT, status TEXT, lease_owner TEXT, completed_at TEXT, updated_at TEXT)");
+  for (const status of ["ready", "running", "stopped", "error"])
+    db.prepare("INSERT INTO orchestration_v2_projection_provider_sessions VALUES (?, ?)").run(status, JSON.stringify({ status, id: status }));
+  for (const [type, status] of [["provider-runtime.continue", "pending"], ["provider-runtime.continue", "succeeded"], ["thread.cleanup", "pending"]] as const)
+    db.prepare("INSERT INTO orchestration_v2_effect_outbox VALUES (?, ?, 'x', NULL, 'before')").run(type, status);
+  T3.endTurns(db, "now");
+  const sessions = db.prepare("SELECT status, payload_json AS payload FROM orchestration_v2_projection_provider_sessions").all();
+  assert.deepStrictEqual(sessions.map(({ status, payload }) => [status, JSON.parse(String(payload))]), [
+    ["stopped", { status: "stopped", id: "ready" }],
+    ["stopped", { status: "stopped", id: "running" }],
+    ["stopped", { status: "stopped", id: "stopped" }],
+    ["error", { status: "error", id: "error" }],
+  ]);
+  const effects = db.prepare("SELECT status, updated_at AS at FROM orchestration_v2_effect_outbox").all();
+  assert.deepStrictEqual(effects.map(({ status, at }) => [status, at]), [["cancelled", "now"], ["succeeded", "before"], ["pending", "before"]]);
+});
+
 it("away asks for the thread that T3 Code names", () => {
   assert.include(fs.readFileSync("image/away.mjs", "utf8"), `process.env.${T3.THREAD}`);
 });

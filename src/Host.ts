@@ -111,6 +111,8 @@ export interface StartInput {
   readonly interrupt?: boolean | undefined;
   /** The owner's explicit decision after losing the machine that has it. */
   readonly continueFromLastSave?: boolean | undefined;
+  /** Goes back to this save, after a save of how it is now. Not together with `continueFromLastSave`. */
+  readonly save?: string | undefined;
 }
 
 export interface RemovalInput {
@@ -141,6 +143,8 @@ export interface OldCopy {
 export interface StartResult {
   /** The machine that still held the workspace, after an explicit takeover. */
   readonly continuedFrom: string | null;
+  /** After it went back to an older save: the one with how it was until then. */
+  readonly before?: string;
 }
 
 export interface Saved {
@@ -217,6 +221,11 @@ export class WorkspaceHost extends Context.Service<
     readonly release: (name: string) => Effect.Effect<void, WorkspaceHostError>;
     /** Saves without stopping. A running turn is saved as if the machine had lost power. */
     readonly save: (name: string, note?: string) => Effect.Effect<Saved, WorkspaceHostError>;
+    /** The save that someone means: this one, or else the last one, or the last until `before`, in milliseconds. */
+    readonly pick: (
+      name: string,
+      which: { readonly save?: string | undefined; readonly before?: number | undefined },
+    ) => Effect.Effect<WorkspaceSaves.Save, WorkspaceHostError>;
     /** What its saves have at `file`, or all of them without one. Also of a workspace on another machine. */
     readonly history: (name: string, file?: string) => Effect.Effect<History, WorkspaceHostError>;
     /**
@@ -569,7 +578,8 @@ const make = Effect.fn("WorkspaceHost.make")(function* (options: {
   /**
    * Takes a new claim on the files in `from`. Every launch goes through here. Files from before 0.18.0 get a disk of their
    * own first, which is `ready` if it has its system already. They stay as they are until a save has the new disk, so a stop
-   * at any moment loses nothing, and the next start does it again.
+   * at any moment loses nothing, and the next start does it again. `instead` is a directory whose work is all in a save: the next
+   * one deletes it.
    */
   const claim = Effect.fn("WorkspaceHost.claim")(function* (
     name: string,
@@ -580,7 +590,7 @@ const make = Effect.fn("WorkspaceHost.make")(function* (options: {
       WorkspaceRecords.WorkspaceRecord,
       "workspace" | "image" | "docker" | "devices" | "timeZone" | "snapshot" | "savedAt" | "saves"
     >,
-    ready?: string,
+    { ready, instead }: { readonly ready?: string | undefined; readonly instead?: string | undefined } = {},
   ) {
     // A claim on an image that cannot run would take the workspace from a machine that can.
     yield* prepare(base.image);
@@ -598,7 +608,8 @@ const make = Effect.fn("WorkspaceHost.make")(function* (options: {
         Effect.onError(() => forget(name, state)),
       );
     }
-    const mine = { claim: yield* uuid, workspace, state, from: base.snapshot, disk: true, docker: base.docker !== false, ...(from.disk === true ? {} : { made: from.state }) };
+    const made = instead ?? (from.disk === true ? undefined : from.state);
+    const mine = { claim: yield* uuid, workspace, state, from: base.snapshot, disk: true, docker: base.docker !== false, ...(made === undefined ? {} : { made }) };
     const waiting = yield* keep(name, { ...lease, pending: [...lease.pending, mine] });
     const record: WorkspaceRecords.WorkspaceRecord = {
       version: 2,
@@ -670,6 +681,54 @@ const make = Effect.fn("WorkspaceHost.make")(function* (options: {
     yield* containers.stop(lease.id);
   });
 
+  const CONTINUES =
+    " Or add --interrupt, if none waits for you: T3 Code then tries to continue it after the restart.";
+  /** Stops it, and makes a save that has all its work. */
+  const saveStopped = Effect.fn("WorkspaceHost.saveStopped")(function* (
+    name: string,
+    { stored, lease }: { readonly stored: WorkspaceRecords.StoredRecord; readonly lease: Lease },
+    state: "active" | "saved",
+    { note, hint, interrupt = false }: { readonly note?: string; readonly hint?: string; readonly interrupt?: boolean | undefined } = {},
+  ) {
+    // Old saves can be on their way out for minutes. The workspace goes on meanwhile.
+    yield* saves.free(stored.record.workspace);
+    yield* mustHaveFiles(name, lease, stored);
+    // If it died during a turn and cannot start here again, that turn never ends.
+    if (!interrupt && ["running", "paused"].includes(yield* containers.status(lease.id))) yield* stopIdle(name, lease, hint);
+    else yield* containers.stop(lease.id);
+    // From here on, nothing changes in it.
+    const at = yield* Clock.currentTimeMillis;
+    const id = yield* saves.backup({
+      name,
+      workspace: stored.record.workspace,
+      directory: stateDir(name, lease.current!.state),
+      parent: stored.record.snapshot,
+      whole: lease.current!.disk === true,
+      at,
+      note,
+    });
+    return { id, lease: yield* publish(name, state, { id, at }, stored.record.claim) };
+  });
+
+  /** Makes a directory with the files of a save. `over` has a disk that is much like it, so that only what differs is downloaded. */
+  const restore = Effect.fn("WorkspaceHost.restore")(function* (name: string, lease: Lease, workspace: string, save: string, over?: string) {
+    yield* removeUnused(name, lease);
+    const make = (first: (target: string) => Effect.Effect<void, WorkspaceContents.WorkspaceContentsError>) =>
+      Effect.gen(function* () {
+        const state = yield* uuid;
+        const target = stateDir(name, state);
+        const disk = yield* Effect.andThen(changeStates(name, first(target)), saves.restore(workspace, save, target)).pipe(
+          Effect.onError(() => forget(name, state)),
+        );
+        return { state, disk };
+      });
+    if (over === undefined) return yield* make(contents.create);
+    return yield* make((target) => contents.snapshot(stateDir(name, over), target)).pipe(
+      // Such as with a link in the save where a folder with files is now: restic stops at that.
+      Effect.catch((error) => Effect.andThen(Effect.logInfo(`Getting all of the save, instead of only what changed. ${error.message}`), make(contents.create))),
+    );
+  });
+
   const start: WorkspaceHost["Service"]["start"] = Effect.fn("WorkspaceHost.start")(
     function* (input) {
       const { name } = input;
@@ -679,7 +738,7 @@ const make = Effect.fn("WorkspaceHost.make")(function* (options: {
       return yield* exclusively(
         name,
         Effect.gen(function* () {
-          const stored = yield* records.read(name);
+          let stored = yield* records.read(name);
           let lease = (yield* readLease(name)) ?? (yield* freshLease);
           lease = yield* settle(name, lease, stored);
           // Without its files, only its last save is left.
@@ -726,7 +785,7 @@ const make = Effect.fn("WorkspaceHost.make")(function* (options: {
           if (input.create !== undefined && !isRepeated)
             return yield* refuse("exists", `A workspace named ${name} already exists.`);
 
-          const record = {
+          let record = {
             ...stored.record,
             image: input.image ?? stored.record.image,
             docker: input.docker ?? stored.record.docker !== false,
@@ -734,7 +793,7 @@ const make = Effect.fn("WorkspaceHost.make")(function* (options: {
             ...(input.timeZone === undefined ? {} : { timeZone: input.timeZone }),
           };
           // Repeating a takeover that worked must not roll back the work since.
-          if (record.state === "active" && owned) {
+          if (record.state === "active" && owned && input.save === undefined) {
             const container = yield* containers.status(lease.id);
             if (container === "paused") yield* containers.unpause(lease.id);
             let ready: string | undefined;
@@ -753,10 +812,10 @@ const make = Effect.fn("WorkspaceHost.make")(function* (options: {
               yield* (
                 input.interrupt === true
                   ? stopBusy(name, lease)
-                  : stopIdle(name, lease, " Or add --interrupt, if none waits for you: T3 Code then tries to continue it after the restart.")
+                  : stopIdle(name, lease, CONTINUES)
               ).pipe(Effect.onError(() => (ready === undefined ? Effect.void : forget(name, ready))));
             }
-            yield* claim(name, lease, lease.current!, stored, record, ready);
+            yield* claim(name, lease, lease.current!, stored, record, { ready });
             return { continuedFrom: null };
           }
           const mine = isOlder(record, lease) && lease.phase !== "running" && lease.current?.workspace === record.workspace ? lease.current : undefined;
@@ -765,7 +824,7 @@ const make = Effect.fn("WorkspaceHost.make")(function* (options: {
               "owned-elsewhere",
               `The storage has an older state of ${name} than this machine. The newest files can be here, in ${homeDir(name, mine)}, or on a machine that ran it later. If no other machine has it, continue from the last save (${untilOf(record)}) with --continue-from-last-save. These files then stay here.`,
             );
-          if (record.state === "active" && input.continueFromLastSave !== true)
+          if (record.state === "active" && !owned && input.continueFromLastSave !== true)
             return yield* refuse(
               "owned-elsewhere",
               record.machine === options.machine
@@ -778,26 +837,45 @@ const make = Effect.fn("WorkspaceHost.make")(function* (options: {
               `${name} has never been saved, so it cannot continue here.`,
             );
 
+          const back = input.save === undefined ? undefined : yield* pick(name, { save: input.save });
           yield* prepare(record.image);
+          let before: string | undefined;
+          if (back !== undefined) {
+            if (record.state === "active") {
+              const hint = " Or add --interrupt: that turn then ends, and is in the save of how it is now.";
+              const now = yield* saveStopped(name, { stored, lease }, "active", { note: `before going back to ${WorkspaceSaves.shortId(back.id)}`, hint, interrupt: input.interrupt });
+              lease = now.lease;
+              // That write changed the record.
+              stored = yield* records.read(name);
+              if (!owns(stored, lease) || stored?.record.snapshot !== now.id) return yield* refuse("claimed-first", `${name} changed hands before it went back.`);
+            }
+            before = stored.record.snapshot!;
+            // One higher, so that no other machine takes this for an older copy of the storage.
+            const count = Math.max(stored.record.saves ?? 0, lease.saves ?? 0) + 1;
+            record = { ...record, snapshot: back.id, savedAt: new Date(back.at).toISOString(), saves: count };
+          }
           if (mine !== undefined) lease = yield* keep(name, { ...lease, kept: [...new Set([...lease.kept, mine.state])] });
           // Something of ours may still run here after a takeover.
           yield* containers.stop(lease.id);
           let from: Pick<typeof Claim.Type, "state" | "disk"> = lease.current!;
+          const instead = back !== undefined && owned ? lease.current!.state : undefined;
           // Its own files are the ones of the last save, also if the release was interrupted before the lease said so.
-          if (!owned) {
-            yield* removeUnused(name, lease);
-            const state = yield* uuid;
-            const target = stateDir(name, state);
-            yield* changeStates(name, contents.create(target));
-            from = { state, disk: yield* saves.restore(record.workspace, record.snapshot, target) };
-            const home = homeDir(name, from);
-            yield* contents.check(home);
-            if (record.state === "active") yield* contents.forgetAddresses(home);
-            if (record.state === "active" || mine !== undefined) yield* contents.separateHistory(home, record.epoch + 1);
-            yield* contents.sync(target);
+          if (!owned || back !== undefined) {
+            const isWhole = back?.whole === true && lease.current?.disk === true;
+            const made = (from = yield* restore(name, lease, record.workspace, record.snapshot!, isWhole ? instead : undefined));
+            const home = homeDir(name, made);
+            yield* Effect.gen(function* () {
+              yield* contents.check(home);
+              if (record.state === "active" && !owned) yield* contents.forgetAddresses(home);
+              if (record.state === "active" || mine !== undefined || back !== undefined) yield* contents.separateHistory(home, record.epoch + 1);
+              if (back !== undefined) yield* contents.endTurns(home);
+              yield* contents.sync(stateDir(name, made.state));
+            }).pipe(Effect.onError(() => forget(name, made.state)));
           }
-          yield* claim(name, lease, from, stored, record);
-          return { continuedFrom: record.state === "active" ? record.machine : null };
+          // A newer container of a database would start by itself, on the older volume. As after a move, `docker compose up` makes it again.
+          if (back !== undefined && lease.current?.docker === true) yield* containers.forgetDocker(lease.id);
+          yield* claim(name, lease, from, stored, record, { instead });
+          return { continuedFrom: record.state === "active" && !owned ? record.machine : null, ...(before === undefined ? {} : { before }) };
         }),
       ).pipe(
         // An image change stops it first. Put it back in service.
@@ -1020,6 +1098,8 @@ const make = Effect.fn("WorkspaceHost.make")(function* (options: {
     return { workspace, chosen };
   });
 
+  const pick: WorkspaceHost["Service"]["pick"] = (name, which) => Effect.map(choose(name, which), ({ chosen }) => chosen.at(-1)!);
+
   const names: WorkspaceHost["Service"]["names"] = Effect.fn("WorkspaceHost.names")(function* ({ name, target, ...which }) {
     const { workspace, chosen } = yield* choose(name, which);
     const found = chosen.at(-1)!;
@@ -1123,23 +1203,7 @@ const make = Effect.fn("WorkspaceHost.make")(function* (options: {
         yield* keep(name, releasedAs(lease, stored.record));
         return;
       }
-      // Old saves can be on their way out for minutes. The workspace goes on meanwhile.
-      yield* saves.free(stored.record.workspace);
-      yield* mustHaveFiles(name, lease, stored);
-      // If it died during a turn and cannot start here again, that turn never ends.
-      if (["running", "paused"].includes(yield* containers.status(lease.id))) yield* stopIdle(name, lease);
-      else yield* containers.stop(lease.id);
-      // From here on, nothing changes in it.
-      const at = yield* Clock.currentTimeMillis;
-      const id = yield* saves.backup({
-        name,
-        workspace: stored.record.workspace,
-        directory: stateDir(name, lease.current!.state),
-        parent: stored.record.snapshot,
-        whole: lease.current!.disk === true,
-        at,
-      });
-      const noted = yield* publish(name, "saved", { id, at }, stored.record.claim);
+      const { lease: noted } = yield* saveStopped(name, { stored, lease }, "saved");
       yield* keep(name, { ...noted, phase: "released" });
     });
     return yield* exclusively(name, releasing).pipe(
@@ -1413,6 +1477,7 @@ const make = Effect.fn("WorkspaceHost.make")(function* (options: {
     start,
     release,
     save,
+    pick,
     history,
     names,
     bring,
