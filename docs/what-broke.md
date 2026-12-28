@@ -32,6 +32,9 @@ Nothing takes over by itself, because a silent machine may still be working. Is 
 **What else did it do?** If it made the second copy, [make one](guide.md#a-second-copy) on another machine. If it rented at Hetzner or
 DigitalOcean, delete that machine on their website, or it goes on costing money.
 
+**Will it never come back?** Once its workspaces run elsewhere, run `roamspace machine remove <machine>` on the machine that has the storage,
+or on any if that is a bucket. Until then, `roamspace update --all` updates none of your machines.
+
 **Does it come back?** Then it stops its old copies and keeps their files. `roamspace list` there shows where, and [how to delete
 them](guide.md#make-room-on-a-machine). If it had the storage, [first do this](#the-old-machine-comes-back).
 
@@ -40,7 +43,8 @@ them](guide.md#make-room-on-a-machine). If it had the storage, [first do this](#
 Is its machine only off, or is its disk not mounted? Then solve that. Until then, work goes on, and saves wait.
 
 **Does only the disk of that machine still work?** Its `~/.roamspace/storage` is newer than any copy. Copy that folder to
-`~/.roamspace/storage` on another machine with `cp -a`, and run only the `roamspace setup` of below.
+`~/.roamspace/storage` on another machine with `cp -a`, and run `roamspace setup` there. Then do the steps
+[under "Then, on that same machine"](#use-the-second-copy).
 
 ### Use the second copy
 
@@ -48,7 +52,7 @@ Is its machine only off, or is its disk not mounted? Then solve that. Until then
 one aside there:
 
 ```sh
-systemctl --user stop roamspace-storage && mv ~/.roamspace/storage ~/.roamspace/storage-broken
+systemctl --user disable --now roamspace-storage && mv ~/.roamspace/storage ~/.roamspace/storage-broken
 ```
 
 **In a folder:** on the machine with that disk. `mv` moves the copy, so it is then the storage, and no second copy anymore.
@@ -98,6 +102,9 @@ The saves are gone. But each workspace that still runs has all its work, as long
    roamspace exec demo -- tar -c -C /state workspaces | roamspace exec demo2 -- tar -x -C /state
    ```
 
+   **This takes only your projects.** Do you need more, such as files in your home folder? Copy them in the same way. A database: first
+   export it to a file in a project, such as with `pg_dump`.
+
 4. Give `demo2` [an address](guide.md#reach-a-workspace), sign in to your agents there, and [bring the threads
    along](guide.md#bring-projects-and-threads-along).
 
@@ -118,7 +125,8 @@ pushed.
 
 **Do you have both?** On a new machine:
 
-1. [Install roamspace](https://github.com/rhernaus/roamspace#set-it-up), and do what `roamspace doctor` says. Put the save key in a file, such as `save.key`.
+1. [Install roamspace](https://github.com/rhernaus/roamspace#set-it-up), and install what `roamspace doctor` misses. **Do not run
+   `roamspace setup` yet,** also not if it says so: that would make a new, empty storage. Put the save key in a file, such as `save.key`.
 2. With the saves in a folder:
 
    ```sh
@@ -134,9 +142,10 @@ pushed.
 3. `roamspace list` now shows your workspaces. **None?** Then the bucket or the `prefix` is another one. Run `rm ~/.roamspace/storage.json`,
    and do step 2 again with the right one.
 4. Make [the disk for the workspaces](guide.md#a-disk-with-btrfs), if your home folder is not on btrfs: `roamspace setup --disk 100G`
-5. [Continue each workspace](#a-machine-is-lost).
+5. Do your agents use API keys? `roamspace setup --login agents.env`. A workspace gets them when it starts, so do this first.
+6. [Continue each workspace](#a-machine-is-lost).
 
-**What no save has:** your API keys (`roamspace setup --login agents.env`), the keys of cloud providers (`roamspace cloud add`), your other
+**What else no save has:** the keys of cloud providers (`roamspace cloud add`), your other
 machines (`roamspace machine add`), and [the second copy](guide.md#a-second-copy) for from now on.
 
 ## A machine is stolen, or sold
@@ -162,7 +171,7 @@ and [remove roamspace](guide.md#remove-roamspace). Then do step 2, and erase its
 
 | What | Where |
 | --- | --- |
-| Sign-ins and API keys of your agents | At their provider. Then `roamspace setup --login agents.env` on each machine, or sign in again in the workspace |
+| Sign-ins and API keys of your agents | At their provider. Then `roamspace setup --login agents.env` on each machine, and `roamspace restart demo --wait` for each workspace that runs there. Or sign in again in the workspace |
 | All other sign-ins in its workspaces, such as GitHub and websites | At each of them |
 | Devices of T3 Code | **Settings → Sharing & access** |
 | Its SSH key | Take it out of `~/.ssh/authorized_keys` on your other machines |
