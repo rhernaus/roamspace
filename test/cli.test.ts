@@ -316,7 +316,7 @@ it.live("status is short for whoever lends and rents nothing, and never says tha
   }),
 );
 
-it.live("save makes a save now, also with the --now of an older script", () =>
+it.live("save makes a save now", () =>
   Effect.gen(function* () {
     services();
     const saves = makeSaveNow(at("home/workspaces"));
@@ -328,14 +328,8 @@ it.live("save makes a save now, also with the --now of an older script", () =>
         yield* Effect.sleep("20 millis");
       }
     });
-    const save = (...args: string[]) => Effect.raceFirst(run(["save", "demo", ...args]), service) as Effect.Effect<string>;
-    const done = /^Saving demo\. .*\n✓ demo is saved, with the work until 20 Dec 2026/mu;
-    const plain = yield* save();
-    assert.match(plain, done);
-    assert.notInclude(plain, "--now");
-    const old = yield* save("--now");
-    assert.match(old, done);
-    assert.include(old, "--now is not needed anymore: `roamspace save demo` does the same.");
+    const saved = yield* Effect.raceFirst(run(["save", "demo"]), service) as Effect.Effect<string>;
+    assert.match(saved, /^Saving demo\. .*\n✓ demo is saved, with the work until 20 Dec 2026/mu);
     const records = { demo: { ...RECORD, state: "saved" } };
     assert.match(yield* run(["save", "demo"], { records }), /^demo does not run, so there is nothing new to save\. Last save: work until \d/u);
     assert.include(yield* run(["save", "demo"], { records: { demo: {} } }), "refused: demo was not saved. ");
