@@ -513,7 +513,7 @@ rented machine by itself.
 | **It ends** | For agents: after an hour without a command, and after 12 hours at the latest. They can also end it with `away --stop my-server`, and then `away` gets none by itself for 12 hours. For your own `burst`: [as if rented](#rent-a-machine). For both, also if less than 5 GB of disk is free |
 | **They must reach each other** | Through Tailscale, or an address that you name with `--address` |
 
-All machines need the same roamspace version. `roamspace list` shows who uses a machine. Lending costs about 300,000
+All machines need the same roamspace version. `roamspace status` shows who uses a machine. Lending costs about 300,000
 small reads and 45,000 small writes in your bucket each month, if you use one.
 
 ### Rent a machine
@@ -866,10 +866,14 @@ agent asked for it.
 ## Check your machines
 
 ```sh
-roamspace status    # where each workspace runs, its last save and any problem. The same as `roamspace list`
+roamspace status    # all in one look, and if it is well. The same as `roamspace list`
 roamspace machine list    # what each machine can do, who uses it, and which workspaces it has
 roamspace doctor
 ```
+
+`status` shows where each workspace runs, its last save and any problem. If you have them, it also shows which machines lend and who uses them, and
+what agents may rent and spent this month. Then it says in one line whether all is well with the workspaces, and how large the storage is. That last line can take some seconds
+with a lot of saves. For one workspace only, use `roamspace status demo`.
 
 `doctor` checks this machine, each disk that roamspace uses, and the workspaces on it. Before `setup`, it says what the machine still needs. It changes nothing, and says what to do
 about each problem. Agents can run `workspace-doctor`. If saves fail, the last one is more than 20 minutes old, or the disk has less than

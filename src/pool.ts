@@ -109,7 +109,8 @@ export const whyBusy = ({ overloaded, memoryGb }: Pick<Lender, "overloaded" | "m
     : memoryGb < LEAST_MEMORY_GB
       ? "it has too little free memory"
       : undefined;
-const whyNot = (lender: Lender, now: number): string | undefined => {
+/** Why workspaces cannot use it now. */
+export const whyNot = (lender: Lender, now: number): string | undefined => {
   const minutes = Math.floor((now - lender.at) / 60_000);
   if (now - lender.at > SILENT_MS) return `nothing was heard of it for ${minutes} minutes`;
   if (lender.version !== packageJson.version)
