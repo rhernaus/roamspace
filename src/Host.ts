@@ -15,6 +15,7 @@ import * as WorkspaceContainers from "./Containers.ts";
 import * as WorkspaceContents from "./Contents.ts";
 import * as WorkspaceRecords from "./Records.ts";
 import * as WorkspaceSaves from "./Saves.ts";
+import { stepOrLog } from "./steps.ts";
 import type { Said } from "./t3.ts";
 import type { Keep } from "./thinning.ts";
 
@@ -226,6 +227,8 @@ export class WorkspaceHost extends Context.Service<
       name: string,
       which: { readonly save?: string | undefined; readonly before?: number | undefined },
     ) => Effect.Effect<WorkspaceSaves.Save, WorkspaceHostError>;
+    /** How much room its last save needs on a machine that gets it, in bytes. */
+    readonly weigh: (name: string) => Effect.Effect<number, WorkspaceHostError>;
     /** What its saves have at `file`, or all of them without one. Also of a workspace on another machine. */
     readonly history: (name: string, file?: string) => Effect.Effect<History, WorkspaceHostError>;
     /**
@@ -534,7 +537,7 @@ const make = Effect.fn("WorkspaceHost.make")(function* (options: {
     if (built?.present === false) {
       const copy = yield* saves.findImage(built.tag).pipe(Effect.orElseSucceed(() => undefined));
       if (copy !== undefined) {
-        yield* Effect.logInfo("Getting the workspace image from the storage.");
+        yield* stepOrLog("Getting the workspace image from the storage");
         yield* saves.loadImage(copy, built.load).pipe(
           Effect.andThen(containers.loaded(built.tag)),
           Effect.catch((error) => Effect.logWarning(error.message)),
@@ -1100,6 +1103,13 @@ const make = Effect.fn("WorkspaceHost.make")(function* (options: {
 
   const pick: WorkspaceHost["Service"]["pick"] = (name, which) => Effect.map(choose(name, which), ({ chosen }) => chosen.at(-1)!);
 
+  const weigh: WorkspaceHost["Service"]["weigh"] = Effect.fn("WorkspaceHost.weigh")(function* (name) {
+    const { workspace, snapshot } = (yield* existing(name)).record;
+    if (snapshot === null) return 0;
+    // What is there already would not count. Nothing makes this folder.
+    return yield* saves.weigh(workspace, yield* pick(name, { save: snapshot }), null, path.join(options.directory, ".none"));
+  });
+
   const names: WorkspaceHost["Service"]["names"] = Effect.fn("WorkspaceHost.names")(function* ({ name, target, ...which }) {
     const { workspace, chosen } = yield* choose(name, which);
     const found = chosen.at(-1)!;
@@ -1478,6 +1488,7 @@ const make = Effect.fn("WorkspaceHost.make")(function* (options: {
     release,
     save,
     pick,
+    weigh,
     history,
     names,
     bring,

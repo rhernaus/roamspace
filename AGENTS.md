@@ -20,6 +20,7 @@ containers or disks**, and only count them as skipped. GitHub runs all but D for
 | `image/upkeep.sh`, `image/news.sh`, `image/missing.sh` | Updates, what an agent hears about them, and about a command that is not there: `test/system.test.ts`, `test/upkeep.test.ts` | A |
 | `image/away.mjs`, `src/asks.ts` | `away`, and how a workspace asks the service | A |
 | `src/image.ts` | Which files make the image. A new one in `image/` goes in its list | A |
+| `src/steps.ts` | Says which step of a command runs, and how far it is: `test/steps.test.ts` | |
 | `src/doctor.ts`, `image/doctor.sh` | `roamspace doctor`, also before `setup`, which uses the same checks, and `workspace-doctor` | A |
 | `src/disk.ts` | The disk of `roamspace setup --disk`: `test/disk-file.test.ts`. Only `test/setup-disk.sh` really makes one, and only at GitHub | |
 | `src/relay.ts`, `relay.sh` | Commands where only the user can log in | D |

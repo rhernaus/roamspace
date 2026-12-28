@@ -186,6 +186,10 @@ roamspace move demo my-server
   name to use with `move`. If the machine can only lend, it says what is missing.
 - **The new machine can read and change all your workspaces**, because it gets the storage's keys and the save key. With
   `--share-login`, it also gets your agents' API keys.
+- **Before anything stops,** `move` asks the new machine whether it can run the workspace: Podman, btrfs, room on the disk, the
+  storage, and the same version of roamspace. If something is missing, it says what to do, and the workspace goes on where it is.
+- **You can type it on any machine that reaches both** with `machine add`. To bring a workspace to the machine where you are, use
+  that one's own name. `save --now`, `restart` and `burst` also run on the machine that has the workspace, if this one reaches it.
 - A move is refused while an agent works or waits for your answer. Running programs stop.
 - No SSH between the machines, and an S3 bucket? Set the other one up with
   `roamspace setup --storage bucket.json --save-key <file>`. Then

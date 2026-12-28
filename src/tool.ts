@@ -4,14 +4,16 @@ import * as Effect from "effect/Effect";
 import type * as FileSystem from "effect/FileSystem";
 
 import type { WorkspaceContainers } from "./Containers.ts";
+import { step } from "./steps.ts";
 
 /** Gets a static program out of an image, unless it is there. It runs on the host and needs no user mapping. */
 export const installTool = Effect.fn("installTool")(function* (
   fs: FileSystem.FileSystem,
   containers: WorkspaceContainers["Service"],
-  tool: { readonly image: string; readonly source: string; readonly binary: string },
+  tool: { readonly name: string; readonly image: string; readonly source: string; readonly binary: string },
 ) {
   if (yield* fs.exists(tool.binary)) return;
+  yield* step(`Getting ${tool.name}`);
   // The service and a command can do this at the same time.
   const extracted = `${tool.binary}.${randomUUID()}`;
   const partial = `${extracted}.partial`;

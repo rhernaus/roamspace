@@ -7,6 +7,7 @@ import * as Layer from "effect/Layer";
 import * as WorkspaceContainers from "../src/Containers.ts";
 import * as ProcessRunner from "../src/ProcessRunner.ts";
 import * as WorkspaceSaves from "../src/Saves.ts";
+import { Steps } from "../src/steps.ts";
 
 const OLD = "a".repeat(64);
 const NEW = "b".repeat(64);
@@ -22,7 +23,9 @@ const makeSaves = (repositories: Map<string, Set<string>>, rented = false) =>
     const tags = new Map<string, string[]>();
     /** What the next checks say. */
     const troubles: string[] = [];
-    const run: ProcessRunner.ProcessRunner["Service"]["run"] = ({ command, args: given, env }) =>
+    /** What restic says on the way. */
+    const onTheWay: string[] = [];
+    const run: ProcessRunner.ProcessRunner["Service"]["run"] = ({ command, args: given, env, lines }) =>
       Effect.sync(() => {
         const args = command === "podman" ? given.slice(2) : given;
         const repository = env!.RESTIC_REPOSITORY!.split("/home/")[1]!;
@@ -33,10 +36,11 @@ const makeSaves = (repositories: Map<string, Set<string>>, rented = false) =>
         const saves = repositories.get(repository);
         if (saves === undefined) return answer("", 10);
         if (plain[0] === "snapshots")
-          return answer(JSON.stringify([...saves].filter((id) => id === plain.at(-1)).map((id) => ({ id, tags: tags.get(id) ?? [] }))));
+          return answer(JSON.stringify([...saves].filter((id) => id === plain.at(-1)).map((id) => ({ id, tags: tags.get(id) ?? [], summary: { total_bytes_processed: 1000 } }))));
         const trouble = plain[0] === "check" ? troubles.shift() : undefined;
         if (trouble !== undefined) return { code: 1, stdout: "", stderr: trouble };
-        if (plain[0] !== "backup") return answer("");
+        const left = onTheWay.filter((line) => lines?.(line) !== false);
+        if (plain[0] !== "backup") return answer(left.join("\n"));
         saves.add(NEW);
         tags.set(NEW, plain[plain.indexOf("--tag") + 1]!.split(","));
         return answer(JSON.stringify({ message_type: "summary", snapshot_id: NEW }));
@@ -65,7 +69,7 @@ const makeSaves = (repositories: Map<string, Set<string>>, rented = false) =>
       ),
     );
     const saves = yield* Effect.provide(WorkspaceSaves.WorkspaceSaves, layer);
-    return { saves, calls, directory, fail: (...said: string[]) => void troubles.push(...said) };
+    return { saves, calls, directory, onTheWay, fail: (...said: string[]) => void troubles.push(...said) };
   });
 
 const input = { name: "demo", workspace: "w1", directory: "/", whole: true, at: Date.parse("2026-12-27T12:00:00.250Z") } as const;
@@ -190,3 +194,24 @@ it("an error names the file and the reason, also with a very long path", () => {
   assert.include(described, "template.yaml: permission denied\nWarning: at least one source file");
   assert.strictEqual(WorkspaceSaves.describeErrors("Fatal: no\n"), "Fatal: no");
 });
+
+it.effect("whoever waits hears how far a save and its way back are, and the service does not", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const { saves, calls, onTheWay } = yield* makeSaves(new Map([["saves-w1", new Set([OLD])]]));
+      const heard: string[] = [];
+      const listen = Effect.provideService(Steps, (line: string) => void heard.push(line));
+      // What restic 0.18.1 says. A save does not know how much there is, so the one before it tells. This one has grown since.
+      onTheWay.push(...[109, 350, 390, 1200].map((bytes) => `{"message_type":"status","percent_done":0,"bytes_done":${bytes},"current_files":["/a"]}`));
+      yield* listen(saves.backup({ ...input, parent: OLD }));
+      assert.deepStrictEqual(heard.splice(0), ["Saving demo…", "Saving demo… 10%", "Saving demo… 30%", "Saving demo… 90%"]);
+      assert.strictEqual(calls.at(-1)!.env.RESTIC_PROGRESS_FPS, "1");
+      onTheWay.splice(0, 4, '{"message_type":"status","percent_done":0.5329,"total_files":4,"total_bytes":419430400,"bytes_restored":223525174}');
+      yield* listen(saves.restore("w1", OLD, "/target"));
+      assert.deepStrictEqual(heard.splice(0), ["Getting the save…", "Getting the save… 50%"]);
+
+      yield* saves.backup({ ...input, parent: OLD });
+      assert.deepStrictEqual([heard, calls.at(-1)!.env.RESTIC_PROGRESS_FPS], [[], "0.01"]);
+    }),
+  ).pipe(Effect.provide(NodeServices.layer)),
+);
