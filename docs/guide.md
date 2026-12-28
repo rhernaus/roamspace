@@ -188,6 +188,8 @@ roamspace move demo my-server
   `--share-login`, it also gets your agents' API keys.
 - **Before anything stops,** `move` asks the new machine whether it can run the workspace: Podman, btrfs, room on the disk, the
   storage, and the same version of roamspace. If something is missing, it says what to do, and the workspace goes on where it is.
+- **Was it on that machine before?** Then only what differs from [the old copy there](#make-room-on-a-machine) is downloaded. The check compares
+  the two first, which can take minutes for a large workspace. It goes on meanwhile.
 - **You can type it on any machine that reaches both** with `machine add`. To bring a workspace to the machine where you are, use
   that one's own name. `save`, `restart` and `burst` also run on the machine that has the workspace, if this one reaches it.
 - A move is refused while an agent works or waits for your answer, or while [its work in the background](updates.md#restart-while-an-agent-is-busy) runs.
@@ -897,8 +899,9 @@ them. On that machine:
 roamspace delete demo --old-copies
 ```
 
-It says how much room that gives and whether the saves have all the work, and asks. The workspace itself and its saves stay. If it
-comes back later, the machine downloads it again. In a script, add `--yes`, and also `--force` for a copy with work that can be in no save.
+It says how much room that gives and whether the saves have all the work, and asks. The workspace itself and its saves stay. But without
+the old copy, a return downloads everything, and not only what differs. In a script, add `--yes`, and also `--force` for a copy with work
+that can be in no save.
 What [its Docker](#docker-in-a-workspace) has on the machine stays until you delete the workspace: images, and volumes from before
 0.20.0 that did not come along yet.
 

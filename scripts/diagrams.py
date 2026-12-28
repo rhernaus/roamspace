@@ -289,7 +289,7 @@ COMMAND = ("roamspace", "Command")
 
 def move():
     f = Fig("move", 545, "How a workspace moves between machines",
-            "You run the move on machine A. The command there stops the workspace, uploads the save, releases ownership and asks machine B over SSH to start it. The command on machine B downloads the save, claims ownership and starts the workspace.")
+            "You run the move on machine A. The command there stops the workspace, uploads the save, releases ownership and asks machine B over SSH to start it. The command on machine B downloads what it does not have of the save, claims ownership and starts the workspace.")
     frame(f, (*COMMAND, "Workspace", "Stopped", "off"), (*COMMAND, "Workspace", "Running again", "space"))
     f.card("You", None, M[0], 336.5, M[1])
     f.line((M[0] - 1, 368.5), (AB, 368.5), (AB, 278.5), (L[1] + 1, 278.5)); f.step(1, AB, 326, "run", "right")
@@ -301,7 +301,7 @@ def move():
     f.line((R[0] - 1, 172.5), (M[1] + 1, 172.5)); f.step(7, BC, 172.5, "claims")
     f.line((618.5, 293.5), (618.5, 335.5)); f.step(8, 618.5, 312, "starts", "right")
     f.steps(16.5, 444, [(1, "You run the move"), (2, "Stops the workspace"), (3, "Uploads the save"), (4, "Releases ownership")])
-    f.steps(360, 444, [(5, "Asks machine B to start it, over SSH"), (6, "Downloads the save"), (7, "Claims ownership"), (8, "Starts the workspace")])
+    f.steps(360, 444, [(5, "Asks machine B to start it, over SSH"), (6, "Downloads what it does not have"), (7, "Claims ownership"), (8, "Starts the workspace")])
     f.save()
 
 
