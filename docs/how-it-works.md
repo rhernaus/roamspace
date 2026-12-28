@@ -233,6 +233,7 @@ machine: `relay.sh` looks in the bucket every two seconds.
 | --- | --- | --- |
 | **The code**, 10 letters, for 30 minutes | You | Open one message, together with the link. Nothing after that |
 | **The link** in the line that you paste | You | Read that message, which only the code opens |
+| **`relay.sh`**, for 30 minutes | Your storage | Nothing without the code. The line that you paste has its checksum, so nobody can put another one there |
 | **The secret** of the session | The service at home, and `relay.sh` | Encrypt and sign messages (AES-256-CBC, then HMAC-SHA256) |
 | **Two links**, for 8 hours, in that message | `relay.sh` | Read the command, and write the answer. Nothing else in the bucket |
 | **Your request, and the history** | The service at home | An agent cannot change them |
@@ -247,8 +248,8 @@ machine: `relay.sh` looks in the bucket every two seconds.
   of PBKDF2, so trying them all takes a fast graphics card decades. After 30 minutes, the code is worth nothing.
 - **Someone with only the bucket or the proxy** can hold a message back, but not read, change, add or repeat one. Each
   has a number, and belongs to one session and one direction.
-- **`relay.sh` takes only messages of the service at home.** They have plain characters, are not older than 15 minutes,
-  and everything in them is on the screen. It stops at anything else.
+- **`relay.sh` takes only messages of the service at home.** They have plain characters, and
+  everything in them is on the screen. It stops at anything else. After 15 minutes, only a typed `yes` still runs one.
 - **The first answer to a command is written down, and counts.** If a session ends without one, the agent hears that
   nobody knows whether the command ran.
 
