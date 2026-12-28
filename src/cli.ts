@@ -21,6 +21,7 @@ import relayScript from "../relay.sh" with { type: "text" };
 import { money } from "./agents.ts";
 import { CAP_CURRENCY, spentIn } from "./budget.ts";
 import type { Offer } from "./clouds.ts";
+import { sizeIn } from "./disk.ts";
 import { judge, show } from "./doctor.ts";
 import { install, isNewer, newest } from "./update.ts";
 import type { WorkspaceHost, WorkspaceStatus } from "./Host.ts";
@@ -132,6 +133,14 @@ const setupCommand = Command.make("setup", {
     Flag.withDescription("DNS server for workspaces. Repeat for more."),
     Flag.atLeast(0),
   ),
+  disk: Flag.String("disk").pipe(
+    Flag.withMetavar("size"),
+    Flag.withDescription(
+      "Also make the disk with btrfs that workspaces need, in a file of this size, such as 100G. It shows its commands and asks first. Also for a machine that you added.",
+    ),
+    Flag.optional,
+  ),
+  yes: Flag.Boolean("yes").pipe(Flag.withDescription("Make that disk without asking first."), Flag.withDefault(false)),
 }).pipe(
   Command.withDescription(
     "Set up the first machine. It keeps the saves of all your workspaces, unless you name an S3 bucket. Run once, on one machine.",
@@ -140,6 +149,17 @@ const setupCommand = Command.make("setup", {
     withMachine(
       flags,
       Effect.fnUntraced(function* (machine) {
+        const size = Option.map(flags.disk, sizeIn);
+        if (Option.isSome(size) && size.value === undefined) return yield* usage(`${Option.getOrThrow(flags.disk)} is not a size. Use one such as 100G.`);
+        const disk = Option.isNone(size) ? null : yield* machine.planDisk(size.value!);
+        if (disk !== null) {
+          yield* Console.log(`This makes a disk with btrfs for your workspaces, in a new file. That takes its room at once. After the setup, it runs:\n\n${disk.commands.map((one) => `  ${one}`).join("\n")}\n`);
+          if (!flags.yes) {
+            if (!isTerminal()) return yield* usage("Not a terminal, so nothing changed. Confirm with --yes.");
+            const confirmed = yield* Prompt.run(Prompt.Confirm({ message: "Go on?", initial: false })).pipe(Effect.catchTags({ QuitError: () => Effect.succeed(false) }));
+            if (!confirmed) return yield* Console.log("Left as is.");
+          }
+        }
         const storage = Option.isNone(flags.storage)
           ? null
           : yield* readStorage(flags.storage.value);
@@ -152,7 +172,14 @@ const setupCommand = Command.make("setup", {
           dns: flags.dns,
           taken: [],
         });
-        yield* Console.log(`✓ ${name} is ready for workspaces.`);
+        const tellReady = Effect.flatMap(machine.lacks, (lacks) =>
+          Console.log(
+            lacks.length === 0
+              ? `✓ ${name} is ready for workspaces.`
+              : `✓ ${name} is set up. It cannot run workspaces yet. For that:\n${lacks.map((one) => `  - ${one}`).join("\n")}`,
+          ),
+        );
+        yield* disk === null ? tellReady : Console.log(`✓ ${name} is set up.`);
         if (keeps !== null)
           yield* Console.log(
             `\nIt keeps the saves of all your workspaces, in ${keeps}. So leave this machine on, and keep a second copy. This says how:\n  https://github.com/rhernaus/roamspace/blob/main/docs/guide.md#a-second-copy`,
@@ -169,6 +196,12 @@ const setupCommand = Command.make("setup", {
               : `\nYour save key is in ${machine.saveKeyFile}. Copy it somewhere safe. ${warning}.`,
           );
         }
+        if (disk === null) return;
+        yield* Console.log("\nNow the disk:");
+        yield* machine.makeDisk(disk);
+        yield* tellReady;
+        if (disk.names.length > 0) yield* Console.log(`\nStart what you released:\n${disk.names.map((one) => `  roamspace start ${one}`).join("\n")}`);
+        if (disk.old !== null) yield* Console.log(`\nThe files of before are in ${disk.old}. What to look at before you delete that:\n  https://github.com/rhernaus/roamspace/blob/main/docs/guide.md#a-disk-with-btrfs`);
       }),
     ),
   ),
@@ -1047,15 +1080,21 @@ const screensCommand = Command.make("screens", { ...homeFlag, name: nameArgument
 );
 
 const doctorCommand = Command.make("doctor", homeFlag).pipe(
-  Command.withDescription("Check this machine and the workspaces that run on it. It changes nothing."),
+  Command.withDescription("Check this machine and the workspaces that run on it, or what it needs before setup. It changes nothing."),
   Command.withHandler((flags) =>
     withMachine(
       flags,
       Effect.fnUntraced(function* (machine) {
-        const findings = judge(yield* machine.facts);
+        const facts = yield* machine.facts;
+        const findings = judge(facts);
         yield* Console.log(["This machine", ...findings.map(show)].join("\n"));
-        const host = yield* machine.host;
         let failed = findings.some(({ state }) => state === "fail");
+        if (facts.service === undefined) {
+          yield* Console.log(`\nroamspace is not set up here yet. ${failed ? "Do what it says above, and then run" : "Run"} \`roamspace setup\`. Its options:\n  https://github.com/rhernaus/roamspace/blob/main/docs/guide.md#set-up-the-first-machine`);
+          if (failed) process.exitCode = 1;
+          return;
+        }
+        const host = yield* machine.host;
         for (const name of yield* host.local) {
           if ((yield* host.status(name)).container !== "running") continue;
           yield* Console.log(`\n${name}`);

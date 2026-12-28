@@ -1,6 +1,7 @@
 /** What someone sees who types a command, or an agent that runs one. With stand-ins for the engine, SSH and systemd. */
 import { createHash } from "node:crypto";
-import * as NodeFS from "node:fs";
+import nodeFs, * as NodeFS from "node:fs";
+import { syncBuiltinESMExports } from "node:module";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 
@@ -543,4 +544,104 @@ it.live("list shows a problem of Docker beside one of the saves", () =>
     put("home/workspaces/demo/problem.json", JSON.stringify({ detail: "No room.", docker }));
     assert.include(yield* run(["list"]), `\n  problem: No room.\n  problem: ${docker}`);
   }),
+);
+
+/** The home of someone who did not run `setup` yet. Podman is there with crun, and btrfs is not. */
+const newMachine = (sizes = "1 65536 / 1 65536") => {
+  NodeFS.rmSync(at("home"), { recursive: true });
+  services();
+  program("bin/podman", `case "$*" in *OCIRuntime*) echo "crun ${sizes}";; esac`);
+  program("bin/mkfs.btrfs", "");
+};
+const BTRFS = 0x9123683e;
+/** What the disk of the test says about itself. */
+const onDisk = (is: { readonly type?: () => number; readonly free?: number }) => {
+  const real = nodeFs.statfsSync;
+  nodeFs.statfsSync = ((folder: string) => {
+    const found = real(folder);
+    return { ...found, type: is.type?.() ?? 0xef53, bavail: ((is.free ?? 500) * 1024 ** 3) / found.bsize };
+  }) as typeof real;
+  syncBuiltinESMExports();
+  return Effect.addFinalizer(() => Effect.sync(() => {
+    nodeFs.statfsSync = real;
+    syncBuiltinESMExports();
+  }));
+};
+
+it.live("the doctor says what a new machine needs, and setup refuses for the same reasons", () =>
+  Effect.gen(function* () {
+    newMachine("1 / 1");
+    yield* onDisk({});
+    const shown = yield* run(["doctor"]);
+    assert.match(shown, /^FAIL {2}btrfs\n.*add `--disk 100G` to it/mu);
+    const numbers = /^FAIL {2}users in a container\n +(.*usermod.*)$/mu.exec(shown)![1]!;
+    assert.include(shown, "Do what it says above, and then run `roamspace setup`.");
+    for (const more of [[], ["--disk", "100G", "--yes"]]) assert.include(yield* run(["setup", ...more]), numbers);
+    // Such as in a shell from `su`.
+    program("bin/systemctl", "exit 1");
+    const session = /^FAIL {2}no systemd.*\n +(.*)$/mu.exec(yield* run(["doctor"]))![1]!;
+    assert.include(yield* run(["setup"]), session);
+    assert.isFalse(NodeFS.existsSync(at("home")), "all of this changes nothing");
+    process.exitCode = 0;
+  }).pipe(Effect.scoped),
+);
+
+it.live("creating without a systemd session says what helps", () =>
+  Effect.gen(function* () {
+    program("bin/systemctl", "exit 1");
+    const refused = yield* run(["create", "site"]);
+    assert.match(refused, /^refused: .*no systemd/u);
+    assert.notInclude(refused, "roamspace run");
+  }),
+);
+
+it.live("a disk is only made after a question, and never in place of one that is there", () =>
+  Effect.gen(function* () {
+    newMachine();
+    yield* onDisk({});
+    const disk = (...more: string[]) => run(["setup", "--disk", "100G", ...more]);
+    const unasked = yield* disk();
+    // Exactly what will run.
+    assert.include(unasked, `  fallocate -l 100G ${at("home/workspaces.btrfs")}\n  mkfs.btrfs -q ${at("home/workspaces.btrfs")}\n`);
+    assert.include(unasked, "refused: Not a terminal, so nothing changed. Confirm with --yes.");
+    terminal(true);
+    assert.match(yield* run(["setup", "--disk", "100G"], { platform: Layer.mergeAll(NodeServices.layer, pressing()) }), /Left as is\.$/u);
+    assert.isFalse(NodeFS.existsSync(at("home")));
+
+    assert.include(yield* run(["setup", "--disk", "100"]), "100 is not a size");
+    assert.include(yield* run(["setup", "--disk", "490G", "--yes"]), "Choose at most 485G");
+    for (const name of ["workspaces.btrfs", "workspaces.old"]) {
+      put(`home/${name}`, "work");
+      assert.include(yield* disk("--yes"), `${at("home", name)} is there already`);
+      NodeFS.rmSync(at("home", name));
+    }
+    put("home/workspaces/demo/lease.json", JSON.stringify({ phase: "running" }));
+    assert.include(yield* disk("--yes"), "`roamspace release demo`");
+    yield* onDisk({ type: () => BTRFS });
+    assert.include(yield* disk("--yes"), "is on a disk with btrfs already. Leave out --disk.");
+    assert.isFalse(ran().some((line) => /^(?:mkfs|podman (?!info))/u.test(line)));
+  }).pipe(Effect.scoped),
+);
+
+it.live("setup makes the disk last, and says it if that fails", () =>
+  Effect.gen(function* () {
+    services();
+    put("home/restic", "#!/bin/sh\n", 0o755);
+    put("home/workspaces/demo/lease.json", JSON.stringify({ phase: "released" }));
+    program("bin/podman", `case "$*" in *OCIRuntime*) echo "crun 1 65536 / 1 65536";; esac`);
+    program("bin/btrfs", `case "$2" in create) mkdir "$3";; delete) rmdir "$3";; esac`);
+    program("bin/mkfs.btrfs", "");
+    program("bin/fallocate", 'touch "$3"');
+    program("bin/mountpoint", `[ -e "${at("mounted")}" ]`);
+    program("bin/sudo", `case "$1" in mount) [ -e "${at("may-mount")}" ] && touch "${at("mounted")}";; chown) ;; tee) cat > "${at("fstab")}";; *) exec "$@";; esac`);
+    yield* onDisk({ type: () => (NodeFS.existsSync(at("mounted")) ? BTRFS : 0xef53) });
+    const disk = () => run(["setup", "--disk", "100G", "--yes"], { bucket: bucketOf(new Map()) });
+    assert.match(yield* disk(), /✓ .* is set up\.[^]*\nrefused: The disk is not made\. .*Nothing of it is left\./u);
+    assert.isTrue(NodeFS.existsSync(at("home/workspaces/demo/lease.json")));
+    assert.isFalse(NodeFS.existsSync(at("home/workspaces.btrfs")));
+    put("may-mount", "");
+    const shown = yield* disk();
+    assert.match(shown, /\nNow the disk:\n✓ .* is set up[^]*\n\nStart what you released:\n {2}roamspace start demo\n\nThe files of before are in .*workspaces\.old\./u);
+    assert.include(NodeFS.readFileSync(at("fstab"), "utf8"), `${at("home/workspaces.btrfs")} ${at("home/workspaces")} btrfs loop,`);
+  }).pipe(Effect.scoped),
 );

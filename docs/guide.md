@@ -13,22 +13,23 @@
 
 ![Three steps: roamspace setup, roamspace create, and roamspace connect.](images/setup.svg)
 
-**You need** Linux x64 with Podman and `crun`, a systemd user session, `libatomic1`, 30 GB of free disk, and [a disk with
-btrfs](#a-disk-with-btrfs), which can be a file. The first start builds the workspace image of about 4.5 GB, which takes several
-minutes. A machine that only [lends](#run-commands-on-other-machines) needs no btrfs, and can have Docker instead.
+**You need** Linux x64 with Podman and `crun`, `btrfs-progs`, a systemd user session, `libatomic1`, and 15 GB of free disk beside what
+your workspaces take. **`roamspace doctor` says what is missing,** with the command for it. The first start builds the workspace image of
+about 4.5 GB, which takes several minutes. A machine that only [lends](#run-commands-on-other-machines) needs no btrfs, and can have
+Docker instead.
 
 **1 and 2. Set up and create:**
 
 ```sh
-roamspace setup --login agents.env
+roamspace setup --disk 100G --login agents.env
 ```
-
-Now make [the disk with btrfs](#a-disk-with-btrfs), unless you have one. Then:
 
 ```sh
 roamspace create demo
 ```
 
+- **`--disk 100G`** makes [the disk with btrfs](#a-disk-with-btrfs) for your workspaces, in a file of that size. Is your home folder on
+  btrfs already? Then leave it out.
 - **With API keys,** put them in `agents.env`, one per line, such as `ANTHROPIC_API_KEY=…`. All workspaces on this
   machine get them. With a subscription, leave out `--login agents.env`.
 - **This machine now keeps the saves of all your workspaces.** So choose one that is always on, and
@@ -355,47 +356,29 @@ that is failing, so look at that too.
 
 ### A disk with btrfs
 
-Each workspace has a disk of its own, with a system of about 4.5 GB. For that, `~/.roamspace/workspaces` has to be on btrfs. You set
-this up once per machine, with `sudo` and the package `btrfs-progs`. An extra disk is not needed: btrfs can be in a file on the disk
-that you have.
+Each workspace has a disk of its own, with a system of about 4.5 GB. For that, `~/.roamspace/workspaces` has to be on btrfs. An extra
+disk is not needed: roamspace makes one in a file on the disk that you have, once per machine.
 
-1. **Does this machine have workspaces already?** Release each: `roamspace release demo`. That saves it. Go on when `roamspace list`
-   shows no problem.
-2. **Set it up,** after `roamspace setup`. Choose a size that fits all workspaces, here 100 GB. It is taken from your disk at once.
+```sh
+roamspace setup --disk 100G
+```
 
-   ```bash
-   bash -ec ' # It stops at the first error.
-     PATH=$PATH:/usr/sbin:/sbin # For mkfs.btrfs on Debian.
-     sudo true # Asks for your password before anything changes.
-     cd ~/.roamspace
-     fallocate -l 100G workspaces.btrfs
-     mkfs.btrfs workspaces.btrfs
-     systemctl --user stop roamspace 2> /dev/null || true
-     mv workspaces workspaces.old
-     sudo mkdir workspaces # Of root, so nothing gets in here while btrfs is not mounted.
-     echo "$PWD/workspaces.btrfs $PWD/workspaces btrfs loop,noatime,nofail,user_subvol_rm_allowed,flushoncommit 0 0" | sudo tee -a /etc/fstab
-     sudo systemctl daemon-reload
-     sudo mount "$PWD/workspaces"
-     sudo chown "$(id -u):$(id -g)" workspaces
-     chmod 700 workspaces
-     for lease in workspaces.old/*/lease.json; do
-       [ -e "$lease" ] || continue
-       name=$(basename "$(dirname "$lease")")
-       mkdir -m 700 "workspaces/$name"
-       cp "$lease" "workspaces/$name/"
-     done
-     systemctl --user start roamspace 2> /dev/null || true
-   '
-   ```
+Choose a size that fits all workspaces, and leaves 15 GB free for images. It is taken from your disk at once. This shows its commands,
+and asks once before it uses `sudo`. It never formats something that exists already. It also works on a machine that is set up already, or
+that you added to another one: all else there stays as it is.
 
-3. **Start** the workspaces that you released: `roamspace start demo`. Each comes back from its last save, as after a move.
-4. **Delete** `workspaces.old` when all works. It still has what no save holds: `/state/cache` of workspaces from before 0.18, in which
+**Does this machine have workspaces already,** from before 0.18.0?
+
+1. Release each: `roamspace release demo`. That saves it. Go on when `roamspace list` shows no problem.
+2. Make the disk, and start them again: `roamspace start demo`. Each comes back from its last save, as after a move.
+3. Delete `~/.roamspace/workspaces.old` when all works. It still has what no save holds: `/state/cache` of workspaces from before 0.18, in which
    agents can have work (it is in `workspaces.old/<name>/states/*/cache`), files that `roamspace release` could not read, and old copies that `roamspace list` showed. So first look if you
    need any of that.
 
 **What is slower than on other disks:** programs that wait for the disk at each change, such as Postgres. In a test, that took 12 to
-14 ms instead of 2. T3 Code itself was as fast as before. With a disk or partition of its own, btrfs should lose less. Then leave
-out `fallocate`, give `mkfs.btrfs` and `/etc/fstab` that disk instead of the file, and leave out `loop,`.
+14 ms instead of 2. T3 Code itself was as fast as before. With a disk or partition of its own, btrfs should lose less. For that, let
+`roamspace setup --disk 100G` show its commands, and answer no. Run `roamspace setup` and then those commands yourself, without `fallocate`,
+with your partition instead of the file, `sudo` before `mkfs.btrfs`, and without `loop,`. **`mkfs.btrfs` erases that partition.**
 
 **After a restart of the machine,** `sudo mount ~/.roamspace/workspaces` helps if `roamspace start` says `permission
 denied`. Then btrfs was not mounted. Until it is, workspaces that belong here do not run.
@@ -880,7 +863,7 @@ roamspace machine list    # what each machine can do, who uses it, and which wor
 roamspace doctor
 ```
 
-`doctor` checks this machine, each disk that roamspace uses, and the workspaces on it. It changes nothing, and says what to do
+`doctor` checks this machine, each disk that roamspace uses, and the workspaces on it. Before `setup`, it says what the machine still needs. It changes nothing, and says what to do
 about each problem. Agents can run `workspace-doctor`. If saves fail, the last one is more than 20 minutes old, or the disk has less than
 10 GB left, each agent hears that at the start of a session, and tells you. So does it in the last two weeks before Tailscale wants
 a new sign-in. If the memory was full or the machine is overloaded, an agent hears that after its next command, and that heavy work

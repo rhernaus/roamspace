@@ -72,16 +72,15 @@ and then `roamspace machine lend` here.
   **Tailscale**, which needs a tailnet with MagicDNS and HTTPS certificates turned on.
 - If this machine is on a tailnet: do their agents or projects use addresses that only exist there? Then add
   `--dns 100.100.100.100 --dns 1.1.1.1` to `setup` in step 4.
-- **All that needs `sudo`, in one question,** with the exact commands: what is missing after step 1, and the disk of step 5
-  with its size. For example, for what is missing:
+- **All that needs `sudo`, in one question:** the exact commands for what is missing after step 1, and the disk of step 5
+  with its size. That is a file, which is mounted with a line in `/etc/fstab`. At least 15 GB has to stay free beside it. For example, for what is missing:
 
   ```sh
   sudo apt-get update && sudo apt-get install -y podman crun btrfs-progs libatomic1 curl jq
   sudo loginctl enable-linger "$(id -un)"
   ```
 
-After their OK, install what is missing, and do step 1 again. Go on when only the disk is still missing. **Its commands only work
-in step 5,** after `setup`. Tell the user that too, if they run them in their own terminal.
+After their OK, install what is missing, and do step 1 again. Go on when only the disk is still missing. Step 5 makes that.
 
 ## 3. Install
 
@@ -118,8 +117,14 @@ the others by itself. Do they want to keep all?
 
 ## 5. Make the disk
 
-Skip this if step 1 found btrfs with `user_subvol_rm_allowed` and `flushoncommit`. Otherwise follow [A disk with
-btrfs](https://github.com/rhernaus/roamspace/blob/main/docs/guide.md#a-disk-with-btrfs), as the user agreed in step 2.
+Skip this if step 1 found btrfs. Otherwise, with the size that the user agreed to in step 2:
+
+```sh
+~/.local/bin/roamspace setup --disk 100G --yes
+```
+
+Without `--yes`, it only shows you its commands. Does `sudo` need a password? Then the user runs it in their own terminal, without `--yes`. Then
+`~/.local/bin/roamspace doctor` should show no `FAIL`, except that the service does not run yet.
 
 ## 6. Create and connect
 

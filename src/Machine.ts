@@ -19,7 +19,8 @@ import { HttpClient } from "effect/http";
 
 import packageJson from "../package.json" with { type: "json" };
 import type { CloudError, Offers } from "./clouds.ts";
-import { type Facts, memory, numberIn, textIn } from "./doctor.ts";
+import { type DiskPlan, isInFstab, planOf, tooLarge } from "./disk.ts";
+import { type Facts, failsIn, freeIdIn, judgeBase, judgeSession, judgeWorkspaces, memory, type Needs, numberIn, textIn } from "./doctor.ts";
 import * as ProcessRunner from "./ProcessRunner.ts";
 import { makeRelay, REVIEWER, startOf } from "./relay.ts";
 import * as WorkspaceContainers from "./Containers.ts";
@@ -334,7 +335,11 @@ export class WorkspaceMachine extends Context.Service<
     readonly command: string;
     /** What this machine needs before it can run workspaces. Empty if it can. */
     readonly lacks: Effect.Effect<ReadonlyArray<string>, WorkspaceSetupError>;
-    /** For `roamspace doctor`. */
+    /** Fails if this machine cannot have a new disk for its workspaces, or needs none. It changes nothing. */
+    readonly planDisk: (size: number) => Effect.Effect<DiskPlan, WorkspaceSetupError>;
+    /** After `setup`. If it fails, all is as it was. */
+    readonly makeDisk: (plan: DiskPlan) => Effect.Effect<void, WorkspaceSetupError>;
+    /** For `roamspace doctor`, also before `setup`. */
     readonly facts: Effect.Effect<Facts, WorkspaceSetupError>;
     /** After an update: lets the service, and the storage if it is here, run what came with it. Workspaces go on. */
     readonly refresh: Effect.Effect<void, WorkspaceSetupError>;
@@ -447,6 +452,104 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
     });
   });
 
+  /** The nearest folder that is there. */
+  const there = (folder: string): string => (NodeFS.existsSync(folder) ? folder : there(path.dirname(folder)));
+  const contents = Effect.map(
+    Effect.suspend(() => Layer.build(WorkspaceContents.layer).pipe(Effect.provideContext(context), Effect.scoped)),
+    Context.get(WorkspaceContents.WorkspaceContents),
+  );
+  /** Not every PATH has the folder of `mkfs.btrfs`. */
+  const PATH = `${process.env.PATH ?? ""}:/usr/sbin:/sbin`;
+  const has = (program: string) => PATH.split(":").some((folder) => folder !== "" && NodeFS.existsSync(path.join(folder, program)));
+
+  const sessionNow = Effect.gen(function* () {
+    if (!(yield* succeeds(["systemctl", "--user", "show-environment"])))
+      return { session: NodeFS.existsSync("/run/systemd/system") ? "none" : "no systemd", lingers: false } as const;
+    const lingers = yield* runner.run({ command: "loginctl", args: ["show-user", String(process.getuid?.()), "-P", "Linger"] }).pipe(
+      Effect.map(({ stdout }) => stdout.trim() === "yes"),
+      Effect.orElseSucceed(() => false),
+    );
+    return { session: "works", lingers } as const;
+  });
+  const mustHaveSession = Effect.gen(function* () {
+    const now = yield* sessionNow;
+    const lingers = now.lingers || (now.session === "works" && (yield* succeeds(["loginctl", "enable-linger", "--no-ask-password"])));
+    const { state, about, detail } = judgeSession({ ...now, lingers });
+    if (state !== "ok") return yield* new WorkspaceSetupError({ detail: `There is a problem here: ${about}. ${detail} Then try again.` });
+  });
+
+  /** Without an engine, that of a machine where `setup` did not run yet. */
+  const needsWith = Effect.fn("WorkspaceMachine.needsWith")(function* (given?: ReadonlyArray<string>) {
+    const engine = given ?? (yield* Effect.orElseSucceed(detectEngine, () => ["podman"] as const));
+    const isDocker = engine.at(-1) === "docker";
+    const [command, ...prefix] = engine;
+    const FORMAT = "{{.Host.OCIRuntime.Name}}{{with .Host.IDMappings}}{{range .UIDMap}} {{.Size}}{{end}} /{{range .GIDMap}} {{.Size}}{{end}}{{end}}";
+    const said = yield* runner.run({ command: command!, args: [...prefix, "info", ...(isDocker ? [] : ["--format", FORMAT])], timeout: "20 seconds" }).pipe(
+      Effect.map(({ code, stdout }) => (code === 0 ? stdout.trim() : undefined)),
+      Effect.orElseSucceed(() => undefined),
+    );
+    const [, runtime = "", users, groups] = (isDocker ? null : /^(\S+)(?:((?: \d+)*) \/((?: \d+)*))?$/u.exec(said ?? "")) ?? [];
+    const isRoot = process.getuid?.() === 0;
+    const total = (sizes: string) => sizes.split(" ").reduce((sum, size) => sum + Number(size), 0);
+    const hasTools = has("mkfs.btrfs");
+    const parent = there(files.workspaces);
+    const isMissing = !WorkspaceContents.isOnBtrfs(parent) && isInFstab(textIn("/etc/fstab"), files.workspaces);
+    return {
+      engine: isDocker ? "Docker" : "Podman",
+      isInstalled: has(engine.at(-1)!),
+      answers: said !== undefined,
+      isRoot,
+      runtime,
+      hasIds: isRoot || users === undefined || groups === undefined || [users, groups].every((one) => total(one) >= 65_536),
+      freeId: freeIdIn(`${textIn("/etc/subuid")}\n${textIn("/etc/subgid")}`),
+      ...(yield* sessionNow),
+      hasTools,
+      noDisk: isMissing
+        ? `The disk of the workspaces is in /etc/fstab, but it is not mounted. Run \`sudo mount '${files.workspaces}'\`.`
+        : !hasTools && WorkspaceContents.isOnBtrfs(parent)
+          ? null // Nobody can tell yet.
+          : // In the words of a start, which looks at the same.
+            yield* Effect.match(Effect.flatMap(contents, (one) => one.canCreate(parent)), { onSuccess: () => null, onFailure: ({ message }) => message }),
+    } satisfies Needs;
+  });
+
+  const planDisk = Effect.fn("WorkspaceMachine.planDisk")(function* (size: number) {
+    const directory = files.workspaces;
+    const [file, old] = [`${directory}.btrfs`, `${directory}.old`];
+    const refuse = (detail: string) => new WorkspaceSetupError({ detail: `No disk is made, and nothing changed. ${detail}` });
+    const parent = there(directory);
+    // With the engine that `setup` chooses.
+    const needs = yield* needsWith();
+    if (WorkspaceContents.isOnBtrfs(parent))
+      return yield* refuse(`${directory} is on a disk with btrfs already. Leave out --disk.${needs.noDisk === null ? "" : ` ${needs.noDisk}`}`);
+    if (isInFstab(textIn("/etc/fstab"), directory)) return yield* refuse(needs.noDisk!);
+    for (const one of [file, old])
+      if (NodeFS.existsSync(one)) return yield* refuse(`${one} is there already, and can have work in it. Look what it is. If you do not need it, delete it or give it another name.`);
+    const missing = failsIn([...judgeBase(needs), ...judgeWorkspaces({ ...needs, noDisk: null })]);
+    if (missing.length > 0) return yield* refuse(`First:\n${missing.map((one) => `  - ${one}`).join("\n")}`);
+    const entries = NodeFS.existsSync(directory) ? NodeFS.readdirSync(directory) : [];
+    const names = entries.filter((name) => NodeFS.existsSync(path.join(directory, name, "lease.json")));
+    const running = names.filter((name) => JSON.parse(textIn(path.join(directory, name, "lease.json"))).phase === "running");
+    if (running.length > 0) return yield* refuse(`First save and release what is here: ${running.map((name) => `\`roamspace release ${name}\``).join(", ")}. Start them again after this.`);
+    const large = tooLarge(size, yield* Effect.mapError(Effect.flatMap(contents, (one) => one.disk(parent)), failed("Could not look how much room there is.")));
+    if (large !== undefined) return yield* refuse(large);
+    return planOf({ directory, file, old: entries.length === 0 ? null : old, names, size, user: `${process.getuid?.()}:${process.getgid?.()}` });
+  });
+  const makeDisk = Effect.fn("WorkspaceMachine.makeDisk")(function* ({ commands, undo }: DiskPlan) {
+    // `sudo` can ask for a password, for as long as the owner needs.
+    const show = (script: string) =>
+      runner.show({ command: "sh", args: ["-ec", script], env: { ...(process.env as Record<string, string>), PATH }, stdin: { caller: true }, timeout: "1 hour" }).pipe(Effect.orElseSucceed(() => 1));
+    const isRunning = yield* succeeds(["systemctl", "--user", "is-active", SERVICE]);
+    if (isRunning) yield* succeeds(["systemctl", "--user", "stop", SERVICE]);
+    yield* Effect.gen(function* () {
+      if ((yield* show(commands.join("\n"))) === 0) return;
+      const isBack = (yield* show(undo)) === 0;
+      return yield* new WorkspaceSetupError({
+        detail: `The disk is not made. The lines above say why. ${isBack ? "Nothing of it is left. Solve that, and run this again." : `Something of it is left: look at ${files.workspaces}*.`}`,
+      });
+    }).pipe(Effect.ensuring(isRunning ? succeeds(["systemctl", "--user", "start", SERVICE]) : Effect.void));
+  });
+
   const services = (machine: typeof Machine.Type, storage: WorkspaceRecords.WorkspaceStorage) => {
     const user = [process.getuid?.() ?? 1000, process.getgid?.() ?? 1000].join(":");
     const containers = WorkspaceContainers.layer({
@@ -531,6 +634,12 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
           detail: `This machine already keeps its workspaces in ${at(existing)}. Changing the storage is not supported.`,
         });
       const enrolled = yield* load(files.machine, Machine);
+      // A rented one is new, and roamspace prepares it.
+      if (enrolled === undefined && invite.rented !== true) {
+        const missing = failsIn(judgeBase(yield* needsWith()));
+        if (missing.length > 0)
+          return yield* new WorkspaceSetupError({ detail: `This machine is not ready yet, and nothing changed. First:\n${missing.map((one) => `  - ${one}`).join("\n")}\nThen try again.` });
+      }
       // Another engine cannot see the containers this one runs.
       if (enrolled !== undefined && !(yield* succeeds([...enrolled.engine, "info"])))
         return yield* new WorkspaceSetupError({
@@ -747,34 +856,18 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
     readonly lines: ReadonlyArray<string>;
     /** In the text of ours. Without it, the service is of another folder. */
     readonly mark: string;
-    /** What to do on a machine without systemd. */
-    readonly manual: string;
     /** Something that it reads when it starts is new. */
     readonly isChanged?: boolean;
   }) {
-    const { name, manual } = service;
-    if (!(yield* succeeds(["systemctl", "--user", "show-environment"])))
-      return yield* new WorkspaceSetupError({
-        detail: `This user has no systemd user manager, so nothing would keep workspaces running and saved. ${manual}`,
-      });
-    const lingering = yield* runner
-      .run({ command: "loginctl", args: ["show-user", String(process.getuid?.()), "-P", "Linger"] })
-      .pipe(
-        Effect.map(({ stdout }) => stdout.trim() === "yes"),
-        Effect.orElseSucceed(() => false),
-      );
-    if (!lingering && !(yield* succeeds(["loginctl", "enable-linger", "--no-ask-password"])))
-      return yield* new WorkspaceSetupError({
-        detail:
-          'Workspaces would stop when you log out. Run `sudo loginctl enable-linger "$(id -un)"` on this machine, then try again.',
-      });
+    const { name } = service;
+    yield* mustHaveSession;
     const unit = path.join(NodeOS.homedir(), ".config/systemd/user", name);
     const text = [...service.lines, "", "[Install]", "WantedBy=default.target", ""].join("\n");
     const current = yield* fs.readFileString(unit).pipe(Effect.orElseSucceed(() => ""));
     if (current !== text || service.isChanged === true) {
       if (current !== "" && !current.includes(service.mark))
         return yield* new WorkspaceSetupError({
-          detail: `${unit} already runs workspaces from another folder. ${manual}`,
+          detail: `${unit} is of a roamspace with another folder, and each user can have one. Use that folder, or do this as another user.`,
         });
       yield* storeText(unit, text);
       if (
@@ -811,7 +904,6 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
       isChanged: before !== serverSettings(own),
       name: STORAGE_SERVICE,
       mark: quoteUnit(data),
-      manual: "Use an S3 bucket instead, with `roamspace setup --storage <file>`.",
       lines: [
         "[Unit]",
         "Description=roamspace: keeps the storage of all your workspaces",
@@ -864,7 +956,6 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
     yield* keepRunning({
       name: SERVICE,
       mark: quoteUnit(`ROAMSPACE_HOME=${options.home}`),
-      manual: `Keep \`${command} run\` running yourself instead.`,
       lines: [
         "[Unit]",
         "Description=roamspace: keeps workspaces running and saved",
@@ -1845,43 +1936,35 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
     }).pipe(Effect.forever);
   });
 
-  /** In the words of a start, which looks at the same. */
-  const noDisk = Effect.flatMap(built, (ports) =>
-    Effect.match(Context.get(ports, WorkspaceContents.WorkspaceContents).canCreate(files.workspaces), {
-      onSuccess: () => null,
-      onFailure: ({ message }) => message,
-    }),
-  );
   const lacks = Effect.gen(function* () {
-    const { canRun } = Context.get(yield* built, WorkspaceContainers.WorkspaceContainers);
-    const hasPodman = (yield* Effect.result(canRun))._tag === "Success";
-    const problem = yield* noDisk;
-    return [...(hasPodman ? [] : ["Podman and `crun`, for a user who is not root."]), ...(problem === null ? [] : [problem])];
+    const { machine } = yield* configured;
+    return failsIn(judgeWorkspaces(yield* needsWith(machine.engine)));
   });
 
   const facts = Effect.gen(function* () {
-    const { machine } = yield* configured;
+    const enrolled = yield* load(files.machine, Machine);
+    const needs = yield* needsWith(enrolled?.engine);
     const says = (command: string, ...args: ReadonlyArray<string>) =>
       runner.run({ command, args, timeout: "20 seconds" }).pipe(
         Effect.map(({ code, stdout }) => (code === 0 ? stdout.trim() : "")),
         Effect.orElseSucceed(() => ""),
       );
-    const [engine, ...prefix] = machine.engine;
-    const isDocker = machine.engine.at(-1) === "docker";
+    const isDocker = needs.engine === "Docker";
+    const [engine, ...prefix] = enrolled?.engine ?? [needs.engine.toLowerCase()];
     // Images, and what containers write outside their workspace, can be on another disk.
     const store = yield* says(engine!, ...prefix, "info", "-f", isDocker ? "{{.DockerRootDir}}" : "{{.Store.GraphRoot}}");
-    const contents = Context.get(yield* built, WorkspaceContents.WorkspaceContents);
+    const { disk } = yield* contents;
     const disks = new Map<string, { at: string; free: number; has: Array<"workspaces" | "images" | "settings"> }>();
-    for (const [folder, what] of [[files.workspaces, "workspaces"], [store, "images"], [root, "settings"]] as const) {
+    for (const [folder, what] of [[there(files.workspaces), "workspaces"], [store, "images"], [there(root), "settings"]] as const) {
       if (folder === "") continue;
-      const found = yield* Effect.option(contents.disk(folder));
+      const found = yield* Effect.option(disk(folder));
       if (found._tag === "None") continue; // this user may not look there
       const { id, at, free } = found.value;
       const known = disks.get(id);
       if (known === undefined) disks.set(id, { at, free, has: [what] });
       else known.has.push(what);
     }
-    const runs = (yield* Effect.flatMap(host, (workspaces) => workspaces.local)).length > 0 || (yield* lending) === undefined;
+    const runs = enrolled === undefined || (yield* Effect.flatMap(host, (workspaces) => workspaces.local)).length > 0 || (yield* lending) === undefined;
     const clock = yield* Effect.tryPromise(async () => {
       const began = Date.now();
       const { headers } = await fetch("https://www.cloudflare.com", { method: "HEAD", signal: AbortSignal.timeout(10_000) });
@@ -1889,11 +1972,10 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
     }).pipe(Effect.orElseSucceed(() => undefined));
     const user = process.getuid?.() ?? 1000;
     return {
-      engine: isDocker ? "Docker" : "Podman",
-      answers: store !== "",
-      service: yield* succeeds(["systemctl", "--user", "is-active", SERVICE]),
+      ...needs,
+      service: enrolled === undefined ? undefined : yield* succeeds(["systemctl", "--user", "is-active", SERVICE]),
       storage:
-        (yield* keptHere) === undefined ? undefined : yield* succeeds(["systemctl", "--user", "is-active", STORAGE_SERVICE]),
+        enrolled === undefined || (yield* keptHere) === undefined ? undefined : yield* succeeds(["systemctl", "--user", "is-active", STORAGE_SERVICE]),
       watches: numberIn("/proc/sys/fs/inotify/max_user_watches"),
       instances: numberIn("/proc/sys/fs/inotify/max_user_instances"),
       // Docker's own daemon divides them.
@@ -1901,7 +1983,6 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
       disks: [...disks.values()],
       ...memory(),
       clock: clock === undefined || Number.isNaN(clock) ? undefined : clock,
-      noDisk: runs ? yield* noDisk : null,
       runs,
     };
   });
@@ -1910,6 +1991,8 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
 
   return WorkspaceMachine.of({
     setup,
+    planDisk,
+    makeDisk,
     invite,
     host,
     prepareImage,
