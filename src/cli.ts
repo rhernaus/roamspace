@@ -21,7 +21,7 @@ import * as CliError from "effect/cli/CliError";
 import packageJson from "../package.json" with { type: "json" };
 import relayScript from "../relay.sh" with { type: "text" };
 import { money } from "./agents.ts";
-import { CAP_CURRENCY, spentIn } from "./budget.ts";
+import { CAP_CURRENCY, LATE_MS, spentIn } from "./budget.ts";
 import type { Offer } from "./clouds.ts";
 import { sizeIn } from "./disk.ts";
 import { judge, show } from "./doctor.ts";
@@ -1086,13 +1086,13 @@ const listCommand = Command.make("list", {
             ].join("\n"),
           );
         }
+        const now = yield* Clock.currentTimeMillis;
         for (const rental of rentals) {
-          yield* Console.log(lineOf(rental));
-          if (rental.problem !== null) unwell.add(rental.label);
+          yield* Console.log(lineOf(rental, now));
+          if (problemOfRental(rental, now) !== null) unwell.add(rental.label);
         }
         if (rest === undefined) return;
 
-        const now = yield* Clock.currentTimeMillis;
         const lenders = yield* Fiber.join(rest.lenders);
         if (lenders.length > 0) yield* Console.log(["Machines that lend:", ...lenders.map((one) => lineOfLender(one, now))].join("\n"));
         for (const [name, lender] of lenders) if (lender?.loans.some(({ problem }) => problem !== null)) unwell.add(name);
@@ -1596,8 +1596,12 @@ const clockTime = (at: number) =>
     ...{ hour: "2-digit", minute: "2-digit", timeZoneName: "short" },
   });
 
-const lineOf = (rental: Rental) => {
-  const { machine, cloud, name, until, access, stop, ending, problem, agent } = rental;
+/** Also when nobody could write down why it is still there, such as on a full disk. */
+const problemOfRental = ({ cloud, until, problem }: Rental, now: number) =>
+  problem ?? (now > until + LATE_MS ? `It should be gone by now. ${cloud === OWN ? "" : `Look at ${cloud} if it still costs money. `}Then run \`roamspace doctor\` here: the disk can be full.` : null);
+const lineOf = (rental: Rental, now: number) => {
+  const { machine, cloud, name, until, access, stop, ending, agent } = rental;
+  const problem = problemOfRental(rental, now);
   return `${rental.label} (${machine}): ${cloud === OWN ? "your own machine, used" : `rented from ${cloud}`} ${agent === undefined ? "" : "by an agent "}for ${name}, ${ending || stop ? "is being deleted" : access === null ? "is getting ready" : `until ${clockTime(until)} at the latest`}${problem === null ? "" : `\n  problem: ${problem}`}`;
 };
 
@@ -1620,7 +1624,8 @@ const showExtra = Effect.fnUntraced(function* (
   const extra = yield* extraOf(machine, name);
   const { record, owned } = yield* (yield* machine.host).status(name);
   if (isGone(record)) return yield* usage(`There is no workspace named ${name}.`);
-  yield* Console.log(extra.length === 0 ? `${name} has no extra machine from here.` : extra.map(lineOf).join("\n"));
+  const now = yield* Clock.currentTimeMillis;
+  yield* Console.log(extra.length === 0 ? `${name} has no extra machine from here.` : extra.map((one) => lineOf(one, now)).join("\n"));
   if (record?.state === "saved") return yield* Console.log("It is not running.");
   if (record && !owned) return yield* Console.log(`It is on ${record.machine}. Run this there.`);
   const all = yield* machine.offers;

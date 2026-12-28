@@ -314,8 +314,8 @@ export const billOf = ({ agent, until, ranMs = 0 }: Rental, now: number) => {
 /** Deletes a rented machine. Safe to repeat until it succeeds. */
 export const end = Effect.fn("Rentals.end")(function* (ports: RentalPorts, rental: Rental) {
   const { cloud, files, door } = ports;
-  // First, so that a try that fails halfway does not open the door again.
-  if (!rental.ending) yield* files.change(rental, { ending: true });
+  // First, so that a try that fails halfway does not open the door again. On a full disk it cannot, and the machine has to go too.
+  if (!rental.ending) yield* Effect.ignore(files.change(rental, { ending: true }));
   const finish = Effect.fnUntraced(function* (bill?: Bill) {
     if (bill !== undefined) yield* ports.budget.settle(rental, bill);
     yield* door.clear(rental);
@@ -364,7 +364,8 @@ export const tend = Effect.fn("Rentals.tend")(function* (ports: RentalPorts, bef
     // If the clock was set back, it stays unknown how long this machine exists.
     const ran = now - from < ranMs ? Math.max(ranMs, all) : now - from;
     if (ran - ranMs >= LOOK_EVERY_MS)
-      rental = (yield* files.change(rental, { ranMs: ran })) ?? rental;
+      // On a full disk it cannot, and the rest has to go on.
+      rental = (yield* Effect.orElseSucceed(files.change(rental, { ranMs: ran }), () => undefined)) ?? rental;
   }
   if (rental.ending || now > rental.until) return yield* end(ports, rental);
   // The owner can take the permission away on any machine. Without an answer, the time limit holds.
