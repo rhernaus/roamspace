@@ -65,6 +65,8 @@ not allow that, roamspace shows the command to run.
 
 ### A second copy
 
+![Your workspaces were saved in your storage on my-server, and all of it was copied each night to another disk or machine. When my-server breaks, the second copy becomes the storage.](images/feature-copy.svg)
+
 Run this on the machine that has the disk for it. That can be another disk, or better another machine:
 
 ```sh
@@ -153,7 +155,14 @@ a T3 Code terminal of the workspace, and deregister it in your T3 account.
 tailnet](https://tailscale.com/kb/1193/tailscale-ssh) allow. Start `tmux` there if work has to go on after you leave.
 `--no-ssh` turns it off.
 
-**To open a dev server** on your phone or another computer, ask the agent for a link. Each workspace on Tailscale has a name
+The address belongs to the workspace, and stays the same after a move. One workspace can hold many projects. You only
+need another one to keep projects, sign-ins or budgets apart.
+
+### Links to a dev server
+
+![An agent in the workspace demo made a website that runs on port 3000. It sends you a link in the chat, and you open the website on your phone, over your own tailnet.](images/feature-links.svg)
+
+To open a dev server on your phone or another computer, ask the agent for a link. Each workspace on Tailscale has a name
 of its own, and all its ports can be reached there, only from your tailnet:
 
 | Link | For |
@@ -165,9 +174,6 @@ of its own, and all its ports can be reached there, only from your tailnet:
 - **No name yet?** Then the workspace is not on Tailscale: run the command above.
 - **Before `--https=8443`,** the agent looks with `tailscale serve status` if something else has that port. `tailscale serve --https=8443 off` ends it.
 - **A link for the whole internet,** with `tailscale funnel`, is only made after your yes.
-
-The address belongs to the workspace, and stays the same after a move. One workspace can hold many projects. You only
-need another one to keep projects, sign-ins or budgets apart.
 
 ## Add a machine, move a workspace
 
@@ -239,6 +245,8 @@ downloads and builds can take longer after a restart.
 **To save it now,** such as after a large copy, run `roamspace save demo`. It waits until a save that has all work is done.
 
 ### Get a file or folder back
+
+![A workspace is saved about every five minutes. After something goes wrong, an agent brings back one file or all that is gone, or you take the whole workspace back to that save.](images/feature-back.svg)
 
 **Ask an agent in the workspace.** Agents have two commands for this, which never replace what is there now:
 
@@ -427,7 +435,15 @@ no such line. The exit code alone does not say it:
 | 75 | Nothing ran, or nobody knows how far it got, or it worked and not all files came back as asked. With `--wait`, also: it still runs |
 | Any, also 75 | The command itself ended with it |
 
-This is what happens with one command:
+### A long command in the background
+
+![An agent starts the tests on my-server in the background. They go on there for 40 minutes, also after the agent's turn is over. Later, the agent gets all the output.](images/feature-detach.svg)
+
+An agent has a time limit for its own commands. `away --detach` starts one that goes on without it, and shows its ID.
+`away --wait <id>` gives all output and the exit code. While it runs, the workspace does not move, and does not restart
+unless you [interrupt it](updates.md#restart-while-an-agent-is-busy).
+
+### What happens with one command
 
 ![Six steps: away makes a Git commit of your files as they are now, sends only what is not there yet over SSH, sets a new copy up once, runs the command, streams its output back, and brings back the files that you named.](images/command.svg)
 
@@ -765,6 +781,8 @@ packages, change files in `/etc` and start services, as on a computer of their o
 - **Other machines get the packages too,** when [a command goes there](#what-goes-along), but not other changes.
 
 ## Docker in a workspace
+
+![The workspace demo moves from machine A to machine B, and the volume with its database moves along. Images and containers stay behind, and docker compose up makes them again.](images/feature-docker.svg)
 
 Agents can use `docker` and `docker compose`. Each workspace has a [rootless
 Docker](https://docs.docker.com/engine/security/rootless/) of its own, in a second container, and cannot reach the one

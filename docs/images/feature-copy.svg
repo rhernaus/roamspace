@@ -1,0 +1,59 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="720" height="235" viewBox="0 0 720 235" role="img" aria-labelledby="title desc">
+  <title id="title">Keep a second copy of all saves</title>
+  <desc id="desc">Your workspaces were saved in your storage on my-server, and each night all of it was copied to another disk, another machine or a bucket. Then my-server broke. The second copy becomes the storage, and your workspaces go on from there.</desc>
+  <style>
+    text { font-family: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", system-ui, sans-serif; fill: #f5f5f5; }
+    .label { font-size: 16px; font-weight: 600; }
+    .note { font-size: 13px; fill: #a3a3a3; }
+    .word { font-size: 13px; font-weight: 600; fill: #d4d4d4; }
+    .no { font-size: 13px; font-weight: 600; fill: #f87171; }
+    .name { fill: #f5f5f5; font-weight: 600; }
+    .num { font-size: 12px; font-weight: 600; text-anchor: middle; }
+    .code { font-size: 12.5px; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; fill: #d4d4d4; }
+    .good { font-size: 13px; font-weight: 600; fill: #2dd4bf; }
+    .paid { font-size: 13px; font-weight: 600; fill: #fbbf24; }
+    .card { fill: #141414; stroke: #3a3a3a; }
+    .space { fill: #10201d; stroke: #2dd4bf; }
+    .next { fill: #080808; stroke: #2dd4bf; stroke-dasharray: 4 4; }
+    .off { fill: #080808; stroke: #3a3a3a; stroke-dasharray: 4 4; }
+    .host { fill: #080808; stroke: #2a2a2a; }
+    .lost { fill: #080808; stroke: #4a4a4a; stroke-dasharray: 4 4; }
+    .money { fill: #1c1608; stroke: #fbbf24; stroke-dasharray: 4 4; }
+    .step { fill: #000; stroke: #737373; }
+    .empty { fill: #262626; }
+    .full { fill: #2dd4bf; }
+    .busy { fill: #f87171; }
+    .spent { fill: #fbbf24; }
+    .dot { fill: #2dd4bf; }
+    .go { fill: none; stroke: #2dd4bf; stroke-width: 2.5; stroke-linecap: round; }
+    .bad { fill: none; stroke: #f87171; stroke-width: 2.5; stroke-linecap: round; }
+    .line { fill: none; stroke: #737373; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
+    .later { fill: none; stroke: #737373; stroke-width: 1.5; stroke-dasharray: 4 5; stroke-linecap: round; }
+  </style>
+  <rect width="720" height="235" rx="16" fill="#000"/>
+  <rect x="16.5" y="16.5" width="190" height="146" rx="14" class="host"/>
+  <text x="32.5" y="41" class="note">Your machines</text>
+  <rect x="32.5" y="56.5" width="158" height="86" rx="10" class="space"/>
+  <text x="46" y="82.5" class="label">Your workspaces</text>
+  <text x="46" y="102.5" class="note">demo, site</text>
+  <rect x="265.5" y="16.5" width="189" height="146" rx="14" class="lost"/>
+  <text x="281.5" y="41" class="note">my-server</text>
+  <rect x="281.5" y="56.5" width="157" height="86" rx="10" class="off"/>
+  <text x="295" y="82.5" class="label">Your storage</text>
+  <text x="295" y="102.5" class="note">Broke with it</text>
+  <path d="M423 30 L437 44 M437 30 L423 44" class="bad"/>
+  <rect x="513.5" y="16.5" width="190" height="146" rx="14" class="host"/>
+  <text x="529.5" y="41" class="note">Another disk or machine</text>
+  <rect x="529.5" y="56.5" width="158" height="86" rx="10" class="space"/>
+  <text x="543" y="82.5" class="label">Second copy</text>
+  <text x="543" y="102.5" class="note">Made each night</text>
+  <path d="M191.5 99.5 L280.5 99.5" class="later"/>
+  <path d="M275 94 L280.5 99.5 L275 105" class="line"/>
+  <text x="236" y="91" class="word" text-anchor="middle">saved</text>
+  <path d="M439.5 99.5 L528.5 99.5" class="later"/>
+  <path d="M523 94 L528.5 99.5 L523 105" class="line"/>
+  <text x="484" y="91" class="word" text-anchor="middle">copied</text>
+  <path d="M608.5 143.5 L608.5 194.5 Q608.5 202.5 600.5 202.5 L119.5 202.5 Q111.5 202.5 111.5 194.5 L111.5 143.5" class="line"/>
+  <path d="M117 149 L111.5 143.5 L106 149" class="line"/>
+  <text x="360" y="194" class="word" text-anchor="middle">becomes the storage</text>
+</svg>
