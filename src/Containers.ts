@@ -320,6 +320,7 @@ const make = Effect.fn("WorkspaceContainers.make")(function* (options: Container
       yield* fs.makeDirectory(directory, { recursive: true, mode: 0o700 });
       for (const [name, text] of Object.entries(files)) {
         const file = path.join(directory, name);
+        yield* fs.makeDirectory(path.dirname(file), { recursive: true });
         // A container that runs can have it as one of its own. So nobody ever sees half of it, and one that is right stays.
         if ((yield* Effect.orElseSucceed(fs.readFileString(file), () => undefined)) !== text) {
           const next = `${file}.${NodeCrypto.randomUUID()}`;

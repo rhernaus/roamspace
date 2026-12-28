@@ -640,7 +640,7 @@ time. A second AI compares it with what you asked in the chat.
 
 ![Seven steps: the agent asks roamspace for one command. roamspace uploads it to your storage, with what a second AI says about it. relay.sh, which you started on the other machine, fetches it. It runs if you asked for it, or if you allow it. relay.sh sends the output, by itself or if you say so. roamspace reads the answer, and tells the agent.](images/relay.svg)
 
-Is the network not yours? Then first show [`relay.sh`](../relay.sh) to whoever manages it: one file of about 300 lines,
+Is the network not yours? Then first show [`relay.sh`](https://github.com/rhernaus/roamspace/blob/main/relay.sh) to whoever manages it: one file of about 300 lines,
 without installation or root. What you send goes to your storage and to the provider of your agent.
 
 1. **Start** on the machine that runs the workspace, in your own words, without accents:
@@ -716,9 +716,9 @@ does not do that itself. roamspace's own tests only start threads with Claude Co
 agent can ask you to sign in again, because its sign-in was renewed since.
 
 Agents install languages and tools with [mise](https://mise.jdx.dev), `uv`, `npm` and `apt-get`. Those move along. A
-[short note](../image/agents.md) tells them how a workspace works. Your own rules for Claude Code go in
-`/state/claude/CLAUDE.md`. For Codex, put them below the note in `/state/codex/AGENTS.md`. For OpenCode,
-they go in `~/.config/opencode/AGENTS.md`. OpenCode gets the note, news about the workspace and the tools for a screen from a plugin.
+[short note](https://github.com/rhernaus/roamspace/blob/main/image/agents.md) tells them how a workspace works, and `/opt/roamspace/docs` has
+these docs, for the version that they work in. Your own rules for Claude Code go in `/state/claude/CLAUDE.md`. For Codex,
+put them below the note in `/state/codex/AGENTS.md`. For OpenCode, they go in `~/.config/opencode/AGENTS.md`. OpenCode gets the note, news about the workspace and the tools for a screen from a plugin.
 To turn that off, put `"plugins": ["-roamspace"]` in `~/.config/opencode/opencode.json`.
 
 **Very large projects**, and several dev servers at once, can need more file watchers on each machine:

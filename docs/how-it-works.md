@@ -39,7 +39,7 @@ Each one is a btrfs subvolume of your user, with three folders:
 - **`/tmp`** is a folder of the machine. It is empty at each start, and in no save. Most caches are there. If the disk
   has less than 10 GB left, roamspace deletes whole folders in `/tmp/cache` in which nothing was written for a day and that no
   program uses, the oldest first. The store of pnpm is in the home folder, because what `pnpm add -g` installs are links into it.
-- **The programs of roamspace and T3 Code** are in `/opt/roamspace`. Each machine has them once per version, and a workspace can
+- **The programs of roamspace and T3 Code**, and these docs, are in `/opt/roamspace`. Each machine has them once per version, and a workspace can
   only read them. So a new version arrives with a restart, whatever an agent changed. Older ones go with [their
   image](guide.md#make-room-on-a-machine), but not while a container uses them.
 - **A restart that waits** for busy agents, after `roamspace update --restart` or `workspace-restart`, is a small file beside the workspace.
@@ -189,9 +189,9 @@ is not possible, it depends on the provider what ends the machine when its hours
 
 Boat's machines have Docker already. The others start as plain Ubuntu 24.04, and install it first.
 
-**Another provider** needs only five functions, as [`src/clouds.ts`](../src/clouds.ts) describes: name its sizes and
+**Another provider** needs only five functions, as [`src/clouds.ts`](https://github.com/rhernaus/roamspace/blob/main/src/clouds.ts) describes: name its sizes and
 prices, create a machine that runs a script, tell its address, find one by name, and delete one. If agents cannot rent
-there, it also says why. [`src/hetzner.ts`](../src/hetzner.ts) is a short example.
+there, it also says why. [`src/hetzner.ts`](https://github.com/rhernaus/roamspace/blob/main/src/hetzner.ts) is a short example.
 
 ### How a command gets the project
 
@@ -280,7 +280,7 @@ Agents are root in the container, and nothing on your machine:
 - **An agent's shells find its screen** by the name of its session. Claude Code and Codex start them in different ways, so a hook and
   a setting of Bash both say it.
 - **OpenCode has one server with tools for all its sessions** in a folder. It says with each call which session asks, so each still
-  gets a screen of its own. [A plugin](../image/opencode.js), linked in `/etc/opencode/plugins`, gives OpenCode these tools, the note
+  gets a screen of its own. [A plugin](https://github.com/rhernaus/roamspace/blob/main/image/opencode.js), linked in `/etc/opencode/plugins`, gives OpenCode these tools, the note
   for agents and the news. It also says when a session stops, so that its screen begins to wait.
 - **The main screen** is a page of the same service, with a password of its own. It gets the passwords of all others, so whoever has its
   address can open all of them.

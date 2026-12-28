@@ -186,6 +186,8 @@ describe.skipIf(IMAGE === undefined || DISK === undefined)("a workspace", () => 
     // A command over SSH starts with nothing of the workspace. This is how Tailscale starts one.
     assert.strictEqual(works("env -i HOME=/state/home USER=t3 SSH_CLIENT='100.1.1.1 1 22' SHELL=/bin/bash bash -c 'echo $CLAUDE_CONFIG_DIR; command -v away; echo $PATH | cut -d: -f1'"), "/state/claude\n/opt/roamspace/bin/away\n/state/home/.local/bin");
     works("workspace-doctor");
+    // For agents, in the version of this workspace.
+    assert.strictEqual(works("cd /opt/roamspace/docs && ls *.md | wc -l"), `${fs.readdirSync("docs").filter((name) => name.endsWith(".md")).length}`);
   });
 
   it("says what to do about a command that is not there, and installs nothing by itself", { timeout: 600_000 }, () => {

@@ -8,6 +8,7 @@ import { assert, it } from "@effect/vitest";
 import type { Command, HelpDoc } from "effect/cli";
 
 import { command } from "../src/cli.ts";
+import { RECIPE } from "../src/image.ts";
 
 const GUIDE = "docs/guide.md";
 const DOCS = ["README.md", "image/agents.md", ...fs.readdirSync("docs").filter((name) => name.endsWith(".md")).map((name) => `docs/${name}`)];
@@ -177,6 +178,18 @@ it("each link to a file or a heading leads somewhere, also those that the progra
   const programs = ["relay.sh", ...["src", "image"].flatMap((folder) => fs.readdirSync(folder).map((name) => `${folder}/${name}`))].filter((file) => !DOCS.includes(file) && fs.statSync(file).isFile());
   assert.deepStrictEqual(DOCS.flatMap((file) => brokenLinks(file, read(file))), []);
   assert.deepStrictEqual(programs.flatMap((file) => brokenLinks(file, [...read(file).matchAll(HERE)].join("\n"))), []);
+});
+
+it("each workspace gets all pages, and the links in them work there too", () => {
+  const pages = DOCS.filter((file) => file.startsWith("docs/"));
+  assert.deepStrictEqual(Object.keys(RECIPE).filter((file) => file.startsWith("docs/")).sort(), pages.toSorted());
+  assert.match(RECIPE.Dockerfile!, /^COPY docs\/ \/opt\/roamspace\/docs\/$/mu);
+  // The pictures stay behind, and their text says the same.
+  const linked = pages.flatMap((file) => [...RECIPE[file]!.replace(FENCE, "").matchAll(/(?<!!)\[[^\]]*\]\(([^)#\s]+)/gu)].map(([, to]) => to!).filter((to) => !/^[a-z]+:/u.test(to)).map((to) => path.join("docs", to)));
+  assert.deepStrictEqual(linked.filter((file) => !pages.includes(file)), []);
+  assert.isAbove(linked.length, 10);
+  const named = ["src", "image"].flatMap((folder) => fs.readdirSync(folder).map((name) => `${folder}/${name}`)).filter((file) => fs.statSync(file).isFile()).flatMap((file) => [...read(file).matchAll(/\/opt\/roamspace\/(docs\/[\w-]+\.md)/gu)].map(([, page]) => page!));
+  assert.deepStrictEqual(named.filter((file) => !pages.includes(file)), []);
 });
 
 it("each file in AGENTS.md exists", () => {

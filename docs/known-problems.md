@@ -14,4 +14,5 @@ Agents look here too. Run `roamspace doctor` on the machine first. In a workspac
 | **`psql` or a Python environment breaks** after an update from before 0.17.0 | The system is Ubuntu 26.04 now, with Postgres 18 and Python 3.14. [What to do](updates.md#notes-for-each-version) |
 
 **Something else?** Ask an agent to "report this to roamspace". It writes the report and shows you the text. Only after
-your yes, it opens a [public issue](https://github.com/rhernaus/roamspace/issues).
+your yes, it opens a [public issue](https://github.com/rhernaus/roamspace/issues), with `gh issue create -R rhernaus/roamspace`. Names, addresses
+and code stay out of it.

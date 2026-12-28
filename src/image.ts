@@ -33,6 +33,12 @@ import tailscale from "../image/tailscale.sh" with { type: "text" };
 import tint2rc from "../image/tint2rc" with { type: "text" };
 import upkeep from "../image/upkeep.sh" with { type: "text" };
 import xterm from "../image/xterm" with { type: "text" };
+import agentSetup from "../docs/agent-setup.md" with { type: "text" };
+import guide from "../docs/guide.md" with { type: "text" };
+import howItWorks from "../docs/how-it-works.md" with { type: "text" };
+import importing from "../docs/import.md" with { type: "text" };
+import knownProblems from "../docs/known-problems.md" with { type: "text" };
+import updates from "../docs/updates.md" with { type: "text" };
 import { TESTED_T3 } from "./t3.ts";
 
 export const RECIPE: Readonly<Record<string, string>> = {
@@ -69,6 +75,13 @@ export const RECIPE: Readonly<Record<string, string>> = {
   tint2rc,
   "upkeep.sh": upkeep,
   xterm,
+  // For agents, who read there what fits the version that they work in.
+  "docs/agent-setup.md": agentSetup,
+  "docs/guide.md": guide,
+  "docs/how-it-works.md": howItWorks,
+  "docs/import.md": importing,
+  "docs/known-problems.md": knownProblems,
+  "docs/updates.md": updates,
 };
 
 const TESTED_T3_SHA256 = "f0e117ca1fd9319a6161db432f99db7f51ef26d59e1efdb5dd3001eab97f75b2";
