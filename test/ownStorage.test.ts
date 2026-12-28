@@ -677,6 +677,10 @@ it.live.skipIf(REAL !== undefined)("the storage moves to a bucket, to another ma
     for (const other of [two, off]) yield* other.setup(yield* invited(one), saveKey);
     yield* makeWorkspace(one, "demo");
     yield* makeWorkspace(one, "site");
+    /** The one that a machine makes each night goes on in the same place, wherever the storage is. */
+    const second = path.join(folder, "second");
+    const copyAgain = (by: Machine) => Effect.map(by.use((it) => it.copy(undefined, false)), ({ problem }) => problem);
+    yield* two.use((it) => it.copy({ folder: second }, true));
     const first = yield* recordsAt(one);
     const site = (yield* first.read("site"))!;
     yield* first.write("site", { ...site.record, state: "deleted", snapshot: null }, site.etag);
@@ -692,11 +696,13 @@ it.live.skipIf(REAL !== undefined)("the storage moves to a bucket, to another ma
     assert.deepStrictEqual([one.mine.isOn, one.isServed(), fs.existsSync(path.join(one.home, "storage"))], [false, false, false]);
     assert.isUndefined(textIn(inBucket, "moved.json"));
     assert.isNull((yield* two.setup(bucket)).old);
+    assert.isNull(yield* copyAgain(two));
 
     // From the bucket to a machine that never had it. One that nobody told starts and makes nothing in the bucket, and does not copy it.
     yield* off.setup(bucket);
     assert.deepInclude(yield* move(two, null), { old: null, bucket: "b at s3.example.com" });
     assert.deepStrictEqual([two.mine.isOn, two.isServed(), yield* statesAt(two)], [true, true, all]);
+    assert.isNull(yield* copyAgain(two));
     const acts: ReadonlyArray<Effect.Effect<unknown, Error>> = [start(off), start(off, { create: { image: "i:1" } }), off.use((it) => it.copy({ folder: path.join(folder, "copy") }, false)), move(off, bucketAt("other"))];
     for (const act of acts)
       assert.include((yield* Effect.flip(act)).message, `Your storage is at ${os.hostname()} now. Run \`roamspace machine add\``);

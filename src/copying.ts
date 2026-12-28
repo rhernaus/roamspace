@@ -158,14 +158,16 @@ export const copyStorage = Effect.fn("copying.copyStorage")(function* (input: {
     Effect.mapError(ask, (cause) => (cause._tag === "CopyError" ? cause : refuse(`${whose} does not answer (${cause.detail}).`, cause)));
   const before = yield* atOnce(readPlaces(to), "The place of the copy");
   const target = yield* atOnce(to.top, "The place of the copy");
-  if (before?.copy ? !before.from.includes(source) : !isKnown && target.files.length + target.folders.length > 0)
+  const origin = yield* atOnce(readPlaces(from.files), "The storage");
+  // After a move, the storage has another name. A copy of what it was goes on.
+  const known = [...(origin?.from ?? []), source];
+  if (before?.copy ? !known.some((one) => before.from.includes(one)) : !isKnown && target.files.length + target.folders.length > 0)
     return yield* refuse("That place has the saves of another storage, or is one that is in use. Choose an empty one.");
 
   const until = yield* Clock.currentTimeMillis;
   const names = yield* atOnce(from.names, "The storage");
   const { files: small, folders } = yield* here(from.files.top);
-  const origin = yield* atOnce(readPlaces(from.files), "The storage");
-  const mark = (at: number | null) => there(writePlaces(to, { from: [...new Set([...(origin?.from ?? []), source])], copy: { until: at } }));
+  const mark = (at: number | null) => there(writePlaces(to, { from: [...new Set(known)], copy: { until: at } }));
 
   /** The last ones first, so that all that a listed one needs is in the list too. */
   const listIn = (files: Records["files"], folder: string, ask: typeof here) =>

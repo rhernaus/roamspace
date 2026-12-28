@@ -149,6 +149,8 @@ and a key that can only reach this bucket. Put them in `bucket.json`:
 }
 ```
 
+Is the bucket in R2's EU region? Then the endpoint is `https://<account>.eu.r2.cloudflarestorage.com`. With the other one, R2 refuses the key.
+
 ```sh
 roamspace setup --storage bucket.json --login agents.env
 ```
