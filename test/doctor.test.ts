@@ -19,6 +19,7 @@ const bad = (facts: Partial<Facts>) => judge({ ...good, ...facts }).filter(({ st
 it("finds nothing on a good machine, and each problem on another", () => {
   assert.deepStrictEqual(bad({}), []);
   assert.deepStrictEqual(bad({ storage: true }), []);
+  assert.deepStrictEqual(bad({ direct: true }), []);
   assert.deepStrictEqual(bad({ comes: 94 * GB }), []);
   // It only lends.
   assert.deepStrictEqual(bad({ engine: "Docker", runs: false }), []);
@@ -34,6 +35,7 @@ it("finds nothing on a good machine, and each problem on another", () => {
     // Only the full one of two, by its name.
     [{ disks: [{ at: "/btrfs", free: 2 * GB, has: ["workspaces"] }, { at: "/", free: 90 * GB, has: ["images", "settings"] }] }, "fail", "disk at /btrfs, with workspaces: 2 GB free"],
     [{ disks: [{ at: "/btrfs", free: 12 * GB, has: ["workspaces"] }] }, "warn", "about 5 GB"],
+    [{ direct: false }, "warn", "sudo udevadm trigger --settle --sysname-match='loop*'"],
     [{ freeMemory: 1 * GB }, "warn", "burst"],
     [{ clock: -400 }, "fail", "set-ntp"],
     [{ clock: undefined }, "warn", "online"],

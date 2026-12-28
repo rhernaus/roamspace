@@ -37,6 +37,7 @@ const scriptOf = (file: string, more = "") => {
     .replaceAll("/opt/google", `${home}/google`)
     .replaceAll("/opt/roamspace/lib", `${home}/lib`)
     .replaceAll("/sys/fs/cgroup/", `${home}/cgroup/`)
+    .replaceAll("/sys/block/", `${home}/block/`)
     .replaceAll("/run/", `${home}/run/`);
   return more === "" ? text : `${text.slice(0, text.indexOf('\nmkdir -p "$here"'))}\nmkdir -p "$here"; ${more}`;
 };
@@ -394,6 +395,16 @@ it("tells the relay's reviewer nothing, and keeps the news for an agent", () => 
   const { stdout } = spawnSync("bash", ["-c", scriptOf("news.sh")], { env: { ...settings(), ROAMSPACE_REVIEWER: "1" }, encoding: "utf8", input: "" });
   assert.strictEqual(stdout, "");
   assert.isTrue(fs.existsSync(at("state/system-note")));
+});
+
+it("the doctor says whether the disk has direct I/O, if it is in a file", () => {
+  health(undefined, 50);
+  program("findmnt", '[ "$*" = "-nvo SOURCE /state" ] && echo /dev/loop7');
+  assert.notInclude(run("doctor.sh").out, "direct I/O");
+  write("block/loop7/loop/dio", "0\n");
+  assert.match(run("doctor.sh").out, /^WARN {2}no direct I\/O for the disk\n {6}.*`roamspace doctor`/mu);
+  write("block/loop7/loop/dio", "1\n");
+  assert.match(run("doctor.sh").out, /^ok {4}direct I\/O for the disk$/mu);
 });
 
 it("says whether there is a GPU", () => {

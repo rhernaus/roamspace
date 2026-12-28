@@ -21,7 +21,7 @@ import { HttpClient } from "effect/http";
 
 import packageJson from "../package.json" with { type: "json" };
 import type { CloudError, Offers } from "./clouds.ts";
-import { type DiskPlan, isInFstab, planOf, tooLarge } from "./disk.ts";
+import { type DiskPlan, isDirect, isInFstab, planOf, tooLarge } from "./disk.ts";
 import { type Facts, failsIn, freeIdIn, judge, judgeBase, judgeSession, judgeWorkspaces, memory, type Needs, numberIn, textIn } from "./doctor.ts";
 import * as ProcessRunner from "./ProcessRunner.ts";
 import { makeRelay, REVIEWER, startOf } from "./relay.ts";
@@ -2325,6 +2325,7 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
       // Docker's own daemon divides them.
       controllers: isDocker ? "memory" : textIn(`/sys/fs/cgroup/user.slice/user-${user}.slice/user@${user}.service/cgroup.controllers`),
       disks: [...disks.values()],
+      direct: isDirect(`${files.workspaces}.btrfs`),
       ...memory(),
       clock: clock === undefined || Number.isNaN(clock) ? undefined : clock,
       runs,

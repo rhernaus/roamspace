@@ -2,6 +2,8 @@
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 
+import { TURN_ON_DIRECT } from "./disk.ts";
+
 export interface Finding {
   readonly state: "ok" | "warn" | "fail";
   readonly about: string;
@@ -40,6 +42,8 @@ export interface Facts extends Needs {
   readonly controllers: string;
   /** Each once, also if more of this is on the same one. */
   readonly disks: ReadonlyArray<{ readonly at: string; readonly free: number; readonly has: ReadonlyArray<"workspaces" | "images" | "settings"> }>;
+  /** Whether the file with the workspaces has direct I/O. Undefined if they are not in a file. */
+  readonly direct?: boolean | undefined;
   readonly freeMemory: number;
   readonly memory: number;
   /** In seconds, compared with a server on the internet. */
@@ -137,6 +141,13 @@ export const judge = (facts: Facts): ReadonlyArray<Finding> => {
       if (has.includes("images")) return bad("warn", about, "A new image needs about 15 GB for a moment.");
       return has.includes("workspaces") ? bad("warn", about, "Each workspace has a system of about 5 GB, and grows with its work.") : ok(about);
     }),
+    ...(facts.direct === undefined
+      ? []
+      : [
+          facts.direct
+            ? ok("direct I/O for the disk of the workspaces")
+            : bad("warn", "no direct I/O for the disk of the workspaces", `Workspaces can stop for a minute when programs read a lot at the same time. Run this once. They go on meanwhile:\n      ${TURN_ON_DIRECT}\n      Does this warning stay? Then the disk below refuses it, such as one with sectors of 4096 bytes. All works as before.`),
+        ]),
     facts.freeMemory < facts.memory / 10
       ? bad("warn", `memory: ${gb(facts.freeMemory)} of ${gb(facts.memory)} free`, "Programs can be ended. Run less, or use `roamspace burst`.")
       : ok(`memory: ${gb(facts.freeMemory)} of ${gb(facts.memory)} free`),

@@ -6,7 +6,7 @@ import * as path from "node:path";
 
 import { afterEach, assert, beforeEach, it } from "@effect/vitest";
 
-import { isInFstab, planOf, sizeIn, tooLarge } from "../src/disk.ts";
+import { isDirect, isInFstab, planOf, sizeIn, tooLarge } from "../src/disk.ts";
 
 const GB = 1024 ** 3;
 let root = "";
@@ -24,7 +24,9 @@ beforeEach(() => {
   program("mountpoint", `[ -e "${at("mounted")}" ]`);
   program("sudo", `case "$1" in
     mount) [ -z "$FAIL_MOUNT" ] || { echo "mount: unknown filesystem type 'btrfs'" >&2; exit 32; }; touch "${at("mounted")}";;
-    tee) cat >> "${at("fstab")}";;
+    tee) case "\${@: -1}" in /etc/fstab) cat >> "${at("fstab")}";; *) cat > "${at("rules")}"; echo "\${@: -1}" >> "${at("rules")}";; esac;;
+    udevadm) [ ! -e "${at("mounted")}" ];; # the rule has to be there before the mount
+    rm) rm -f "${at("rules")}";;
     chown) ;;
     *) exec "$@";;
   esac`);
@@ -49,6 +51,30 @@ it("makes the file, and writes a line that fstab can read", () => {
   assert.isTrue(isInFstab(lines.join("\n"), at("workspaces")));
   assert.isFalse(isInFstab(`# ${lines.at(-1)}`, at("workspaces")));
   assert.isFalse(isInFstab(lines.join("\n"), at("other")));
+  assert.strictEqual(
+    fs.readFileSync(at("rules"), "utf8"),
+    'KERNEL=="loop*", ATTR{loop/backing_file}=="*/workspaces.btrfs", ATTR{loop/dio}=="0", RUN+="/usr/sbin/losetup --direct-io=on $devnode"\n/etc/udev/rules.d/60-roamspace.rules\n',
+  );
+});
+
+it("knows whether the file has direct I/O", () => {
+  const file = at("workspaces.btrfs");
+  const direct = () => isDirect(file, at("block"));
+  const loop = (name: string, of: string, dio: number) => {
+    fs.mkdirSync(at("block", name, "loop"), { recursive: true });
+    fs.writeFileSync(at("block", name, "loop/backing_file"), `${of}\n`);
+    fs.writeFileSync(at("block", name, "loop/dio"), `${dio}\n`);
+  };
+  // A disk without a loop device, and one of something else.
+  fs.mkdirSync(at("block/sda"), { recursive: true });
+  loop("loop0", "/var/lib/snapd/snaps/core.snap", 0);
+  assert.isUndefined(direct());
+  fs.writeFileSync(file, "");
+  assert.isUndefined(direct(), "it is not mounted");
+  loop("loop1", file, 0);
+  assert.isFalse(direct());
+  loop("loop1", file, 1);
+  assert.isTrue(direct());
 });
 
 it("keeps the files of released workspaces beside it, and which save each has", () => {
@@ -72,7 +98,7 @@ it("leaves nothing if the disk cannot be mounted", () => {
     }
     const { commands, undo } = plan(names);
     assert.notStrictEqual(sh(commands.join("\n"), { FAIL_MOUNT: "yes" }).status, 0);
-    assert.strictEqual(sh(undo).status, 0);
+    assert.strictEqual(sh(undo.replaceAll("/etc/udev/rules.d/60-roamspace.rules", `"${at("rules")}"`)).status, 0);
     assert.deepStrictEqual(fs.readdirSync(root).toSorted(), ["bin", "fstab", "workspaces"]);
     assert.deepStrictEqual(fs.readdirSync(at("workspaces")), names);
     assert.strictEqual(fs.readFileSync(at("fstab"), "utf8"), "UUID=1 / ext4 defaults 0 1");

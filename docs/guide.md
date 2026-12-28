@@ -381,6 +381,10 @@ that you added to another one: all else there stays as it is.
 `roamspace setup --disk 100G` show its commands, and answer no. Run `roamspace setup` and then those commands yourself, without `fallocate`,
 with your partition instead of the file, `sudo` before `mkfs.btrfs`, and without `loop,`. **`mkfs.btrfs` erases that partition.**
 
+**Do workspaces stop for a minute when agents read a lot?** Then the file may have no direct I/O: reads wait for each other, and all that
+writes waits for them. Newer versions turn it on when they make the disk, with a rule in `/etc/udev/rules.d/60-roamspace.rules`. For a disk
+from before that, `roamspace doctor` gives the command. Run it once on each machine. Workspaces go on meanwhile.
+
 **After a restart of the machine,** `sudo mount ~/.roamspace/workspaces` helps if `roamspace start` says `permission
 denied`. Then btrfs was not mounted. Until it is, workspaces that belong here do not run.
 
@@ -928,7 +932,8 @@ workspace, use [`--old-copies`](#make-room-on-a-machine).
 **This also deletes the workspaces on this machine and its copy of the save key.** So first copy that key, end what you
 rented, and run `roamspace release` for each workspace here. That saves it, and `roamspace list` shows any problem.
 
-If you made [a file or disk with btrfs](#a-disk-with-btrfs) for them, first unmount it, and take its line out of `/etc/fstab`.
+If you made [a file or disk with btrfs](#a-disk-with-btrfs) for them, first unmount it, take its line out of `/etc/fstab`, and
+run `sudo rm -f /etc/udev/rules.d/60-roamspace.rules`.
 Otherwise, first run `podman unshare rm -rf ~/.roamspace/workspaces`, because its files belong to several users.
 
 ```sh
