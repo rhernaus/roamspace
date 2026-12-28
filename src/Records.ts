@@ -73,7 +73,7 @@ export class StorageUnavailableError extends Schema.TaggedError<StorageUnavailab
 ) {
   override get message(): string {
     return this.rejected
-      ? `The storage refused this machine's credentials (${this.detail}). Update them with \`roamspace setup\`.`
+      ? `The storage refused this machine's credentials (${this.detail}). Is the storage on another machine of yours? Then run \`roamspace machine add <this machine>\` there. With an S3 bucket, run \`roamspace setup --storage <file>\` here.`
       : `Cannot reach the storage of your workspaces (${this.detail}).`;
   }
 }
