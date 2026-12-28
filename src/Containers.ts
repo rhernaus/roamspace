@@ -153,6 +153,8 @@ export class WorkspaceContainers extends Context.Service<
       args: ReadonlyArray<string>,
       options?: { readonly stdin?: string; readonly show?: boolean },
     ) => Effect.Effect<string, ContainerError>;
+    /** The jobs that a stop would cut short: see `jobsIn`. None if the workspace cannot tell, because then it has to be able to restart. */
+    readonly jobs: (id: string) => Effect.Effect<ReadonlyArray<string>>;
     /** Runs a command with this program's own input and output, however long it takes. Gives its exit code. */
     readonly enter: (
       id: string,
@@ -250,6 +252,20 @@ const LIKE_AGENTS = "--oom-score-adj=300";
 const MADE_HERE = [/^localhost\/roamspace:.+-[0-9a-f]{10}$/u, /^localhost\/roamspace-docker:[0-9a-f]{10}$/u];
 const LENT = "-lent";
 const LENT_NETWORK = "roamspace-lent-apart";
+
+/** Not through the one of roamspace: a workspace that was not restarted since an update still has an older one. */
+const LIST_JOBS = "XDG_RUNTIME_DIR=/run/user/$(id -u) exec timeout 20 /usr/bin/systemctl --user show --type=service --state=running,start -p Id -p Transient -p Slice -p Restart '*'";
+/**
+ * The names of what someone started with `systemd-run`, and that ends by itself. A service with a unit of its own starts again with the
+ * workspace, and one that always starts again never ends. The programs on an agent's screen are no work without that agent.
+ */
+export const jobsIn = (text: string): ReadonlyArray<string> =>
+  text.split("\n\n").flatMap((unit) => {
+    const of = (what: string) => new RegExp(`^${what}=(.*)$`, "mu").exec(unit)?.[1] ?? "";
+    // An agent decides what is there, and its owner reads it in a terminal.
+    const name = /^([\w:.@\\-]{1,200})\.service$/u.exec(of("Id"))?.[1];
+    return name === undefined || of("Transient") !== "yes" || of("Restart") === "always" || of("Slice").startsWith("screen-") ? [] : [name];
+  });
 
 const parseContainerStatus = (states: ReadonlyArray<string>): ContainerStatus | undefined => {
   if (states.length === 0) return "absent";
@@ -865,6 +881,12 @@ const make = Effect.fn("WorkspaceContainers.make")(function* (options: Container
     },
   );
 
+  const jobs = (id: string) =>
+    call("look for jobs", ["exec", containerName(id), "sh", "-c", LIST_JOBS]).pipe(
+      Effect.map(jobsIn),
+      Effect.orElseSucceed(() => []),
+    );
+
   const enter: WorkspaceContainers["Service"]["enter"] = (id, args, terminal) =>
     runner
       .show({
@@ -1011,6 +1033,7 @@ const make = Effect.fn("WorkspaceContainers.make")(function* (options: Container
     unpause,
     stop,
     exec,
+    jobs,
     enter,
     lend,
     lent,

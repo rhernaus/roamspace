@@ -35,7 +35,7 @@ const optionsOf = (() => {
   const folder = fs.mkdtempSync(path.join(os.tmpdir(), "docs-"));
   try {
     return Object.fromEntries(
-      Object.entries({ away: "away.mjs", "workspace-save": "saves.mjs", "workspace-restore": "saves.mjs" }).map(([name, file]) => {
+      Object.entries({ away: "away.mjs", "workspace-save": "saves.mjs", "workspace-restore": "saves.mjs", "workspace-restart": "saves.mjs" }).map(([name, file]) => {
         // They look at their own name.
         const program = path.join(folder, `${name}.mjs`);
         fs.copyFileSync(`image/${file}`, program);

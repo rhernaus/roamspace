@@ -190,7 +190,8 @@ roamspace move demo my-server
   storage, and the same version of roamspace. If something is missing, it says what to do, and the workspace goes on where it is.
 - **You can type it on any machine that reaches both** with `machine add`. To bring a workspace to the machine where you are, use
   that one's own name. `save --now`, `restart` and `burst` also run on the machine that has the workspace, if this one reaches it.
-- A move is refused while an agent works or waits for your answer. Running programs stop.
+- A move is refused while an agent works or waits for your answer, or while [a long job](updates.md#restart-while-an-agent-is-busy) runs.
+  With `--wait`, it begins as soon as that is over. Running programs stop.
 - No SSH between the machines, and an S3 bucket? Set the other one up with
   `roamspace setup --storage bucket.json --save-key <file>`. Then
   run `roamspace release demo` on the first, and `roamspace start demo` on the other.
@@ -858,6 +859,10 @@ A workspace updates itself while it runs, so that you do not have to:
 | **T3 Code** | [When you choose](updates.md#t3-code-in-a-workspace) |
 
 To turn this off for a workspace, run `touch /state/no-updates` in it.
+
+**An agent can restart its workspace** with `workspace-restart`, such as after you updated roamspace, or after a change that needs a new
+start. That happens once all turns and long jobs are done, its own turn too. The [log of the service](#check-your-machines) says that an
+agent asked for it.
 
 ## Check your machines
 

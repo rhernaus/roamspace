@@ -25,7 +25,8 @@ It can stop between turns and continue on another machine.
   `apt-get install -y postgresql`, `/usr/lib/postgresql/18/bin/initdb -D /state/pg -U postgres -A trust` and
   `/usr/lib/postgresql/18/bin/pg_ctl -D /state/pg -o "-k /tmp" -l /tmp/pg.log start`. Then: `psql -h localhost -U postgres`.
 - **Long jobs:** `systemd-run --user --unit=<name> -d -E PATH <command>` goes on when your own command is cut off. What it
-  prints is in `/state/logs/<name>.log`, and the last line says how it ended.
+  prints is in `/state/logs/<name>.log`, and the last line says how it ended. A restart waits for it, so use a unit for a server.
+- **Restarting the workspace:** `workspace-restart` does that once all turns and jobs are done, yours too, so end your turn after it.
 - **Links to a dev server:** on Tailscale, the user can open every port here on their own devices, also one on 127.0.0.1 only.
   Give them `http://<name>:<port>`, never `localhost`. The name: `tailscale status --json | jq -r '.Self.DNSName | rtrimstr(".")'`.
   Without one, this workspace is not on Tailscale: the user can run `roamspace connect <workspace> --tailscale` on the machine.

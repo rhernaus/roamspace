@@ -17,7 +17,7 @@ const base = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "saved-")));
 afterAll(() => fs.rmSync(base, { recursive: true, force: true }));
 const bin = path.join(base, "bin");
 fs.mkdirSync(bin);
-for (const name of ["workspace-save", "workspace-restore"]) {
+for (const name of ["workspace-save", "workspace-restore", "workspace-restart"]) {
   fs.writeFileSync(path.join(bin, `${name}.mjs`), fs.readFileSync("image/saves.mjs"));
 }
 
@@ -57,7 +57,7 @@ beforeEach(async () => {
   };
   ports = {
     workspaces: {
-      status: () => Effect.succeed({ owned: true, record: { state: "active" } } as never),
+      status: () => Effect.succeed({ owned: true, record: { state: "active", epoch: 7 } } as never),
       history: (_name, file) => {
         const newest = found(file!);
         return Effect.succeed({
@@ -97,11 +97,12 @@ beforeEach(async () => {
       erase,
     },
     save: () => Effect.succeed({ until: AT, problem: null, save: SAVE }),
+    restart: () => Effect.die("not asked for"),
     out: (name) => asks.folders(name).out,
   };
 });
 
-const run = async (command: "workspace-save" | "workspace-restore", args: string[], { cwd = state, serves = true, silentMs = 300_000, first = "", zone = "UTC" } = {}) => {
+const run = async (command: "workspace-save" | "workspace-restore" | "workspace-restart", args: string[], { cwd = state, serves = true, silentMs = 300_000, first = "", zone = "UTC" } = {}) => {
   const child = spawn(process.execPath, [path.join(bin, `${command}.mjs`), ...args], {
     cwd,
     env: { ...process.env, PATH: `${first}:${process.env.PATH}`, TZ: zone, AWAY_ASKS: path.join(root, "asks/demo"), SAVES_STATE: state, SAVES_SILENT_MS: String(silentMs), SAVES_ROOT: "0" },
@@ -119,6 +120,18 @@ const run = async (command: "workspace-save" | "workspace-restore", args: string
   return { code: await over, out, errors };
 };
 const leftovers = () => fs.readdirSync(path.join(root, "asks/demo/out/restored"));
+
+it("an agent asks for a restart, and hears that its turn has to end first", async () => {
+  const asked: Array<unknown> = [];
+  ports = { ...ports, restart: (...of) => Effect.sync(() => void asked.push(of)) };
+  const { code, out } = await run("workspace-restart", []);
+  assert.strictEqual(code, 0);
+  assert.include(out, "your turn counts too. So finish your work and end your turn");
+  assert.include(out, "goes on after the restart with the next message");
+  assert.deepStrictEqual(asked, [["demo", 7]]);
+  assert.strictEqual((await run("workspace-restart", ["now"])).code, 64);
+  assert.lengthOf(asked, 1);
+});
 
 it("a deleted folder comes back, also by a path from inside the project or through a link", async () => {
   put(saved, "workspaces/site/docs/a.md", "a");

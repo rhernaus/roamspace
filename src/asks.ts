@@ -29,7 +29,7 @@ const Command = Schema.String.check(Schema.isPattern(/^(?=\s*\S)[\n\x20-\x7e]{1,
 const Ask = Schema.Struct({
   at: Schema.Finite,
   /** `borrow` is for a free machine of the owner. It never rents. */
-  ask: Schema.Literals(["status", "rent", "borrow", "stop", "relay", "save", "saves", "missing", "restore", "restored"]),
+  ask: Schema.Literals(["status", "rent", "borrow", "stop", "relay", "save", "saves", "missing", "restore", "restored", "restart"]),
   /** A size of a provider, or the name of a machine. */
   size: Schema.optionalKey(Schema.String.check(Schema.isPattern(/^[\w.-]{1,40}$/u))),
   /** Also if this workspace has one of that size already. */

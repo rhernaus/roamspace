@@ -7,6 +7,7 @@ containers or disks**, and only count them as skipped. GitHub runs all but D for
 | --- | --- | --- |
 | `src/cli.ts` | The commands: `test/cli.test.ts`. `test/docs.test.ts` compares them with the docs | |
 | `src/Machine.ts` | Setup, and the service: `test/service.test.ts` | A |
+| `src/restarts.ts` | What waits until no agent is busy, and the restarts that the service does by itself: `test/restarts.test.ts` | A |
 | `src/Host.ts` | Who owns a workspace. Start, save, move, delete: `test/Host.test.ts` | A |
 | `src/Containers.ts`, `image/` | Containers, and what is in them: `test/workspace.test.ts` | A |
 | `attachDocker`, `prepareDocker` and `takeAlong` in `src/Containers.ts`, `image/docker.sh` | Docker beside a workspace: `test/helper.test.ts` | A |

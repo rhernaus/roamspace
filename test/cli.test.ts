@@ -130,9 +130,9 @@ const bucketOf = (objects: Map<string, string>) =>
     }),
   );
 /** Runs a command, with a bucket that has these records. Gives what it printed, also if it refused. */
-const run = (args: ReadonlyArray<string>, { records = { demo: RECORD } as Record<string, object>, asked = [] as string[], bucket = undefined as HttpClient.HttpClient | undefined, platform = NodeServices.layer as Layer.Layer<any>, typed = [] as string[] } = {}) =>
+const run = (args: ReadonlyArray<string>, { records = { demo: RECORD } as Record<string, object>, asked = [] as string[], bucket = undefined as HttpClient.HttpClient | undefined, platform = NodeServices.layer as Layer.Layer<any> } = {}) =>
   Effect.gen(function* () {
-    process.argv = [process.execPath, "roamspace", ...args, "--home", at("home"), ...typed];
+    process.argv = [process.execPath, "roamspace", ...args, "--home", at("home")];
     const http = HttpClient.make((request) =>
       Effect.sync(() => {
         const { pathname } = new URL(request.url);
@@ -310,6 +310,67 @@ it.live("an update lets the new program restart what runs, here and on the other
     assert.strictEqual(refreshes(), 3);
     process.env.FAKE_CODE = "1";
     assert.include(yield* run(["update", "--yes"]), "refused: This machine has 99.0.0, but the update is not finished.");
+  }),
+);
+
+/** A workspace whose agent is done after `looks` looks. */
+const quietAfter = (looks: number, acts: string[]) => {
+  services();
+  let count = 0;
+  return {
+    status: () => Effect.succeed({ name: "demo", owned: true, container: "running", record: RECORD }),
+    prepare: () => Effect.sync(() => void acts.push("prepare")),
+    busy: () => Effect.sync(() => ((count += 1) > looks ? null : "A turn in demo is running.")),
+    start: () => Effect.sync(() => (acts.push(`start after ${count}`), { continuedFrom: null })),
+    release: () => Effect.sync(() => void acts.push(`release after ${count}`)),
+    docker: () => Effect.succeed("ready"),
+  };
+};
+
+it.live("--wait does it once no agent is busy, says what it waits for, and Ctrl-C changes nothing", () =>
+  Effect.gen(function* () {
+    put("home/machines.json", JSON.stringify({ server: { target: "server", command: at("roamspace") } }));
+    program("roamspace", `case "$1" in --version) echo "roamspace v${version}";; about) echo '{"lacks":[]}';; esac`);
+    const waiting = "Waiting until no agent in demo is busy. Ctrl-C ends that, and changes nothing.\n  A turn in demo is running.\n";
+    for (const [args, acts, says] of [
+      [["restart", "demo"], ["prepare", "start after 2"], "✓ demo is running here"],
+      [["release", "demo"], ["release after 2"], "✓ demo is saved and released."],
+      [["move", "demo", "server"], ["release after 2"], "✓ demo is running on server."],
+    ] as const) {
+      const did: string[] = [];
+      stand.host = quietAfter(1, did);
+      const shown = yield* run([...args, "--wait"]);
+      assert.include(shown, waiting);
+      assert.include(shown, says);
+      assert.deepStrictEqual(did, [...acts]);
+      did.length = 0;
+      stand.host = quietAfter(Infinity, did);
+      assert.isTrue(Option.isNone(yield* Effect.timeoutOption(run([...args, "--wait"]), "1 second")));
+      assert.deepStrictEqual(did.filter((one) => one !== "prepare"), []);
+    }
+    assert.include(yield* run(["restart", "demo", "--wait", "--interrupt"]), "refused: Use --wait or --interrupt, not both.");
+  }),
+);
+
+it.live("an update with --restart asks each machine for its restarts, and says how they went", () =>
+  Effect.gen(function* () {
+    const update = () => run(["update", "--yes", "--all", "--restart"]);
+    const answers = (first: string, then: string) => `restarts*--ask*) echo '${first}';; restarts*) echo '${then}';;`;
+    const program_ = (name: string, cases: string) => program(name, `case "$*" in *--version) echo "roamspace v99.0.0";; ${cases} esac`);
+    put("home/machines.json", JSON.stringify({ server: { target: "server", command: '"$HOME/.local/bin/roamspace"' } }));
+    // Copying the program there would replace it by the one from here.
+    program("bin/ssh", `case "$*" in *restarts*) exec sh -c "HOME=${at("there")}; \${@: -1}";; *--version) echo "roamspace v99.0.0";; *uname*) echo Linux x86_64;; *) cat > /dev/null;; esac`);
+    program_("roamspace", answers('[{"name":"demo","isDone":false}]', '[{"name":"demo","isDone":true}]'));
+    program_("there/.local/bin/roamspace", answers('[{"name":"lab","isDone":false}]', '[{"name":"lab","isDone":false,"problem":"No room."}]'));
+    const shown = yield* update();
+    assert.include(shown, "Restarting demo, lab, each as soon as no agent in it is busy.");
+    assert.include(shown, "✓ demo restarted.");
+    assert.include(shown, "\nRestarted: demo.\nrefused: Not restarted:\n  lab on server: No room.\n    Solve that. Then run on server: roamspace restart lab --wait");
+    // What the program on each machine answers.
+    stand.host = { ...quietAfter(0, []), local: Effect.succeed(["demo"]) };
+    assert.strictEqual(yield* run(["restarts", "--ask"]), '[{"name":"demo","isDone":false}]');
+    assert.deepInclude(JSON.parse(NodeFS.readFileSync(at("home/workspaces/demo/restart.json"), "utf8")), { epoch: 1, by: "update" });
+    assert.include(yield* run(["update", "--yes", "--restart"]), "refused: All your machines need the same version before a restart.");
   }),
 );
 
@@ -710,7 +771,8 @@ it.live("a move says each step, also those on the other machine", () =>
       "Checking if server can run demo…",
       "  Getting the save tool…",
       "Getting server ready…",
-      "✓ Saved. Starting on server…",
+      "✓ Saved.",
+      "Starting demo on server…",
       "  Getting the save…",
       `${again}  Getting the save… 50%`,
       "✓ demo is running on server.",
@@ -730,13 +792,12 @@ it.live("a move says each step, also those on the other machine", () =>
 it.live("a move works from any machine that reaches both", () =>
   Effect.gen(function* () {
     const what = threeMachines("office");
-    const move = (target: string, ...typed: string[]) => run(["move", "demo", target], { typed });
-    // With an option that only the other one has to know.
-    const shown = yield* move("server", "--later", "1h");
-    assert.include(shown, "\nStopping demo on office…\n✓ Saved. Starting on server…\n");
-    assert.deepStrictEqual(what(), ["office: --version", "server: --version", "server: about --for demo", "server: prepare own:1", "office: release demo --later 1h", "server: start demo"]);
+    const move = (target: string, ...more: string[]) => run(["move", "demo", target, ...more]);
+    const shown = yield* move("server", "--wait");
+    assert.include(shown, "\nStopping demo on office…\nStarting demo on server…\n");
+    assert.deepStrictEqual(what(), ["office: --version", "server: --version", "server: about --for demo", "server: prepare own:1", "office: release demo --wait", "server: start demo"]);
     put("fails", "office release");
-    assert.include(yield* move("server"), "refused: office answered: No, because.\nSolve that, and run this again.");
+    assert.include(yield* move("server"), "refused: demo did not move. Solve that, and run this again.");
     assert.strictEqual(what().at(-1), "office: release demo");
     put("fails", "server start");
     yield* move("server");

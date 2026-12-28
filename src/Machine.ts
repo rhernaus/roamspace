@@ -15,6 +15,7 @@ import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
+import * as Semaphore from "effect/Semaphore";
 import { HttpClient } from "effect/http";
 
 import packageJson from "../package.json" with { type: "json" };
@@ -28,6 +29,7 @@ import * as WorkspaceContents from "./Contents.ts";
 import type { WorkspaceRuns } from "./Contents.ts";
 import * as WorkspaceHost from "./Host.ts";
 import * as WorkspaceRecords from "./Records.ts";
+import { type Asked, makeRestarts } from "./restarts.ts";
 import * as Rentals from "./Rentals.ts";
 import { PREPARED_WITHIN_MS, type Rental } from "./Rentals.ts";
 import { type AgentPorts, answerAsk, endUnready, forbid, FREE, makeBudgetPort } from "./agents.ts";
@@ -160,7 +162,7 @@ const STORAGE_SERVICE = "roamspace-storage.service";
 const SLICE_UNIT = "[Unit]\nDescription=roamspace: the workspaces\n\n[Slice]\nMemoryMax=90%\n";
 const TIDY_EVERY = "1 hour";
 /** The questions that src/saved.ts answers. */
-const SAVED: ReadonlySet<string> = new Set(["save", "saves", "missing", "restore", "restored"]);
+const SAVED: ReadonlySet<string> = new Set(["save", "saves", "missing", "restore", "restored", "restart"]);
 const SHARE_IMAGES_EVERY_MS = 60_000;
 const SHARE_IMAGES_RETRY_MS = 2 * 60 * 60_000;
 const SUPERVISE_EVERY = "10 seconds";
@@ -247,6 +249,8 @@ export class WorkspaceMachine extends Context.Service<
       },
       WorkspaceSetupError
     >;
+    /** How the restarts of the workspaces that run here go. With `isNew`, it first asks the service to restart all of them, each once it is quiet. */
+    readonly restarts: (isNew: boolean) => Effect.Effect<ReadonlyArray<Asked>, WorkspaceSetupError | WorkspaceHost.WorkspaceHostError>;
     /** Checks a provider's key and keeps it on this machine. */
     readonly addCloud: (
       cloud: string,
@@ -409,6 +413,7 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
   };
   const asks = makeAsks(files.asks);
   const saveAsks = makeSaveNow(files.workspaces);
+  const restartAsks = makeRestarts(files.workspaces);
   const program = isSea()
     ? [process.execPath]
     : [process.execPath, path.resolve(process.argv[1] ?? "")];
@@ -1526,6 +1531,21 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
     return { hear: saveAsks.hear(name, id), forget: saveAsks.forget(name, id) };
   });
 
+  const restarts: WorkspaceMachine["Service"]["restarts"] = Effect.fn("WorkspaceMachine.restarts")(function* (isNew) {
+    const workspaces = yield* host;
+    const found: Array<Asked> = [];
+    for (const name of yield* workspaces.local) {
+      const { record, owned, silence } = yield* workspaces.status(name);
+      if (record === undefined) return yield* new WorkspaceSetupError({ detail: silence ?? "The storage does not answer." });
+      if (!owned || record?.state !== "active") continue;
+      if (isNew) yield* restartAsks.ask(name, record.epoch, "update").pipe(Effect.mapError(failed("")));
+      const restart = yield* restartAsks.read(name);
+      found.push({ name, isDone: restart === undefined, ...(restart?.waits === undefined ? {} : { waits: restart.waits }), ...(restart?.problem === undefined ? {} : { problem: restart.problem }) });
+    }
+    if (isNew && found.length > 0) yield* ensureService;
+    return found;
+  });
+
   /** Containers that are in it already get the limit at once. */
   const limitMemory = Effect.gen(function* () {
     const unit = path.join(NodeOS.homedir(), ".config/systemd/user", WorkspaceContainers.SLICE);
@@ -1570,6 +1590,7 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
       /** The workspace works, but not all of it. */
       docker: string | null;
       tendingDocker: boolean;
+      restarting: boolean;
     }
     const together = (...problems: ReadonlyArray<string | null>) => problems.filter((text) => text !== null).join(" ") || null;
     const progress = new Map<string, Progress>();
@@ -1645,6 +1666,7 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
         Effect.catchCause((cause) => Effect.logWarning(cause)),
         Effect.ensuring(Effect.sync(() => (state.tendingDocker = false))),
       );
+    const startOne = yield* Semaphore.make(1);
     const step = Effect.fn("WorkspaceMachine.step")(function* (name: string, state: Progress) {
       const now = yield* Clock.currentTimeMillis;
       const supervised = yield* workspaces.supervise(name);
@@ -1675,6 +1697,15 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
       if (!state.tendingDocker) {
         state.tendingDocker = true;
         yield* Effect.forkDetach(tendDocker(name, state));
+      }
+      if (!state.restarting && (yield* restartAsks.waits(name))) {
+        state.restarting = true;
+        yield* Effect.forkDetach(
+          Effect.ensuring(
+            restartAsks.carryOut(workspaces, name, startOne.withPermits(1)),
+            Effect.sync(() => (state.restarting = false)),
+          ),
+        );
       }
       if (state.savingSince === null && state.failures === 0)
         yield* report(name, state, null);
@@ -1836,6 +1867,7 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
           }
         }).pipe(Effect.ensuring(saveAsks.forget(name, id)));
       }),
+      restart: (name, epoch) => restartAsks.ask(name, epoch, "agent"),
       out: (name) => asks.folders(name).out,
     };
     yield* Effect.gen(function* () {
@@ -1919,6 +1951,7 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
           saves: null,
           docker: null,
           tendingDocker: false,
+          restarting: false,
         };
         progress.set(name, state);
         // A start or a stop can outlast the interval.
@@ -2036,6 +2069,7 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
     run,
     problem,
     saveNow,
+    restarts,
     addCloud,
     cloudNamed,
     budgets: budgetAt,

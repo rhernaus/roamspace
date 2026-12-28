@@ -42,6 +42,8 @@ Each one is a btrfs subvolume of your user, with three folders:
 - **The programs of roamspace and T3 Code** are in `/opt/roamspace`. Each machine has them once per version, and a workspace can
   only read them. So a new version arrives with a restart, whatever an agent changed. Older ones go with [their
   image](guide.md#make-room-on-a-machine), but not while a container uses them.
+- **A restart that waits** for busy agents, after `roamspace update --restart` or `workspace-restart`, is a small file beside the workspace.
+  The service of the machine that has it does the restart. So nobody has to stay connected, and it happens only once.
 - **The numbers of users** mean the same on each machine. The workspace's user is always 1000 inside, and your own user outside.
 - **A save** is a snapshot, which restic then uploads while the workspace goes on. It is as if the machine had lost power at that
   moment, and databases are made for that. restic runs as the root of your containers, who can read the files of all users in them,

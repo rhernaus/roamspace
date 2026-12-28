@@ -46,7 +46,7 @@ root() { if [ "$(id -u)" = 0 ]; then "$@"; else sudo -n "$@"; fi; }
 run() {
   local unit=${1%.service} verb=$2
   if [ ! -x "/etc/init.d/$unit" ]; then
-    echo "There is no systemd for the whole system here, and $unit has no script in /etc/init.d. Start its program yourself, or as a service of yours: systemd-run --user -d -E PATH <command>" >&2
+    echo "There is no systemd for the whole system here, and $unit has no script in /etc/init.d. Start its program yourself, or as a service of yours, with a unit in ~/.config/systemd/user" >&2
     return 5
   fi
   # Without this, that script calls systemctl, which is this one.
