@@ -10,6 +10,8 @@ import type { Command, HelpDoc } from "effect/cli";
 import { command } from "../src/cli.ts";
 
 const GUIDE = "docs/guide.md";
+const UPDATES = "docs/updates.md";
+const OLDER = "docs/older-versions.md";
 const DOCS = ["README.md", "image/agents.md", ...fs.readdirSync("docs").filter((name) => name.endsWith(".md")).map((name) => `docs/${name}`)];
 const read = (file: string) => fs.readFileSync(file, "utf8");
 
@@ -161,7 +163,7 @@ const wrongCommands = (file: string, text: string) =>
 
 it("each command in the docs exists, with its options", () => {
   // The notes for each version also tell what older ones had.
-  const now = (file: string) => (file === "docs/updates.md" ? read(file).split("\n## Notes for each version\n")[0]! : read(file));
+  const now = (file: string) => ([UPDATES, OLDER].includes(file) ? read(file).split("\n## Notes for each version\n")[0]! : read(file));
   assert.deepStrictEqual(DOCS.flatMap((file) => wrongCommands(file, now(file))), []);
   assert.isAbove(linesIn(read(GUIDE)).length, 50);
 });
@@ -184,6 +186,12 @@ it("each message in the known problems is still one that a program shows", () =>
   // What differs each time is a `…` there.
   assert.deepStrictEqual(messages.filter((message) => !programs.some((text) => message.split("…").every((part) => text.includes(part)))), []);
   assert.isAbove(messages.length, 10);
+});
+
+it("a link to the notes of a version still works after they moved", () => {
+  const moved = [...anchorsIn(read(OLDER))].filter((anchor) => anchor.startsWith("to-"));
+  assert.deepStrictEqual(moved.filter((anchor) => !read(UPDATES).includes(`<a id="${anchor}"></a>`)), []);
+  assert.include(moved, "to-0180");
 });
 
 it("each link to a file or a heading leads somewhere, also those that the programs show", () => {
