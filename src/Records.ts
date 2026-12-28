@@ -100,6 +100,8 @@ export class WorkspaceRecords extends Context.Service<
     ) => Effect.Effect<StoredRecord | undefined, StorageUnavailableError>;
     /** Of all workspaces in the bucket, also deleted ones. */
     readonly names: Effect.Effect<ReadonlyArray<string>, StorageUnavailableError>;
+    /** Of all that roamspace has in the bucket, in bytes: saves, images and records. */
+    readonly size: Effect.Effect<number, StorageUnavailableError>;
     /** Replaces the version `etag` names, or creates it when null. False when another write won. */
     readonly write: (
       name: string,
@@ -235,26 +237,39 @@ const make = Effect.fn("WorkspaceRecords.make")(function* (storage: WorkspaceSto
     return { record, etag: reply.etag };
   });
 
-  const names = Effect.gen(function* () {
+  /** What the bucket says of all that begins with this. With `isFlat`, a folder in it is one line, and not all that it has. */
+  const list = Effect.fn("WorkspaceRecords.list")(function* (prefix: string, isFlat: boolean) {
     const found: string[] = [];
     // A bucket gives 1,000 at a time.
     for (let token: string | undefined; ; ) {
       const url = new URL(`${storage.endpoint}/${storage.bucket}`);
       url.search = new URLSearchParams({
-        ...{ "list-type": "2", delimiter: "/", prefix: `${storage.prefix}/workspaces/` },
+        ...{ "list-type": "2", prefix, ...(isFlat ? { delimiter: "/" } : {}) },
         ...(token === undefined ? {} : { "continuation-token": token }),
       }).toString();
       const { status, text } = yield* request("GET", "", { url: url.toString() });
       if (status !== 200) return yield* new StorageUnavailableError({ detail: `HTTP ${status}`, rejected: false });
-      found.push(...[...text.matchAll(/\/workspaces\/([a-z0-9-]+)\.json<\/Key>/gu)].map(([, name]) => name!));
+      found.push(text);
       if (!/<IsTruncated>\s*true\s*</u.test(text)) return found;
       const next = /<NextContinuationToken>([^<]+)</u.exec(text)?.[1]?.replace(/&(amp|lt|gt|quot|apos|#\d+|#x[0-9a-f]+);/giu, (_, code: string) =>
         code.startsWith("#") ? String.fromCodePoint(Number(code.slice(1).replace(/^x/iu, "0x"))) : { amp: "&", lt: "<", gt: ">", quot: '"', apos: "'" }[code.toLowerCase()]!,
       );
       // Half a list would hide workspaces without a word.
-      if (next === undefined || next === token) return yield* new StorageUnavailableError({ detail: "its list of workspaces breaks off", rejected: false });
+      if (next === undefined || next === token) return yield* new StorageUnavailableError({ detail: "its list breaks off", rejected: false });
       token = next;
     }
+  });
+  const names = Effect.map(list(`${storage.prefix}/workspaces/`, true), (pages) =>
+    pages.flatMap((text) => [...text.matchAll(/\/workspaces\/([a-z0-9-]+)\.json<\/Key>/gu)].map(([, name]) => name!)),
+  );
+  const sizeIn = (pages: ReadonlyArray<string>) =>
+    pages.flatMap((text) => [...text.matchAll(/<Size>(\d+)<\/Size>/gu)]).reduce((sum, [, size]) => sum + Number(size), 0);
+  const size = Effect.gen(function* () {
+    const top = yield* list(`${storage.prefix}/`, true);
+    const folders = top.flatMap((text) => [...text.matchAll(/<CommonPrefixes>\s*<Prefix>([^<]+)</gu)].map(([, folder]) => folder!));
+    // The pages of one list come one after another. Each workspace has a folder of its own, so this takes as long as the largest.
+    const sizes = yield* Effect.forEach(folders, (folder) => Effect.map(list(folder, false), sizeIn), { concurrency: 10 });
+    return sizes.reduce((sum, one) => sum + one, sizeIn(top));
   });
 
   const write = Effect.fn("WorkspaceRecords.write")(function* (
@@ -312,6 +327,7 @@ const make = Effect.fn("WorkspaceRecords.make")(function* (storage: WorkspaceSto
   return WorkspaceRecords.of({
     read,
     names,
+    size,
     write,
     verify,
     reportLink: (machine, seconds) => link("PUT", reportKey(machine), seconds),

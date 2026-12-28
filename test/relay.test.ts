@@ -41,7 +41,6 @@ let review: (input: string) => Effect.Effect<string, { readonly message: string 
 /** What was said in each thread. */
 let threads: Record<string, ReadonlyArray<Said>>;
 let running: string | undefined;
-let isOld: boolean;
 /** How long the bucket takes to read and to write. */
 let slow = 0;
 /** Whether it goes down at the next write. */
@@ -74,7 +73,6 @@ const makeService = (waitMs = 20_000) =>
     waitMs,
     objects: bucketPorts,
     workspace: () => (down ? startOf({ record: undefined, owned: false }) : Effect.succeed(running)),
-    check: () => (isOld ? Effect.fail({ message: "still runs an older version" }) : Effect.void),
     review: (_, input) => review(input),
     chat: (_, thread) => (threads[thread] ? Effect.succeed(threads[thread]) : Effect.fail({ message: "no such thread" })),
   });
@@ -95,7 +93,7 @@ const messages = () => [...objects.keys()].filter((key) => !key.endsWith("/start
 beforeEach(() => {
   objects.clear();
   seen.length = 0;
-  [down, cut, isOld] = [false, false, false];
+  [down, cut] = [false, false];
   running = "w1";
   [slow, breaks] = [0, false];
   review = () => Effect.succeed(LOW);
@@ -139,10 +137,6 @@ it("starts only for a workspace that runs here, and keeps the code out of what o
   const none = (await answer({ command: "id", why: "x" })).text!;
   assert.match(none, /There is no session\. Only the user can start one\. .* on dev, they run `roamspace relay demo .* one line to paste .* short code/u);
   assert.isUndefined(await Effect.runPromise(relay.about("demo")));
-  // Before the owner logs in elsewhere for nothing.
-  isOld = true;
-  await start().then(() => assert.fail(), (error) => assert.match(String(error), /older version/u));
-  isOld = false;
   assert.strictEqual(objects.size, 0);
 
   // The reviewer and the owner have to see the same words.
@@ -280,15 +274,6 @@ it("the code is worth nothing once it was used, or after half an hour", async ()
   await start();
   objects.set(`relay/${session().id}/out`, answerOf(keysOf(given.code), 0, "hello\nAAAA\nroot\nbox01\n120\n"));
   assert.match((await answer({ command: "id", why: "x" })).text!, /a key that does not work/u);
-});
-
-it("a session of an older version is over, because its other side does not know the messages", async () => {
-  await start();
-  greet();
-  await tidy();
-  fs.rmSync(path.join(session().folder, "there.json"));
-  assert.match((await answer({ command: "id", why: "x" })).text!, /The session is over/u);
-  assert.isTrue(isClosed());
 });
 
 it("the reviewer judges by what the user wrote until now, and by nothing that an agent wrote", async () => {

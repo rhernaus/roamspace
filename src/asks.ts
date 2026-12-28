@@ -94,8 +94,6 @@ export interface Answer {
   };
   readonly status?: {
     readonly machine: string;
-    /** For the `away` of 0.7, which shows nothing else if this is not null. */
-    readonly rented: null;
     /** The extra machines of this workspace. */
     readonly used: ReadonlyArray<{
       readonly label: string;
@@ -106,7 +104,7 @@ export interface Answer {
     /** Why agents may not rent, or null if they may. */
     readonly closed: string | null;
     /** All where agents can rent. Those without `month` have no budget for this workspace. */
-    readonly providers?: ReadonlyArray<{
+    readonly providers: ReadonlyArray<{
       readonly cloud: string;
       /** Without this, it does not answer now. */
       readonly currency?: string;
@@ -123,14 +121,6 @@ export interface Answer {
     }>;
     /** What all providers together may still cost. */
     readonly total?: { readonly left: number; readonly month: number; readonly currency: string };
-    // The first provider, for the `away` of 0.13.
-    readonly currency?: string;
-    /** In millionths of the currency. */
-    readonly left?: number;
-    readonly month?: number;
-    readonly hours?: number;
-    readonly offers?: ReadonlyArray<Offer>;
-    readonly provider?: string | null;
     /** The owner's other machines. They are free, and need no budget. */
     readonly own?: ReadonlyArray<Offer>;
     /** Where commands with `--relay` go. */

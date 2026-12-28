@@ -120,6 +120,7 @@ const makeWorld = Effect.gen(function* () {
       Layer.succeed(WorkspaceRecords.WorkspaceRecords, {
         read: (name) => reach(Effect.sync(() => objects.get(name))),
         names: reach(Effect.sync(() => [...objects.keys()])),
+        size: Effect.succeed(0),
         write: (name, record, etag) =>
           reach(
             Effect.suspend(() => {

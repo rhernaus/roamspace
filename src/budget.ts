@@ -44,8 +44,8 @@ const Entry = Schema.Struct({
 export type Entry = typeof Entry.Type;
 
 const Budget = Schema.Struct({
-  /** One for each workspace whose agents may rent. */
-  policies: Schema.Array(Policy),
+  /** One for each workspace whose agents may rent. One that nobody set again since 0.6.1 has none: then nobody may. */
+  policies: Schema.Array(Policy).pipe(Schema.withDecodingDefaultKey(Effect.succeed([]))),
   rentals: Schema.Array(Entry),
 });
 export type Budget = typeof Budget.Type;
@@ -55,24 +55,6 @@ export type Cap = typeof Cap.Type;
 const Total = Schema.Struct({ caps: Schema.Array(Cap) });
 /** A cap adds up what providers cost, so it only works with those that have their prices in this. */
 export const CAP_CURRENCY = "$";
-/** Until 0.6.1, the workspaces shared one amount. */
-const Shared = Schema.Struct({
-  policy: Schema.NullOr(Schema.Struct({ ...Limits.fields, for: Schema.Array(Whose) })),
-  rentals: Schema.Array(Entry),
-});
-/** If others share it or spent some of it, the owner has to say again how much each may spend. */
-const renewed = (stored: Budget | typeof Shared.Type): Budget => {
-  if ("policies" in stored) return stored;
-  const { policy, rentals } = stored;
-  if (policy === null) return { policies: [], rentals };
-  const { for: whose, ...limits } = policy;
-  const [only] = whose;
-  const alone =
-    only !== undefined &&
-    whose.length === 1 &&
-    rentals.every(({ workspace }) => workspace === only.workspace);
-  return { policies: alone ? [{ ...only, ...limits }] : [], rentals };
-};
 
 /** What agents ask for. */
 export interface Wish extends Pick<Entry, "workspace" | "size" | "price" | "from"> {
@@ -184,22 +166,20 @@ export const makeBudgets = (records: SharedRecords, clouds: ReadonlyArray<string
       records,
       key: `budgets/${cloud}`,
       what: "budget",
-      schema: Schema.Union([Budget, Shared]),
+      schema: Budget,
       empty: { policies: [], rentals: [] },
       failed: (detail, refused, cause) => new BudgetError({ detail, refused, cause }),
     });
   const change = (cloud: string, now: number, next: (budget: Budget) => Budget | BudgetError) =>
-    budgetOf(cloud).change((stored) => {
-      const budget = renewed(stored);
+    budgetOf(cloud).change((budget) => {
       const changed = next(budget);
       if (changed instanceof BudgetError) return Effect.fail(changed);
-      // The old one would still count for a machine with an older version.
-      if (changed === budget && "policies" in stored) return Effect.succeed(stored);
+      if (changed === budget) return Effect.succeed(budget);
       const rentals = changed.rentals.filter(({ until }) => until > now - KEEP_MS);
       return Effect.succeed({ ...changed, rentals });
     });
 
-  const read = (cloud: string) => Effect.map(budgetOf(cloud).read, renewed);
+  const read = (cloud: string) => budgetOf(cloud).read;
   /** Undefined without a cap for this workspace. */
   const total = Effect.fn("budget.total")(function* (workspace: string) {
     const cap = (yield* caps.read).caps.find((one) => one.workspace === workspace);

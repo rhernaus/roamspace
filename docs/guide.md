@@ -191,7 +191,7 @@ roamspace move demo my-server
 - **Was it on that machine before?** Then only what differs from [the old copy there](#make-room-on-a-machine) is downloaded. The check compares
   the two first, which can take minutes for a large workspace. It goes on meanwhile.
 - **You can type it on any machine that reaches both** with `machine add`. To bring a workspace to the machine where you are, use
-  that one's own name. `save --now`, `restart` and `burst` also run on the machine that has the workspace, if this one reaches it.
+  that one's own name. `save`, `restart` and `burst` also run on the machine that has the workspace, if this one reaches it.
 - A move is refused while an agent works or waits for your answer, or while [its work in the background](updates.md#restart-while-an-agent-is-busy) runs.
   With `--wait`, it begins as soon as that is over. Running programs stop.
 - No SSH between the machines, and an S3 bucket? Set the other one up with
@@ -234,15 +234,14 @@ tar -c notes | ssh my-server '~/.local/bin/roamspace exec demo -- tar -x -C /sta
 
 Work goes on during a save: roamspace takes a snapshot of the workspace's disk, and uploads what changed.
 
-`roamspace save demo` shows until when the last save has your work, and any problem. If the storage cannot be reached, work goes
+`roamspace status` shows until when the last save of each workspace has your work, and any problem. If the storage cannot be reached, work goes
 on and saves resume later. From older saves, you can [get a file back](#get-a-file-or-folder-back), or [take the whole workspace
 back](#go-back-to-an-older-save) to one. [Which of them stay](#delete-old-saves) is your choice.
 
 **Every file is saved and moves,** wherever it is in the workspace, also sign-ins. Only `/tmp` is not. Most caches are there, so
 downloads and builds can take longer after a restart.
 
-**After a large copy,** `roamspace save demo --now` saves the workspace at once, and waits until a save that has all of it
-is done.
+**To save it now,** such as after a large copy, run `roamspace save demo`. It waits until a save that has all work is done.
 
 ### Get a file or folder back
 
@@ -355,7 +354,7 @@ another machine. So leave it where it is, and make new saves:
 
    ```sh
    systemctl --user start roamspace
-   roamspace save demo --now
+   roamspace save demo
    ```
 
 About ten minutes after its start, the service checks again as soon as no agent works, and the message goes. You can then delete the damaged saves. Damage often comes from a disk
@@ -516,7 +515,7 @@ rented machine by itself.
 | **It ends** | For agents: after an hour without a command, and after 12 hours at the latest. They can also end it with `away --stop my-server`, and then `away` gets none by itself for 12 hours. For your own `burst`: [as if rented](#rent-a-machine). For both, also if less than 5 GB of disk is free |
 | **They must reach each other** | Through Tailscale, or an address that you name with `--address` |
 
-All machines need the same roamspace version. `roamspace list` shows who uses a machine. Lending costs about 300,000
+All machines need the same roamspace version. `roamspace status` shows who uses a machine. Lending costs about 300,000
 small reads and 45,000 small writes in your bucket each month, if you use one.
 
 ### Rent a machine
@@ -869,10 +868,14 @@ agent asked for it.
 ## Check your machines
 
 ```sh
-roamspace status    # where each workspace runs, its last save and any problem. The same as `roamspace list`
+roamspace status    # all in one look, and if it is well. The same as `roamspace list`
 roamspace machine list    # what each machine can do, who uses it, and which workspaces it has
 roamspace doctor
 ```
+
+`status` shows where each workspace runs, its last save and any problem. If you have them, it also shows which machines lend and who uses them, and
+what agents may rent and spent this month. Then it says whether all is well with the workspaces, and how large the storage is. That last line can take some seconds
+with a lot of saves. Of a workspace on another machine, it only knows the last save: some problems, such as damaged saves, only show there. For one workspace only, use `roamspace status demo`.
 
 `doctor` checks this machine, each disk that roamspace uses, and the workspaces on it. Before `setup`, it says what the machine still needs. It changes nothing, and says what to do
 about each problem. Agents can run `workspace-doctor`. If saves fail, the last one is more than 20 minutes old, or the disk has less than

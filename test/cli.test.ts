@@ -36,6 +36,8 @@ vi.mock("../src/Host.ts", async (real) => {
 });
 const { command, version } = await import("../src/cli.ts");
 const { SERVER_VERSION } = await import("../src/ownStorage.ts");
+const { CLOUDS } = await import("../src/providers.ts");
+const { makeSaveNow } = await import("../src/saveNow.ts");
 
 const before = { path: process.env.PATH, home: process.env.HOME, execPath: process.execPath, argv: process.argv };
 let root = "";
@@ -119,8 +121,16 @@ const bucketOf = (objects: Map<string, string>) =>
       const { pathname, searchParams } = new URL(request.url);
       const reply = (status: number, text: string | null = "") => HttpClientResponse.fromWeb(request, new Response(text, { status, headers: { etag: etagOf(objects.get(pathname)) } }));
       const etagOf = (text = "") => `"${createHash("md5").update(text).digest("hex")}"`;
-      if (searchParams.has("list-type"))
-        return reply(200, [...objects.keys()].filter((key) => key.includes("/workspaces/")).map((key) => `<Key>${key}</Key>`).join(""));
+      if (searchParams.has("list-type")) {
+        const prefix = searchParams.get("prefix")!;
+        const all = [...objects].map(([key, text]) => [key.slice(pathname.length + 1), text.length] as const).filter(([key]) => key.startsWith(prefix));
+        const folderOf = (key: string) => (searchParams.has("delimiter") && key.includes("/", prefix.length) ? key.slice(0, key.indexOf("/", prefix.length) + 1) : undefined);
+        const folders = new Set(all.flatMap(([key]) => folderOf(key) ?? []));
+        return reply(200, [
+          ...all.flatMap(([key, size]) => (folderOf(key) === undefined ? [`<Contents><Key>${key}</Key><Size>${size}</Size></Contents>`] : [])),
+          ...[...folders].map((folder) => `<CommonPrefixes><Prefix>${folder}</Prefix></CommonPrefixes>`),
+        ].join(""));
+      }
       const found = objects.get(pathname);
       if (request.method === "GET") return found === undefined ? reply(404) : reply(200, found);
       if (request.method === "DELETE") return objects.delete(pathname), reply(204, null);
@@ -238,6 +248,97 @@ it.live("the status of one workspace asks for that one only, and says until when
     const silent = yield* run(["status", "demo"], { records: { demo: {} } });
     assert.include(silent, "the ownership record of demo is unreadable");
     assert.include(silent, "demo: the storage does not answer. Here: ");
+  }),
+);
+
+it.live("status also says who uses the machines that lend, what agents spent, how large the storage is, and if all is well", () =>
+  Effect.gen(function* () {
+    const objects = machines("/b/p");
+    program("bin/podman", `case "$*" in ps*) printf 'roamspace-c\\trunning\\n' ;; esac`);
+    const status = () => run(["status"], { bucket: bucketOf(objects) });
+    const after = (text: string) => text.split("\n").slice(text.split("\n").findIndex((line) => line.startsWith("Machines that lend:")));
+    const whose = { name: "demo", workspace: RECORD.workspace };
+    const rental = { ...whose, host: "home-pc", size: "small", price: 1, settled: true };
+    const policy = { ...whose, month: 5_000_000, sizes: ["small"], hours: 2 };
+    const day = 24 * 3_600_000;
+    objects.set("/b/p/budgets/boat.json", JSON.stringify({
+      policies: [policy],
+      rentals: [
+        { ...rental, machine: "one", from: Date.now(), until: Date.now(), cost: 1_200_000 },
+        { ...rental, machine: "two", from: Date.now() - 40 * day, until: Date.now() - 40 * day, cost: 3_000_000 },
+      ],
+    }));
+    objects.set("/b/p/budgets/aws.json", JSON.stringify({ policies: [policy], rentals: [] }));
+    objects.set("/b/p/budgets/total.json", JSON.stringify({ caps: [{ ...whose, month: 7_000_000 }] }));
+    objects.set("/b/p/saves-1/data/00/a", "x".repeat(3_000_000));
+    const lines = after(yield* status());
+    assert.match(lines[1]!, /^ {2}my-server: used by demo on home-pc until \d.* at the latest$/u);
+    assert.deepStrictEqual(lines.slice(2, -1), [
+      "  office-pc: nobody uses it",
+      "Agents may rent. Spent this month:",
+      `  demo: ${["$0.00 of $5.00 at aws", "$1.20 of $5.00 at boat"].sort((a, b) => Object.keys(CLOUDS).indexOf(a.split(" ").at(-1)!) - Object.keys(CLOUDS).indexOf(b.split(" ").at(-1)!)).join(", ")}, $1.20 of $7.00 at all together`,
+      "✓ All is well, as far as this machine knows. To check this machine too: roamspace doctor",
+      "  The workspaces on office-pc, attic-pc can have a problem that only shows with `roamspace status` there.",
+    ]);
+    assert.strictEqual(lines.at(-1), "The storage has 3.0 MB, with all saves.");
+
+    // One that is off, and one that is only busy.
+    const { lenders } = JSON.parse(objects.get("/b/p/lenders.json")!);
+    lenders["my-server"].at -= 20 * 60_000;
+    lenders["office-pc"].overloaded = true;
+    objects.set("/b/p/lenders.json", JSON.stringify({ lenders }));
+    const busy = after(yield* status());
+    assert.match(busy[1]!, /at the latest\. It takes no new work now: nothing was heard of it for 20 minutes$/u);
+    assert.strictEqual(busy[2], "  office-pc: nobody uses it. It takes no new work now: it is overloaded itself");
+
+    // The machine of one does not save anymore, and the other has a problem here.
+    objects.set("/b/p/workspaces/lab.json", JSON.stringify({ ...RECORD, machine: "office-pc", savedAt: new Date(Date.now() - 20 * 60_000).toISOString() }));
+    put("home/workspaces/demo/problem.json", JSON.stringify({ detail: "No room." }));
+    const wrong = yield* status();
+    assert.match(wrong, /^lab: on office-pc.*\n.*\n {2}problem: No newer save came from office-pc\. If that machine is on, run `roamspace status` there\.$/mu);
+    assert.include(wrong, "\n✗ Not all is well. Look above at: demo, lab.\n");
+    assert.notInclude(wrong, "✓");
+  }),
+);
+
+it.live("status is short for whoever lends and rents nothing, and never says that all is well if a workspace is down", () =>
+  Effect.gen(function* () {
+    const bucket = bucketOf(new Map([["/b/p/workspaces/demo.json", JSON.stringify(RECORD)]]));
+    const size = `The storage has ${JSON.stringify(RECORD).length} bytes, with all saves.`;
+    const down = (yield* run(["status"], { bucket })).split("\n");
+    assert.deepStrictEqual(down.slice(2), ["✗ Not all is well. Look above at: demo.", size]);
+    program("bin/podman", `case "$*" in ps*) printf 'roamspace-c\\trunning\\n' ;; esac`);
+    const well = (yield* run(["status"], { bucket })).split("\n");
+    assert.deepStrictEqual(well.slice(2), ["✓ All is well with your workspaces. To check this machine too: roamspace doctor", size]);
+    const silent = yield* run(["status"]);
+    assert.include(silent, "Not all is known, because the storage does not answer.");
+    assert.notInclude(silent, "All is well");
+  }),
+);
+
+it.live("save makes a save now, also with the --now of an older script", () =>
+  Effect.gen(function* () {
+    services();
+    const saves = makeSaveNow(at("home/workspaces"));
+    /** The service, which answers whoever asks. */
+    const service = Effect.gen(function* () {
+      for (;;) {
+        const asked = yield* saves.pending("demo");
+        if (asked.length > 0) yield* saves.answer("demo", asked, { until: Date.parse("2026-12-20T14:31:00Z"), problem: null });
+        yield* Effect.sleep("20 millis");
+      }
+    });
+    const save = (...args: string[]) => Effect.raceFirst(run(["save", "demo", ...args]), service) as Effect.Effect<string>;
+    const done = /^Saving demo\. .*\n✓ demo is saved, with the work until 20 Dec 2026/mu;
+    const plain = yield* save();
+    assert.match(plain, done);
+    assert.notInclude(plain, "--now");
+    const old = yield* save("--now");
+    assert.match(old, done);
+    assert.include(old, "--now is not needed anymore: `roamspace save demo` does the same.");
+    const records = { demo: { ...RECORD, state: "saved" } };
+    assert.match(yield* run(["save", "demo"], { records }), /^demo does not run, so there is nothing new to save\. Last save: work until \d/u);
+    assert.include(yield* run(["save", "demo"], { records: { demo: {} } }), "refused: demo was not saved. ");
   }),
 );
 
@@ -880,7 +981,7 @@ it.live("save, restart and burst run on the machine that has the workspace", () 
   Effect.gen(function* () {
     const what = threeMachines("server");
     const ssh = () => NodeFS.readFileSync(at("ssh"), "utf8").trim().split("\n").at(-1)!;
-    for (const args of [["save", "demo", "--now"], ["restart", "demo", "--interrupt"], ["burst", "demo"], ["burst", "demo", "--on", "my big one", "--hours", "2"], ["burst", "demo", "--stop"]]) {
+    for (const args of [["save", "demo"], ["restart", "demo", "--interrupt"], ["burst", "demo"], ["burst", "demo", "--on", "my big one", "--hours", "2"], ["burst", "demo", "--stop"]]) {
       assert.strictEqual(yield* run(args), "demo is on server, so this runs there.");
       assert.deepStrictEqual(what(), ["server: --version", `server: ${args.join(" ")}`]);
       assert.notInclude(ssh(), " -t ");
@@ -898,11 +999,11 @@ it.live("save, restart and burst run on the machine that has the workspace", () 
     what();
 
     process.env.FAKE_VERSION = "0.1.0";
-    assert.include(yield* run(["save", "demo", "--now"]), "refused: demo is on server. Run this there. From here, it does not work: Nothing changed, because server has roamspace 0.1.0");
+    assert.include(yield* run(["save", "demo"]), "refused: demo is on server. Run this there. From here, it does not work: Nothing changed, because server has roamspace 0.1.0");
     // One that was not added here.
     threeMachines("attic");
     what();
-    assert.include(yield* run(["save", "demo", "--now"]), "refused: demo is on attic. Run this there.");
+    assert.include(yield* run(["save", "demo"]), "refused: demo is on attic. Run this there.");
     assert.include(yield* run(["burst", "demo"], { bucket: bucketOf(new Map()) }), "It is on attic. Run this there.");
     // This one has it.
     threeMachines("home");

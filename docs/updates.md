@@ -4,7 +4,16 @@
 
 Do this on all machines at the same time. They all need the same version.
 
-**From 0.21.0 on,** read the notes, do step 2, and run this on the machine where you added the others. It does steps 3 and 4 on
+**From before 0.14.0, first update to 0.21.0,** on all machines. Newer versions cannot read all that such an old one wrote.
+
+1. Follow [this page as it was for 0.21.0](https://github.com/rhernaus/roamspace/blob/v0.21.0/docs/updates.md), with the notes for the versions
+   after yours. In its step 3, use `base=https://github.com/rhernaus/roamspace/releases/download/v0.21.0`, because `latest` is newer. Do not run
+   `roamspace update` yet, also where that page says so: it gets the newest version too.
+2. Restart each workspace once with `roamspace restart demo --wait`, or start it if it was released. Wait until `roamspace list` shows a save from after that.
+3. May agents rent? Set each budget again, with `roamspace cloud budget`.
+4. Go on below.
+
+**From 0.21.0 on,** read the notes, do step 2 below, and run this on the machine where you added the others. It does steps 3 and 4 below on
 all of them:
 
 ```sh
@@ -14,7 +23,7 @@ roamspace update --all --restart
 Each workspace restarts as soon as no agent in it is busy. At the end, it says which ones restarted, and what to do about the others. The
 machines restart them by themselves, so you can stop looking with Ctrl-C. In a script, add `--yes`.
 
-From 0.17.0 to 0.20.0, `roamspace update --all` does step 3 on all of them.
+From 0.17.0 to 0.20.0, `roamspace update --all` does step 3 below on all of them.
 
 1. Read [the notes](#notes-for-each-version) between your version and the new one. Some need a step before the update.
 2. End what is in use on other machines: `roamspace burst demo --stop`. Wait until `roamspace list` shows none.
@@ -155,21 +164,3 @@ can keep Docker, and needs no btrfs. So first look what each machine with worksp
 | **0.17.0** | The image is Ubuntu 26.04 instead of Debian 12, with Google Chrome instead of Chromium. Some things need a step from you. **Postgres** is version 18: write out a database in `/state` with `pg_dumpall` before the restart, and read it into a new one after. **Python** is 3.14: make virtual environments again that were made with the system's Python, and install `pip` packages again. The same goes for tools that `uv` installed with it: `uv tool upgrade --all --reinstall`. **The MySQL client** is that of MySQL, and not of MariaDB. **Your own image** must be made again. New: a workspace [updates itself](guide.md#automatic-updates), `roamspace update`, `roamspace doctor`, `roamspace status`, `roamspace screens` with a main screen, and `roamspace connect --ssh`. The screens of agents have a bar with a menu. `/tmp` is on the disk instead of in memory |
 | **0.16.0** | [Agents are root in their workspace](guide.md#what-agents-can-change), with `sudo`, and what they change in the system stays. Before, they could only install Debian packages. Read [what that means for your machine](how-it-works.md#root-and-screens) first. New: `--devices` for [the GPU and KVM](guide.md#gpu-and-virtual-machines). A machine with an older version drops that setting. Go, Bun and OpenCode are in the image, and a missing command says how to get it. Browsers use their own sandbox. All of this works after a restart of the workspace. [Your own image](guide.md#your-own-image) must be made again from the new one. `away --install` is gone: use `apt-get install`. |
 | **0.15.0** | You can [watch an agent's screen in T3 Code](guide.md#screens-for-agents), and take control there, without a VNC viewer. For that, restart each workspace once |
-| **0.14.0** | Agents can have [a budget at each provider](guide.md#rent-a-machine), and `--total` sets a maximum for all of them together. They see all providers and sizes in `away --status`. If a rental goes over the budget, they ask you with a card in the chat. For that, restart each workspace once. A machine with an older version ignores the maximum, so first update them all. `roamspace relay` now also counts your answer on a question card, and no longer takes the question on it for your words |
-| **0.13.1** | [Agents can rent](guide.md#rent-a-machine) from AWS too, within a budget. The smallest size there is now `c7i-flex.large` instead of `c7i.large`. It costs less, and also works on AWS's free plan |
-| **0.13.0** | [Each agent gets a screen of its own](guide.md#screens-for-agents), and [`apt-get install` works](guide.md#what-agents-can-change). Both after a restart of the workspace. The image is about 440 MB larger. With Docker before version 28, there are no screens. `roamspace burst` can also rent from AWS, Google Cloud, Hetzner and DigitalOcean, after `roamspace cloud add`. [Agents can rent](guide.md#rent-a-machine) from Google Cloud within a budget. The other three are only for you. AWS has not been tried with a real account yet. Nothing changes if you use only Boat. New: `roamspace exec demo -- <command>` [runs a command in a workspace](guide.md#bring-projects-and-threads-along) and waits out a save, and `roamspace save demo --now` saves at once and waits for it. A workspace can have [its own time zone](guide.md#time-zone), with `roamspace start demo --time-zone Europe/Amsterdam`. Until then, existing ones stay in UTC. A machine with an older version drops that setting. A save of a very large workspace can now hold it still for up to two minutes. Before, it failed after 30 seconds. With [btrfs](guide.md#a-disk-with-btrfs), which you set up once per machine, a save stops the workspace for a moment only. That avoids that T3 Code says "is reconnecting" during a save. A workspace whose files are gone, such as with a disk that is not mounted, does not start empty anymore. There is also a page about [bringing a large project along](import.md) |
-| **0.12.3** | Restart each workspace once. Until then, another machine that runs a command with `away --back` can write and delete files outside the project. A command that you refused in a `roamspace relay` session also needs your approval in later ones. A file that you cannot read no longer stops saves and moves. Two commands at the same time in one project: `away` could stop the second one with `ENOENT` |
-| **0.12.2** | T3 Code can update Claude Code and Codex in a workspace, after a restart. Before, that failed with `EACCES`. They are now in `/state/home/.local`, which makes saves about 320 MB larger. From then on, update them in T3 Code: a new roamspace version no longer does |
-| **0.12.1** | New workspaces start with T3 Code 0.1.18. An existing one keeps its release until you [update it](#t3-code-in-a-workspace) |
-| **0.12.0** | `roamspace relay` shows one line to paste, and a short code to type. On the other machine, you choose what needs your approval: every command, or only what you [did not ask for in the chat](guide.md#run-commands-where-only-you-can-log-in). Commands can be longer than one line. Restart each workspace once, and start open sessions again. An older `relay.sh` does not work with this version |
-| **0.11.0** | `roamspace burst demo` shows the extra machines of the workspace, and which ones it can get, with prices. Before, it rented one. That now needs `--size`. New: `roamspace restart demo`, and `roamspace save demo`, which shows the last save. `roamspace list` shows the workspaces of all your machines. In a workspace, `away --stop` is the new name of `away --stop-renting`, after a restart |
-| **0.10.0** | A copy on another machine gets the tools that you installed in the workspace with `mise use -g`. For that, first end what is in use on other machines, and restart the workspace |
-| **0.9.1** | Projects with a `rust-toolchain.toml` build on your other machines without extra steps. With `--docker`, tests that start their own containers find them. Both work after a restart of the workspace. Rust's `target` folders are not saved anymore, and do not move. Did you add rules to `/state/codex/AGENTS.md` before? Then replace the part above them once with `/etc/claude-code/CLAUDE.md`. From then on, it stays current |
-| **0.9.0** | Agents can ask for [commands where only you can log in](guide.md#run-commands-where-only-you-can-log-in), with `away --relay`. That works after a restart of the workspace |
-| **0.8.0** | A workspace can use several extra machines, and one that lends can help several workspaces. Machines with an older version do not see the new ones. `away` finds no extra machine until its workspace was restarted |
-| **0.7.0** | Each workspace has its own budget. Before you update, run `roamspace cloud budget boat --off`, and set the budget again when all machines are updated. `away` gets a machine that lends by itself if the workspace's own one is overloaded, and runs the project's Setup action in a new copy. What `--send` sends now stays there |
-| **0.6.1** | A machine that an agent rented is for all projects of the workspace. So first move a project that must not go to a provider to a workspace for which nobody rents |
-| **0.6.0** | Workspaces can use your other machines |
-| **0.5.0** | Agents can rent within a budget |
-| **0.4.0** | `burst` runs single commands on a rented machine, and does not move the workspace anymore. End rentals of 0.3.0 with 0.3.0. If `agents.env` has the token of a Claude subscription, replace it with an API key, or sign in inside the workspace |
-| **0.3.0** | Each workspace has its own place for saves, so the first save uploads everything once. Wait for that before you move a large workspace. After it, 0.2.0 can no longer save, start or fully delete the workspace |

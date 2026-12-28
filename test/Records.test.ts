@@ -94,3 +94,30 @@ it.effect("a missing bucket is not taken for another machine that was first", ()
     assert.isFalse(yield* records.writeShared("x", "{}", "etag"));
   }),
 );
+
+it.effect("adds up the size of all that the bucket has, one folder at a time", () =>
+  Effect.gen(function* () {
+    const sizes = (...all: number[]) => all.map((size) => `<Contents><Key>team/t3/x</Key><Size>${size}</Size></Contents>`).join("");
+    const pages: Record<string, string> = {
+      "team/t3/ /": `<Prefix>team/t3/</Prefix>${sizes(1)}<CommonPrefixes><Prefix>team/t3/saves-a/</Prefix></CommonPrefixes><CommonPrefixes><Prefix>team/t3/images/</Prefix></CommonPrefixes>`,
+      "team/t3/saves-a/ ": `<IsTruncated>true</IsTruncated><NextContinuationToken>next</NextContinuationToken>${sizes(10, 20)}`,
+      "team/t3/saves-a/ next": sizes(300),
+      "team/t3/images/ ": sizes(4_000_000_000),
+    };
+    const http = HttpClient.make((request) =>
+      Effect.sync(() => {
+        const { searchParams: asked } = new URL(request.url);
+        const page = pages[`${asked.get("prefix")} ${asked.get("delimiter") ?? asked.get("continuation-token") ?? ""}`];
+        return HttpClientResponse.fromWeb(request, new Response(page, { status: page === undefined ? 500 : 200 }));
+      }),
+    );
+    const { size } = yield* WorkspaceRecords.WorkspaceRecords.pipe(
+      Effect.provide(
+        WorkspaceRecords.layer(storage).pipe(
+          Layer.provide(Layer.mergeAll(Layer.succeed(HttpClient.HttpClient, http), NodeCrypto.layer)),
+        ),
+      ),
+    );
+    assert.strictEqual(yield* size, 4_000_000_331);
+  }),
+);

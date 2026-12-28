@@ -16,7 +16,7 @@ import * as WorkspaceMachine from "../src/Machine.ts";
 import * as ProcessRunner from "../src/ProcessRunner.ts";
 
 const rental = (cloud: string) => ({
-  ...{ name: "demo", workspace: "w", machine: "roamspace-1a2b3c4d", cloud, id: "1", until: 9e15, startBy: 9e15 },
+  ...{ name: "demo", label: "rented-small", workspace: "w", machine: "roamspace-1a2b3c4d", cloud, id: "1", until: 9e15, startBy: 9e15 },
   ...{ idleMs: 1, access: null, ending: false, stop: false, seenAt: 0, problem: null },
 });
 

@@ -202,7 +202,7 @@ export const describeErrors = (stderr: string): string => {
 const MISSING = 10;
 const LOCKED = 11;
 
-/** Which repository: the one that all workspaces shared before, or a workspace's own. */
+/** Which repository: the one that proves the save key, or a workspace's own. In the first, all workspaces had their saves before 0.3.0. */
 type Repository = "shared" | "images" | { readonly workspace: string };
 
 const Listed = Schema.Struct({
@@ -432,7 +432,7 @@ const make = Effect.fn("WorkspaceSaves.make")(function* (options: {
   });
   // A save never changes. "Not there" is asked again: restic also says it when it could not look.
   const known = new Map<string, { readonly whole: boolean; readonly bytes?: number | undefined }>();
-  /** Whether it has a whole disk, and how large it is. Undefined for one from before each workspace had its own repository. */
+  /** Whether it has a whole disk, and how large it is. Undefined if it is not there. */
   const lookAt = Effect.fn("WorkspaceSaves.lookAt")(function* (workspace: string, snapshot: string) {
     const [found] = known.has(snapshot) ? [] : yield* list({ workspace }, ["--", snapshot]);
     if (found !== undefined) known.set(snapshot, { whole: found.tags?.includes(WHOLE) === true, bytes: found.summary?.total_bytes_processed });
@@ -444,7 +444,7 @@ const make = Effect.fn("WorkspaceSaves.make")(function* (options: {
         yield* open({ workspace });
         opened.add(workspace);
       }
-      // One that is in the repository of before counts for nothing.
+      // One that is gone counts for nothing, such as after the owner set damaged saves aside. Restic would stop.
       const last = before === null ? undefined : yield* lookAt(workspace, before);
       const parent = last === undefined ? null : before;
       const output = yield* restic(
@@ -484,10 +484,14 @@ const make = Effect.fn("WorkspaceSaves.make")(function* (options: {
     directory: string,
   ) {
     const whole = (yield* lookAt(workspace, snapshot))?.whole;
-    const repository = whole === undefined ? "shared" : { workspace };
+    if (whole === undefined)
+      return yield* new SaveError({
+        operation: "restore",
+        detail: `save ${shortId(snapshot)} was not found in the storage. Try again. If it is from before roamspace 0.3.0, first start the workspace with 0.21.0, and wait until it is saved.`,
+      });
     // A machine that was lost while it deleted old saves left a lock behind.
-    yield* restic("restore", repository, ["restore", "--json", "--no-lock", "--delete", "--target", directory, "--", snapshot], { asRoot: whole === true, step: { text: "Getting the save" } });
-    return whole === true;
+    yield* restic("restore", { workspace }, ["restore", "--json", "--no-lock", "--delete", "--target", directory, "--", snapshot], { asRoot: whole, step: { text: "Getting the save" } });
+    return whole;
   });
 
   const isLive = ({ tags }: typeof Listed.Type) => tags?.includes(LIVE) === true;
@@ -596,6 +600,7 @@ const make = Effect.fn("WorkspaceSaves.make")(function* (options: {
     const operation = "delete the saves of";
     // The name is not enough: a newer workspace can have it.
     const forget = ["forget", "--quiet", "--tag", workspace, "--unsafe-allow-remove-all"];
+    // The older ones can still be there.
     for (const repository of [{ workspace }, "shared"] as const)
       yield* Effect.gen(function* () {
         yield* restic(operation, repository, forget);

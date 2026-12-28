@@ -72,7 +72,6 @@ const refuse = (detail: string) => new CloudError({ detail, refused: true });
 export const makePool = (records: SharedRecords) => {
   const shared = makeShared({
     records,
-    // Until 0.7.1 it was `pool`, with one loan for each machine.
     key: "lenders",
     what: "list of machines that lend",
     schema: Pool,
@@ -109,7 +108,8 @@ export const whyBusy = ({ overloaded, memoryGb }: Pick<Lender, "overloaded" | "m
     : memoryGb < LEAST_MEMORY_GB
       ? "it has too little free memory"
       : undefined;
-const whyNot = (lender: Lender, now: number): string | undefined => {
+/** Why workspaces cannot use it now. */
+export const whyNot = (lender: Lender, now: number): string | undefined => {
   const minutes = Math.floor((now - lender.at) / 60_000);
   if (now - lender.at > SILENT_MS) return `nothing was heard of it for ${minutes} minutes`;
   if (lender.version !== packageJson.version)

@@ -665,7 +665,7 @@ it.effect("says when nothing fits in the budget anymore", () =>
     const world = makeWorld();
     world.budget = { ...world.budget, policies: [{ ...world.budget.policies[0]!, month: PRICE - 1 }] };
     yield* world.start().ask({ at: 0, ask: "status" });
-    const reasons = Object.fromEntries(last(world).status!.offers!.map((one) => [one.size, one.unavailable]));
+    const reasons = Object.fromEntries(last(world).status!.providers[0]!.offers.map((one) => [one.size, one.unavailable]));
     assert.isNull(reasons.small);
     assert.include(reasons.default, "over the budget, so the user has to approve it");
     // They cannot do anything about this one.
@@ -1106,15 +1106,15 @@ it.effect("an agent rents from the provider that has the size, and sees all of t
     const status = Effect.map(service.ask({ at: 0, ask: "status" }), () => last(world).status!);
     let known = yield* status;
     assert.deepStrictEqual(
-      known.providers!.map(({ cloud, currency, left, offers }) => [cloud, currency, left, offers.map(({ size }) => size).join(" ")]),
+      known.providers.map(({ cloud, currency, left, offers }) => [cloud, currency, left, offers.map(({ size }) => size).join(" ")]),
       [
         ["c", "$", 5_000_000, "small default large odd"],
         ["d", "$", 5_000_000, "big"],
       ],
     );
     assert.deepStrictEqual(known.total, { left: 1_000_000, month: 1_000_000, currency: "$" });
-    // An older `away` still sees the first one.
-    assert.deepInclude(known, { closed: null, currency: "$", left: 5_000_000, hours: 2, provider: "5 hours are left" });
+    assert.isNull(known.closed);
+    assert.deepInclude(known.providers[0], { hours: 2, note: "5 hours are left" });
 
     yield* Effect.forkDetach(service.ask({ ...RENT, size: "big" }));
     yield* pass(world, service, MINUTE, true);
@@ -1124,22 +1124,22 @@ it.effect("an agent rents from the provider that has the size, and sees all of t
     assert.strictEqual(world.second.rentals.length, 1);
     known = yield* status;
     assert.strictEqual(known.total!.left, 1_000_000 - 10 * PRICE);
-    assert.deepStrictEqual(known.providers!.map(({ left }) => left), [5_000_000, 5_000_000 - 10 * PRICE]);
+    assert.deepStrictEqual(known.providers.map(({ left }) => left), [5_000_000, 5_000_000 - 10 * PRICE]);
 
     yield* service.ask({ ...RENT, size: "huge" });
     assert.include(last(world).text, "only these sizes: small (c), default (c), large (c), odd (c), big (d).");
-    // One without a budget is there too, and an older `away` sees one that agents can use.
+    // One without a budget is there too.
     const { budget } = world;
     world.budget = { policies: [], rentals: [] };
     known = yield* status;
-    assert.deepStrictEqual(known.providers!.map(({ cloud, month }) => [cloud, month]), [["c", undefined], ["d", 5_000_000]]);
-    assert.deepInclude(known, { closed: null, month: 5_000_000 });
+    assert.deepStrictEqual(known.providers.map(({ cloud, month }) => [cloud, month]), [["c", undefined], ["d", 5_000_000]]);
+    assert.isNull(known.closed);
     world.budget = budget;
     // One that does not answer does not hide the other one.
     world.others = {};
     known = yield* status;
     assert.isNull(known.closed);
-    assert.deepStrictEqual(known.providers!.map(({ currency, problem }) => [currency, problem]), [["$", undefined], [undefined, "down"]]);
+    assert.deepStrictEqual(known.providers.map(({ currency, problem }) => [currency, problem]), [["$", undefined], [undefined, "down"]]);
     yield* service.ask({ ...RENT, size: "big", another: true });
     assert.include(last(world).text, "d cannot be used now: down.");
   }),
@@ -1221,10 +1221,11 @@ it.effect("tells what there is, and only offers what the owner allows", () =>
     const status = Effect.map(service.ask({ at: 0, ask: "status" }), () => last(world).status!);
     world.budget = { ...world.budget, policies: [{ ...world.budget.policies[0]!, sizes: ["small"] }] };
     let known = yield* status;
-    assert.deepInclude(known, { machine: "home", used: [], closed: null, left: 5_000_000, hours: 2 });
-    assert.deepStrictEqual(known.offers!.map(({ size }) => size), ["small"]);
+    assert.deepInclude(known, { machine: "home", used: [], closed: null });
+    assert.deepInclude(known.providers[0], { left: 5_000_000, hours: 2 });
+    assert.deepStrictEqual(known.providers[0]!.offers.map(({ size }) => size), ["small"]);
     // What they may not rent, they can still suggest.
-    assert.deepStrictEqual(known.providers![0]!.others, ["default", "large", "odd"]);
+    assert.deepStrictEqual(known.providers[0]!.others, ["default", "large", "odd"]);
     yield* Effect.forkDetach(service.ask({ ...RENT, size: "small" }));
     yield* pass(world, service, 10 * MINUTE, true);
     known = yield* status;
@@ -1233,7 +1234,7 @@ it.effect("tells what there is, and only offers what the owner allows", () =>
     world.budget = { policies: [], rentals: [] };
     known = yield* status;
     assert.include(known.closed, "not allowed");
-    assert.strictEqual(known.offers!.length, 4);
+    assert.strictEqual(known.providers[0]!.offers.length, 4);
     world.providerDown = true;
     assert.strictEqual((yield* status).closed, "c cannot be used now: down.");
     // `away` does not wait as long as a slow provider can take.
