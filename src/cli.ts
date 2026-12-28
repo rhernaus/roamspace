@@ -37,7 +37,6 @@ import { type Save, shortId, sizeOf } from "./Saves.ts";
 import * as ProcessRunner from "./ProcessRunner.ts";
 import * as WorkspaceMachine from "./Machine.ts";
 import { WorkspaceStorage } from "./Records.ts";
-import { lineFor } from "./relay.ts";
 import { Asked, restartAll, whenQuiet } from "./restarts.ts";
 import { isStep, makeShow, step, Steps } from "./steps.ts";
 import { TESTED_T3 } from "./t3.ts";
@@ -1772,22 +1771,22 @@ const relayCommand = Command.make("relay", {
           if (session === undefined) return yield* Console.log(`There was no session for ${name} on this machine.`);
           const { there } = session;
           yield* Console.log(`You asked: ${session.goal}${there === undefined ? "" : `\nOn ${there.host}, as ${there.user}`}`);
-          for (const { command, risk, reason, decision, code, isAuto } of session.steps)
+          for (const { n, at, command, risk, reason, decision, code, isAuto } of session.steps)
             yield* Console.log(
               // The mark shows that a line is from the command.
-              `\n${command.replace(/^/gmu, "| ")}\n  Risk: ${risk}. ${reason}\n  ${isAuto ? "By itself, because you asked for it. " : ""}${decision === undefined ? `No answer yet${session.isAway ? ", as far as this machine knows. The storage cannot be reached now" : ""}` : DECISIONS[decision]}${code === undefined ? "" : `, exit code ${code}`}`,
+              `\n#${n}${at === undefined ? "" : `, ${new Date(at * 1000).toTimeString().slice(0, 5)}`}\n${command.replace(/^/gmu, "| ")}\n  Risk: ${risk}. ${reason}\n  ${isAuto ? "By itself, because you asked for it. " : ""}${decision === undefined ? `No answer yet${session.isAway ? ", as far as this machine knows. The storage cannot be reached now" : ""}` : DECISIONS[decision]}${code === undefined ? "" : `, exit code ${code}`}`,
             );
           return;
         }
         yield* machine.ensureService;
         if (problem !== null) yield* Console.log(`The other machine has to be on your tailnet. ${problem}\n`);
-        const { id, link, code, minutes, hours, unknown } = yield* relay.start(name, flags.request.value);
+        const { id, line, code, minutes, hours, unknown } = yield* relay.start(name, flags.request.value, relayScript);
         if (unknown !== undefined)
           yield* Console.log(
             `The session before this one is over. Nobody here knows whether its last command ran, so look on the other side:\n  ${unknown}\n`,
           );
         yield* Console.log(
-          `1. Paste this line on the other machine. It gets relay.sh, checks it, and starts it:\n\n${lineFor({ version, script: relayScript, link })}\n\n2. Type this code there. It works once, in the next ${minutes} minutes. Keep it to yourself until then:\n\n   ${code}\n\nWaiting for the other machine. Ctrl-C stops only this waiting.`,
+          `1. Paste this line on the other machine. It gets relay.sh, checks it, and starts it:\n\n${line}\n\n2. Type this code there. It works once, in the next ${minutes} minutes. Keep it to yourself until then:\n\n   ${code}\n\nWaiting for the other machine. Ctrl-C stops only this waiting.`,
         );
         const there = yield* relay.joined(name, id);
         if (there === undefined) return yield* usage("The code was not used in time, or this session is over. Run this again for a new one.");

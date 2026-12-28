@@ -624,7 +624,7 @@ time. A second AI compares it with what you asked in the chat.
 
 ![Seven steps: the agent asks roamspace for one command. roamspace uploads it to your storage, with what a second AI says about it. relay.sh, which you started on the other machine, fetches it. It runs if you asked for it, or if you allow it. relay.sh sends the output, by itself or if you say so. roamspace reads the answer, and tells the agent.](images/relay.svg)
 
-Is the network not yours? Then first show [`relay.sh`](https://github.com/rhernaus/roamspace/blob/main/relay.sh) to whoever manages it: one file of about 300 lines,
+Is the network not yours? Then first show [`relay.sh`](https://github.com/rhernaus/roamspace/blob/main/relay.sh) to whoever manages it: one file of about 470 lines,
 without installation or root. What you send goes to your storage and to the provider of your agent.
 
 1. **Start** on the machine that runs the workspace, in your own words, without accents:
@@ -633,38 +633,55 @@ without installation or root. What you send goes to your storage and to the prov
    roamspace relay demo "Find out why the disk is full. Change nothing yet."
    ```
 
-2. **Paste** the line that this shows on the other machine. It gets `relay.sh`, checks it, and starts it. Then **type**
+2. **Paste** the line that this shows on the other machine. It gets `relay.sh` from your storage, checks it, and starts it. Then **type**
    the code, such as `ABCDE-FGHJK`. It works once, within 30 minutes. The first machine then says that you are connected.
 
-3. **Choose** there what needs your approval:
+3. **Choose** there what may happen without you:
 
    ```text
-   What you did ask for:  [a] runs by itself   [e] asks me each time >
-   What commands print:   [a] goes to the agent by itself   [e] asks me each time >
+   [1] nothing
+   [2] what I asked for runs, and I look at the output
+   [3] that, and its output goes to the agent
    ```
 
 4. **Tell** an agent in `demo` what you want done there. It knows `away --relay`.
 
-**What you did not ask for always needs your approval**, whatever you chose. The agent then tells you so in the chat, and
-the other machine shows this, with a beep:
+**What you did not ask for always needs your approval**, whatever you chose. The other machine then beeps, and shows this:
 
 ```text
+ relay on box01 | *** NEEDS YOU *** 0:24                  until 19:33
+
+---- #8, 11:42 ----------------------------------------
 This needs your approval, because it may not be what you asked for.
 Agent says: free up space
 Risk:       *** HIGH *** This is not what you asked for. This empties the log.
 Command:    truncate -s 0 /var/log/shop/debug.log
-[yes] run   [n] refuse   [q] stop >
+
+[yes] run, then I look   [n] refuse, or n and why   [q] stop
+> n first make a copy
 ```
 
-| Key | What it does |
+You do not have to watch it. If a question there is open for 20 seconds, the agent tells you in the chat, also when it
+is about output.
+
+| Type, and press Enter | What it does |
 | --- | --- |
-| `y`, or `yes` if the risk is high or unknown | Runs it, and shows you the output |
-| `n` | Refuses it. You can tell the agent why |
-| `s` | Sends the output. Look for passwords and personal data first |
-| `x` | Keeps the output. The agent only hears the exit code |
-| Ctrl-C | Ends the command. From then on, everything needs your approval |
-| `c`, while it waits | Lets you choose again what needs your approval |
-| `q` | Ends the session |
+| `y`, or `yes` if the risk is high or unknown, or if it waited for more than 15 minutes | Runs it, and shows you the output |
+| `s`, at a command | Runs it, and sends the output before you look |
+| `s`, at the output | Sends it. Look for passwords and personal data first |
+| `h`, or `h password` | Hides each line with that text, and shows you the output again |
+| `x`, or `x only the last 20 lines please` | Keeps the output. The agent only hears the exit code, and why |
+| `n`, or `n first make a copy` | Refuses it. The agent hears why |
+| Only Enter | Shows the next page. It never runs or sends anything |
+| `a`, at long output | Goes to the end of it |
+
+| Press | What it does |
+| --- | --- |
+| Up, Down, Page Up and Page Down | Look back at what was there |
+| `c`, while it waits | Lets you choose again what may happen without you |
+| `p`, while it waits, or `p` and Enter at a question | Goes to the plain view, and back. That only prints lines, for a terminal that is slow or shows the other one badly. To start with it, first run `export RELAY_PLAIN=1` there |
+| Ctrl-C, while a command runs | Ends the command. From then on, everything needs your approval |
+| `q`, while it waits, or `q` and Enter at a question | Ends the session |
 
 `roamspace relay demo` shows what was asked, what the second AI said, and what you decided.
 
@@ -672,16 +689,16 @@ Command:    truncate -s 0 /var/log/shop/debug.log
   what you gave to `roamspace relay`. The last words count most. "Yes" agrees to what the agent proposed right before
   it, once, and to no more. Your answer on a question card counts too, and the question on it counts as the agent's
   words.
-- **A command that you asked for also runs by itself if its risk is high.** Is that not what you want? Choose `e`.
+- **A command that you asked for also runs by itself if its risk is high.** Is that not what you want? Choose `1`.
 - **The second AI can be wrong**, and it never sees output. It is Claude Code in the workspace, with your sign-in.
   Without a sign-in, everything needs your approval.
 - **If output goes to the agent by itself**, so does a password in it.
 - **A command has no terminal**, so `sudo` works only without a password. It ends after 120 seconds. For more, first run
   `export RELAY_LIMIT=600` there. The first 50,000 bytes of output are kept.
-- **Behind a web proxy**, first run `export https_proxy=http://proxy:3128` there. If that machine cannot reach GitHub,
-  copy `relay.sh` of the same roamspace version to it, and run only the last part of the line: `bash relay.sh '...'`.
+- **Behind a web proxy**, first run `export https_proxy=http://proxy:3128` there. The
+  line gets `relay.sh` from your storage, so that machine needs to reach nothing else.
 - **If your connection breaks**, your login on the jump host can go on, and so do `relay.sh` and the command. Look there
-  first.
+  first. Is `tmux` on the other machine? Start it before you paste the line. Then you can always come back, with `tmux attach`.
 - **The session ends** after 8 hours, when you start another one, and when the workspace stops, starts again or moves.
 - **The other machine** needs HTTPS to your [storage](#your-own-storage), bash 4.4, curl and openssl 1.1.1. It is tested on Rocky Linux 8 and
   Debian 12. It keeps a log in `~/relay.log`, or where `RELAY_LOG` says: every command, why it ran, and who allowed it.
