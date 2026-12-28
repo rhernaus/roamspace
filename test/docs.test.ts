@@ -14,7 +14,7 @@ const GUIDE = "docs/guide.md";
 const COMMANDS = "docs/commands.md";
 const UPDATES = "docs/updates.md";
 const OLDER = "docs/older-versions.md";
-const DOCS = ["README.md", "image/agents.md", ...fs.readdirSync("docs").filter((name) => name.endsWith(".md")).map((name) => `docs/${name}`)];
+const DOCS = ["README.md", "CONTRIBUTING.md", "image/agents.md", ...fs.readdirSync("docs").filter((name) => name.endsWith(".md")).map((name) => `docs/${name}`)];
 const read = (file: string) => fs.readFileSync(file, "utf8");
 
 interface Known {
@@ -196,6 +196,12 @@ it("each message in the known problems is still one that a program shows", () =>
   // What differs each time is a `…` there.
   assert.deepStrictEqual(messages.filter((message) => !programs.some((text) => message.split("…").every((part) => text.includes(part)))), []);
   assert.isAbove(messages.length, 10);
+});
+
+it("a report by an agent has the headings of the form", () => {
+  const [, ...labels] = [...read(".github/ISSUE_TEMPLATE/problem.yml").matchAll(/^ {6}label: (.+)$/gmu)].map(([, label]) => label!);
+  assert.include(read("docs/known-problems.md").replace(/\s+/gu, " "), `${labels.join(", ")}.`);
+  assert.include(labels, "What happened");
 });
 
 it("a link to the notes of a version still works after they moved", () => {
