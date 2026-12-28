@@ -7,6 +7,7 @@ import { isSea } from "node:sea";
 import * as Cache from "effect/Cache";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
+import * as Duration from "effect/Duration";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
@@ -37,7 +38,30 @@ import { makeApprovals } from "./approvals.ts";
 import { type Answer, makeAsks } from "./asks.ts";
 import { type Budget, type BudgetError, type Cap, type Limits, makeBudgets, type Policy, spentIn } from "./budget.ts";
 import { localImage } from "./image.ts";
+import {
+  busyIn,
+  closeStorage,
+  type Copied,
+  Copy,
+  CopyError,
+  type CopyState,
+  copyStorage,
+  decodePlaces,
+  forgetMove,
+  idOf,
+  isDue,
+  makeCopies,
+  movedTo,
+  openStorage,
+  placeOf,
+  PLACES,
+  readPlaces,
+  sayMoved,
+  type To,
+  writePlaces,
+} from "./copying.ts";
 import { type Lending, makeLender } from "./lending.ts";
+import { acquireLock } from "./lock.ts";
 import {
   isOnInternet,
   freePort,
@@ -142,6 +166,8 @@ export interface KnownMachines {
   readonly keeper: string | null;
   readonly accessKeyId: string;
   readonly machines: ReadonlyArray<KnownMachine>;
+  /** Not in that list: they had a workspace that is released now. The owner may have removed them. */
+  readonly earlier: ReadonlyArray<string>;
   /** Why some can be missing. */
   readonly missing: string | null;
 }
@@ -174,6 +200,8 @@ const SLOW_SAVE_MS = 15 * 60_000;
 /** Not at once: a service that starts again and again would do nothing else. */
 const THIN_FIRST = "10 minutes";
 const THIN_LOOK_EVERY = "5 minutes";
+const COPY_LOOK_EVERY = "5 minutes";
+const COPY_RETRY_MS = 60 * 60_000;
 
 /** This machine's part in the owner's pool: its settings, its service, and the other machines. */
 export class WorkspaceMachine extends Context.Service<
@@ -196,6 +224,10 @@ export class WorkspaceMachine extends Context.Service<
         readonly first: boolean;
         /** The folder with the storage, if this machine keeps it. */
         readonly keeps: string | null;
+        /** The storage is now what was the second copy that this machine made. */
+        readonly wasCopy: boolean;
+        /** Where this machine set the storage aside that it kept until now. */
+        readonly old: string | null;
       },
       | WorkspaceSetupError
       | WorkspaceRecords.StorageUnavailableError
@@ -232,6 +264,32 @@ export class WorkspaceMachine extends Context.Service<
     >;
     /** Takes a machine out of the lists. */
     readonly forgetMachine: (name: string) => Effect.Effect<void, WorkspaceSetupError | CloudError>;
+    /** Copies the storage: to this place, or to the one of the last time. Then also each night, if someone says so. */
+    readonly copy: (to: To | undefined, nightly: boolean) => Effect.Effect<Copied & CopyState, WorkspaceSetupError | CopyError>;
+    /**
+     * Copies the storage to this bucket, or to this machine, and then uses that. It asks `agree` when only the switch is left.
+     * If the storage is there already, it only does what an earlier try left. Gives the workspaces that have to be released first,
+     * or false if `agree` did.
+     */
+    readonly moveStorage: (
+      to: WorkspaceRecords.WorkspaceStorage | null,
+      /** Others have to reach it. */
+      isShared: boolean,
+      agree: Effect.Effect<boolean, WorkspaceSetupError>,
+    ) => Effect.Effect<
+      ReadonlyArray<string> | false | { readonly wasCopy: boolean; readonly old: string | null; /** The bucket that it was in until now. */ readonly bucket: string | null },
+      | WorkspaceSetupError
+      | CopyError
+      | WorkspaceRecords.StorageUnavailableError
+      | WorkspaceRecords.StorageUnsafeError
+      | WorkspaceSaves.SaveError
+    >;
+    /** Forgets that place, and leaves the files. Gives the place, or undefined if there was none. */
+    readonly stopCopy: Effect.Effect<string | undefined, WorkspaceSetupError | CopyError>;
+    /** The one that this machine makes, also without the storage. */
+    readonly ownCopy: Effect.Effect<CopyState | undefined, WorkspaceSetupError>;
+    /** Those of all machines. */
+    readonly copies: Effect.Effect<Readonly<Record<string, CopyState>>, WorkspaceSetupError | CopyError>;
     /** Whether this machine has API keys for the agents in new workspaces. */
     readonly hasApiKeys: Effect.Effect<boolean>;
     /** Null if machines outside the owner's network can reach the storage, and otherwise how to change that. */
@@ -417,6 +475,8 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
     asks: path.join(root, "asks"),
     relay: path.join(root, "relay"),
     lending: path.join(root, "lending.json"),
+    /** Where this machine makes the second copy. */
+    copy: path.join(root, "copy.json"),
   };
   const asks = makeAsks(files.asks);
   const saveAsks = makeSaveNow(files.workspaces);
@@ -632,24 +692,15 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
         })
       : Effect.void;
 
+  const at = ({ endpoint, bucket, prefix }: WorkspaceRecords.WorkspaceStorage) => [endpoint, bucket, prefix].join("/");
   const setup: WorkspaceMachine["Service"]["setup"] = Effect.fn("WorkspaceMachine.setup")(
     function* (invite) {
       yield* refuseSubscription(
         invite.login ?? (yield* Effect.orElseSucceed(fs.readFileString(files.login), () => "")),
       );
       const existing = yield* load(files.storage, WorkspaceRecords.WorkspaceStorage);
-      const at = (storage: WorkspaceRecords.WorkspaceStorage) =>
-        [storage.endpoint, storage.bucket, storage.prefix].join("/");
-      // The owner's own has a name that no other has, and can move to another machine.
-      const isSame = (one: WorkspaceRecords.WorkspaceStorage, other: WorkspaceRecords.WorkspaceStorage) =>
-        at(one) === at(other) || (one.own === true && other.own === true && one.bucket === other.bucket);
       const kept = yield* load(files.ownStorageKeys, OwnStorage);
-      // Local copies would lose the record they are fenced by.
       const named = invite.storage ?? (kept === undefined ? undefined : storageOf(kept));
-      if (existing !== undefined && named !== undefined && !isSame(existing, named))
-        return yield* new WorkspaceSetupError({
-          detail: `This machine already keeps its workspaces in ${at(existing)}. Changing the storage is not supported.`,
-        });
       const enrolled = yield* load(files.machine, Machine);
       // A rented one is new, and roamspace prepares it.
       if (enrolled === undefined && invite.rented !== true) {
@@ -680,7 +731,7 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
           detail: `Another of your machines is also named ${machine.name}. Give this one its own hostname, then try again.`,
         });
       const port = Effect.tryPromise({
-        try: freePort,
+        try: () => freePort(),
         catch: (cause) => failed("Could not start the storage.")(cause as Error),
       });
       const isHere = kept !== undefined && existing?.endpoint === storageOf(kept).endpoint;
@@ -729,6 +780,28 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
         return yield* new WorkspaceSetupError({
           detail: `The saves in ${files.ownStorage} only open with their own save key. Put it in a file, and try again with \`--save-key <file>\`.`,
         });
+      const isNew = invite.rented !== true && named !== undefined && !isBack && (existing === undefined || at(existing) !== at(named));
+      const places = isNew ? yield* placesAt(named, invite.storage === null) : undefined;
+      if (existing !== undefined && named !== undefined && isNew) {
+        // Local copies would lose the record they are fenced by.
+        if (idOf(existing) !== idOf(named) && places?.from.includes(idOf(existing)) !== true)
+          return yield* new WorkspaceSetupError({
+            detail: `This machine already keeps its workspaces in ${at(existing)}, and that is not a copy of it. Nothing changed. To take them there: roamspace storage move`,
+          });
+        // Or some machines would use the one, and others the other.
+        if (places?.copy) {
+          const old = yield* recordsAt(existing);
+          const hasMoved = Effect.map(movedTo(old), (to) => to !== undefined);
+          // One that was deleted or emptied answers too, but has no workspaces anymore.
+          const isGone = yield* Effect.orElseSucceed(Effect.flatMap(hasMoved, (moved) => (moved ? Effect.succeed(true) : Effect.map(old.names, ({ length }) => length === 0))), () => true);
+          if (!isGone)
+            return yield* new WorkspaceSetupError({
+              detail: "The storage of your workspaces still works, so this second copy cannot take its place. Nothing changed. To move there: roamspace storage move",
+            });
+        }
+      }
+      if (places?.copy?.until === null)
+        return yield* new WorkspaceSetupError({ detail: "This second copy was never complete, so it cannot be the storage. Nothing changed." });
       const saveKey =
         storedKey ?? invite.saveKey ?? (yield* makeSaveKey.pipe(Effect.provideContext(context)));
       if (storedKey === undefined) yield* storeText(files.saveKey, saveKey);
@@ -744,22 +817,25 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
         yield* store(files.ownStorageKeys, OwnStorage, own);
         yield* runStorage(own, Context.get(ports, WorkspaceContainers.WorkspaceContainers));
       }
+      const records = Context.get(ports, WorkspaceRecords.WorkspaceRecords);
       // A rented machine cannot write to the bucket.
-      if (invite.rented !== true)
-        yield* Context.get(ports, WorkspaceRecords.WorkspaceRecords).verify;
+      if (invite.rented !== true) yield* records.verify;
       yield* Context.get(ports, WorkspaceSaves.WorkspaceSaves).prepare.pipe(
         // A wrong one must not be in the way of the right one. The owner still has it.
         Effect.tapError(() =>
           storedKey === undefined && invite.saveKey !== null ? Effect.ignore(fs.remove(files.saveKey)) : Effect.void,
         ),
       );
+      // From now on, nobody may write over it.
+      if (places?.copy) yield* writePlaces(records.files, { ...places, copy: null });
       // Only with a new save key: whoever has one already has a setup, which goes on as it was.
       if (existing === undefined && invite.saveKey === null)
-        yield* makePolicy(Context.get(ports, WorkspaceRecords.WorkspaceRecords)).begin.pipe(
+        yield* makePolicy(records).begin.pipe(
           Effect.mapError((cause) => new WorkspaceSetupError({ detail: cause.message, cause })),
         );
-      // Another machine keeps it now. This older copy must never decide again who runs what. If this breaks off,
-      // nothing starts here until the machine is added again.
+      yield* store(files.storage, WorkspaceRecords.WorkspaceStorage, storage);
+      // Another place has it now. This older copy must never decide again who runs what. If this breaks off, the same command goes on.
+      let old: string | null = null;
       if (own === undefined && kept !== undefined) {
         yield* succeeds(["systemctl", "--user", "disable", "--now", STORAGE_SERVICE]);
         if (yield* succeeds(["systemctl", "--user", "is-active", STORAGE_SERVICE]))
@@ -767,18 +843,25 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
             detail: `The old storage on this machine does not stop. Run \`systemctl --user stop ${STORAGE_SERVICE}\`, and try again.`,
           });
         if (existing?.address !== undefined)
-          yield* succeeds(["tailscale", "serve", `--https=${portOf(existing.address)}`, "off"]);
-        yield* fs
-          .rename(files.ownStorage, `${files.ownStorage}-until-${yield* Clock.currentTimeMillis}`)
-          .pipe(Effect.mapError(failed(`Could not set ${files.ownStorage} aside.`)));
+          yield* unshare(existing.address);
+        old = `${files.ownStorage}-until-${yield* Clock.currentTimeMillis}`;
+        yield* fs.rename(files.ownStorage, old).pipe(Effect.mapError(failed(`Could not set ${files.ownStorage} aside.`)));
       }
       if (invite.images !== undefined)
         yield* store(files.images, WorkspaceSaves.ImagesAccess, invite.images);
       if (invite.login !== null) yield* storeText(files.login, invite.login);
       else if (!(yield* fs.exists(files.login).pipe(Effect.orElseSucceed(() => false))))
         yield* storeText(files.login, "");
-      yield* store(files.storage, WorkspaceRecords.WorkspaceStorage, storage);
       yield* store(files.machine, Machine, machine);
+      const copy = isNew ? yield* load(files.copy, Copy) : undefined;
+      // A folder that is gone was moved to where this machine keeps the storage. Without that, its disk can just be away.
+      const wasCopy =
+        copy !== undefined &&
+        ("storage" in copy.to
+          ? at(copy.to.storage) === at(storage)
+          : own !== undefined && (!NodeFS.existsSync(copy.to.folder) || NodeFS.realpathSync(copy.to.folder) === NodeFS.realpathSync(files.ownStorage)));
+      if (wasCopy) yield* Effect.ignore(fs.remove(files.copy));
+      if (copy !== undefined) yield* Effect.ignore(makeCopies(records).set(machine.name, wasCopy ? undefined : copy.state));
       // A running service keeps the settings it started with.
       if (
         (yield* succeeds(["systemctl", "--user", "is-active", SERVICE])) &&
@@ -789,10 +872,21 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
         });
       return {
         ...{ name: machine.name, saveKey, first: existing === undefined },
-        keeps: own === undefined ? null : files.ownStorage,
+        ...{ keeps: own === undefined ? null : files.ownStorage, wasCopy, old },
       };
     },
   );
+
+  const recordsAt = (storage: WorkspaceRecords.WorkspaceStorage) =>
+    Layer.build(WorkspaceRecords.layer(storage)).pipe(Effect.provideContext(context), Effect.scoped, Effect.map(Context.get(WorkspaceRecords.WorkspaceRecords)));
+  /** What a storage says about where it came from. One in the folder here does not run yet, but its server keeps each file as it is. */
+  const placesAt = Effect.fn("WorkspaceMachine.placesAt")(function* (storage: WorkspaceRecords.WorkspaceStorage, isHere: boolean) {
+    if (!isHere) return yield* Effect.mapError(readPlaces((yield* recordsAt(storage)).files), (cause) =>
+        new WorkspaceSetupError({ detail: cause._tag === "CopyError" ? cause.detail : `${storage.bucket} at ${new URL(storage.endpoint).host} does not work (${cause.detail}). Nothing changed.`, cause }));
+    const file = path.join(files.ownStorage, "data", storage.bucket, storage.prefix, PLACES);
+    if (!(yield* Effect.orElseSucceed(fs.exists(file), () => false))) return undefined;
+    return yield* Effect.mapError(Effect.flatMap(fs.readFileString(file), decodePlaces), failed(`Could not read ${file}.`));
+  });
 
   const peers = Effect.map(load(files.peers, Peers), (stored) => stored ?? {});
   const invite = Effect.fn("WorkspaceMachine.invite")(function* (
@@ -839,7 +933,9 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
       storage.own !== true ? null : (yield* keptHere) !== undefined ? machine.name : new URL(storage.endpoint).hostname.split(".")[0]!;
     // An address has no capitals, and the name of a machine can.
     if (keeper !== null && ![...names].some((name) => name.toLowerCase() === keeper.toLowerCase())) names.add(keeper);
+    const earlier = new Set(workspaces.flatMap(({ record }) => (record != null && !names.has(record.machine) ? [record.machine] : [])));
     return {
+      earlier: [...earlier],
       here: machine.name,
       keeper,
       accessKeyId: storage.accessKeyId,
@@ -862,7 +958,9 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
   const forgetMachine = Effect.fn("WorkspaceMachine.forgetMachine")(function* (name: string) {
     const { [name]: gone, ...others } = yield* peers;
     if (gone !== undefined) yield* store(files.peers, Peers, others);
-    yield* poolOf(yield* built).change(name, () => undefined);
+    const ports = yield* built;
+    yield* poolOf(ports).change(name, () => undefined);
+    yield* Effect.ignore(makeCopies(Context.get(ports, WorkspaceRecords.WorkspaceRecords)).set(name, undefined));
   });
 
   /** Installs a user service, starts it, and restarts it if its text changed. */
@@ -932,19 +1030,19 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
         "RestartSec=2",
       ],
     });
-    // It needs a moment to start. Without a key it refuses, which is an answer too.
-    yield* HttpClient.get(storageOf(own).endpoint).pipe(
-      Effect.timeout("5 seconds"),
-      Effect.retry({ times: 20, schedule: Schedule.spaced("500 millis") }),
-      Effect.provideContext(context),
-      Effect.mapError(
-        () =>
-          new WorkspaceSetupError({
-            detail: `The storage on this machine does not answer. See \`journalctl --user -u ${STORAGE_SERVICE}\`.`,
-          }),
-      ),
+    yield* answersAt(
+      storageOf(own).endpoint,
+      () => new WorkspaceSetupError({ detail: `The storage on this machine does not answer. See \`journalctl --user -u ${STORAGE_SERVICE}\`.` }),
     );
   });
+  /** It needs a moment to start. Without a key it refuses, which is an answer too. */
+  const answersAt = <E>(endpoint: string, silent: () => E) =>
+    HttpClient.get(endpoint).pipe(
+      Effect.timeout("5 seconds"),
+      Effect.retry({ schedule: Schedule.spaced("500 millis").pipe(Schedule.upTo({ duration: "5 minutes" })) }),
+      Effect.provideContext(context),
+      Effect.mapError(silent),
+    );
 
   /** Its keys, if this machine keeps the storage. A copied folder only counts after `setup`. */
   const keptHere = Effect.gen(function* () {
@@ -986,7 +1084,7 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
     });
   });
 
-  const lookAtServe = (own: OwnStorage) =>
+  const lookAtServe = (own: Pick<OwnStorage, "port">) =>
     runner.run({ command: "tailscale", args: ["serve", "status", "--json"], timeout: "10 seconds" }).pipe(
       Effect.flatMap(({ code, stdout }) =>
         code === 0 ? Effect.try(() => readServe(stdout, own.port)) : Effect.fail(undefined),
@@ -995,16 +1093,13 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
         () =>
           new WorkspaceSetupError({
             detail:
-              "Your workspaces are stored on this machine, and others reach that over Tailscale, which does not work here. Set it up on all of them, and try again.",
+              "Other machines reach the storage on this one over Tailscale, which does not work here. Set it up on all of them, and try again.",
           }),
       ),
     );
 
-  /** Gives the storage that runs here an address on the tailnet, unless it has one. Any other storage has its own. */
-  const shareStorage = Effect.gen(function* () {
-    const { storage } = yield* configured;
-    const own = yield* keptHere;
-    if (own === undefined) return storage;
+  /** Gives what listens on this port an address on the tailnet, unless it has one. */
+  const sharePort = Effect.fn("WorkspaceMachine.sharePort")(function* (own: Pick<OwnStorage, "port">) {
     const refuse = (detail: string) => new WorkspaceSetupError({ detail });
     const look = lookAtServe(own);
     let { address, free } = yield* look;
@@ -1022,10 +1117,195 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
       // Tailscale gets a certificate at the first request, which can take longer than others wait.
       yield* Effect.ignore(Effect.timeout(Effect.provideContext(HttpClient.get(address), context), "1 minute"));
     }
+    return address;
+  });
+  const unshare = (address: string) => succeeds(["tailscale", "serve", `--https=${portOf(address)}`, "off"]);
+  /** Lets other machines reach the storage, if it runs here. Any other storage has an address of its own. */
+  const shareStorage = Effect.gen(function* () {
+    const { storage } = yield* configured;
+    const own = yield* keptHere;
+    if (own === undefined) return storage;
+    const address = yield* sharePort(own);
     const shared = { ...storage, address };
     if (storage.address !== address) yield* store(files.storage, WorkspaceRecords.WorkspaceStorage, shared);
     return shared;
   });
+
+  /**
+   * Runs the server for the storage in another folder, as long as the scope lasts. Its key is new each time, so nobody else has
+   * it. A new folder gets `bucket` as the name of what it keeps.
+   */
+  const serveFolder = Effect.fn("WorkspaceMachine.serveFolder")(function* (folder: string, isNew: boolean, bucket: string | undefined) {
+    const refuse = (detail: string) => new CopyError({ detail });
+    const [keys, data] = [path.join(folder, "keys.json"), path.join(folder, "data")];
+    const found = yield* load(keys, OwnStorage);
+    if (found === undefined) {
+      if (!isNew) return yield* refuse(`${folder} is not there. Is its disk connected?`);
+      if (!NodeFS.existsSync(path.dirname(folder))) return yield* refuse(`There is no folder ${path.dirname(folder)}. Is its disk connected?`);
+      if (NodeFS.existsSync(folder) && NodeFS.readdirSync(folder).some((name) => name !== "data")) return yield* refuse(`${folder} has other files. Name a new folder in it.`);
+    }
+    // Also through a link.
+    if ((yield* keptHere) !== undefined && NodeFS.existsSync(folder) && NodeFS.realpathSync(folder) === NodeFS.realpathSync(files.ownStorage))
+      return yield* refuse(`${folder} is the storage itself.`);
+    const { storage } = yield* configured;
+    const port = yield* Effect.tryPromise({
+      // Not the one of the storage here, also while that is off: `setup` knows by it which of the two a folder is.
+      try: () => freePort(Number(new URL(storage.endpoint).port)),
+      catch: (cause) => failed("Could not start the storage of the copy.")(cause as Error),
+    });
+    const fresh = makeOwnStorage(port);
+    const own: OwnStorage = { ...withNewKey(found ?? fresh), port, bucket: found?.bucket ?? bucket ?? fresh.bucket };
+    const here = path.join(files.ownStorage, `versitygw-${SERVER_VERSION}`);
+    const binary = NodeFS.existsSync(here) ? here : path.join(root, path.basename(here));
+    yield* installTool(fs, Context.get(yield* built, WorkspaceContainers.WorkspaceContainers), { name: "the storage server", image: SERVER_IMAGE, source: SERVER_PATH, binary }).pipe(
+      Effect.andThen(fs.makeDirectory(path.join(data, own.bucket), { recursive: true, mode: 0o700 })),
+      Effect.mapError(failed(`Could not use ${folder}.`)),
+    );
+    const server = yield* Effect.forkScoped(
+      runner.run({
+        ...{ command: binary, args: serverArgs(own, data), timeout: Duration.infinity },
+        env: Object.fromEntries(serverSettings(own).trim().split("\n").map((line) => line.split("=") as [string, string])),
+      }),
+    );
+    const ended = Effect.matchEffect(Fiber.join(server), {
+      onSuccess: ({ stdout, stderr }) => {
+        const why = `${stderr}\n${stdout}`.trim();
+        return refuse(
+          /xattr/iu.test(why)
+            ? `The disk of ${folder} cannot keep the storage, because its file system has no extended attributes, as with exFAT and FAT. Use one with ext4 or btrfs.`
+            : `The storage of the copy did not start: ${why.slice(-400)}`,
+        );
+      },
+      onFailure: ({ message }) => refuse(`The storage of the copy did not start. ${message}`),
+    });
+    yield* Effect.raceFirst(answersAt(storageOf(own).endpoint, () => refuse("The storage of the copy does not answer.")), ended);
+    yield* store(keys, OwnStorage, own);
+    return storageOf(own);
+  });
+
+  /** Gets a place ready for a copy. Then `copyNow` can run more than once, as long as the scope lasts. */
+  const openPlace = Effect.fn("WorkspaceMachine.openPlace")(function* (to: To, isNew: boolean, mustVerify: boolean) {
+    const { storage } = yield* configured;
+    const from = Context.get(yield* built, WorkspaceRecords.WorkspaceRecords);
+    const isFolder = "folder" in to;
+    if (!isFolder && idOf(to.storage) === idOf(storage)) return yield* new CopyError({ detail: `${placeOf(to)} is the storage itself.` });
+    const place = isFolder ? yield* serveFolder(to.folder, isNew, storage.own === true ? storage.bucket : undefined) : to.storage;
+    const target = yield* recordsAt(place);
+    // It has to be able to take the place of the storage.
+    if (mustVerify) yield* Effect.mapError(target.verify, (cause) => new CopyError({ detail: `${placeOf(to)} cannot keep the storage: ${cause.detail}`, cause }));
+    const copyNow = Effect.fnUntraced(function* (isKnown: boolean, begin?: Effect.Effect<void, CopyError>) {
+      return yield* copyStorage({
+        ...{ from, to: target, source: idOf(storage), isKnown: isKnown || (isFolder && idOf(place) === idOf(storage)) },
+        ...(isFolder ? { room: (yield* Effect.flatMap(contents, (one) => one.disk(to.folder))).free } : {}),
+        ...(begin === undefined ? {} : { begin }),
+      });
+    });
+    return { place, target, copyNow };
+  });
+  /** Only one copy at a time on this machine. */
+  const aloneCopying = <A, E>(work: Effect.Effect<A, E>) =>
+    Effect.acquireUseRelease(
+      Effect.suspend(() => {
+        let tries = 0;
+        // One of a program that ended goes at the first try.
+        const waitForRetry = async () => {
+          if ((tries += 1) > 5) throw new Error("busy");
+        };
+        return Effect.tryPromise({ try: () => acquireLock(files.copy, { waitForRetry }), catch: (cause) => new CopyError({ detail: "This machine makes a copy now already. Try again when it is done.", cause }) });
+      }),
+      () => work,
+      (release) => Effect.ignore(Effect.try(release)),
+    );
+
+  const copy = Effect.fn("WorkspaceMachine.copy")(function* (asked: To | undefined, nightly: boolean) {
+    const { machine } = yield* configured;
+    const last = yield* load(files.copy, Copy);
+    const to = asked ?? last?.to;
+    if (to === undefined) return yield* new CopyError({ detail: "Say where, with --to <folder> or --storage <file>." });
+    const isNew = last === undefined || placeOf(last.to) !== placeOf(to);
+    const start: CopyState = { until: null, problem: null, ...(isNew ? {} : last.state), place: placeOf(to), nightly: nightly || (!isNew && last.state.nightly) };
+    const from = Context.get(yield* built, WorkspaceRecords.WorkspaceRecords);
+    /** This machine knows it too, for when the storage is gone. */
+    const tell = (state: CopyState) =>
+      Effect.andThen(store(files.copy, Copy, { to, state }), Effect.ignore(makeCopies(from).set(machine.name, state)));
+    const work = Effect.gen(function* () {
+      const moved = yield* movedTo(from);
+      if (moved !== undefined) return yield* new CopyError({ detail: sayMoved(moved) });
+      const { copyNow } = yield* openPlace(to, isNew, asked !== undefined);
+      // From here on, `roamspace storage copy` goes on with it.
+      return yield* copyNow(false, Effect.mapError(store(files.copy, Copy, { to, state: start }), (cause) => new CopyError({ detail: cause.message, cause })));
+    }).pipe(
+      Effect.scoped,
+      Effect.mapError((cause) => (cause._tag === "WorkspaceSetupError" || cause._tag === "CopyError" ? cause : failed("The copy is not made.")(cause))),
+      Effect.tapError(({ message }) =>
+        // One that never began changes nothing.
+        Effect.flatMap(load(files.copy, Copy), (now) => (now !== undefined && placeOf(now.to) === placeOf(to) ? tell({ ...now.state, problem: message }) : Effect.void)),
+      ),
+    );
+    const copied = yield* aloneCopying(work);
+    const { problems } = copied;
+    const state = { ...start, ...(problems.length === 0 ? { until: copied.until, problem: null } : { problem: problems.join(" ") }) };
+    yield* tell(state);
+    return { ...copied, ...state, until: copied.until };
+  });
+  const moveStorage: WorkspaceMachine["Service"]["moveStorage"] = Effect.fn("WorkspaceMachine.moveStorage")(function* (asked, isShared, agree) {
+    const { machine, storage } = yield* configured;
+    const use = setup({ storage: asked, saveKey: null, login: null, dns: [], taken: [] });
+    if (asked === null ? (yield* keptHere) !== undefined : idOf(asked) === idOf(storage)) return { ...(yield* use), bucket: null };
+    const from = Context.get(yield* built, WorkspaceRecords.WorkspaceRecords);
+    const to = asked === null ? machine.name : placeOf({ storage: asked });
+    const before = yield* movedTo(from);
+    // Another machine did that, and this one missed it.
+    if (before !== undefined && before !== to) return yield* new CopyError({ detail: sayMoved(before) });
+    let isClosed = before !== undefined;
+    const work = Effect.gen(function* () {
+      const { place, target, copyNow } = yield* openPlace(asked === null ? { folder: files.ownStorage } : { storage: asked }, true, true);
+      // Before all else, because later is too late. `setup` gives the storage the same port, or a new address if that is taken.
+      if (asked === null && isShared) yield* sharePort({ port: Number(new URL(place.endpoint).port) });
+      const places = yield* readPlaces(target.files);
+      // An earlier try, or another machine, only left the last step.
+      if (before !== undefined && places?.copy === null && places.from.includes(idOf(storage))) {
+        isClosed = false;
+        return true;
+      }
+      const wasUsed = (yield* movedTo(target)) !== undefined;
+      const copyAll = Effect.flatMap(copyNow(wasUsed), ({ problems }) => (problems.length === 0 ? Effect.void : new CopyError({ detail: problems.join("\n") })));
+      yield* copyAll;
+      const busy = yield* busyIn(from);
+      if (busy.length > 0) return busy;
+      if (!(yield* agree)) return false;
+      isClosed = true;
+      yield* closeStorage(from, to);
+      yield* copyAll;
+      // The storage was there before, and closed.
+      yield* forgetMove(target);
+      return true;
+    }).pipe(
+      Effect.scoped,
+      Effect.mapError((cause) =>
+        cause._tag === "CopyError" ? new CopyError({ detail: `Nothing moved. ${cause.detail}`, cause }) : cause._tag === "WorkspaceContentsError" ? failed("Nothing moved.")(cause) : cause,
+      ),
+    );
+    return yield* aloneCopying(
+      Effect.gen(function* () {
+        const done = yield* work;
+        return done === true ? { ...(yield* use), bucket: storage.own === true ? null : placeOf({ storage }) } : done;
+      }).pipe(
+        // Not once this machine uses the new place. If it fails, whoever starts a workspace hears to run the move again.
+        Effect.onExit(() =>
+          Effect.ignore(Effect.suspend(() => (isClosed ? Effect.flatMap(configured, (now) => (at(now.storage) === at(storage) ? openStorage(from) : Effect.void)) : Effect.void))),
+        ),
+      ),
+    );
+  });
+  const stopCopy = Effect.gen(function* () {
+    const last = yield* load(files.copy, Copy);
+    const { machine } = yield* configured;
+    yield* makeCopies(Context.get(yield* built, WorkspaceRecords.WorkspaceRecords)).set(machine.name, undefined);
+    yield* fs.remove(files.copy, { force: true }).pipe(Effect.mapError(failed(`Could not remove ${files.copy}.`)));
+    return last?.state.place;
+  });
+  const ownCopy = Effect.map(load(files.copy, Copy), (last) => last?.state);
 
   const notPublic = Effect.gen(function* () {
     const storage = yield* shareStorage;
@@ -1780,6 +2060,24 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
       Effect.forkDetach,
     );
 
+    let copyAgainAt = 0;
+    yield* Effect.sleep(COPY_LOOK_EVERY).pipe(
+      Effect.andThen(
+        Effect.gen(function* () {
+          const last = yield* ownCopy;
+          const now = yield* Clock.currentTimeMillis;
+          if (last === undefined || now < copyAgainAt || !isDue(last, now)) return;
+          const made = yield* Effect.result(copy(undefined, false));
+          const problem = made._tag === "Failure" ? made.failure.message : made.success.problem;
+          if (problem === null) return yield* Effect.logInfo("The second copy is up to date", { place: last.place });
+          copyAgainAt = (yield* Clock.currentTimeMillis) + COPY_RETRY_MS;
+          yield* Effect.logWarning(`The second copy is not made, and this tries again in an hour. ${problem}`);
+        }).pipe(Effect.catchCause((cause) => Effect.logWarning(cause))),
+      ),
+      Effect.forever,
+      Effect.forkDetach,
+    );
+
     // The next machine then does not have to build it. Work on this one does not wait for that.
     const shared = new Set<string>();
     const shareImages = Effect.gen(function* () {
@@ -2058,6 +2356,11 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
     known,
     replaceKey,
     forgetMachine,
+    copy,
+    moveStorage,
+    stopCopy,
+    ownCopy,
+    copies: Effect.flatMap(built, (ports) => makeCopies(Context.get(ports, WorkspaceRecords.WorkspaceRecords)).read),
     hasApiKeys: fs.readFileString(files.login).pipe(
       Effect.map((login) => /^\s*\w+\s*=\s*\S/mu.test(login)),
       Effect.orElseSucceed(() => false),

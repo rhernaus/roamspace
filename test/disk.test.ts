@@ -31,6 +31,8 @@ describe.skipIf(IMAGE === undefined || DISK === undefined || RESTIC === undefine
     read: (name: string) => Effect.sync(() => objects.get(name)),
     write: (name: string, record: WorkspaceRecords.WorkspaceRecord, etag: string | null) =>
       Effect.sync(() => (objects.get(name)?.etag ?? null) === etag && objects.set(name, { record, etag: JSON.stringify(record) }) !== undefined),
+    // It never moved.
+    readShared: () => Effect.succeed(undefined),
   } as unknown as WorkspaceRecords.WorkspaceRecords["Service"];
 
   /** One real copy of the system, without what is large. All others are made from it, and share its room on the disk. */

@@ -15,6 +15,7 @@ import * as TestClock from "effect/testing/TestClock";
 import * as ProcessRunner from "../src/ProcessRunner.ts";
 import * as WorkspaceContainers from "../src/Containers.ts";
 import * as WorkspaceContents from "../src/Contents.ts";
+import { closeStorage, openStorage } from "../src/copying.ts";
 import * as WorkspaceHost from "../src/Host.ts";
 import { isSaveDue } from "../src/Machine.ts";
 import * as WorkspaceRecords from "../src/Records.ts";
@@ -77,11 +78,20 @@ const makeWorld = Effect.gen(function* () {
   // Kills the process at one external step, before it happens or right after it took effect.
   let crash: { at: number; when: "before" | "after" } | undefined;
   let steps = 0;
+  // What gets in just before one external step.
+  let between: { at: number; act: Effect.Effect<unknown> } | undefined;
+  /** What the storage says of where it went. */
+  let moved: string | undefined;
 
   const external = <A, E>(effect: Effect.Effect<A, E>): Effect.Effect<A, E> =>
     Effect.suspend(() => {
       const here = steps;
       steps += 1;
+      if (between?.at === here) {
+        const { act } = between;
+        between = undefined;
+        return Effect.andThen(Effect.andThen(act, Effect.sync(() => void (steps = here + 1))), effect);
+      }
       // A killed process cannot clean up either.
       if (crash !== undefined && here > crash.at) return Effect.interrupt;
       if (crash?.at !== here) return effect;
@@ -116,38 +126,46 @@ const makeWorld = Effect.gen(function* () {
             : effect,
         ),
       );
+    const records = WorkspaceRecords.WorkspaceRecords.of({
+      read: (name) => reach(Effect.sync(() => objects.get(name))),
+      names: reach(Effect.sync(() => [...objects.keys()])),
+      size: Effect.succeed(0),
+      write: (name, record, etag) =>
+        reach(
+          Effect.suspend(() => {
+            const put = () => {
+              if ((objects.get(name)?.etag ?? null) !== etag) return false;
+              // As in a real bucket, the same contents have the same ETag.
+              objects.set(name, { record, etag: JSON.stringify(record) });
+              return true;
+            };
+            if (!holdWrites) return Effect.succeed(put());
+            held.push(put);
+            return Effect.fail(unreachable);
+          }),
+        ),
+      verify: Effect.void,
+      reportLink: () => Effect.succeed(""),
+      report: () => Effect.succeed(undefined),
+      forgetReport: () => Effect.void,
+      objects: {
+        link: () => Effect.succeed(""),
+        read: () => Effect.succeed(undefined),
+        write: () => Effect.void,
+        remove: () => Effect.void,
+      },
+      files: {
+        all: () => Effect.succeed([]),
+        top: Effect.succeed({ files: [], folders: [] }),
+        read: () => Effect.succeed(undefined),
+        write: (_key, bytes) => reach(Effect.sync(() => void (moved = new TextDecoder().decode(bytes)))),
+        remove: () => reach(Effect.sync(() => void (moved = undefined))),
+      },
+      readShared: () => reach(Effect.sync(() => (moved === undefined ? undefined : { text: moved, etag: "" }))),
+      writeShared: () => Effect.succeed(true),
+    });
     const ports = Layer.mergeAll(
-      Layer.succeed(WorkspaceRecords.WorkspaceRecords, {
-        read: (name) => reach(Effect.sync(() => objects.get(name))),
-        names: reach(Effect.sync(() => [...objects.keys()])),
-        size: Effect.succeed(0),
-        write: (name, record, etag) =>
-          reach(
-            Effect.suspend(() => {
-              const put = () => {
-                if ((objects.get(name)?.etag ?? null) !== etag) return false;
-                // As in a real bucket, the same contents have the same ETag.
-                objects.set(name, { record, etag: JSON.stringify(record) });
-                return true;
-              };
-              if (!holdWrites) return Effect.succeed(put());
-              held.push(put);
-              return Effect.fail(unreachable);
-            }),
-          ),
-        verify: Effect.void,
-        reportLink: () => Effect.succeed(""),
-        report: () => Effect.succeed(undefined),
-        forgetReport: () => Effect.void,
-        objects: {
-          link: () => Effect.succeed(""),
-          read: () => Effect.succeed(undefined),
-          write: () => Effect.void,
-          remove: () => Effect.void,
-        },
-        readShared: () => Effect.succeed(undefined),
-        writeShared: () => Effect.succeed(true),
-      }),
+      Layer.succeed(WorkspaceRecords.WorkspaceRecords, records),
       Layer.succeed(WorkspaceContainers.WorkspaceContainers, {
         status: (id) => engine(Effect.sync(() => containers.get(id)?.status ?? "absent")),
         built: () => Effect.succeed(null),
@@ -412,6 +430,9 @@ const makeWorld = Effect.gen(function* () {
       start: (input?: Omit<WorkspaceHost.StartInput, "name">) =>
         use((host) => host.start({ name: NAME, ...input })),
       release: use((host) => host.release(NAME)),
+      /** What `roamspace storage move` does with the old storage, and how it undoes that. */
+      close: closeStorage(records, "the new place"),
+      open: openStorage(records),
       save: use((host) => host.save(NAME)),
       pick: (which: { save?: string; before?: number }) => use((host) => host.pick(NAME, which)),
       history: (wanted?: string) => use((host) => host.history(NAME, wanted)),
@@ -525,6 +546,16 @@ const makeWorld = Effect.gen(function* () {
     messageDuringStop: () => {
       messageDuringStop = true;
     },
+    /** Runs `effect`, and all of `act` just before its external step `at`. Undefined once it has fewer steps. */
+    during: <A, E, R>(at: number, effect: Effect.Effect<A, E, R>, act: Effect.Effect<unknown>) =>
+      Effect.gen(function* () {
+        steps = 0;
+        between = { at, act };
+        const done = yield* Effect.exit(effect);
+        const wasReached = between === undefined;
+        between = undefined;
+        return wasReached ? done : undefined;
+      }),
     /** Runs `effect` with a crash at external step `at`. False once the effect has fewer steps. */
     crashing: <A, E, R>(at: number, when: "before" | "after", effect: Effect.Effect<A, E, R>) =>
       Effect.gen(function* () {
@@ -2616,4 +2647,97 @@ it.effect("a file comes back from the newest save that has it, on any machine", 
       assert.strictEqual((yield* b.history("/state/other")).newest, undefined);
     }),
   ).pipe(provide),
+);
+
+it.effect("a start during a move of the storage wins or is refused, whichever comes first, and nothing is lost", () =>
+  Effect.gen(function* () {
+    let [wins, refusals] = [0, 0];
+    for (const first of ["the move", "the start"])
+      for (let at = 0; ; at += 1) {
+        const world = yield* makeWorld;
+        const [a, b] = [world.machine("a"), world.machine("b")];
+        const label = `${first}, at ${at}`;
+        yield* a.start({ create: { image } });
+        yield* a.write("one");
+        yield* a.release;
+        let other: Exit.Exit<unknown, unknown> | undefined;
+        const inside = (act: Effect.Effect<unknown, unknown>) => Effect.map(Effect.exit(act), (exit) => void (other = exit));
+        const [move, start]: ReadonlyArray<Effect.Effect<unknown, Error>> = [a.close, b.start()];
+        const done = yield* first === "the move" ? world.during(at, move!, inside(start!)) : world.during(at, start!, inside(move!));
+        if (done === undefined) break;
+        const [moved, started] = first === "the move" ? [done, other!] : [other!, done];
+        assert.notStrictEqual(Exit.isSuccess(moved), Exit.isSuccess(started), label);
+        if (Exit.isSuccess(started)) {
+          wins += 1;
+          assert.strictEqual(yield* b.work, "one\n", label);
+          yield* a.open;
+          assert.strictEqual(yield* b.supervise, "running", label);
+          continue;
+        }
+        refusals += 1;
+        assert.lengthOf(yield* b.running, 0, label);
+        assert.strictEqual(world.objects.get(NAME)!.record.state, "moved", label);
+        yield* a.open;
+        yield* b.start();
+        assert.strictEqual(yield* b.work, "one\n", label);
+      }
+    assert.isAbove(wins, 0);
+    assert.isAbove(refusals, 0);
+  }).pipe(Effect.scoped, provide),
+);
+
+it.effect("a move of the storage that stops at any moment is done again or undone, and a start that stops then too", () =>
+  atEveryStep((at, when) =>
+    Effect.gen(function* () {
+      const label = `${when} ${at}`;
+      const scenario = Effect.fnUntraced(function* (what: "close" | "open" | "start") {
+        const world = yield* makeWorld;
+        const [a, b] = [world.machine("a"), world.machine("b")];
+        yield* a.start({ create: { image } });
+        yield* a.write("one");
+        yield* a.release;
+        if (what === "open") yield* a.close;
+        const crashed = yield* what === "start" ? world.crashing(at, when, b.start()) : world.crashing(at, when, a[what]);
+        if (what === "start") {
+          // The one that has the claim goes on, and then the storage cannot move before its release.
+          yield* Effect.exit(b.supervise);
+          if ((yield* b.running).length > 0) {
+            assert.include((yield* Effect.flip(a.close)).message, "demo runs on b. Release it there: roamspace release demo", label);
+            yield* a.open;
+            yield* b.release;
+          }
+        }
+        yield* a.close;
+        assert.include((yield* Effect.flip(b.start())).message, "Your storage is at the new place now.", label);
+        for (const one of [a, b]) yield* one.supervise;
+        assert.lengthOf([...(yield* a.running), ...(yield* b.running)], 0, label);
+        yield* a.open;
+        yield* b.start();
+        assert.strictEqual(yield* b.work, "one\n", label);
+        return crashed;
+      });
+      return [yield* scenario("close"), yield* scenario("open"), yield* scenario("start")].includes(true);
+    }).pipe(Effect.scoped),
+  ).pipe(provide),
+);
+
+it.effect("in the old place of a storage, nobody makes or deletes a workspace, and a deleted one stays deleted", () =>
+  Effect.gen(function* () {
+    const world = yield* makeWorld;
+    const [a, b] = [world.machine("a"), world.machine("b")];
+    yield* a.start({ create: { image } });
+    yield* a.release;
+    yield* a.close;
+    const acts: ReadonlyArray<Effect.Effect<unknown, Error>> = [b.start({ create: { image } }), b.start({ continueFromLastSave: true }), a.start(), a.remove()];
+    for (const act of acts)
+      assert.include((yield* Effect.flip(act)).message, "Your storage is at the new place now.");
+    yield* a.open;
+    yield* a.remove();
+    yield* a.close;
+    assert.strictEqual(world.objects.get(NAME)!.record.state, "deleted");
+    assert.include((yield* Effect.flip(b.start({ create: { image } }))).message, "Your storage is at the new place now.");
+    yield* a.open;
+    assert.strictEqual(world.objects.get(NAME)!.record.state, "deleted");
+    assert.include((yield* Effect.flip(b.start())).message, "demo was deleted.");
+  }).pipe(Effect.scoped, provide),
 );

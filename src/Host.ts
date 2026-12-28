@@ -13,6 +13,7 @@ import * as Semaphore from "effect/Semaphore";
 import { acquireLock } from "./lock.ts";
 import * as WorkspaceContainers from "./Containers.ts";
 import * as WorkspaceContents from "./Contents.ts";
+import { movedTo, sayMoved } from "./copying.ts";
 import * as WorkspaceRecords from "./Records.ts";
 import * as WorkspaceSaves from "./Saves.ts";
 import { stepOrLog } from "./steps.ts";
@@ -76,6 +77,7 @@ export class WorkspaceRefusedError extends Schema.TaggedError<WorkspaceRefusedEr
       "changed",
       "local-state",
       "image",
+      "moved",
     ]),
     detail: Schema.String,
   },
@@ -415,6 +417,9 @@ const make = Effect.fn("WorkspaceHost.make")(function* (options: {
     (stored.record.state !== "active" || lease.phase === "running") &&
     ([lease.current.from, ...lease.saved].includes(stored.record.snapshot) || wentBack(stored, lease));
 
+  /** After `roamspace storage move`, nothing starts in the old place anymore. */
+  const mustBeInUse = Effect.flatMap(movedTo(records), (to) => (to === undefined ? Effect.void : refuse("moved", sayMoved(to))));
+
   /**
    * The storage is an older copy, as after its machine broke: it has this claim, with a save from before the last one
    * that this machine wrote down. Then the files here are the newest, and the next save repairs it. After a release, the
@@ -632,6 +637,8 @@ const make = Effect.fn("WorkspaceHost.make")(function* (options: {
       savedAt: base.savedAt,
       ...(base.saves === undefined ? {} : { saves: base.saves }),
     };
+    // Again: getting an image can take minutes.
+    yield* mustBeInUse;
     if (!(yield* records.write(name, record, stored?.etag ?? null)))
       return yield* refuse("claimed-first", `Another machine claimed ${name} first.`);
     const next = yield* keep(name, adopt(waiting, mine));
@@ -772,6 +779,7 @@ const make = Effect.fn("WorkspaceHost.make")(function* (options: {
       return yield* exclusively(
         name,
         Effect.gen(function* () {
+          yield* mustBeInUse;
           let stored = yield* records.read(name);
           let lease = (yield* readLease(name)) ?? (yield* freshLease);
           lease = yield* settle(name, lease, stored);
@@ -953,7 +961,7 @@ const make = Effect.fn("WorkspaceHost.make")(function* (options: {
             yield* keep(name, { ...lease, phase: "fenced", kept });
             return "fenced" as const;
           }
-          if (stored.record.state === "saved") {
+          if (stored.record.state !== "active") {
             yield* containers.stop(lease.id);
             yield* keep(name, releasedAs(lease, stored.record));
             return "released" as const;
@@ -1243,7 +1251,7 @@ const make = Effect.fn("WorkspaceHost.make")(function* (options: {
   const release = Effect.fn("WorkspaceHost.release")(function* (name: string) {
     const releasing = Effect.gen(function* () {
       const { stored, lease } = yield* owned(name);
-      if (stored.record.state === "saved") {
+      if (stored.record.state !== "active") {
         yield* containers.stop(lease.id);
         yield* keep(name, releasedAs(lease, stored.record));
         return;
@@ -1291,6 +1299,7 @@ const make = Effect.fn("WorkspaceHost.make")(function* (options: {
         ? yield* refuse("missing", `${name} is already deleted.`)
         : covers("files");
     if (record.state === "deleting") return covers("rest");
+    if (record.state === "moved") yield* mustBeInUse;
     if (record.state === "active" && !owns(stored, lease) && !force)
       return yield* refuse(
         "owned-elsewhere",

@@ -64,9 +64,10 @@ export const serverArgs = (own: OwnStorage, data: string) => [
   ...["posix", "--fsync", data],
 ];
 
-/** One that nothing listens on now. */
-export const freePort = async (): Promise<number> => {
+/** One that nothing listens on now, and not this one. */
+export const freePort = async (not?: number): Promise<number> => {
   for (let port = FIRST_PORT; port < FIRST_PORT + 100; port += 1) {
+    if (port === not) continue;
     const isFree = await new Promise<boolean>((resolve) => {
       const server = NodeNet.createServer();
       server.once("error", () => resolve(false));

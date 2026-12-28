@@ -7,28 +7,32 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import * as Clock from "effect/Clock";
+import type * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
-import { HttpClient, HttpClientResponse } from "effect/http";
+import { HttpClient, HttpClientError, HttpClientResponse } from "effect/http";
 import * as TestClock from "effect/testing/TestClock";
 
 import * as WorkspaceMachine from "../src/Machine.ts";
+import { SERVER_VERSION } from "../src/ownStorage.ts";
 import * as ProcessRunner from "../src/ProcessRunner.ts";
+import { bytesOf, inFolder, textIn } from "./storage.ts";
 
 const NOW = Date.parse("2026-12-27T12:00:00Z");
 const HOUR = 3_600_000;
 const id = (name: string, i: number) => `${name === "demo" ? "d" : "e"}${String(i).padStart(63, "0")}`;
 
 /** Files and locks take real time, and all else goes by the clock of the test. */
-const pass = Effect.gen(function* () {
-  yield* TestClock.adjust("5 seconds");
+const passing = Effect.fnUntraced(function* (time: Duration.Input) {
+  yield* TestClock.adjust(time);
   yield* Effect.promise(() => new Promise((resolve) => setTimeout(resolve, 5)));
 });
+const pass = passing("5 seconds");
 /** Goes on until it is so, on a busy machine too. */
-const until = Effect.fnUntraced(function* (isSo: () => boolean) {
+const until = Effect.fnUntraced(function* (isSo: () => boolean, time: () => Duration.Input = () => "5 seconds") {
   for (const end = performance.now() + 100_000; !isSo(); ) {
     assert.isBelow(performance.now(), end, `it never came to this: ${isSo}`);
-    yield* pass;
+    yield* passing(time());
   }
 });
 
@@ -259,6 +263,95 @@ it.effect(
         assert.deepStrictEqual(yield* machine.problem("demo"), {});
       }).pipe(Effect.scoped, Effect.provide(WorkspaceMachine.layer({ home }).pipe(Layer.provideMerge(ports))));
       clean(home);
+    }),
+  300_000,
+);
+
+it.effect(
+  "the service makes the second copy each night, tries again after a failure, and never without its disk",
+  () =>
+    Effect.gen(function* () {
+      // Just before 3:00, by the clock of this machine.
+      const start = new Date(NOW).setHours(2, 50, 0, 0);
+      yield* TestClock.setTime(start);
+      const root = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "roamspace-service-"));
+      const [home, folder] = [NodePath.join(root, "home"), NodePath.join(root, "disk/roamspace")];
+      const write = (file: string, value: unknown) => {
+        NodeFS.mkdirSync(NodePath.dirname(file), { recursive: true });
+        NodeFS.writeFileSync(file, typeof value === "string" ? value : JSON.stringify(value));
+      };
+      const at = (file: string) => NodePath.join(home, file);
+      write(at("machine.json"), { name: "here", engine: ["podman"], dns: [] });
+      write(at("storage.json"), { endpoint: "https://s3.example.com", bucket: "b", prefix: "p", region: "auto", accessKeyId: "id", secretAccessKey: "secret" });
+      write(at("save.key"), "key");
+      write(at("restic"), "");
+      NodeFS.mkdirSync(at("workspaces"));
+      const state = { place: folder, nightly: true, until: start - HOUR, problem: null };
+      write(at("copy.json"), { to: { folder }, state });
+      const keys = { bucket: "roamspace-0123456789abcdef", port: 7171, accessKeyId: "roamspace", secretAccessKey: "ab" };
+      const objects = inFolder(NodePath.join(root, "bucket"));
+      objects.set("p/keep.json", bytesOf("one"));
+      /** The server of the copy, while that runs. */
+      let served = "";
+      const http = HttpClient.make((asked) => {
+        if (served === "" && new URL(asked.url).hostname === "127.0.0.1")
+          return Effect.fail(new HttpClientError.HttpClientError({ reason: new HttpClientError.TransportError({ request: asked }) }));
+        return Effect.sync(() => {
+          const { hostname, pathname, searchParams } = new URL(asked.url);
+          const reply = (status: number, body: ConstructorParameters<typeof Response>[0] = "") => HttpClientResponse.fromWeb(asked, new Response(body, { status, headers: { etag: '"1"' } }));
+          const store = hostname === "127.0.0.1" ? inFolder(NodePath.join(served, keys.bucket)) : objects;
+          const key = pathname.split("/").slice(2).join("/");
+          if (searchParams.has("list-type")) {
+            const prefix = searchParams.get("prefix")!;
+            const all = [...store.keys()].filter((one) => one.startsWith(prefix) && !one.includes("/", prefix.length));
+            return reply(200, all.map((one) => `<Contents><Key>${one}</Key><Size>${store.get(one)!.length}</Size></Contents>`).join(""));
+          }
+          if (asked.method === "PUT") store.set(key, asked.body._tag === "Uint8Array" ? asked.body.body : new Uint8Array());
+          if (asked.method === "DELETE") return store.delete(key), reply(204, null);
+          const found = store.get(key);
+          return found === undefined ? reply(404) : reply(200, new Uint8Array(found));
+        });
+      });
+      const run: ProcessRunner.ProcessRunner["Service"]["run"] = ({ command, args }) =>
+        command.includes("versitygw")
+          ? Effect.andThen(Effect.sync(() => void (served = args.at(-1)!)), Effect.never).pipe(Effect.onInterrupt(() => Effect.sync(() => void (served = ""))))
+          : Effect.succeed({ code: 0, stdout: "", stderr: "" });
+      write(at(`versitygw-${SERVER_VERSION}`), "");
+      const ports = Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, Layer.succeed(HttpClient.HttpClient, http), Layer.succeed(ProcessRunner.ProcessRunner, { run, show: () => Effect.succeed(0) }));
+      yield* Effect.gen(function* () {
+        const machine = yield* WorkspaceMachine.WorkspaceMachine;
+        yield* Effect.forkScoped(machine.run);
+        const known = () => JSON.parse(NodeFS.readFileSync(at("copy.json"), "utf8")).state as { until: number; problem: string | null };
+        const now = Clock.currentTimeMillis;
+        // The disk is away at night. That is told, and nothing is written in its place.
+        // Files take real time, and no limit may pass meanwhile.
+        const soon = (isSo: () => boolean) => until(isSo, () => (served === "" ? "5 seconds" : "50 millis"));
+        yield* soon(() => known().problem !== null);
+        const tried = yield* now;
+        assert.isAtLeast(tried, start + 10 * 60_000, "not before 3:00");
+        assert.include(known().problem ?? "", `${folder} is not there. Is its disk connected?`);
+        yield* soon(() => textIn(objects, "p/copies.json")?.includes("is not there") === true);
+        assert.isFalse(NodeFS.existsSync(folder));
+        // It is back, and the next hour has the copy.
+        write(NodePath.join(folder, "keys.json"), keys);
+        yield* TestClock.adjust("50 minutes");
+        assert.strictEqual(known().until, start - HOUR);
+        yield* soon(() => known().until > start);
+        assert.isAtLeast((yield* now) - tried, HOUR);
+        assert.isNull(known().problem);
+        const target = inFolder(NodePath.join(folder, "data", keys.bucket));
+        assert.strictEqual(textIn(target, "home/keep.json"), "one");
+        // Once each night.
+        const first = known().until;
+        objects.set("p/keep.json", bytesOf("two"));
+        yield* TestClock.adjust(start + 24 * HOUR - (yield* now));
+        assert.strictEqual(known().until, first);
+        yield* soon(() => known().until > first);
+        assert.isAtLeast(known().until, start + 24 * HOUR + 10 * 60_000, "not before 3:00");
+        assert.strictEqual(textIn(target, "home/keep.json"), "two");
+        assert.strictEqual(served, "", "its server only runs meanwhile");
+      }).pipe(Effect.scoped, Effect.provide(WorkspaceMachine.layer({ home }).pipe(Layer.provideMerge(ports))));
+      NodeFS.rmSync(root, { recursive: true, force: true });
     }),
   300_000,
 );

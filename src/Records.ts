@@ -48,9 +48,9 @@ export const WorkspaceRecord = Schema.Struct({
   timeZone: Schema.optionalKey(plain(/^[A-Za-z][\w+-]*(?:\/[\w+-]+)*$/u)),
   /**
    * `deleting` still has saves to remove. `deleted` stays in the bucket, so a machine that was
-   * away learns about it.
+   * away learns about it. `moved` is one that was `saved` when the whole storage went to another place, and is so there.
    */
-  state: Schema.Literals(["active", "saved", "deleting", "deleted"]),
+  state: Schema.Literals(["active", "saved", "moved", "deleting", "deleted"]),
   snapshot: Schema.NullOr(plain(/^[0-9a-f]{64}$/u)),
   /** The save has the work until then. Before 0.19.0, it was when the upload was done. */
   savedAt: Schema.NullOr(Schema.String),
@@ -62,7 +62,7 @@ export const isImage = (image: string) => IMAGE.test(image) && !/:(?!\w)/u.test(
 export type WorkspaceRecord = typeof WorkspaceRecord.Type;
 
 const decodeRecord = Schema.decodeUnknownEffect(Schema.fromJsonString(WorkspaceRecord));
-const encodeRecord = Schema.encodeEffect(Schema.fromJsonString(WorkspaceRecord));
+export const encodeRecord = Schema.encodeEffect(Schema.fromJsonString(WorkspaceRecord));
 
 const recordKey = (name: string) => `workspaces/${name}.json`;
 
@@ -90,6 +90,23 @@ export class StorageUnsafeError extends Schema.TaggedError<StorageUnsafeError>()
 export interface StoredRecord {
   readonly record: WorkspaceRecord;
   readonly etag: string;
+}
+
+/** In bytes. Its key is without the prefix of the storage. */
+export interface StoredFile {
+  readonly key: string;
+  readonly size: number;
+}
+/** All that the storage has, as it is. For src/copying.ts. */
+export interface StoredFiles {
+  /** What is in this folder, which ends with a slash, or in all of it with "". */
+  readonly all: (folder: string) => Effect.Effect<ReadonlyArray<StoredFile>, StorageUnavailableError>;
+  /** What is at the top, and the names of the folders there, with a slash. */
+  readonly top: Effect.Effect<{ readonly files: ReadonlyArray<StoredFile>; readonly folders: ReadonlyArray<string> }, StorageUnavailableError>;
+  readonly read: (key: string) => Effect.Effect<Uint8Array | undefined, StorageUnavailableError>;
+  /** In place of what was there. With the hash of what it has, the storage refuses it if it arrives damaged. */
+  readonly write: (key: string, bytes: Uint8Array, sha256?: string) => Effect.Effect<void, StorageUnavailableError>;
+  readonly remove: (key: string) => Effect.Effect<void, StorageUnavailableError>;
 }
 
 export class WorkspaceRecords extends Context.Service<
@@ -129,6 +146,7 @@ export class WorkspaceRecords extends Context.Service<
       readonly write: (key: string, text: string) => Effect.Effect<void, StorageUnavailableError>;
       readonly remove: (key: string) => Effect.Effect<void, StorageUnavailableError>;
     };
+    readonly files: StoredFiles;
     /** See src/shared.ts. */
     readonly readShared: (
       key: string,
@@ -146,11 +164,12 @@ const make = Effect.fn("WorkspaceRecords.make")(function* (storage: WorkspaceSto
   const http = yield* HttpClient.HttpClient;
   const random = yield* SecureRandom.SecureRandom;
 
-  const request = Effect.fn("WorkspaceRecords.request")(function* (
-    method: "GET" | "PUT" | "DELETE",
-    key: string,
-    options?: { readonly body?: string; readonly headers?: Record<string, string>; readonly url?: string },
-  ) {
+  interface Asked {
+    readonly body?: string | Uint8Array<ArrayBuffer>;
+    readonly headers?: Record<string, string>;
+    readonly url?: string;
+  }
+  const send = Effect.fn("WorkspaceRecords.send")(function* (method: "GET" | "PUT" | "DELETE", key: string, options?: Asked) {
     const signed = yield* Effect.tryPromise({
       try: () =>
         new AwsV4Signer({
@@ -171,30 +190,31 @@ const make = Effect.fn("WorkspaceRecords.make")(function* (storage: WorkspaceSto
     const base = HttpClientRequest.make(method)(signed.url.toString(), {
       headers: Object.fromEntries(signed.headers.entries()),
     });
-    const response = yield* http
+    const { body } = options ?? {};
+    return yield* http
       .execute(
-        options?.body === undefined
+        body === undefined
           ? base
-          : HttpClientRequest.bodyText(base, options.body, "application/json"),
+          : typeof body === "string"
+            ? HttpClientRequest.bodyText(base, body, "application/json")
+            : HttpClientRequest.bodyUint8Array(base, body, "application/octet-stream"),
       )
-      .pipe(
-        Effect.flatMap((reply) =>
-          Effect.map(reply.text, (text) => ({
-            status: reply.status,
-            text,
-            etag: reply.headers.etag,
-          })),
-        ),
-        Effect.timeout("15 seconds"),
-        Effect.mapError(
-          (cause) => new StorageUnavailableError({ detail: "no answer", rejected: false, cause }),
-        ),
-      );
+      .pipe(Effect.mapError(silent));
+  });
+  const silent = (cause: unknown) => new StorageUnavailableError({ detail: "no answer", rejected: false, cause });
+  const refusal = (status: number, text = "") => {
+    const why = /<Message>([^<]+)</u.exec(text)?.[1];
+    return new StorageUnavailableError({ detail: `HTTP ${status}${why === undefined ? "" : `: ${why}`}`, rejected: status === 401 || status === 403 });
+  };
+
+  const request = Effect.fn("WorkspaceRecords.request")(function* (method: "GET" | "PUT" | "DELETE", key: string, options?: Asked) {
+    const response = yield* send(method, key, options).pipe(
+      Effect.flatMap((reply) => Effect.map(reply.text, (text) => ({ status: reply.status, text, etag: reply.headers.etag }))),
+      Effect.timeout("15 seconds"),
+      Effect.mapError((cause) => (cause._tag === "StorageUnavailableError" ? cause : silent(cause))),
+    );
     if ([200, 204, 404, 409, 412].includes(response.status)) return response;
-    return yield* new StorageUnavailableError({
-      detail: `HTTP ${response.status}`,
-      rejected: response.status === 401 || response.status === 403,
-    });
+    return yield* refusal(response.status);
   });
 
   const put = (key: string, body: string, etag: string | null) =>
@@ -237,40 +257,59 @@ const make = Effect.fn("WorkspaceRecords.make")(function* (storage: WorkspaceSto
     return { record, etag: reply.etag };
   });
 
-  /** What the bucket says of all that begins with this. With `isFlat`, a folder in it is one line, and not all that it has. */
-  const list = Effect.fn("WorkspaceRecords.list")(function* (prefix: string, isFlat: boolean) {
-    const found: string[] = [];
+  const plainText = (text: string) =>
+    text.replace(/&(amp|lt|gt|quot|apos|#\d+|#x[0-9a-f]+);/giu, (_, code: string) =>
+      code.startsWith("#") ? String.fromCodePoint(Number(code.slice(1).replace(/^x/iu, "0x"))) : { amp: "&", lt: "<", gt: ">", quot: '"', apos: "'" }[code.toLowerCase()]!,
+    );
+  /** All that begins with this. With `isFlat`, a folder in it is one name, without all that it has. */
+  const list = Effect.fn("WorkspaceRecords.list")(function* (folder: string, isFlat: boolean) {
+    const start = `${storage.prefix}/`;
+    const files: StoredFile[] = [];
+    const folders: string[] = [];
     // A bucket gives 1,000 at a time.
     for (let token: string | undefined; ; ) {
       const url = new URL(`${storage.endpoint}/${storage.bucket}`);
       url.search = new URLSearchParams({
-        ...{ "list-type": "2", prefix, ...(isFlat ? { delimiter: "/" } : {}) },
+        ...{ "list-type": "2", prefix: `${start}${folder}`, ...(isFlat ? { delimiter: "/" } : {}) },
         ...(token === undefined ? {} : { "continuation-token": token }),
       }).toString();
       const { status, text } = yield* request("GET", "", { url: url.toString() });
       if (status !== 200) return yield* new StorageUnavailableError({ detail: `HTTP ${status}`, rejected: false });
-      found.push(text);
-      if (!/<IsTruncated>\s*true\s*</u.test(text)) return found;
-      const next = /<NextContinuationToken>([^<]+)</u.exec(text)?.[1]?.replace(/&(amp|lt|gt|quot|apos|#\d+|#x[0-9a-f]+);/giu, (_, code: string) =>
-        code.startsWith("#") ? String.fromCodePoint(Number(code.slice(1).replace(/^x/iu, "0x"))) : { amp: "&", lt: "<", gt: ">", quot: '"', apos: "'" }[code.toLowerCase()]!,
-      );
+      for (const [, one] of text.matchAll(/<Contents>(.*?)<\/Contents>/gsu))
+        files.push({ key: plainText(/<Key>([^<]+)</u.exec(one!)?.[1] ?? "").slice(start.length), size: Number(/<Size>(\d+)</u.exec(one!)?.[1] ?? 0) });
+      for (const [, one] of text.matchAll(/<CommonPrefixes>\s*<Prefix>([^<]+)</gu)) folders.push(plainText(one!).slice(start.length));
+      if (!/<IsTruncated>\s*true\s*</u.test(text)) return { files, folders };
+      const next = /<NextContinuationToken>([^<]+)</u.exec(text)?.[1];
       // Half a list would hide workspaces without a word.
-      if (next === undefined || next === token) return yield* new StorageUnavailableError({ detail: "its list breaks off", rejected: false });
-      token = next;
+      if (next === undefined || plainText(next) === token) return yield* new StorageUnavailableError({ detail: "its list breaks off", rejected: false });
+      token = plainText(next);
     }
   });
-  const names = Effect.map(list(`${storage.prefix}/workspaces/`, true), (pages) =>
-    pages.flatMap((text) => [...text.matchAll(/\/workspaces\/([a-z0-9-]+)\.json<\/Key>/gu)].map(([, name]) => name!)),
-  );
-  const sizeIn = (pages: ReadonlyArray<string>) =>
-    pages.flatMap((text) => [...text.matchAll(/<Size>(\d+)<\/Size>/gu)]).reduce((sum, [, size]) => sum + Number(size), 0);
+  const names = Effect.map(list("workspaces/", true), ({ files }) => files.flatMap(({ key }) => /^workspaces\/([a-z0-9-]+)\.json$/u.exec(key)?.[1] ?? []));
+  const sizeIn = (files: ReadonlyArray<StoredFile>) => files.reduce((sum, { size }) => sum + size, 0);
   const size = Effect.gen(function* () {
-    const top = yield* list(`${storage.prefix}/`, true);
-    const folders = top.flatMap((text) => [...text.matchAll(/<CommonPrefixes>\s*<Prefix>([^<]+)</gu)].map(([, folder]) => folder!));
+    const top = yield* list("", true);
     // The pages of one list come one after another. Each workspace has a folder of its own, so this takes as long as the largest.
-    const sizes = yield* Effect.forEach(folders, (folder) => Effect.map(list(folder, false), sizeIn), { concurrency: 10 });
-    return sizes.reduce((sum, one) => sum + one, sizeIn(top));
+    const sizes = yield* Effect.forEach(top.folders, (folder) => Effect.map(list(folder, false), ({ files }) => sizeIn(files)), { concurrency: 10 });
+    return sizes.reduce((sum, one) => sum + one, sizeIn(top.files));
   });
+  const files: StoredFiles = {
+    all: (folder) => Effect.map(list(folder, false), (found) => found.files),
+    top: list("", true),
+    // Without a limit: one can have 100 MB, and a connection that stands still ends by itself after five minutes.
+    read: Effect.fn("WorkspaceRecords.readFile")(function* (key) {
+      const reply = yield* send("GET", key);
+      if (reply.status === 200) return new Uint8Array(yield* Effect.mapError(reply.arrayBuffer, silent));
+      const text = yield* Effect.orElseSucceed(reply.text, () => "");
+      return reply.status === 404 ? undefined : yield* refusal(reply.status, text);
+    }),
+    write: Effect.fn("WorkspaceRecords.writeFile")(function* (key, bytes, sha256) {
+      const reply = yield* send("PUT", key, { body: new Uint8Array(bytes), ...(sha256 === undefined ? {} : { headers: { "x-amz-content-sha256": sha256 } }) });
+      const text = yield* Effect.orElseSucceed(reply.text, () => "");
+      if (reply.status !== 200 && reply.status !== 204) return yield* refusal(reply.status, text);
+    }),
+    remove: (key) => Effect.asVoid(request("DELETE", key)),
+  };
 
   const write = Effect.fn("WorkspaceRecords.write")(function* (
     name: string,
@@ -344,6 +383,7 @@ const make = Effect.fn("WorkspaceRecords.make")(function* (storage: WorkspaceSto
         ),
       remove,
     },
+    files,
     readShared: (key) => get(`${key}.json`),
     writeShared: (key, text, etag) => put(`${key}.json`, text, etag),
   });

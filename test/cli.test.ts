@@ -123,7 +123,7 @@ const bucketOf = (objects: Map<string, string>) =>
       const etagOf = (text = "") => `"${createHash("md5").update(text).digest("hex")}"`;
       if (searchParams.has("list-type")) {
         const prefix = searchParams.get("prefix")!;
-        const all = [...objects].map(([key, text]) => [key.slice(pathname.length + 1), text.length] as const).filter(([key]) => key.startsWith(prefix));
+        const all = [...objects].flatMap(([key, text]) => (key.startsWith(`${pathname}/${prefix}`) ? [[key.slice(pathname.length + 1), text.length] as const] : []));
         const folderOf = (key: string) => (searchParams.has("delimiter") && key.includes("/", prefix.length) ? key.slice(0, key.indexOf("/", prefix.length) + 1) : undefined);
         const folders = new Set(all.flatMap(([key]) => folderOf(key) ?? []));
         return reply(200, [
@@ -517,7 +517,7 @@ const machines = (prefix: string) => {
   put("home/machines.json", JSON.stringify(Object.fromEntries(["my-server", "office-pc", "old-pc"].map((name) => [name, { target: name, command: at("roamspace") }]))));
   services();
   program("bin/ssh", `case "$*" in *" old-pc "*) echo "ssh: connect to host old-pc port 22: Connection timed out" >&2; exit 255;; esac\nexec sh -c "\${@: -1}"`);
-  program("roamspace", `case "$*" in about) echo '{"lacks":[]}';; join) cat >> "${at("invites")}";; esac`);
+  program("roamspace", `case "$*" in about) echo '{"lacks":[]}';; join) cat >> "${at("invites")}"; echo '{"name":"theirs","command":"roamspace"}';; esac`);
   const lender = {
     ...{ at: Date.now(), version, cpus: 16, memoryGb: 30, memory: { total: 64, used: 4 }, load: [0, 0, 0], overloaded: false },
     loans: [{
@@ -627,6 +627,65 @@ it.live("removing a machine gives the storage new keys, and says who still needs
     put("home/storage.json", JSON.stringify({ ...storage, endpoint: "https://attic-pc.example.ts.net:8443" }));
     NodeFS.renameSync(at("home/storage/keys.json"), at("keys.json"));
     assert.include(yield* run(["machine", "remove", "my-server", "--yes"], { bucket }), "refused: Only the machine that keeps your storage can make new keys. Run this on attic-pc.");
+  }),
+);
+
+it.live("moving the storage says what is in the way, tells all machines, and names those that have to hear it later", () =>
+  Effect.gen(function* () {
+    const objects = machines("/b/p");
+    const bucket = bucketOf(objects);
+    const now = NodeFS.readFileSync(at("home/storage.json"), "utf8");
+    const next = { ...JSON.parse(now), endpoint: "https://next.example.com", bucket: "n" };
+    put("next.json", JSON.stringify(next));
+    const move = (...args: string[]) => run(["storage", "move", ...args], { bucket });
+    const to = ["--storage", at("next.json")];
+    for (const args of [["--yes"], [...to, "--here", "--yes"]]) assert.include(yield* move(...args), "refused: Say where to: --here, or --storage <file>.");
+    assert.include(yield* move(...to), "refused: Not a terminal, so nothing changed. Confirm with --yes.");
+    const answer = NodeFS.readFileSync(at("roamspace"), "utf8");
+    program("roamspace", `case "$*" in *--version) echo "roamspace v0.0.1";; esac`);
+    assert.include(yield* move(...to, "--yes"), "has roamspace 0.0.1, and this machine has");
+    assert.isFalse([...objects.keys()].some((key) => key.startsWith("/n/")));
+    put("roamspace", answer.replace('case "$*" in', `case "$*" in *--version) echo "roamspace v${version}";;`), 0o755);
+
+    // The name of a save is the hash of what it has.
+    const text = "a save";
+    const snapshot = createHash("sha256").update(text).digest("hex");
+    objects.set(`/b/p/saves-${RECORD.workspace}/snapshots/${snapshot}`, text);
+    const set = (name: string, machine: string, state: string) => objects.set(`/b/p/workspaces/${name}.json`, JSON.stringify({ ...RECORD, snapshot, machine, state }));
+    set("demo", "home-pc", "saved");
+    set("lab", "office-pc", "active");
+    set("archive", "attic-pc", "saved");
+    assert.include(
+      yield* move(...to, "--yes"),
+      "refused: Not moved yet. Most is copied, and this is still in the way:\n  - lab runs on office-pc. Release it there: roamspace release lab\nThen run this again. It only copies what is new.",
+    );
+    assert.deepStrictEqual([NodeFS.readFileSync(at("home/storage.json"), "utf8"), invites()], [now, ""]);
+
+    set("lab", "office-pc", "saved");
+    const shown = yield* move(...to, "--yes");
+    for (const line of [
+      "✓ The storage is at n at next.example.com now.",
+      "✓ my-server uses it too.",
+      "✓ office-pc uses it too.",
+      "✗ old-pc does not know that yet: old-pc does not answer: ssh: connect to host old-pc port 22: Connection timed out\n  Solve that, and run here: roamspace machine add old-pc",
+      // Only the record of a released workspace names this one.
+      "✗ attic-pc does not know that yet: it was not added from here. Is it still yours? Then run here: roamspace machine add <ssh-target>",
+      "Do you have another machine? Run `roamspace machine add <machine>` for it.",
+      "The old storage is not used anymore: b at s3.example.com. Once old-pc, attic-pc know the new place, you can delete it.",
+    ])
+      assert.include(shown, line);
+    assert.deepStrictEqual(JSON.parse(NodeFS.readFileSync(at("home/storage.json"), "utf8")), next);
+    assert.strictEqual(invites().split('"bucket":"n"').length - 1, 2);
+    assert.include(objects.get("/n/p/workspaces/lab.json"), '"state":"saved"');
+
+    // Once more, such as for one that was off. It names no old storage, because this is the one in use.
+    const again = yield* move(...to, "--yes");
+    assert.include(again, "✓ my-server uses it too.");
+    assert.notInclude(again, "delete");
+
+    // Whoever still looks at the old one.
+    put("home/storage.json", now);
+    assert.include(yield* run(["list"], { bucket }), "demo: moved with the whole storage. To use that here, run `roamspace machine add` for this machine on one that has it");
   }),
 );
 
@@ -1009,5 +1068,52 @@ it.live("save, restart and burst run on the machine that has the workspace", () 
     threeMachines("home");
     assert.include(yield* run(["restart", "demo"]), "✓ demo is running here");
     assert.deepStrictEqual(what(), ["home: start"]);
+  }),
+);
+
+it.live("a second copy says what it has and how to use it, and status says how it is, also without the storage", () =>
+  Effect.gen(function* () {
+    services();
+    const objects = machines("/b/p");
+    program("bin/podman", `case "$*" in ps*) printf 'roamspace-c\\trunning\\n' ;; esac`);
+    objects.set("/b/p/workspaces/demo.json", JSON.stringify({ ...RECORD, machine: "home-pc", snapshot: null }));
+    for (const name of ["lab", "archive"]) objects.delete(`/b/p/workspaces/${name}.json`);
+    const bucket = bucketOf(objects);
+    const copy = (...args: string[]) => run(["storage", "copy", ...args], { bucket });
+    const status = () => run(["status"], { bucket });
+    assert.notInclude(yield* status(), "copy");
+    assert.include(yield* copy(), "refused: Say where, with --to <folder> or --storage <file>.");
+    assert.include(yield* copy("--to", at("a"), "--storage", at("b")), "refused: Use --to or --storage, not both.");
+    assert.include(yield* copy("--off", "--nightly"), "refused: Use --off alone.");
+    assert.strictEqual(yield* copy("--off"), "This machine makes no second copy.");
+    put("storage.json", NodeFS.readFileSync(at("home/storage.json"), "utf8"));
+    assert.include(yield* copy("--storage", at("storage.json")), "refused: b at s3.example.com is the storage itself.");
+
+    put("second.json", JSON.stringify({ ...JSON.parse(NodeFS.readFileSync(at("home/storage.json"), "utf8")), bucket: "second" }));
+    const made = yield* copy("--storage", at("second.json"), "--nightly");
+    assert.match(made, /^Copying the storage…\n✓ second at s3\.example\.com has all saves of your workspace, until \d.*: 0 bytes, of which 0 bytes is new\.\nThis machine does it every night now\. End that with: roamspace storage copy --off\nYou need the save key/mu);
+    assert.isTrue(ran().some((line) => /enable --now roamspace\.service/u.test(line)), "the service has to run for that");
+    // To the same place again, without a word about how it works.
+    assert.strictEqual((yield* copy()).split("\n").length, 2);
+    assert.match(yield* status(), /^Second copy: until \d.*, on home-pc in second at s3\.example\.com\n✓ All is well/mu);
+
+    const known = JSON.parse(objects.get("/b/p/copies.json")!);
+    const day = 24 * 3_600_000;
+    const shows = (more: object) => {
+      objects.set("/b/p/copies.json", JSON.stringify({ "home-pc": { ...known["home-pc"], ...more } }));
+      return Effect.map(status(), (text) => text.split("\n").find((line) => line.startsWith("Second copy"))!);
+    };
+    assert.strictEqual(yield* shows({ until: Date.now() - 5.5 * day, problem: "/mnt/disk is not there. Is its disk connected?" }), "Second copy: 5 days old. home-pc: /mnt/disk is not there. Is its disk connected?");
+    assert.strictEqual(yield* shows({ until: Date.now() - 2.5 * day }), "Second copy: 2 days old. home-pc: It made no newer one. Is that machine on?");
+    assert.include(yield* status(), "✗ Not all is well. Look above at: the second copy.");
+    assert.strictEqual(yield* shows({ until: null, problem: "No." }), "Second copy: not complete yet. home-pc: No.");
+    // Whoever makes one by hand decides when.
+    assert.match(yield* shows({ until: Date.now() - 9 * day, nightly: false }), /^Second copy: until /u);
+
+    const silent = yield* run(["status"]);
+    assert.match(silent, /\nThe second copy has all until \d.*\. It is in second at s3\.example\.com\. Is the storage gone\? This says how to use the copy:\n {2}https:.*#use-the-second-copy$/u);
+    assert.strictEqual(yield* copy("--off"), "✓ This machine makes no second copy anymore. The files stay in second at s3.example.com.");
+    assert.notInclude(yield* status(), "copy");
+    assert.include(yield* run(["status"]), "Run `roamspace status` on the machine that makes that.");
   }),
 );
