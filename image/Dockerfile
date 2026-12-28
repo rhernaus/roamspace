@@ -150,4 +150,6 @@ RUN cd /opt/roamspace && mv lib/bash-env.sh lib/bash-env && cp /usr/bin/tini bin
        | awk 'NR == FNR {known[$2]; next} /^Package: / {name = $2} /^Description: / && name in known {print name "\t" substr($0, 14)}' lib/commands - > lib/descriptions \
     && grep -q '^xxd	' lib/descriptions \
     && mkdir -p /var/lib/roamspace && apt-mark showmanual > /var/lib/roamspace/packages && grep -qx git /var/lib/roamspace/packages
+# Last, because these change most. Without the pictures: the text beside each says the same.
+COPY docs/ /opt/roamspace/docs/
 ENTRYPOINT ["/opt/roamspace/bin/tini", "--", "/opt/roamspace/bin/start-workspace"]

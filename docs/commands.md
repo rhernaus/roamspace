@@ -1,0 +1,47 @@
+# All commands
+
+`--help` behind a command shows all its options. In the examples, `demo` is a workspace and `my-server` a machine.
+
+## On your machines
+
+You run `roamspace` on a machine itself, not in a workspace.
+
+| Command | What it does | On which machine |
+| --- | --- | --- |
+| `roamspace setup` | [Sets roamspace up](guide.md#set-up-the-first-machine), or makes [the disk](guide.md#a-disk-with-btrfs) with `--disk` | The first one. For `--disk`, each one with workspaces |
+| `roamspace doctor` | [Checks the machine](guide.md#check-your-machines) and its workspaces, or says what is missing for `setup` | The one to check |
+| `roamspace status`, or `roamspace list` | [Shows in one look if all is well](guide.md#check-your-machines) | Any. It knows most of its own workspaces |
+| `roamspace update` | [Updates roamspace](updates.md), with `--all` everywhere | The one where you added the others |
+| `roamspace create demo` | [Makes a workspace](guide.md#set-up-the-first-machine) | The one that will run it |
+| `roamspace connect demo` | [Gives it an address](guide.md#reach-a-workspace) for your devices | The one that has it |
+| `roamspace start demo` | Starts it, [changes its settings](guide.md#docker-in-a-workspace), or [takes it back to an older save](guide.md#go-back-to-an-older-save) | The one that has it, or will run it |
+| `roamspace restart demo` | [Stops it and starts it again](updates.md#restart-while-an-agent-is-busy) | Any that reaches the one that has it |
+| `roamspace move demo my-server` | [Moves it](guide.md#add-a-machine-move-a-workspace) | Any that reaches both |
+| `roamspace release demo` | [Saves and stops it](guide.md#add-a-machine-move-a-workspace), so that any machine can start it | The one that has it |
+| `roamspace save demo` | [Saves it now](guide.md#saves) | Any that reaches the one that has it |
+| `roamspace restore demo` | [Gets a file or folder from a save](guide.md#get-a-file-or-folder-back), or shows the saves | Any |
+| `roamspace thin` | [Chooses which old saves stay](guide.md#delete-old-saves), for all workspaces | Any |
+| `roamspace delete demo` | [Deletes it](guide.md#delete) with all its saves, or only [old copies](guide.md#make-room-on-a-machine) | The one that has it, or has the old copy |
+| `roamspace exec demo -- ls` | [Runs a command in it](guide.md#bring-projects-and-threads-along) | The one that has it |
+| `roamspace screens demo` | [Shows the addresses of its screens](guide.md#screens-for-agents) | The one that has it |
+| `roamspace relay demo "Find out why the disk is full"` | [Lets its agents ask for commands](guide.md#run-commands-where-only-you-can-log-in) where only you can log in | The one that has it |
+| `roamspace burst demo --on my-server` | [Gives it an extra machine](guide.md#rent-a-machine), your own or a rented one | Any that reaches the one that has it |
+| `roamspace machine add my-server` | [Adds a machine](guide.md#add-a-machine-move-a-workspace) | One that is set up. Always the same one is easiest |
+| `roamspace machine list` | [Shows your machines](guide.md#check-your-machines) and what they can do | Any |
+| `roamspace machine lend` | [Lets your other machines use this one](guide.md#lend-your-own-machines) | The one that lends |
+| `roamspace machine remove my-server` | [Takes its access to your saves away](guide.md#when-a-machine-is-lost) | The one that keeps the storage. With an S3 bucket, any |
+| `roamspace cloud add boat` | [Adds a cloud provider](guide.md#rent-a-machine) | Each one that may rent |
+| `roamspace cloud budget` | [Says what agents may rent](guide.md#rent-a-machine), or shows it | One that may rent |
+| `roamspace run` | [Keeps the workspaces running and saved](guide.md#check-your-machines) | None: the service runs it |
+
+## In a workspace
+
+Agents use these by themselves. You can too, in a T3 Code terminal of the workspace.
+
+| Command | What it does |
+| --- | --- |
+| `away pnpm test` | [Runs a command on another machine](guide.md#run-commands-on-other-machines) |
+| `workspace-restore notes.md` | [Puts a file or folder back](guide.md#get-a-file-or-folder-back) from a save |
+| `workspace-save` | [Makes a save now](guide.md#get-a-file-or-folder-back) |
+| `workspace-restart` | [Restarts the workspace](guide.md#automatic-updates) once no agent is busy |
+| `workspace-doctor` | [Checks the workspace](guide.md#check-your-machines) |

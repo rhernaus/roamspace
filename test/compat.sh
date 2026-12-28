@@ -16,8 +16,10 @@ ok() { echo "ok    $1"; }
 hash=
 [ "$version" != "$tested" ] ||
   hash=$(sed -n 's/.*TESTED_T3_SHA256 = "\(.*\)".*/\1/p' src/image.ts)
+# As src/image.ts has it: the files of the image, with the docs.
+cp -r image "$work/image" && mkdir "$work/image/docs" && cp docs/*.md "$work/image/docs/"
 build() {
-  "$1" build -q -f "${CI_DOCKERFILE:-image/Dockerfile}" --build-arg T3_VERSION="$version" --build-arg T3_SHA256="$hash" -t "$2" image > /dev/null ||
+  "$1" build -q -f "${CI_DOCKERFILE:-image/Dockerfile}" --build-arg T3_VERSION="$version" --build-arg T3_SHA256="$hash" -t "$2" "$work/image" > /dev/null ||
     { echo "FAIL  $1 builds the image"; exit 1; }
   ok "$1 built the image with T3 Code $version"
 }
