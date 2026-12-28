@@ -722,6 +722,9 @@ const moveCommand = Command.make("move", {
               Effect.when(Effect.succeed(isActive)),
             ),
           ),
+          Effect.onInterrupt(() =>
+            Console.error(`\n${name} is saved, and does not run where it was anymore. It can still start on ${target}: look with \`roamspace list\`. If it does not, run this again.`),
+          ),
         );
         yield* Console.log(`✓ ${name} is running on ${target}.`);
         if (to === undefined) yield* tellDocker(host, name);

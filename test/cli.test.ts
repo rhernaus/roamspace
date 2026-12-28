@@ -9,6 +9,7 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { afterEach, assert, beforeEach, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
@@ -798,6 +799,22 @@ it.live("a move says each step, also those on the other machine", () =>
     put("fails", "server start");
     assert.include(yield* run(["move", "demo", "server"]), "refused: server answered: No, because.");
     assert.deepStrictEqual(what().slice(-3), ["home: release", "server: start demo", "home: start"]);
+  }),
+);
+
+it.live("Ctrl-C while the other machine starts it says where the workspace is", () =>
+  Effect.gen(function* () {
+    const what = threeMachines("home");
+    program("roamspace", `echo "$ON: $*" >> "${at("ran")}"; case "$1" in --version) echo "roamspace v${version}";; about) echo '{"lacks":[]}';; start) exec sleep 60;; esac`);
+    const said: string[] = [];
+    const error = vi.spyOn(console, "error").mockImplementation((line) => void said.push(String(line)));
+    const move = yield* Effect.forkChild(run(["move", "demo", "server"]));
+    while (!ran().includes("server: start demo")) yield* Effect.sleep("50 millis");
+    yield* Fiber.interrupt(move);
+    error.mockRestore();
+    assert.include(said.join("\n"), "demo is saved, and does not run where it was anymore. It can still start on server: look with `roamspace list`. If it does not, run this again.");
+    // Not here again, because two machines would then start it.
+    assert.strictEqual(what().at(-1), "server: start demo");
   }),
 );
 
