@@ -34,7 +34,7 @@ import * as Rentals from "./Rentals.ts";
 import { PREPARED_WITHIN_MS, type Rental } from "./Rentals.ts";
 import { type AgentPorts, answerAsk, endUnready, forbid, FREE, makeBudgetPort } from "./agents.ts";
 import { makeApprovals } from "./approvals.ts";
-import { type Answer, ASKS, makeAsks } from "./asks.ts";
+import { type Answer, makeAsks } from "./asks.ts";
 import { type Budget, type BudgetError, type Cap, type Limits, makeBudgets, type Policy } from "./budget.ts";
 import { localImage } from "./image.ts";
 import { type Lending, makeLender } from "./lending.ts";
@@ -1111,17 +1111,6 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
       Effect.scoped,
       Effect.orElseSucceed(() => false),
     );
-  /** Whether `away` in a workspace knows something, which its help then mentions. */
-  const checkAway = (workspaces: WorkspaceHost.WorkspaceHost["Service"], name: string, word: string) =>
-    workspaces.exec(name, ["sh", "-c", `test -d ${ASKS}/out && away --help | grep -q -e '${word}'`]).pipe(
-      Effect.mapError(
-        () =>
-          new WorkspaceSetupError({
-            detail: `${name} still runs an older version. Restart it with \`roamspace restart ${name}\`. If it has an image of your own, first build that again from the newest workspace image.`,
-          }),
-      ),
-      Effect.asVoid,
-    );
   const relayOf = (ports: Effect.Success<typeof built>) => {
     const workspaces = Context.get(ports, WorkspaceHost.WorkspaceHost);
     return makeRelay({
@@ -1129,8 +1118,6 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
       machine: NodeOS.hostname(),
       objects: Context.get(ports, WorkspaceRecords.WorkspaceRecords).objects,
       workspace: (name) => Effect.flatMap(workspaces.status(name), startOf),
-      // An older one does not say for which thread it asks.
-      check: (name) => checkAway(workspaces, name, "--minutes"),
       review: (name, stdin) => workspaces.exec(name, REVIEWER, { stdin }),
       chat: workspaces.chat,
     });
@@ -1376,14 +1363,12 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
             ? `${name} is on ${record.machine}. Run this there.`
             : `${name} does not run here. Start it first with \`roamspace start ${name}\`.`,
         );
-      // An older `away` looks elsewhere, and would run everything at home.
-      yield* checkAway(workspaces, name, "--on <machine>");
 
       const now = yield* Clock.currentTimeMillis;
       const seconds = input.hours * 3600;
       const machine = `roamspace-${NodeCrypto.randomBytes(4).toString("hex")}`;
       const { key, publicKey } = yield* makeKey;
-      const asked: Rental = {
+      const asked: Omit<Rental, "label"> = {
         name,
         workspace: record.workspace,
         machine,

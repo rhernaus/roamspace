@@ -212,7 +212,7 @@ const makeWorld = (crash?: { readonly side: Side; readonly at: number; readonly 
           const machine = `roamspace-${String((asked += 1)).padStart(8, "0")}`;
           const until = now + hours * HOUR;
           const rental: Rental = {
-            ...{ name, workspace: "w1", cloud, machine, id: null, access: null, until },
+            ...{ name, workspace: "w1", cloud, machine, label: size!, id: null, access: null, until },
             ...{ startBy: now + ASKED_WITHIN_MS, idleMs: idleMinutes * MINUTE },
             ...{ ending: false, stop: false, seenAt: now, problem: null, agent: { ...agent, from: now } },
           };

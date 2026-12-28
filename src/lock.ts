@@ -74,7 +74,7 @@ export async function acquireLock(
         const pid = Number(pidText);
         if (!Number.isSafeInteger(pid) || pid <= 0)
           throw new Error(`Invalid lock owner at ${lock}.`);
-        // A lock from an earlier start is dead, even when its PID is live again. Versions until 0.12.2 wrote a time.
+        // A lock from an earlier start is dead, even when its PID is live again.
         let dead = BOOT.test(boot) && BOOT.test(bootText ?? "") && bootText !== boot;
         if (!dead) {
           try {
