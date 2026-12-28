@@ -7,8 +7,9 @@ Do this on all machines at the same time. They all need the same version.
 **From before 0.14.0, first update to 0.21.0,** on all machines. Newer versions cannot read all that such an old one wrote.
 
 1. Follow [this page as it was for 0.21.0](https://github.com/rhernaus/roamspace/blob/v0.21.0/docs/updates.md), with the notes for the versions
-   after yours. In its step 3, use `base=https://github.com/rhernaus/roamspace/releases/download/v0.21.0`, because `latest` is newer.
-2. Start each workspace once, and wait until `roamspace list` shows a save from after that.
+   after yours. In its step 3, use `base=https://github.com/rhernaus/roamspace/releases/download/v0.21.0`, because `latest` is newer. Do not run
+   `roamspace update` yet, also where that page says so: it gets the newest version too.
+2. Restart each workspace once with `roamspace restart demo --wait`, or start it if it was released. Wait until `roamspace list` shows a save from after that.
 3. May agents rent? Set each budget again, with `roamspace cloud budget`.
 4. Go on below.
 
