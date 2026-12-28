@@ -175,6 +175,33 @@ roamspace connect demo --for you@example.com
 **Keep the save key that `setup` shows.** Without it, nobody can open your saves if you lose all your machines. [Every
 step in the guide](docs/guide.md#set-up-the-first-machine)
 
+## Try it without code
+
+Agents can do much more than code, such as sort a folder of invoices. Here, it is in `Documents` on your computer, and `demo` runs on `my-server`.
+
+**1. Copy the folder** to the workspace, and add it as a project. On a Mac, put `--no-xattrs --no-mac-metadata` after `tar -c`:
+
+```sh
+cd ~/Documents
+tar -c invoices | ssh my-server '~/.local/bin/roamspace exec demo -- tar -x -C /state/workspaces'
+ssh my-server '~/.local/bin/roamspace exec demo -- t3 project add /state/workspaces/invoices'
+```
+
+**2. Ask an agent** in T3 Code, in a new thread of the project `invoices`:
+
+```text
+Put these invoices in a folder per year and supplier. Make a list invoices.csv with the date, supplier, number and amount of each. Delete nothing, and tell me which ones you could not read.
+```
+
+**3. Get the result back,** in a new folder. Your own copy stays as it was:
+
+```sh
+mkdir -p ~/sorted
+ssh my-server '~/.local/bin/roamspace exec demo -- tar -c -C /state/workspaces invoices' | tar -x -C ~/sorted
+```
+
+Is the folder on `my-server` itself? Then leave out `ssh my-server` and the quotes.
+
 ## In a workspace
 
 - **Agents:** Claude Code, Codex and OpenCode are in the image. T3 Code's other providers [work
