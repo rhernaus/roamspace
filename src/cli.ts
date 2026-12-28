@@ -160,11 +160,7 @@ const setupCommand = Command.make("setup", {
         const disk = Option.isNone(size) ? null : yield* machine.planDisk(size.value!);
         if (disk !== null) {
           yield* Console.log(`This makes a disk with btrfs for your workspaces, in a new file. That takes its room at once. After the setup, it runs:\n\n${disk.commands.map((one) => `  ${one}`).join("\n")}\n`);
-          if (!flags.yes) {
-            if (!isTerminal()) return yield* usage("Not a terminal, so nothing changed. Confirm with --yes.");
-            const confirmed = yield* Prompt.run(Prompt.Confirm({ message: "Go on?", initial: false })).pipe(Effect.catchTags({ QuitError: () => Effect.succeed(false) }));
-            if (!confirmed) return yield* Console.log("Left as is.");
-          }
+          if (!(yield* confirm("Go on?", flags.yes))) return;
         }
         const storage = Option.isNone(flags.storage)
           ? null
@@ -320,11 +316,7 @@ const agreesToGoBack = Effect.fn("cli.agreesToGoBack")(function* (name: string, 
       ...(record?.docker === false ? [] : ["Docker's containers and images go, and are in no save. Its volumes are."]),
     ].join("\n"),
   );
-  if (yes) return true;
-  if (!isTerminal()) return yield* usage("Not a terminal, so nothing changed. Confirm with --yes.");
-  return yield* Prompt.run(Prompt.Confirm({ message: "Go back?", initial: false })).pipe(
-    Effect.catchTags({ QuitError: () => Effect.succeed(false) }),
-  );
+  return yield* confirm("Go back?", yes);
 });
 
 const startCommand = Command.make("start", {
@@ -389,7 +381,7 @@ const startCommand = Command.make("start", {
             `${flags.name} runs here already. To restart it:\n  roamspace restart ${flags.name}`,
           );
         yield* mustHaveDocker(host, flags.docker);
-        if (back !== undefined && !(yield* agreesToGoBack(flags.name, back, before, flags.yes))) return yield* Console.log("Left as is.");
+        if (back !== undefined && !(yield* agreesToGoBack(flags.name, back, before, flags.yes))) return;
         const started = yield* host.start({
           name: flags.name,
           save: back?.id,
@@ -504,15 +496,9 @@ const deleteOldCopies = Effect.fn("cli.deleteOldCopies")(function* (
       "What its Docker has on this machine stays too: images, and volumes from before 0.20.0 that wait until it starts here again.",
     ].join("\n"),
   );
-  if (!yes) {
-    if (!isTerminal()) return yield* usage("Not a terminal, so nothing was deleted. Confirm with --yes.");
-    const message = isAllSaved ? "Delete them?" : "Delete them, with the work that is in no save?";
-    const confirmed = yield* Prompt.run(Prompt.Confirm({ message, initial: false })).pipe(
-      Effect.catchTags({ QuitError: () => Effect.succeed(false) }),
-    );
-    if (!confirmed) return yield* Console.log("Left as is.");
-  } else if (!isAllSaved && !force)
+  if (yes && !isAllSaved && !force)
     return yield* usage("Nothing was deleted, because of the work that can be in no save. If you do not need it, add --force.");
+  if (!(yield* confirm(isAllSaved ? "Delete them?" : "Delete them, with the work that is in no save?", yes, "nothing was deleted"))) return;
   yield* host.removeCopies(name, copies);
   yield* Console.log("✓ The old copies are gone.");
 });
@@ -560,14 +546,7 @@ const deleteCommand = Command.make("delete", {
           (directory) => `It also deletes work here that is in no save: ${directory}`,
         );
         yield* Console.log([what, ...unsaved].join("\n"));
-        if (!flags.yes) {
-          if (!(process.stdin.isTTY && process.stdout.isTTY))
-            return yield* usage("Not a terminal, so nothing was deleted. Confirm with --yes.");
-          const confirmed = yield* Prompt.run(
-            Prompt.Confirm({ message: `Delete ${name}?`, initial: false }),
-          ).pipe(Effect.catchTags({ QuitError: () => Effect.succeed(false) }));
-          if (!confirmed) return yield* Console.log("Left as is.");
-        }
+        if (!(yield* confirm(`Delete ${name}?`, flags.yes, "nothing was deleted"))) return;
         yield* host.remove({ name, force, planned });
         yield* (yield* machine.relay).forget(name);
         if (scope === "files") return yield* Console.log("✓ The old files are gone.");
@@ -784,8 +763,6 @@ const waitForSave = Effect.fnUntraced(function* (
 const saveCommand = Command.make("save", {
   ...homeFlag,
   name: nameArgument,
-  // Until 0.21, `save` without it only showed the last save. Scripts can still have it.
-  now: Flag.Boolean("now").pipe(Flag.withHidden, Flag.withDefault(false)),
 }).pipe(
   Command.withDescription("Save a workspace now, and wait until that is done. The save has all work from before this command. It is also saved by itself, about every five minutes."),
   Command.withHandler((flags) =>
@@ -799,7 +776,6 @@ const saveCommand = Command.make("save", {
         if (record === undefined) return yield* usage(`${name} was not saved. ${status.silence}`);
         if (isGone(record)) return yield* usage(`There is no workspace named ${name}.`);
         if (yield* doneThere(machine, status)) return;
-        if (flags.now) yield* Console.log(`--now is not needed anymore: \`roamspace save ${name}\` does the same. Leave it out, because a later version refuses it.`);
         if (record.state === "saved") return yield* Console.log(`${name} does not run, so there is nothing new to save. Last save: ${lastSave(record)}.`);
         if (!owned) return yield* usage(`${name} is on ${record.machine}. Run this there.`);
         yield* waitForSave(machine, name);
@@ -996,14 +972,7 @@ const thinCommand = Command.make("thin", {
           { concurrency: 4, discard: true },
         );
         if (!given) return;
-        if (!flags.yes) {
-          if (!(process.stdin.isTTY && process.stdout.isTTY))
-            return yield* usage("Not a terminal, so nothing changed. Confirm with --yes.");
-          const confirmed = yield* Prompt.run(Prompt.Confirm({ message: "Delete old saves like this?", initial: false })).pipe(
-            Effect.catchTags({ QuitError: () => Effect.succeed(false) }),
-          );
-          if (!confirmed) return yield* Console.log("Left as is.");
-        }
+        if (!(yield* confirm("Delete old saves like this?", flags.yes))) return;
         yield* policy.write(keep);
         yield* Console.log(
           "✓ Your machines start within some minutes, and then do this every day. To see if it is done: roamspace thin",
@@ -1295,6 +1264,18 @@ const doctorCommand = Command.make("doctor", homeFlag).pipe(
 
 /** What an agent or a script runs ends up in a transcript, and nobody can answer it. */
 const isTerminal = () => process.stdin.isTTY === true && process.stdout.isTTY === true;
+/** Ctrl-C is a no. */
+const agrees = (message: string, yes: boolean) =>
+  yes
+    ? Effect.succeed(true)
+    : Effect.catchTags(Prompt.run(Prompt.Confirm({ message, initial: false })), { QuitError: () => Effect.succeed(false) });
+/** Asks, and says so if the answer is no. With `yes`, from `--yes`, it does not ask. */
+const confirm = Effect.fnUntraced(function* (message: string, yes: boolean, result = "nothing changed") {
+  if (!yes && !isTerminal()) return yield* usage(`Not a terminal, so ${result}. Confirm with --yes.`);
+  const agreed = yield* agrees(message, yes);
+  if (!agreed) yield* Console.log("Left as is.");
+  return agreed;
+});
 const reasonOf = (error: { readonly message: string }) => ("userMessage" in error ? String(error.userMessage) : error.message);
 
 const decodeRestarts = Schema.decodeEffect(Schema.fromJsonString(Schema.Array(Asked)));
@@ -1317,13 +1298,6 @@ const updateCommand = Command.make("update", {
       Effect.fnUntraced(function* (machine) {
         const { executable } = machine;
         if (executable === null) return yield* usage("This runs from its source, so there is nothing to update. Use `git pull`.");
-        const confirm = (message: string) =>
-          flags.yes
-            ? Effect.succeed(true)
-            : Prompt.run(Prompt.Confirm({ message, initial: false })).pipe(
-                Effect.catchTags({ QuitError: () => Effect.succeed(false) }),
-                Effect.tap((yes) => (yes ? Effect.void : Console.log("Left as is."))),
-              );
         const attempt = <A>(run: () => Promise<A>) =>
           Effect.tryPromise({ try: run, catch: (cause) => cause as Error }).pipe(
             Effect.catch((error) => usage(`Not updated. ${error.message}`)),
@@ -1348,7 +1322,7 @@ const updateCommand = Command.make("update", {
         }
         if (!flags.yes && !isTerminal()) return yield* usage("Not a terminal, so nothing changed. Confirm with --yes.");
         if (isOut) {
-          if (!(yield* confirm("Update now?"))) return;
+          if (!(yield* confirm("Update now?", flags.yes))) return;
           yield* attempt(() => install(wanted, executable));
         }
         // Also if it is the newest already: an earlier attempt can have stopped here.
@@ -1361,7 +1335,7 @@ const updateCommand = Command.make("update", {
         yield* Console.log(`✓ This machine has ${now}${isOut ? "" : ", the newest"}.`);
         if (!flags.all && peers.length > 0)
           return yield* Console.log(`\nYour other machines need the same version. For ${peers.map(([name]) => name).join(", ")}: roamspace update --all`);
-        if (flags.all && !isOut && peers.length > 0 && !(yield* confirm(`Copy it to ${peers.map(([name]) => name).join(", ")}?`))) return;
+        if (flags.all && !isOut && peers.length > 0 && !(yield* confirm(`Copy it to ${peers.map(([name]) => name).join(", ")}?`, flags.yes))) return;
         let failed = 0;
         for (const [name, peer] of peers)
           // Exactly this program, which also works for a machine that cannot update itself yet.
@@ -2088,13 +2062,7 @@ const machineRemoveCommand = Command.make("remove", {
             ),
           ].join("\n"),
         );
-        if (!flags.yes) {
-          if (!isTerminal()) return yield* usage("Not a terminal, so nothing changed. Confirm with --yes.");
-          const confirmed = yield* Prompt.run(Prompt.Confirm({ message: `Remove ${name}?`, initial: false })).pipe(
-            Effect.catchTags({ QuitError: () => Effect.succeed(false) }),
-          );
-          if (!confirmed) return yield* Console.log("Left as is.");
-        }
+        if (!(yield* confirm(`Remove ${name}?`, flags.yes))) return;
 
         yield* machine.replaceKey(storage);
         yield* machine.forgetMachine(name);
@@ -2180,12 +2148,10 @@ const storageMoveCommand = Command.make("move", {
           { concurrency: "unbounded" },
         );
         const to = storage === null ? here : `${storage.bucket} at ${new URL(storage.endpoint).host}`;
-        const agree = flags.yes
-          ? Effect.succeed(true)
-          : Prompt.run(Prompt.Confirm({ message: `All is copied. From now on, all your machines use the storage at ${to}. Go on?`, initial: false })).pipe(
-              Effect.catchTags({ QuitError: () => Effect.succeed(false) }),
-              Effect.provideContext(yield* Effect.context<Prompt.Environment>()),
-            );
+        const agree = Effect.provideContext(
+          agrees(`All is copied. From now on, all your machines use the storage at ${to}. Go on?`, flags.yes),
+          yield* Effect.context<Prompt.Environment>(),
+        );
         const done = yield* machine.moveStorage(storage, others.length > 0, agree);
         if (done === false) return yield* Console.log("Left as is.");
         if ("length" in done)

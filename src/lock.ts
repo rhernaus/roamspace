@@ -1,6 +1,5 @@
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
-import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 
 /** Which start of this machine it is, or "unknown". The clock cannot tell: it can be set. */
@@ -28,17 +27,12 @@ export async function acquireLock(
   const candidate = `${lock}.${owner}`;
   // Longer than a slow start may take. Whoever has it and ended is noticed at once.
   const deadline = performance.now() + 600_000;
-  const windows = NodeOS.platform() === "win32";
   const removeEmptyLock = () => {
     try {
       NodeFS.rmdirSync(lock);
     } catch (error) {
       const code = (error as NodeJS.ErrnoException).code ?? "";
-      if (
-        !["ENOENT", "ENOTEMPTY", "EEXIST"].includes(code) &&
-        !(windows && ["EBUSY", "EPERM", "EACCES"].includes(code))
-      )
-        throw error;
+      if (!["ENOENT", "ENOTEMPTY", "EEXIST"].includes(code)) throw error;
     }
   };
   NodeFS.mkdirSync(candidate, { mode: 0o700 });
@@ -54,18 +48,12 @@ export async function acquireLock(
         };
       } catch (error) {
         const code = (error as NodeJS.ErrnoException).code ?? "";
-        // Windows MoveFileExW fails with EPERM/EACCES when the target directory already exists.
-        const contended =
-          code === "EEXIST" ||
-          code === "ENOTEMPTY" ||
-          (windows && (code === "EPERM" || code === "EACCES"));
-        if (!contended) throw error;
+        if (code !== "EEXIST" && code !== "ENOTEMPTY") throw error;
       }
       let owners: string[] = [];
       try {
         owners = NodeFS.readdirSync(lock);
       } catch (error) {
-        // A Windows rename can fail with EPERM while no lock exists; keep the deadline and delay.
         if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
       }
       if (owners.length === 1) {
