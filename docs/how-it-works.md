@@ -132,11 +132,17 @@ After [a lost machine](guide.md#when-a-machine-is-lost), two more rules hold for
 
 ## Moving
 
-![Eight steps: roamspace on machine A stops the workspace, uploads the save and releases ownership, then asks machine B over SSH to start it. Machine B downloads the save, claims ownership and starts it.](images/move.svg)
+![Eight steps: roamspace on machine A stops the workspace, uploads the save and releases ownership, then asks machine B over SSH to start it. Machine B downloads what it does not have of the save, claims ownership and starts it.](images/move.svg)
 
 Machine B gets the workspace image before step 2, so the workspace keeps running during that wait. Then machine A
-uploads what changed, and machine B downloads all of it. If machine B cannot start it, machine A tries to start it
+uploads what changed, and machine B downloads the save. If machine B cannot start it, machine A tries to start it
 again.
+
+- **Was it on machine B before?** Then the new disk begins as a snapshot of the old copy there, and only what differs is downloaded, as when
+  you [go back to an older save](#going-back-to-an-older-save). The old copy itself does not change. It goes with the first save after the
+  return, unless it has work that is in no save.
+- **restic reads all of the old copy to compare it.** So over a fast network, a return takes about as long as a first move.
+- **The check before a move compares in the same way,** so it asks for room only for what differs.
 
 ## Extra machines
 

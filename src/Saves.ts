@@ -81,7 +81,7 @@ export class WorkspaceSaves extends Context.Service<
     ) => Effect.Effect<ReadonlyMap<string, Entry>, SaveError>;
     /** Writes the names of all that is in a save to `target`: a line of JSON for each, packed with gzip. A folder comes before what is in it. */
     readonly list: (workspace: string, save: Save, target: string) => Effect.Effect<void, SaveError>;
-    /** How much room `bring` needs there, in bytes. Null is all of the save, for `restore`. */
+    /** How much room `bring` needs there, in bytes. Null is all of the save, for `restore` over a snapshot of `directory`. */
     readonly weigh: (
       workspace: string,
       save: Save,
@@ -221,7 +221,12 @@ const doneIn = (line: string, total = Infinity): number | undefined => {
 /** The last line of `restore --json`. */
 const restored = Schema.decodeUnknownEffect(
   Schema.fromJsonString(
-    Schema.Struct({ total_bytes: Schema.optionalKey(Schema.Number), total_files: Schema.optionalKey(Schema.Number) }),
+    Schema.Struct({
+      total_bytes: Schema.optionalKey(Schema.Number),
+      total_files: Schema.optionalKey(Schema.Number),
+      /** Those that are the same already. They are not in the other two. */
+      files_skipped: Schema.optionalKey(Schema.Number),
+    }),
   ),
 );
 /** What `find -l` says of one file, and before the first one of each save. */
@@ -541,10 +546,11 @@ const make = Effect.fn("WorkspaceSaves.make")(function* (options: {
       const operation = "measure what to restore of";
       // It does not count what is there already, so this has to be where it goes.
       const args = ["restore", "--dry-run", "--json", "--target", directory, ...only(save, file)];
-      const output = yield* restic(operation, { workspace }, args, { timeout: "30 minutes", asRoot: save.whole });
-      const { total_bytes = 0, total_files = 0 } = yield* parse(operation, restored(output.trim().split("\n").at(-1)));
-      // An empty file takes room too.
-      return total_bytes + total_files * 4096;
+      // Over an old copy, it reads all of that to compare.
+      const output = yield* restic(operation, { workspace }, args, { timeout: file === null ? "12 hours" : "30 minutes", asRoot: save.whole });
+      const { total_bytes = 0, total_files = 0, files_skipped = 0 } = yield* parse(operation, restored(output.trim().split("\n").at(-1)));
+      // An empty file takes room too, and one that is the same gets its rights and dates again, which a snapshot then no longer shares.
+      return total_bytes + (total_files + files_skipped) * 4096;
     },
   );
   const bring: WorkspaceSaves["Service"]["bring"] = Effect.fn("WorkspaceSaves.bring")(
