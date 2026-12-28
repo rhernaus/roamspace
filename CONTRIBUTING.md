@@ -7,6 +7,8 @@ For people and for their agents. Everything on GitHub is public: leave out names
 1. Look in the [known problems](docs/known-problems.md) and the [open issues](https://github.com/rhernaus/roamspace/issues).
 2. [Open an issue](https://github.com/rhernaus/roamspace/issues/new/choose), and choose **Problem** or **Idea**. One thing in each issue.
 
+**A security problem?** Never in an issue: [report it privately](https://github.com/rhernaus/roamspace/security/advisories/new). Only the owner sees that.
+
 **Agents:** `gh` does not show those forms. Read [problem.yml](.github/ISSUE_TEMPLATE/problem.yml) or [idea.yml](.github/ISSUE_TEMPLATE/idea.yml),
 and use each `label` as a heading, in the same order. First show the user the text, and only send it after their yes.
 
