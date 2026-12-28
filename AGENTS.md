@@ -43,7 +43,12 @@ id=$(docker create "$(grep -o 'docker.io/restic/restic@sha256:[0-9a-f]*' src/Sav
 docker cp "$id:/usr/bin/restic" /tmp/restic && docker rm "$id"
 ```
 
-For the screens of agents only: `test/screens.sh <image>`, with an image that Podman built from `image/`.
+For the screens of agents only: `test/screens.sh <image>`, with an image that Podman built. That also needs the docs:
+
+```sh
+work=$(mktemp -d) && cp -r image "$work/" && mkdir "$work/image/docs" && cp docs/*.md "$work/image/docs/"
+podman build -t screens --build-arg T3_VERSION="$(sed -n 's/.*TESTED_T3 = "\(.*\)".*/\1/p' src/t3.ts)" "$work/image"
+```
 
 ## Rules
 

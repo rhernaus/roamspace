@@ -24,8 +24,8 @@ You run `roamspace` on a machine itself, not in a workspace.
 | `roamspace delete demo` | [Deletes it](guide.md#delete) with all its saves, or only [old copies](guide.md#make-room-on-a-machine) | The one that has it, or has the old copy |
 | `roamspace exec demo -- ls` | [Runs a command in it](guide.md#bring-projects-and-threads-along) | The one that has it |
 | `roamspace screens demo` | [Shows the addresses of its screens](guide.md#screens-for-agents) | The one that has it |
-| `roamspace relay demo` | [Lets its agents ask for commands](guide.md#run-commands-where-only-you-can-log-in) where only you can log in | The one that has it |
-| `roamspace burst demo` | [Gives it an extra machine](guide.md#rent-a-machine), your own or a rented one | Any that reaches the one that has it |
+| `roamspace relay demo "Find out why the disk is full"` | [Lets its agents ask for commands](guide.md#run-commands-where-only-you-can-log-in) where only you can log in | The one that has it |
+| `roamspace burst demo --on my-server` | [Gives it an extra machine](guide.md#rent-a-machine), your own or a rented one | Any that reaches the one that has it |
 | `roamspace machine add my-server` | [Adds a machine](guide.md#add-a-machine-move-a-workspace) | One that is set up. Always the same one is easiest |
 | `roamspace machine list` | [Shows your machines](guide.md#check-your-machines) and what they can do | Any |
 | `roamspace machine lend` | [Lets your other machines use this one](guide.md#lend-your-own-machines) | The one that lends |
