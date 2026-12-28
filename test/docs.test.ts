@@ -192,6 +192,10 @@ it("each workspace gets all pages, and the links in them work there too", () => 
   assert.deepStrictEqual(named.filter((file) => !pages.includes(file)), []);
 });
 
+it("the note that goes into every session of an agent stays short: the rest is in `--help` and the docs", () => {
+  assert.isBelow(read("image/agents.md").split(/\s+/u).length, 700);
+});
+
 it("each file in AGENTS.md exists", () => {
   const files = [...read("AGENTS.md").matchAll(/`((?:src|test|image|scripts|docs|\.github)\/[\w./-]+)/gu)].map(([, file]) => file!);
   assert.deepStrictEqual(files.filter((file) => !fs.existsSync(file)), []);

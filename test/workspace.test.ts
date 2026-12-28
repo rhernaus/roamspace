@@ -163,14 +163,12 @@ describe.skipIf(IMAGE === undefined || DISK === undefined)("a workspace", () => 
     for (const gone of ["psql", "redis-server", "go", "bun", "cmake", "clang", "ffmpeg", "strace"]) assert.strictEqual(sh(`command -v ${gone}`), "", gone);
     works("apt-get install -y strace redis-server");
     works("sleep 20 & timeout 2 sudo strace -p $! ; [ $? = 124 ]");
-    // The usual ways to start a database, the first one with the very commands of agents.md.
-    const [steps] = /A database of your own:[^]*?`psql [^`]*`/u.exec(sh("cat /etc/claude-code/CLAUDE.md"))!;
-    const commands = [...steps.matchAll(/`([^`]+)`/gu)].map(([, command]) => command);
-    assert.strictEqual(commands.length, 4);
-    // Each in a shell of its own, as an agent runs them. The last one can come before the database is ready.
-    const last = commands.pop()!;
-    for (const command of commands) works(command!);
-    assert.include(works(`until ${last} -c 'select 41 + 1' 2> /dev/null; do sleep 0.2; done`), "42");
+    // The usual ways to start a database: as the service of Ubuntu, and as a program of the user.
+    works("apt-get install -y postgresql && sudo service postgresql start");
+    assert.include(works("until sudo -u postgres psql -c 'select 41 + 1' 2> /dev/null; do sleep 0.2; done"), "42");
+    works("sudo service postgresql stop");
+    works("/usr/lib/postgresql/18/bin/initdb -D /state/pg -U postgres -A trust && /usr/lib/postgresql/18/bin/pg_ctl -D /state/pg -o '-k /tmp' -l /tmp/pg.log start");
+    assert.include(works("until psql -h localhost -U postgres -c 'select 41 + 1' 2> /dev/null; do sleep 0.2; done"), "42");
     works("/usr/lib/postgresql/18/bin/pg_ctl -D /state/pg stop");
     works("sudo service redis-server start && timeout 10 bash -c 'until redis-cli ping 2> /dev/null; do sleep 0.1; done' && systemctl is-active redis-server && sudo systemctl stop redis-server");
     works("systemctl --user is-active screens.service && systemd-run --user --quiet --wait --collect true");

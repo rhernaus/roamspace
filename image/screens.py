@@ -769,8 +769,8 @@ def serve() -> None:
 
 ABOUT = """You have a private screen, with its own mouse, keyboard and browser. It starts when you first use one of these
 tools. Use it for programs with a window, and for a website where the user has to sign in or wants to watch. For your own
-tests of a web page, a headless browser is faster. When you end your turn, the screen and its programs stay for up to 30 minutes,
-so the user can go on there, and your next use of a tool gives it back to you.
+tests of a web page, a headless browser is faster, such as `google-chrome --headless`. When you end your turn, the screen and
+its programs stay for up to 30 minutes, so the user can go on there, and your next use of a tool gives it back to you.
 Before you start on it, show it to the user: screen_info says how. They can take control of that tab, as its status says. Then wait until they give it back."""
 
 BUTTONS = {"left": "1", "middle": "2", "right": "3"}
@@ -915,7 +915,7 @@ def tailnet() -> str:
 @tool
 def screen_info() -> str:
     """Get your screen: its DISPLAY for programs that you start from a shell, and how to show it to the user, who can then
-    watch and take control."""
+    watch and take control. Do that before you start on it."""
     with lock:
         s = screen()
     name = tailnet()
@@ -925,7 +925,8 @@ def screen_info() -> str:
     if s["has_page"]:
         lines.append("To show it to the user, so that they can watch and take control: open this workspace's port "
                      f"{PAGES} with the path {path} in a new tab of T3 Code's preview. Leave that tab open while you use the screen, "
-                     "and do not click in it yourself: use these tools.")
+                     "and do not click in it yourself: use these tools. Its status says if they took "
+                     "control. Then wait until they give it back.")
     if name:
         page = f"in a browser at http://{name}:{PAGES}{path}, or " if s["has_page"] else ""
         lines.append(f"If they want an address, they can also open it from their tailnet, {page}with a VNC viewer at "

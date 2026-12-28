@@ -169,7 +169,9 @@ of its own, and all its ports can be reached there, only from your tailnet:
 | `https://demo.<your tailnet>.ts.net:8443` | What a browser only allows with HTTPS, such as the camera. The agent runs `tailscale serve --bg --https=8443 3000` |
 | `https://demo.<your tailnet>.ts.net` | T3 Code itself. In a workspace, `tailscale serve` refuses to give this address to something else |
 
-A link for the whole internet, with `tailscale funnel`, is only made after your yes.
+- **No name yet?** Then the workspace is not on Tailscale: run the command above.
+- **Before `--https=8443`,** the agent looks with `tailscale serve status` if something else has that port. `tailscale serve --https=8443 off` ends it.
+- **A link for the whole internet,** with `tailscale funnel`, is only made after your yes.
 
 The address belongs to the workspace, and stays the same after a move. One workspace can hold many projects. You only
 need another one to keep projects, sign-ins or budgets apart.
