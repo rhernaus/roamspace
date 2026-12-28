@@ -33,12 +33,12 @@ roamspace create demo
 - **With API keys,** put them in `agents.env`, one per line, such as `ANTHROPIC_API_KEY=…`. All workspaces on this
   machine get them. With a subscription, leave out `--login agents.env`.
 - **This machine now keeps the saves of all your workspaces.** So choose one that is always on, and
-  [copy them to another machine](#a-second-copy) now and then. Or [use an S3 bucket](#an-s3-bucket-instead).
+  [keep a second copy](#a-second-copy). Or [use an S3 bucket](#an-s3-bucket-instead).
 - **Is this machine on your tailnet,** and do your agents or projects use addresses that only exist there? Then add
   `--dns 100.100.100.100 --dns 1.1.1.1` to `setup`.
 
 **Keep the save key that setup shows.** Nobody can recover it. If you ever lose every machine, set up a new one with
-`--save-key <file>`, and `--storage` or [your copy of the storage](#another-machine-for-the-storage). You can delete `agents.env` afterwards: roamspace has its own copy in `~/.roamspace`.
+`--save-key <file>`, and `--storage` or [your second copy](#use-the-second-copy). You can delete `agents.env` afterwards: roamspace has its own copy in `~/.roamspace`.
 
 **3. [Reach your workspace](#reach-a-workspace).** With a subscription, then sign in there, under **Settings →
 Providers**. The sign-in moves along.
@@ -63,49 +63,62 @@ not allow that, roamspace shows the command to run.
 
 ### A second copy
 
-On the machine that keeps the storage, with `my-server` as the one that gets the copy:
+Run this on the machine that has the disk for it. That can be another disk, or better another machine:
 
 ```sh
-systemctl --user stop roamspace-storage &&
-  rsync -aX --delete ~/.roamspace/storage/ my-server:roamspace-storage-copy/ && echo Copied
-systemctl --user start roamspace-storage
+roamspace storage copy --to /mnt/disk/roamspace --nightly
 ```
 
-Stopping it makes the copy whole. Work goes on meanwhile, and saves wait. Run no other `roamspace` commands until it is
-done, because they can start the storage again. `-X` is needed: it copies the details that the server keeps with each
-file. Keep [the save key](#set-up-the-first-machine) somewhere else too.
+- **It gets everything from the storage,** wherever that is, and then every night at 3:00 only what is new. Work and saves go on
+  meanwhile.
+- **`roamspace status` shows on each machine** until when the copy has your work, and why there is no newer one.
+- **In a bucket instead?** Use `--storage bucket.json` with [an empty one](#an-s3-bucket-instead).
+- **The disk needs ext4 or btrfs.** Most USB sticks have exFAT or FAT, which cannot keep it.
+- **It is no history.** It follows the storage: a workspace that you delete also goes from the copy at the next run.
+- **Now, and once more:** `roamspace storage copy`. **End it:** `roamspace storage copy --off`, which leaves the files.
 
-Make a new copy after each `roamspace machine remove`. In the old one, the removed machine still has access.
+You need [the save key](#set-up-the-first-machine) to use the copy, and it is not in it. So keep that somewhere else too.
 
-### Another machine for the storage
+### Use the second copy
 
-**Only one copy may be in use,** or two machines can run the same workspace. So does the old machine still work? Then stop
-its storage first, make the last copy, and set the folder aside:
+Nothing switches to it by itself. Is the storage gone for good? Then run this on the machine with the copy:
 
 ```sh
-systemctl --user disable --now roamspace-storage &&
-  rsync -aX --delete ~/.roamspace/storage/ my-server:roamspace-storage-copy/ &&
-  mv ~/.roamspace/storage ~/.roamspace/storage-old
+mkdir -p -m 700 ~/.roamspace && mv -T /mnt/disk/roamspace ~/.roamspace/storage && roamspace setup --save-key <file>
 ```
 
-**Then, or if the old machine broke,** on the machine with the copy:
+Or, with the copy in a bucket, on any machine:
 
 ```sh
-mkdir -p -m 700 ~/.roamspace && mv -T ~/roamspace-storage-copy ~/.roamspace/storage &&
-  roamspace setup --save-key <file>
-roamspace machine add <machine>
+roamspace setup --storage bucket.json --save-key <file>
 ```
 
 `<file>` has [your save key](#set-up-the-first-machine). A machine that you added before has that key already: leave out
-`--save-key` there. Run `machine add` for each of your others.
+`--save-key` there. Then run `roamspace machine add <machine>` for each of your others, and make a new second copy.
 
-**After a breakdown, the copy is older than your work.** A workspace on another machine goes on and saves again. One that
+**No room for the folder on the main disk?** Use `ln -s /mnt/disk/roamspace ~/.roamspace/storage` instead of `mv`. That disk then has to
+be there after each restart.
+
+**The copy is older than your work.** A workspace on another machine goes on and saves again. One that
 you created, moved or restarted after the copy cannot: it stops, or says that its record is gone. Its files stay on its
-machine, and `roamspace list` there shows where.
+machine, and `roamspace list` there shows where. Now [continue the workspaces](#when-a-machine-is-lost) of the machine that broke.
 
-If the old one broke, now [continue its workspaces](#when-a-machine-is-lost). **Does it come back later?** It then starts
-its old copies of them, with its old storage. So first run `systemctl --user disable --now roamspace roamspace-storage`
-there, and then `roamspace machine add` for it, on the machine that has the storage now.
+**Does that machine come back later?** It then starts its old copies of them, with its old storage. So first run
+`systemctl --user disable --now roamspace roamspace-storage` there, and then `roamspace machine add` for it, on the machine that has the
+storage now.
+
+### Another machine for the storage
+
+**Only one may be in use,** or two machines can run the same workspace. So stop the old one first, copy its folder, and set that aside:
+
+```sh
+systemctl --user disable --now roamspace-storage &&
+  rsync -aX --delete ~/.roamspace/storage/ my-server:roamspace-storage/ &&
+  mv ~/.roamspace/storage ~/.roamspace/storage-old
+```
+
+Then, on the other machine, `mv -T ~/roamspace-storage ~/.roamspace/storage && roamspace setup`, and `roamspace machine add` for each of your
+others.
 
 ### An address on the internet
 
@@ -395,7 +408,7 @@ delete its snapshots, and `flushoncommit`, so that no save has an empty file in 
 ![You continue from the last save on machine B and give the new copy an address. If machine A returns, its service sees that it lost ownership and stops the old copy, keeping its files.](images/lost-machine.svg)
 
 Nothing takes over by itself, because a silent machine may still be working. If it is really gone, and it kept the storage, first
-[let another machine keep that](#another-machine-for-the-storage). Then:
+[use the second copy](#use-the-second-copy). Then:
 
 1. On another machine, run `roamspace start demo --continue-from-last-save`.
 2. Remove the old address. T3 Connect: **Settings → your account picture → Manage account → T3 Connect → Deregister**.
@@ -404,7 +417,7 @@ Nothing takes over by itself, because a silent machine may still be working. If 
    offline, press **Reconnect**.
 
 If the lost machine returns, it stops its copy and keeps the files. `roamspace list` there shows where, and [this deletes
-them](#make-room-on-a-machine). If it also had the storage, it [needs your help for that](#another-machine-for-the-storage).
+them](#make-room-on-a-machine). If it also had the storage, it [needs your help for that](#use-the-second-copy).
 
 **Was it stolen, or do you not use it anymore?** Then take away its access to your saves. On the machine that keeps the storage now, or
 on any if you have an S3 bucket:

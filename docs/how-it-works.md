@@ -118,6 +118,17 @@ After [a lost machine](guide.md#when-a-machine-is-lost), two more rules hold for
 - **Was a machine lost while it did this?** The next one can start the workspace at once, but its first new save can take
   half an hour. Until then, restic respects the lock of the lost machine.
 
+### The second copy
+
+- **It copies the encrypted files as they are,** so a copy can take the place of the storage. All is in it, except for restic's locks and messages
+  of the moment, such as those of `relay.sh`.
+- **The copy from before stays whole until the new one is.** First it only adds files: the data, then the lists that name it, and then the
+  saves. Were old saves deleted meanwhile? Then it does that workspace again. Only at the end it deletes what the storage no longer has.
+- **A storage that lost something takes nothing from the copy.** Saves only go if their workspace was deleted, or if the storage still has
+  the last one. The name of each file is the hash of what is in it, so a damaged one is refused.
+- **A folder is served by the same small S3 server,** only while the copy runs, and with a new key each time. A machine that you removed never has that.
+- **Nobody writes over a storage that is in use.** A copy says of itself what it is a copy of, and `setup` ends that when it becomes the storage.
+
 ### Going back to an older save
 
 - **"How it is now" is an ordinary save.** The workspace stops, and only when that save is in the storage does its new disk get made. If

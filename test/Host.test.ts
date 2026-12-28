@@ -143,6 +143,13 @@ const makeWorld = Effect.gen(function* () {
           write: () => Effect.void,
           remove: () => Effect.void,
         },
+        files: {
+          all: () => Effect.succeed([]),
+          top: Effect.succeed({ files: [], folders: [] }),
+          read: () => Effect.succeed(undefined),
+          write: () => Effect.void,
+          remove: () => Effect.void,
+        },
         readShared: () => Effect.succeed(undefined),
         writeShared: () => Effect.succeed(true),
       }),

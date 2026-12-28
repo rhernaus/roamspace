@@ -32,6 +32,7 @@ import { OWN, SILENT_MS, whyNot } from "./pool.ts";
 import { CLOUDS } from "./providers.ts";
 import type { Rental } from "./Rentals.ts";
 import { notThere, placeOf, someOf } from "./saved.ts";
+import type { CopyState } from "./copying.ts";
 import { type Save, shortId, sizeOf } from "./Saves.ts";
 import * as ProcessRunner from "./ProcessRunner.ts";
 import * as WorkspaceMachine from "./Machine.ts";
@@ -114,6 +115,7 @@ const readFile = Effect.fn("cli.readFile")(function* (file: string) {
 const readStorage = (file: string) =>
   Effect.flatMap(readFile(file), Schema.decodeEffect(Schema.fromJsonString(WorkspaceStorage)));
 
+const WAS_COPY = "This was your second copy, so you have none now. Make a new one with: roamspace storage copy --to <folder> --nightly";
 const setupCommand = Command.make("setup", {
   ...homeFlag,
   storage: Flag.String("storage").pipe(
@@ -168,7 +170,7 @@ const setupCommand = Command.make("setup", {
         const storage = Option.isNone(flags.storage)
           ? null
           : yield* readStorage(flags.storage.value);
-        const { name, saveKey, first, keeps } = yield* machine.setup({
+        const { name, saveKey, first, keeps, wasCopy } = yield* machine.setup({
           storage,
           saveKey: Option.isSome(flags.saveKey)
             ? (yield* readFile(flags.saveKey.value)).trim()
@@ -187,8 +189,9 @@ const setupCommand = Command.make("setup", {
         yield* disk === null ? tellReady : Console.log(`✓ ${name} is set up.`);
         if (keeps !== null)
           yield* Console.log(
-            `\nIt keeps the saves of all your workspaces, in ${keeps}. So leave this machine on, and keep a second copy. This says how:\n  https://github.com/rhernaus/roamspace/blob/main/docs/guide.md#a-second-copy`,
+            `\nIt keeps the saves of all your workspaces, in ${keeps}. So leave this machine on, and make a second copy on another disk, or better on another machine:\n  roamspace storage copy --to <folder> --nightly`,
           );
+        if (wasCopy) yield* Console.log(`\n${WAS_COPY}`);
         if (first && Option.isNone(flags.saveKey)) {
           yield* Console.log(
             `\nOld saves are deleted by themselves. Each workspace keeps ${describeKeep(KEEP)}. To keep all: roamspace thin --off. To choose something else: roamspace thin --help`,
@@ -414,7 +417,7 @@ const startCommand = Command.make("start", {
         }
         if (started.continuedFrom !== null)
           yield* Console.log(
-            `\nIt continues from the last save. If ${started.continuedFrom} comes back, it stops its copy and keeps that copy's files. Only if it also had the storage of all, first do what the guide says under Another machine for the storage.\n\nThis copy has no address yet, because the old one may still answer there. To give it one:\n  1. Remove ${flags.name} from T3 Connect in the app, or from your Tailscale machines. Skipping this leaves both copies reachable.\n  2. Run \`roamspace connect ${flags.name}\` again with --for or --tailscale.\n  3. If a device still shows it as offline, press Reconnect.`,
+            `\nIt continues from the last save. If ${started.continuedFrom} comes back, it stops its copy and keeps that copy's files. Only if it also had the storage of all, first do what the guide says under Use the second copy.\n\nThis copy has no address yet, because the old one may still answer there. To give it one:\n  1. Remove ${flags.name} from T3 Connect in the app, or from your Tailscale machines. Skipping this leaves both copies reachable.\n  2. Run \`roamspace connect ${flags.name}\` again with --for or --tailscale.\n  3. If a device still shows it as offline, press Reconnect.`,
           );
         yield* tellDocker(host, flags.name);
       }),
@@ -1032,6 +1035,7 @@ const listCommand = Command.make("list", {
                 lenders: yield* Effect.forkChild(machine.lenders),
                 spending: yield* Effect.forkChild(Effect.result(Effect.all([machine.mayRent, machine.totals], { concurrency: 2 }))),
                 size: yield* Effect.forkChild(Effect.result(machine.storageSize)),
+                copies: yield* Effect.forkChild(Effect.result(machine.copies)),
               }
             : undefined;
         const { workspaces, missing } = only === undefined ? yield* host.all : yield* host.one(only);
@@ -1092,10 +1096,26 @@ const listCommand = Command.make("list", {
         if (lenders.length > 0) yield* Console.log(["Machines that lend:", ...lenders.map((one) => lineOfLender(one, now))].join("\n"));
         for (const [name, lender] of lenders) if (lender?.loans.some(({ problem }) => problem !== null)) unwell.add(name);
         // The reason is at the top already.
-        if (missing !== null) return yield* Console.log("Not all is known, because the storage does not answer.");
+        if (missing !== null) {
+          yield* Console.log("Not all is known, because the storage does not answer.");
+          const own = yield* machine.ownCopy;
+          return yield* Console.log(
+            own === undefined || own.until === null
+              ? "Is it gone, and did you make a second copy? Run `roamspace status` on the machine that makes that. It says where it is."
+              : `The second copy has all until ${clockTime(own.until)}. It is in ${own.place}. Is the storage gone? This says how to use the copy:\n  https://github.com/rhernaus/roamspace/blob/main/docs/guide.md#use-the-second-copy`,
+          );
+        }
         const spending = yield* Fiber.join(rest.spending);
         if (spending._tag === "Failure") yield* Console.log(`It is not known what agents may rent. ${spending.failure.message}`);
         else if (spending.success[0].length > 0) yield* Console.log(`Agents may rent. Spent this month:\n${linesOfSpending(...spending.success)}`);
+        const copies = yield* Fiber.join(rest.copies);
+        if (copies._tag === "Failure") yield* Console.log(`It is not known how the second copy is. ${copies.failure.message}`);
+        else
+          for (const [name, state] of Object.entries(copies.success)) {
+            const { line, isWell } = lineOfCopy(name, state, now);
+            yield* Console.log(line);
+            if (!isWell) unwell.add("the second copy");
+          }
         if (workspaces.length === 0) return;
         // The storage only has their saves. Damaged ones, Docker and a failed restart are known where a workspace runs.
         const elsewhere = [...new Set(workspaces.flatMap(({ owned, record }) => (!owned && record?.state === "active" ? [record.machine] : [])))].join(", ");
@@ -1123,6 +1143,13 @@ const lineOfLender = ([name, lender]: Known<"lenders">[number], now: number) => 
     `  ${name}: ${users.length === 0 ? "nobody uses it" : `used by ${users.join(", and by ")}`}${why === undefined ? "" : `. It takes no new work now: ${why}`}`,
     ...lender.loans.flatMap(({ problem }) => (problem === null ? [] : [`    problem: ${problem}`])),
   ].join("\n");
+};
+const DAY_MS = 24 * 3_600_000;
+const lineOfCopy = (name: string, { place, nightly, until, problem }: CopyState, now: number) => {
+  const days = until === null ? 0 : Math.floor((now - until) / DAY_MS);
+  if (problem === null && until !== null && (!nightly || days < 2)) return { isWell: true, line: `Second copy: until ${clockTime(until)}, on ${name} in ${place}` };
+  const age = until === null ? "not complete yet" : days === 0 ? "less than a day old" : `${days} ${days === 1 ? "day" : "days"} old`;
+  return { isWell: false, line: `Second copy: ${age}. ${name}: ${problem ?? "It made no newer one. Is that machine on?"}` };
 };
 /** One line for each workspace. Agents only rent from providers with their prices in this currency. */
 const linesOfSpending = (budgets: Known<"mayRent">, totals: Known<"totals">) =>
@@ -1786,6 +1813,8 @@ const JoinReply = Schema.fromJsonString(
     command: Schema.NonEmptyString,
     /** What it needs before it can run workspaces. Missing from a roamspace of before 0.19.0. */
     lacks: Schema.optionalKey(Schema.Array(Schema.String)),
+    /** The storage is now what was the second copy that it made. */
+    wasCopy: Schema.optionalKey(Schema.Boolean),
   }),
 );
 
@@ -1852,6 +1881,7 @@ const machineAddCommand = Command.make("add", {
         const reply = yield* runOn(flags.target, `${command} join`, invite);
         const joined = yield* decodeJoinReply(reply.split("\n").at(-1) ?? "");
         yield* machine.addPeer(joined.name, { target: flags.target, command: joined.command });
+        if (joined.wasCopy === true) yield* Console.log(`${WAS_COPY}\n`);
         const { lacks } = joined;
         if (lacks === undefined)
           return yield* Console.log(`✓ ${joined.name} is added. Its roamspace is older, and does not say if it can run workspaces. \`roamspace doctor\` there does.`);
@@ -2062,6 +2092,53 @@ const machineRemoveCommand = Command.make("remove", {
   ),
 );
 
+const storageCopyCommand = Command.make("copy", {
+  ...homeFlag,
+  to: Flag.String("to").pipe(
+    Flag.withMetavar("folder"),
+    Flag.withDescription("Put it in this folder on this machine, on another disk than that of the storage. The disk needs ext4 or btrfs."),
+    Flag.optional,
+  ),
+  storage: Flag.String("storage").pipe(Flag.withMetavar("file"), Flag.withDescription("Put it in an empty S3 bucket: a file as for `setup`."), Flag.optional),
+  nightly: Flag.Boolean("nightly").pipe(Flag.withDescription("From now on, also do this every night, at 3:00."), Flag.withDefault(false)),
+  off: Flag.Boolean("off").pipe(Flag.withDescription("End that, and forget the place. The files stay."), Flag.withDefault(false)),
+}).pipe(
+  Command.withDescription("Make a second copy of the storage, from this machine, and wait until that is done. Without a place, it goes to the last one again. It only copies what is new."),
+  Command.withHandler((flags) =>
+    withMachine(
+      flags,
+      Effect.fnUntraced(function* (machine) {
+        const isPlaced = Option.isSome(flags.to) || Option.isSome(flags.storage);
+        if (flags.off) {
+          if (isPlaced || flags.nightly) return yield* usage("Use --off alone.");
+          const place = yield* machine.stopCopy;
+          return yield* Console.log(place === undefined ? "This machine makes no second copy." : `✓ This machine makes no second copy anymore. The files stay in ${place}.`);
+        }
+        if (Option.isSome(flags.to) && Option.isSome(flags.storage)) return yield* usage("Use --to or --storage, not both.");
+        const to = Option.isSome(flags.to)
+          ? { folder: NodePath.resolve(flags.to.value) }
+          : Option.isSome(flags.storage)
+            ? { storage: yield* readStorage(flags.storage.value) }
+            : undefined;
+        if (flags.nightly) yield* machine.ensureService;
+        const { place, until, size, added, workspaces, problem, nightly } = yield* machine.copy(to, flags.nightly);
+        if (problem !== null) yield* Console.log(`✗ ${place} does not have all. ${problem}\nAll else is copied. Of what is missing, the copy from before stays, if there is one.`);
+        else yield* Console.log(`✓ ${place} has all saves of your ${workspaces === 1 ? "workspace" : `${workspaces} workspaces`}, until ${clockTime(until)}: ${sizeOf(size)}, of which ${sizeOf(added)} is new.`);
+        if (isPlaced || flags.nightly)
+          yield* Console.log(
+            `${nightly ? "This machine does it every night now. End that with: roamspace storage copy --off" : "To do this every night: roamspace storage copy --nightly"}\nYou need the save key to use it. It is not in the copy, so keep it somewhere else too.\nHow to get everything back: https://github.com/rhernaus/roamspace/blob/main/docs/guide.md#use-the-second-copy`,
+          );
+        if (problem !== null) process.exitCode = 1;
+      }),
+    ),
+  ),
+);
+
+const storageCommand = Command.make("storage").pipe(
+  Command.withDescription("Look after the place with the saves of all your workspaces."),
+  Command.withSubcommands([storageCopyCommand]),
+);
+
 const machineCommand = Command.make("machine").pipe(
   Command.withDescription("Manage the machines that run your workspaces."),
   Command.withSubcommands([machineListCommand, machineAddCommand, machineRemoveCommand, machineLendCommand]),
@@ -2087,10 +2164,10 @@ const joinCommand = Command.make("join", homeFlag).pipe(
               }),
           ),
         );
-        const { name } = yield* machine.setup(invite);
+        const { name, wasCopy } = yield* machine.setup(invite);
         if (invite.removed !== undefined) yield* machine.forgetMachine(invite.removed);
         if (invite.rented !== true) yield* machine.ensureService;
-        yield* Console.log(yield* encodeJoinReply({ name, command: machine.command, ...(invite.rented === true ? {} : { lacks: yield* machine.lacks }) }));
+        yield* Console.log(yield* encodeJoinReply({ name, command: machine.command, ...(invite.rented === true ? {} : { lacks: yield* machine.lacks }), ...(wasCopy ? { wasCopy } : {}) }));
       }),
     ),
   ),
@@ -2162,6 +2239,7 @@ export const command = Command.make("roamspace").pipe(
     releaseCommand,
     deleteCommand,
     machineCommand,
+    storageCommand,
     cloudCommand,
     joinCommand,
     aboutCommand,

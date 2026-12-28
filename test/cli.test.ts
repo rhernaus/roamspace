@@ -1011,3 +1011,50 @@ it.live("save, restart and burst run on the machine that has the workspace", () 
     assert.deepStrictEqual(what(), ["home: start"]);
   }),
 );
+
+it.live("a second copy says what it has and how to use it, and status says how it is, also without the storage", () =>
+  Effect.gen(function* () {
+    services();
+    const objects = machines("/b/p");
+    program("bin/podman", `case "$*" in ps*) printf 'roamspace-c\\trunning\\n' ;; esac`);
+    objects.set("/b/p/workspaces/demo.json", JSON.stringify({ ...RECORD, machine: "home-pc", snapshot: null }));
+    for (const name of ["lab", "archive"]) objects.delete(`/b/p/workspaces/${name}.json`);
+    const bucket = bucketOf(objects);
+    const copy = (...args: string[]) => run(["storage", "copy", ...args], { bucket });
+    const status = () => run(["status"], { bucket });
+    assert.notInclude(yield* status(), "copy");
+    assert.include(yield* copy(), "refused: Say where, with --to <folder> or --storage <file>.");
+    assert.include(yield* copy("--to", at("a"), "--storage", at("b")), "refused: Use --to or --storage, not both.");
+    assert.include(yield* copy("--off", "--nightly"), "refused: Use --off alone.");
+    assert.strictEqual(yield* copy("--off"), "This machine makes no second copy.");
+    put("storage.json", NodeFS.readFileSync(at("home/storage.json"), "utf8"));
+    assert.include(yield* copy("--storage", at("storage.json")), "refused: b at s3.example.com is the storage itself.");
+
+    put("second.json", JSON.stringify({ ...JSON.parse(NodeFS.readFileSync(at("home/storage.json"), "utf8")), bucket: "second" }));
+    const made = yield* copy("--storage", at("second.json"), "--nightly");
+    assert.match(made, /^Copying the storage…\n✓ second at s3\.example\.com has all saves of your workspace, until \d.*: 0 bytes, of which 0 bytes is new\.\nThis machine does it every night now\. End that with: roamspace storage copy --off\nYou need the save key/mu);
+    assert.isTrue(ran().some((line) => /enable --now roamspace\.service/u.test(line)), "the service has to run for that");
+    // To the same place again, without a word about how it works.
+    assert.strictEqual((yield* copy()).split("\n").length, 2);
+    assert.match(yield* status(), /^Second copy: until \d.*, on home-pc in second at s3\.example\.com\n✓ All is well/mu);
+
+    const known = JSON.parse(objects.get("/b/p/copies.json")!);
+    const day = 24 * 3_600_000;
+    const shows = (more: object) => {
+      objects.set("/b/p/copies.json", JSON.stringify({ "home-pc": { ...known["home-pc"], ...more } }));
+      return Effect.map(status(), (text) => text.split("\n").find((line) => line.startsWith("Second copy"))!);
+    };
+    assert.strictEqual(yield* shows({ until: Date.now() - 5.5 * day, problem: "/mnt/disk is not there. Is its disk connected?" }), "Second copy: 5 days old. home-pc: /mnt/disk is not there. Is its disk connected?");
+    assert.strictEqual(yield* shows({ until: Date.now() - 2.5 * day }), "Second copy: 2 days old. home-pc: It made no newer one. Is that machine on?");
+    assert.include(yield* status(), "✗ Not all is well. Look above at: the second copy.");
+    assert.strictEqual(yield* shows({ until: null, problem: "No." }), "Second copy: not complete yet. home-pc: No.");
+    // Whoever makes one by hand decides when.
+    assert.match(yield* shows({ until: Date.now() - 9 * day, nightly: false }), /^Second copy: until /u);
+
+    const silent = yield* run(["status"]);
+    assert.match(silent, /\nThe second copy has all until \d.*\. It is in second at s3\.example\.com\. Is the storage gone\? This says how to use the copy:\n {2}https:.*#use-the-second-copy$/u);
+    assert.strictEqual(yield* copy("--off"), "✓ This machine makes no second copy anymore. The files stay in second at s3.example.com.");
+    assert.notInclude(yield* status(), "copy");
+    assert.include(yield* run(["status"]), "Run `roamspace status` on the machine that makes that.");
+  }),
+);

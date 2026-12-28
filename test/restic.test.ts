@@ -2,6 +2,7 @@
  * Finding, restoring and deleting old saves with the real restic, in a folder instead of a bucket. GitHub runs it with
  * the restic of src/Saves.ts. Without RESTIC, the path of that program, there is nothing to test.
  */
+import { spawnSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
@@ -17,8 +18,10 @@ import * as Layer from "effect/Layer";
 import * as Scope from "effect/Scope";
 
 import * as WorkspaceContainers from "../src/Containers.ts";
+import { copyStorage } from "../src/copying.ts";
 import * as ProcessRunner from "../src/ProcessRunner.ts";
 import * as WorkspaceSaves from "../src/Saves.ts";
+import { bytesOf, inFolder, recordsOn } from "./storage.ts";
 
 const RESTIC = process.env.RESTIC;
 
@@ -309,5 +312,50 @@ describe.skipIf(RESTIC === undefined)("restic", () => {
     // Nothing to delete, as after an attempt that stopped halfway.
     await Effect.runPromise(saves.thin("w1", []));
     await save();
+  });
+
+  it("a copy of the storage has the same saves, without errors, also after old ones are deleted", async () => {
+    const workspace = "00000000-0000-4000-8000-00000000000d";
+    const [from, to] = [NodePath.join(root, "from"), NodePath.join(root, "to")];
+    const repository = (place: string) => NodePath.join(place, `saves-${workspace}`);
+    const restic = (place: string, ...args: string[]) => {
+      const env = { RESTIC_PASSWORD: WorkspaceSaves.workspaceKey("owner", workspace), RESTIC_REPOSITORY: repository(place), HOME: root };
+      const { status, stdout, stderr } = spawnSync(NodePath.join(bin, "restic"), ["--no-cache", ...args], { env, encoding: "utf8", maxBuffer: 1e9 });
+      assert.strictEqual(status, 0, stderr);
+      return stdout;
+    };
+    const saveAgain = (name: string) => {
+      NodeFS.writeFileSync(at("large"), randomBytes(3_000_000));
+      NodeFS.writeFileSync(at("name"), name);
+      return JSON.parse(restic(from, "backup", "--json", state).trim().split("\n").at(-1)!).snapshot_id as string;
+    };
+    const copy = (snapshot: string) => {
+      const record = { version: 2, workspace, epoch: 1, claim: "c", machine: "m", image: "i:1", state: "active", snapshot, savedAt: null };
+      inFolder(from).set("workspaces/demo.json", bytesOf(JSON.stringify(record)));
+      return Effect.runPromise(copyStorage({ from: recordsOn(inFolder(from)), to: recordsOn(inFolder(to)), source: "s" }));
+    };
+    const ids = (place: string) => JSON.parse(restic(place, "snapshots", "--json")).map(({ id }: { id: string }) => id);
+    NodeFS.mkdirSync(from);
+    restic(from, "init");
+    const old = saveAgain("one");
+    assert.strictEqual((await copy(saveAgain("two"))).problems.length, 0);
+    assert.deepStrictEqual(ids(to), ids(from));
+    restic(to, "check", "--read-data");
+
+    // A deletion makes new files of what the others still need.
+    const last = saveAgain("three");
+    restic(from, "forget", old, "--prune", "--max-unused", "0");
+    const { size, added } = await copy(last);
+    assert.isBelow(added, size);
+    assert.deepStrictEqual(ids(to), ids(from));
+    assert.notInclude(ids(to), old);
+    restic(to, "check", "--read-data");
+    assert.sameMembers([...inFolder(to).keys()].filter((key) => key !== "places.json"), [...inFolder(from).keys()].filter((key) => !key.includes("/locks/")));
+    const target = NodePath.join(root, "again");
+    restic(to, "restore", `latest:${state}`, "--target", target);
+    for (const name of ["large", "name"]) assert.isTrue(NodeFS.readFileSync(NodePath.join(target, name)).equals(NodeFS.readFileSync(at(name))), name);
+    // It can go on as the storage.
+    restic(to, "backup", state);
+    restic(to, "check", "--read-data");
   });
 });
