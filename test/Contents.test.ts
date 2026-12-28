@@ -16,9 +16,10 @@ import * as T3 from "../src/t3.ts";
 const withContents = <E>(
   test: (contents: WorkspaceContents.WorkspaceContents["Service"], root: string) => Effect.Effect<void, E, FileSystem.FileSystem>,
   runner = ProcessRunner.layer,
+  directory?: string,
 ) =>
   Effect.gen(function* () {
-    const root = yield* (yield* FileSystem.FileSystem).makeTempDirectoryScoped();
+    const root = yield* (yield* FileSystem.FileSystem).makeTempDirectoryScoped(directory === undefined ? {} : { directory });
     yield* test(yield* WorkspaceContents.WorkspaceContents, root);
   }).pipe(Effect.scoped, Effect.provide(WorkspaceContents.layer.pipe(Layer.provideMerge(Layer.mergeAll(NodeServices.layer, runner)))));
 
@@ -26,9 +27,12 @@ it.live("says what a machine without btrfs needs, and leaves nothing behind", ()
   withContents((contents, root) =>
     Effect.gen(function* () {
       for (const attempt of [contents.create(`${root}/one`), contents.canCreate(root)])
-        assert.include((yield* Effect.flip(attempt)).message, "A disk with btrfs");
+        assert.include((yield* Effect.flip(attempt)).message, "roamspace setup --disk 100G");
       assert.deepStrictEqual(yield* (yield* FileSystem.FileSystem).readDirectory(root), []);
     }),
+    ProcessRunner.layer,
+    // In a workspace, /tmp is on btrfs.
+    "/dev/shm",
   ),
 );
 

@@ -143,9 +143,8 @@ Set up roamspace on this machine by following https://raw.githubusercontent.com/
 
 It follows [these instructions](docs/agent-setup.md). Your existing T3 Code and its threads stay as they are.
 
-**By hand:** you need Podman with `crun`, and [a disk with btrfs](docs/guide.md#a-disk-with-btrfs), which can be a file. A machine that only lends
-can have Docker instead. The first machine keeps the saves of all your workspaces, so nothing leaves your
-machines. You can also [use an S3 bucket](docs/guide.md#your-own-storage).
+**By hand:** you need Podman with `crun`, and `btrfs-progs`. A machine that only lends can have Docker instead. The first
+machine keeps the saves of all your workspaces, so nothing leaves your machines. You can also [use an S3 bucket](docs/guide.md#your-own-storage).
 
 ```sh
 base=https://github.com/rhernaus/roamspace/releases/latest/download
@@ -156,11 +155,14 @@ mkdir -p ~/.local/bin && new=$(mktemp -d) && cd "$new" &&
 ```
 
 ```sh
-# The file has your API keys. With a subscription, leave out --login
-roamspace setup --login ~/agents.env
+# What this machine still needs, with the command for each
+roamspace doctor
 ```
 
-Now make [the disk with btrfs](docs/guide.md#a-disk-with-btrfs), unless you have one. Then:
+```sh
+# Makes a disk for your workspaces, in a file of this size. agents.env has your API keys. With a subscription, leave out --login
+roamspace setup --disk 100G --login ~/agents.env
+```
 
 ```sh
 roamspace create demo

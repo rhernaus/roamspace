@@ -5,12 +5,13 @@ import * as path from "node:path";
 
 import { afterEach, assert, beforeEach, it } from "@effect/vitest";
 
-import { type Facts, judge, show } from "../src/doctor.ts";
+import { type Facts, freeIdIn, judge, show } from "../src/doctor.ts";
 import { install, isNewer, newest } from "../src/update.ts";
 
 const GB = 1024 ** 3;
 const good: Facts = {
-  ...{ engine: "Podman", answers: true, runs: true, service: true, watches: 524_288, instances: 1024, controllers: "cpu memory pids" },
+  ...{ engine: "Podman", isInstalled: true, answers: true, isRoot: false, runtime: "crun", hasIds: true, freeId: 165_536, session: "works", lingers: true, hasTools: true },
+  ...{ runs: true, service: true, watches: 524_288, instances: 1024, controllers: "cpu memory pids" },
   ...{ disks: [{ at: "/", free: 100 * GB, has: ["workspaces", "images", "settings"] }], freeMemory: 20 * GB, memory: 30 * GB, clock: 0.4, noDisk: null },
 };
 const bad = (facts: Partial<Facts>) => judge({ ...good, ...facts }).filter(({ state }) => state !== "ok");
@@ -35,13 +36,26 @@ it("finds nothing on a good machine, and each problem on another", () => {
     [{ freeMemory: 1 * GB }, "warn", "burst"],
     [{ clock: -400 }, "fail", "set-ntp"],
     [{ clock: undefined }, "warn", "online"],
-    [{ noDisk: "Its mount option is missing." }, "fail", "Workspaces cannot start here. Its mount option is missing."],
+    [{ service: undefined, isInstalled: false, answers: false }, "fail", "sudo apt-get install -y podman crun`"],
+    [{ hasIds: false }, "fail", 'sudo usermod --add-subuids 165536-231071 --add-subgids 165536-231071 "$(id -un)" && podman system migrate'],
+    [{ session: "none", lingers: false }, "fail", "dbus-user-session"],
+    [{ session: "no systemd", lingers: false }, "fail", "/etc/wsl.conf"],
+    [{ lingers: false }, "warn", 'sudo loginctl enable-linger "$(id -un)"'],
+    [{ isRoot: true }, "fail", "ordinary user"],
+    [{ runtime: "runc" }, "warn", "sudo apt-get install -y crun"],
+    [{ hasTools: false }, "fail", "sudo apt-get install -y btrfs-progs"],
+    [{ noDisk: "Its mount option is missing." }, "fail", "Its mount option is missing."],
   ];
   for (const [facts, state, says] of cases) {
     const [one, ...more] = bad(facts);
     assert.deepStrictEqual([one!.state, more.length], [state, 0], JSON.stringify(facts));
     assert.include(show(one!), says);
   }
+});
+
+it("gives a user numbers that nobody has yet", () => {
+  assert.strictEqual(freeIdIn("\n"), 100_000);
+  assert.strictEqual(freeIdIn("one:100000:65536\ntwo:165536:65536\none:100000:65536"), 231_072);
 });
 
 let folder = "";

@@ -101,8 +101,8 @@ can keep Docker, and needs no btrfs. So first look what each machine with worksp
 | It has | What to do |
 | --- | --- |
 | **Podman and btrfs** | Update, and restart each workspace once |
-| **No btrfs** | Release its workspaces, [make the disk](guide.md#a-disk-with-btrfs), update, and start them |
-| **Docker** | Release its workspaces **before the update**: the new version cannot start them there again if that fails. Then run `sudo apt-get install podman crun`, make the disk if it has none, update, run `roamspace setup`, and start them. Images and volumes of [Docker in a workspace](guide.md#docker-in-a-workspace) do not come along |
+| **No btrfs** | Release its workspaces, update, [make the disk](guide.md#a-disk-with-btrfs), and start them |
+| **Docker** | Release its workspaces **before the update**: the new version cannot start them there again if that fails. Then run `sudo apt-get install podman crun btrfs-progs`, update, run `roamspace setup --disk 100G`, or without `--disk` if it has btrfs, and start them. Images and volumes of [Docker in a workspace](guide.md#docker-in-a-workspace) do not come along |
 
 - **Does `roamspace release` name files that you cannot read?** A container in the workspace made them. They are in no save. Do you need
   them? Then give them to you with `sudo chown`, start the workspace, and release it again. Did you update already? Then only release it again.
