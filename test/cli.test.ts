@@ -514,9 +514,9 @@ it.live("the doctor says what a new machine needs, and setup refuses for the sam
     newMachine("1 / 1");
     yield* onDisk({});
     const shown = yield* run(["doctor"]);
-    assert.match(shown, /^FAIL {2}btrfs\n.*`roamspace setup --disk 100G`/mu);
+    assert.match(shown, /^FAIL {2}btrfs\n.*add `--disk 100G` to it/mu);
     const numbers = /^FAIL {2}users in a container\n +(.*usermod.*)$/mu.exec(shown)![1]!;
-    assert.include(shown, "First solve what fails, and then run `roamspace setup`.");
+    assert.include(shown, "Do what it says above, and then run `roamspace setup`.");
     for (const more of [[], ["--disk", "100G", "--yes"]]) assert.include(yield* run(["setup", ...more]), numbers);
     // Such as in a shell from `su`.
     program("bin/systemctl", "exit 1");

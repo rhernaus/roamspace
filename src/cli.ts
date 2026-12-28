@@ -1040,7 +1040,7 @@ const doctorCommand = Command.make("doctor", homeFlag).pipe(
         yield* Console.log(["This machine", ...findings.map(show)].join("\n"));
         let failed = findings.some(({ state }) => state === "fail");
         if (facts.service === undefined) {
-          yield* Console.log(`\nroamspace is not set up here yet. ${failed ? "First solve what fails, and then run" : "Run"} \`roamspace setup\`.`);
+          yield* Console.log(`\nroamspace is not set up here yet. ${failed ? "Do what it says above, and then run" : "Run"} \`roamspace setup\`. Its options:\n  https://github.com/rhernaus/roamspace/blob/main/docs/guide.md#set-up-the-first-machine`);
           if (failed) process.exitCode = 1;
           return;
         }
