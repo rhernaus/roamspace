@@ -1,4 +1,4 @@
-/** What the service answers when an agent asks for a save, or for a file or folder from one. See image/saves.mjs. */
+/** What the service answers when an agent asks for a save, for a file or folder from one, or for a restart. See image/saves.mjs. */
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 
@@ -15,6 +15,8 @@ export interface SavedPorts {
   readonly workspaces: Pick<WorkspaceHost["Service"], "status" | "history" | "names" | "bring" | "erase">;
   /** Makes a save that has all work until now, and waits for it. */
   readonly save: (name: string, note?: string) => Effect.Effect<SaveAnswer, Trouble>;
+  /** Restarts it as soon as no agent in it is busy, if it still runs since its start number `epoch`. */
+  readonly restart: (name: string, epoch: number) => Effect.Effect<void, Trouble>;
   /** A folder that the workspace can only read. So nothing in it decides where the service writes. */
   readonly out: (name: string) => string;
 }
@@ -77,6 +79,11 @@ export const answerSaved = Effect.fn("saved.answerSaved")(
     if (record === undefined) return yield* refuse("The owner's storage does not answer now.");
     if (record?.state !== "active" || !owned) return yield* refuse("This workspace is not active here.");
 
+    if (question.ask === "restart") {
+      yield* ports.restart(name, record.epoch);
+      yield* Effect.logInfo("An agent asks to restart its workspace, which waits until none is busy", { name });
+      return yield* reply({ state: "done" });
+    }
     if (question.ask === "save") {
       const { problem, until, save, note } = yield* patiently(ports.save(name, question.note));
       if (problem !== null) return yield* reply({ state: "failed", text: `Not saved. ${problem}` });

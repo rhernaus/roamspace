@@ -136,7 +136,7 @@ COPY --chmod=440 sudoers /etc/sudoers.d/roamspace
 # gives Codex its copy. The commands are also where older versions had them, which some settings in /state name.
 # The list of packages is not a program of roamspace: it belongs to this system, and says to `away` what was installed later.
 RUN cd /opt/roamspace && mv lib/bash-env.sh lib/bash-env && cp /usr/bin/tini bin/tini \
-    && ln -s workspace-save bin/workspace-restore && ln -s apt-get bin/apt && ln -s apt-get bin/apt-cache \
+    && ln -s workspace-save bin/workspace-restore && ln -s workspace-save bin/workspace-restart && ln -s apt-get bin/apt && ln -s apt-get bin/apt-cache \
     && for name in service systemd-run journalctl; do ln -s systemctl bin/$name; done && ln -s /opt/roamspace/bin/* /usr/local/bin/ \
     && mkdir -p /etc/claude-code && ln -s /opt/roamspace/lib/agents.md /etc/claude-code/CLAUDE.md \
     && ln -s /opt/roamspace/lib/hooks /etc/claude-code/managed-settings.json && ln -s /opt/roamspace/lib/hooks /etc/codex/hooks.json \

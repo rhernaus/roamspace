@@ -347,6 +347,28 @@ it.live("--wait does it once no agent is busy, says what it waits for, and Ctrl-
   }),
 );
 
+it.live("an update with --restart asks each machine for its restarts, and says how they went", () =>
+  Effect.gen(function* () {
+    const update = () => run(["update", "--yes", "--all", "--restart"]);
+    const answers = (first: string, then: string) => `restarts*--ask*) echo '${first}';; restarts*) echo '${then}';;`;
+    const program_ = (name: string, cases: string) => program(name, `case "$*" in *--version) echo "roamspace v99.0.0";; ${cases} esac`);
+    put("home/machines.json", JSON.stringify({ server: { target: "server", command: '"$HOME/.local/bin/roamspace"' } }));
+    // Copying the program there would replace it by the one from here.
+    program("bin/ssh", `case "$*" in *restarts*) exec sh -c "HOME=${at("there")}; \${@: -1}";; *--version) echo "roamspace v99.0.0";; *uname*) echo Linux x86_64;; *) cat > /dev/null;; esac`);
+    program_("roamspace", answers('[{"name":"demo","isDone":false}]', '[{"name":"demo","isDone":true}]'));
+    program_("there/.local/bin/roamspace", answers('[{"name":"lab","isDone":false}]', '[{"name":"lab","isDone":false,"problem":"No room."}]'));
+    const shown = yield* update();
+    assert.include(shown, "Restarting demo, lab, each as soon as no agent in it is busy.");
+    assert.include(shown, "✓ demo restarted.");
+    assert.include(shown, "\nRestarted: demo.\nrefused: Not restarted:\n  lab on server: No room.\n    Solve that. Then run on server: roamspace restart lab --wait");
+    // What the program on each machine answers.
+    stand.host = { ...quietAfter(0, []), local: Effect.succeed(["demo"]) };
+    assert.strictEqual(yield* run(["restarts", "--ask"]), '[{"name":"demo","isDone":false}]');
+    assert.deepInclude(JSON.parse(NodeFS.readFileSync(at("home/workspaces/demo/restart.json"), "utf8")), { epoch: 1, by: "update" });
+    assert.include(yield* run(["update", "--yes", "--restart"]), "refused: All your machines need the same version before a restart.");
+  }),
+);
+
 it.live("adding a machine says what it can do, and what it needs for the rest", () =>
   Effect.gen(function* () {
     const add = (reply: object) => {

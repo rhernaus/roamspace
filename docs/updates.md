@@ -4,7 +4,16 @@
 
 Do this on all machines at the same time. They all need the same version.
 
-From 0.17.0 on, `roamspace update --all` does step 3 on all of them, after you read the notes and did step 2. In a script, add `--yes`.
+**From 0.21.0 on,** read the notes, do step 2, and run this on one of them. It does steps 3 and 4 on all machines:
+
+```sh
+roamspace update --all --restart
+```
+
+Each workspace restarts as soon as no agent in it is busy. At the end, it says which ones restarted, and what to do about the others. The
+machines restart them by themselves, so you can stop looking with Ctrl-C. In a script, add `--yes`.
+
+From 0.17.0 to 0.20.0, `roamspace update --all` does step 3 on all of them.
 
 1. Read [the notes](#notes-for-each-version) between your version and the new one. Some need a step before the update.
 2. End what is in use on other machines: `roamspace burst demo --stop`. Wait until `roamspace list` shows none.

@@ -1303,7 +1303,7 @@ const make = Effect.fn("WorkspaceHost.make")(function* (options: {
           const lease = yield* readLease(name);
           if (lease?.deleting !== workspace || lease.pending.length > 0) return;
           yield* removeUnused(name, lease);
-          for (const entry of ["states", "problem.json", "checked.json", "lease.json"])
+          for (const entry of ["states", "problem.json", "checked.json", "restart.json", "lease.json"])
             yield* local(discard(path.join(root(name), entry)));
         }),
       );

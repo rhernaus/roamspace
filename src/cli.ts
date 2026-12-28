@@ -34,7 +34,7 @@ import * as ProcessRunner from "./ProcessRunner.ts";
 import * as WorkspaceMachine from "./Machine.ts";
 import { WorkspaceStorage } from "./Records.ts";
 import { lineFor } from "./relay.ts";
-import { whenQuiet } from "./restarts.ts";
+import { Asked, restartAll, whenQuiet } from "./restarts.ts";
 import { TESTED_T3 } from "./t3.ts";
 import { type Keep, KEEP } from "./thinning.ts";
 
@@ -545,6 +545,8 @@ const runOn = Effect.fn("cli.runOn")(function* (
   target: string,
   command: string,
   stdin?: ProcessRunner.ProcessInput["stdin"],
+  /** Goes on if the terminal closes. */
+  apart = false,
 ) {
   if (target.startsWith("-")) return yield* usage(`${target} is not an SSH host.`);
   const runner = yield* ProcessRunner.ProcessRunner;
@@ -554,6 +556,7 @@ const runOn = Effect.fn("cli.runOn")(function* (
     // Building an image or fetching a large save takes a while.
     timeout: "1 hour",
     ...(stdin === undefined ? {} : { stdin }),
+    ...(apart ? { group: true } : {}),
   });
   if (result.code !== 0)
     return yield* usage(
@@ -1095,15 +1098,20 @@ const doctorCommand = Command.make("doctor", homeFlag).pipe(
 const isTerminal = () => process.stdin.isTTY === true && process.stdout.isTTY === true;
 const reasonOf = (error: { readonly message: string }) => ("userMessage" in error ? String(error.userMessage) : error.message);
 
+const decodeRestarts = Schema.decodeEffect(Schema.fromJsonString(Schema.Array(Asked)));
 const updateCommand = Command.make("update", {
   ...homeFlag,
   all: Flag.Boolean("all").pipe(
     Flag.withDescription("Also on your other machines, which all need the same version."),
     Flag.withDefault(false),
   ),
+  restart: Flag.Boolean("restart").pipe(
+    Flag.withDescription("Then restart each workspace on these machines, as soon as no agent in it is busy."),
+    Flag.withDefault(false),
+  ),
   yes: Flag.Boolean("yes").pipe(Flag.withDescription("Without asking first."), Flag.withDefault(false)),
 }).pipe(
-  Command.withDescription("Update roamspace. Workspaces keep running, and get the new image when you restart them."),
+  Command.withDescription("Update roamspace. Workspaces keep running, and get the new image when you restart them, or with --restart."),
   Command.withHandler((flags) =>
     withMachine(
       flags,
@@ -1122,6 +1130,7 @@ const updateCommand = Command.make("update", {
             Effect.catch((error) => usage(`Not updated. ${error.message}`)),
           );
         const peers = Object.entries(yield* machine.peers);
+        if (flags.restart && !flags.all && peers.length > 0) return yield* usage("All your machines need the same version before a restart. Use --all with --restart.");
         const versionOf = (peer: { readonly target: string; readonly command: string }) =>
           runOn(peer.target, `${peer.command} --version`).pipe(Effect.map((text) => /(\d+\.\d+\.\d+)\s*$/u.exec(text)?.[1] ?? "unknown"));
         if (flags.all)
@@ -1161,7 +1170,22 @@ const updateCommand = Command.make("update", {
             }),
           );
         if (failed > 0) return yield* usage(`${failed} of your machines are not done with the update to ${now}. Solve that and run this again, before you restart or move a workspace.`);
-        yield* Console.log("\nThen restart each workspace once, when its agents are done: roamspace restart <workspace>");
+        if (!flags.restart)
+          return yield* Console.log("\nThen restart each workspace once: roamspace restart <workspace> --wait\nOr all of them, each as soon as its agents are done: roamspace update --all --restart");
+        const runHere = (line: string) =>
+          Effect.flatMap(runner.run({ command: "sh", args: ["-c", line], timeout: "5 minutes", group: true }), ({ code, stdout, stderr }) => (code === 0 ? Effect.succeed(stdout.trim()) : usage((stderr.trim() || stdout.trim()).slice(-600))));
+        const lookWith = (run: (line: string) => Effect.Effect<string, Error, ProcessRunner.ProcessRunner>, command: string) => (isNew: boolean) =>
+          run(`${command} restarts${isNew ? " --ask" : ""}`).pipe(
+            Effect.flatMap((text) => decodeRestarts(text.split("\n").at(-1) ?? "")),
+            Effect.mapError((error) => ({ message: reasonOf(error) })),
+            Effect.provideService(ProcessRunner.ProcessRunner, runner),
+          );
+        // By the new program, also here.
+        const left = yield* restartAll(
+          [{ machine: undefined, look: lookWith(runHere, machine.command) }, ...peers.map(([name, peer]) => ({ machine: name, look: lookWith((line) => runOn(peer.target, line, undefined, true), peer.command) }))],
+          (text) => Console.log(text),
+        );
+        if (left.length > 0) return yield* usage(`Not restarted:\n${left.map((one) => `  ${one}`).join("\n")}`);
       }),
     ),
   ),
@@ -1912,6 +1936,14 @@ const refreshCommand = Command.make("refresh", homeFlag).pipe(
   Command.withHandler((flags) => withMachine(flags, (machine) => machine.refresh)),
 );
 
+/** What `update --restart` runs on each machine. */
+const restartsCommand = Command.make("restarts", { ...homeFlag, ask: Flag.Boolean("ask").pipe(Flag.withDefault(false)) }).pipe(
+  Command.unlisted,
+  Command.withHandler((flags) =>
+    withMachine(flags, (machine) => Effect.flatMap(machine.restarts(flags.ask), (all) => Console.log(JSON.stringify(all)))),
+  ),
+);
+
 const prepareCommand = Command.make("prepare", {
   ...homeFlag,
   image: Argument.String("image"),
@@ -1958,6 +1990,7 @@ export const command = Command.make("roamspace").pipe(
     aboutCommand,
     prepareCommand,
     refreshCommand,
+    restartsCommand,
     runCommand,
   ]),
 );

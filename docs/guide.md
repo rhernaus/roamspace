@@ -873,6 +873,10 @@ A workspace updates itself while it runs, so that you do not have to:
 
 To turn this off for a workspace, run `touch /state/no-updates` in it.
 
+**An agent can restart its workspace** with `workspace-restart`, such as after you updated roamspace, or after a change that needs a new
+start. That happens once all turns and long jobs are done, its own turn too. The [log of the service](#check-your-machines) says that an
+agent asked for it.
+
 ## Check your machines
 
 ```sh

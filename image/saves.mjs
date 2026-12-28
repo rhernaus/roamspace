@@ -1,5 +1,6 @@
 #!/opt/roamspace/lib/node
-// `workspace-save` and `workspace-restore`: an agent makes a save, or gets a file or folder back from one.
+// `workspace-save`, `workspace-restore` and `workspace-restart`: an agent makes a save, gets a file or folder back from one, or
+// restarts its workspace.
 //
 // Only the service on the owner's machine can read and make saves. It puts what this asks for in a folder that the
 // workspace can only read, and this copies it from there. So nothing in a workspace decides where the service writes.
@@ -20,8 +21,15 @@ const STATE = process.env.SAVES_STATE ?? "/state";
 const SILENT_MS = Number(process.env.SAVES_SILENT_MS ?? 45_000);
 const TELL_MS = 60_000;
 const NOT_DONE = 75;
-const isSave = path.basename(process.argv[1]).startsWith("workspace-save");
-const USAGE = isSave
+const called = path.basename(process.argv[1]);
+const [isSave, isRestart] = ["workspace-save", "workspace-restart"].map((name) => called.startsWith(name));
+const USAGE = isRestart
+  ? `Usage: workspace-restart
+
+Restarts this whole workspace once no turn runs in it anymore, and no job of systemd-run. That goes for your turn too, so this only asks
+for it, and you go on until you are done. Use it if a change needs a new start, or to get the newest programs of roamspace after the
+user updated it. The restart ends all that runs, such as dev servers, and empties /tmp. Services that you enabled start again.`
+  : isSave
   ? `Usage: workspace-save [--note <text>]
 
 Saves this whole workspace now, and waits until that is done. Use it before something that could go wrong and that Git
@@ -165,6 +173,12 @@ const save = async (args) => {
   else console.log(`If it goes wrong, the user can take the whole workspace back to it, on the machine: roamspace start ${hostname()} --save ${saved.save}`);
 };
 
+const restart = async (args) => {
+  if (args.length > 0) throw new Failure(USAGE);
+  await ask({ ask: "restart" }, "Still asking.");
+  console.log("This workspace restarts as soon as no turn and no job runs in it, and your turn counts too. So finish your work and end your turn: do not wait for it. Your thread stays, and goes on after the restart with the next message of the user.");
+};
+
 const list = async (question, file) => {
   const { history } = await ask({ ask: "saves", ...question }, "Still looking.");
   const { kind, versions, saves, more } = history;
@@ -296,13 +310,13 @@ const restore = async (args) => {
 
 // The files of a system belong to root and to other users.
 const root = ["-n", "SAVES_ROOT=1", process.execPath, ...process.argv.slice(1)];
-if (!isSave && process.getuid() !== 0 && process.env.SAVES_ROOT === undefined && spawnSync("sudo", ["-n", "true"]).status === 0)
+if (!isSave && !isRestart && process.getuid() !== 0 && process.env.SAVES_ROOT === undefined && spawnSync("sudo", ["-n", "true"]).status === 0)
   process.exit(spawnSync("sudo", root, { stdio: "inherit" }).status ?? NOT_DONE);
 
 try {
   const args = process.argv.slice(2);
   if (args.includes("--help") || args.includes("-h")) console.log(USAGE);
-  else await (isSave ? save : restore)(args);
+  else await (isRestart ? restart : isSave ? save : restore)(args);
 } catch (error) {
   // Such as a folder in the path that is a file now.
   if (!(error instanceof Failure) && error.code === undefined) throw error;

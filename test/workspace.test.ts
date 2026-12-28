@@ -215,6 +215,7 @@ describe.skipIf(IMAGE === undefined || DISK === undefined)("a workspace", () => 
         erase: (directory) => Effect.promise(() => use((containers) => containers.erase(directory))),
       },
       save: () => Effect.succeed({ until: Date.now(), problem: null, save: save.id }),
+      restart: () => Effect.die("not asked for"),
       out: (name) => asks.folders(name).out,
     };
     const script = "mkdir -p /state/workspaces/saved && cd /state/workspaces/saved && workspace-save && workspace-restore gone && cat gone/a && sudo $(command -v workspace-restore) by-root && stat -c %U by-root/a";
@@ -652,6 +653,7 @@ describe.skipIf(IMAGE === undefined || DISK === undefined)("a workspace", () => 
     assert.deepStrictEqual(await use((containers) => containers.jobs(ID)), ["long"]);
     sh("systemctl --user stop long server");
     assert.deepStrictEqual(await use((containers) => containers.jobs(ID)), []);
+    assert.include(sh("workspace-restart --help"), "Usage: workspace-restart");
     // Its command is cut off, and the job is not.
     const job = inside("bash", "-c", "bash -c 'systemd-run --user --unit=convert -d -E PATH bash -c \"echo one; sleep 3; echo two >&2; exit 4\"; touch /tmp/given; sleep 999' & until [ -e /tmp/given ]; do sleep 0.1; done; pkill -P $!; kill $!");
     assert.include(job.errors, "/state/logs/convert.log");
