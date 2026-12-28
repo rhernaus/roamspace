@@ -1,0 +1,56 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="720" height="248" viewBox="0 0 720 248" role="img" aria-labelledby="title desc">
+  <title id="title">Let a long command go on in the background</title>
+  <desc id="desc">An agent starts the tests on my-server with away --detach. The tests go on there for 40 minutes, also after the agent&#x27;s turn has ended. Later, the agent gets all the output with away --wait.</desc>
+  <style>
+    text { font-family: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", system-ui, sans-serif; fill: #f5f5f5; }
+    .label { font-size: 16px; font-weight: 600; }
+    .note { font-size: 13px; fill: #a3a3a3; }
+    .word { font-size: 13px; font-weight: 600; fill: #d4d4d4; }
+    .no { font-size: 13px; font-weight: 600; fill: #f87171; }
+    .name { fill: #f5f5f5; font-weight: 600; }
+    .num { font-size: 12px; font-weight: 600; text-anchor: middle; }
+    .code { font-size: 12.5px; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; fill: #d4d4d4; }
+    .good { font-size: 13px; font-weight: 600; fill: #2dd4bf; }
+    .paid { font-size: 13px; font-weight: 600; fill: #fbbf24; }
+    .card { fill: #141414; stroke: #3a3a3a; }
+    .space { fill: #10201d; stroke: #2dd4bf; }
+    .next { fill: #080808; stroke: #2dd4bf; stroke-dasharray: 4 4; }
+    .off { fill: #080808; stroke: #3a3a3a; stroke-dasharray: 4 4; }
+    .host { fill: #080808; stroke: #2a2a2a; }
+    .lost { fill: #080808; stroke: #4a4a4a; stroke-dasharray: 4 4; }
+    .money { fill: #1c1608; stroke: #fbbf24; stroke-dasharray: 4 4; }
+    .step { fill: #000; stroke: #737373; }
+    .empty { fill: #262626; }
+    .full { fill: #2dd4bf; }
+    .busy { fill: #f87171; }
+    .spent { fill: #fbbf24; }
+    .dot { fill: #2dd4bf; }
+    .go { fill: none; stroke: #2dd4bf; stroke-width: 2.5; stroke-linecap: round; }
+    .bad { fill: none; stroke: #f87171; stroke-width: 2.5; stroke-linecap: round; }
+    .line { fill: none; stroke: #737373; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
+    .later { fill: none; stroke: #737373; stroke-width: 1.5; stroke-dasharray: 4 5; stroke-linecap: round; }
+  </style>
+  <rect width="720" height="248" rx="16" fill="#000"/>
+  <text x="16.5" y="48" class="label">Agent</text>
+  <text x="70" y="48" class="note">In your workspace</text>
+  <text x="16.5" y="220" class="label">my-server</text>
+  <text x="104" y="220" class="note">Another machine of yours</text>
+  <path d="M24 70 L236 70" class="go"/>
+  <path d="M244 70 L560 70" class="later"/>
+  <path d="M568 70 L696 70" class="go"/>
+  <text x="402" y="58" class="note" text-anchor="middle">Its turn is over, or it does something else</text>
+  <path d="M130 184 L600 184" class="go"/>
+  <text x="365" y="170" class="name" font-size="13" text-anchor="middle">The tests go on, for 40 minutes</text>
+  <circle cx="130" cy="70" r="6.5" class="dot"/>
+  <circle cx="130" cy="184" r="6.5" class="dot"/>
+  <circle cx="600" cy="70" r="6.5" class="dot"/>
+  <circle cx="600" cy="184" r="6.5" class="dot"/>
+  <path d="M130 78 L130 176" class="line"/>
+  <path d="M124.5 170.5 L130 176 L135.5 170.5" class="line"/>
+  <text x="139" y="121.5" class="word" text-anchor="start">starts</text>
+  <text x="139" y="140" class="code">away --detach pnpm test</text>
+  <path d="M600 176 L600 78" class="line"/>
+  <path d="M605.5 83.5 L600 78 L594.5 83.5" class="line"/>
+  <text x="591" y="121.5" class="word" text-anchor="end">gives all output</text>
+  <text x="591" y="140" class="code" text-anchor="end">away --wait 3f9a1c2e</text>
+</svg>

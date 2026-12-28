@@ -13,9 +13,10 @@ A **workspace** is a container with T3 Code, your agents, their tools and your p
 ## What you can do
 
 [Your other machines](#use-your-other-machines-for-free) · [Rented machines](#rent-a-machine-when-you-need-more) ·
-[Move](#move-a-workspace-to-another-machine) · [Restore](#restore-a-workspace-when-its-machine-dies) · [Several on one
-machine](#run-several-workspaces-on-one-machine) · [Own screens](#give-each-agent-its-own-screen) · [Where only you can
-log in](#run-commands-where-only-you-can-log-in) · **[Set it up](#set-it-up)**
+[Move](#move-a-workspace-to-another-machine) · [Restore](#restore-a-workspace-when-its-machine-dies) · [Go
+back](#go-back-when-something-went-wrong) · [Several on one machine](#run-several-workspaces-on-one-machine) · [Own
+screens](#give-each-agent-its-own-screen) · [Docker](#use-docker-in-each-workspace) · [Links](#open-what-an-agent-makes-on-your-phone) ·
+[Where only you can log in](#run-commands-where-only-you-can-log-in) · **[Set it up](#set-it-up)**
 
 ### Use your other machines for free
 
@@ -36,7 +37,7 @@ roamspace machine lend
 A machine that you add can read all your workspaces, so add only machines you trust.
 
 [Lend your machines](docs/guide.md#lend-your-own-machines) · [What goes to the other
-machine](docs/guide.md#what-goes-along)
+machine](docs/guide.md#what-goes-along) · [Long commands in the background](docs/guide.md#a-long-command-in-the-background)
 
 ### Rent a machine when you need more
 
@@ -91,12 +92,22 @@ roamspace start demo --continue-from-last-save
 roamspace connect demo --for you@example.com
 ```
 
-**Was only a file or folder deleted?** Ask an agent to put it back from a save, or run `roamspace restore demo <path>`.
+[What to do when a machine is lost or stolen](docs/what-broke.md) · [Delete old saves](docs/guide.md#delete-old-saves)
 
-**Is the whole workspace broken?** [Take it back to an older save](docs/guide.md#go-back-to-an-older-save): `roamspace start demo --save <id>`.
+### Go back when something went wrong
 
-[What to do when a machine is lost or stolen](docs/what-broke.md) · [Get a file
-back](docs/guide.md#get-a-file-or-folder-back) · [Delete old saves](docs/guide.md#delete-old-saves)
+![A workspace is saved about every five minutes. After something goes wrong, an agent brings back one file or all that is gone, or you take the whole workspace back to that save.](docs/images/feature-back.svg)
+
+Ask an agent: "Put back what was deleted by accident." If the whole workspace is broken, take it back yourself. roamspace
+first saves how it is now, so you can return.
+
+```sh
+roamspace restore demo                 # shows its saves
+roamspace start demo --save 1a2b3c4d
+```
+
+[Get a file or folder back](docs/guide.md#get-a-file-or-folder-back) · [Go back to an older
+save](docs/guide.md#go-back-to-an-older-save)
 
 ### Run several workspaces on one machine
 
@@ -121,6 +132,22 @@ Agents can test desktop apps and use websites without getting in each other's wa
 have the tools for it. You watch in T3 Code, beside the chat, and take control when you want, such as to sign in somewhere.
 
 [Watch a screen, and what agents can do there](docs/guide.md#screens-for-agents)
+
+### Use Docker in each workspace
+
+![The workspace demo moves from machine A to machine B, and the volume with its database moves along. Images and containers stay behind, and docker compose up makes them again.](docs/images/feature-docker.svg)
+
+Agents can use `docker` and `docker compose`, in a Docker that only their workspace has. Its volumes are saved too.
+
+[What goes along, and what a machine needs for it](docs/guide.md#docker-in-a-workspace)
+
+### Open what an agent makes, on your phone
+
+![An agent in the workspace demo made a website that runs on port 3000. It sends you a link in the chat, and you open the website on your phone, over your own tailnet.](docs/images/feature-links.svg)
+
+Ask an agent for a link. This needs a workspace on Tailscale, and only your own devices can open it.
+
+[Links to a dev server](docs/guide.md#links-to-a-dev-server)
 
 ### Run commands where only you can log in
 
@@ -208,7 +235,6 @@ Is the folder on `my-server` itself? Then leave out `ssh my-server` and the quot
   too](docs/guide.md#other-agents-and-accounts).
 - **Tools:** the basics, such as a C compiler, Python, Node, `git`, `gh`, `glab` and Chrome. Agents are root in it, install
   what your project needs, and [every file stays](docs/guide.md#what-agents-can-change), as on any computer.
-- **Docker:** each workspace has [a Docker of its own](docs/guide.md#docker-in-a-workspace). Its volumes are saved and move along.
 - **GPU and Android emulators:** with `--devices`, it can use [the GPU and KVM](docs/guide.md#gpu-and-virtual-machines) of
   its machine.
 

@@ -223,8 +223,91 @@ def feature_screens():
         f.card(title, note, 288.5, y, 466.5, y + 106, "next")
         f.text("note", 302, y + 82, "Own mouse and keyboard")
         f.line((191.5, y + 53), (287.5, y + 53)); f.word(does, 239.5, y + 53)
-    f.card("You, in T3 Code", "Take control", 545.5, 178.5, 703.5, 284.5)
+    f.card("You, in T3 Code", "Take control", 545.5, 178.5, 703.5, 284.5); f.text("note", 559, 260, "Also on your phone")
     f.line((544.5, 231.5), (467.5, 231.5)); f.word("watches", 513.5, 231.5)
+    f.save()
+
+
+def feature_detach():
+    f = Fig("feature-detach", 248, "Let a long command go on in the background",
+            "An agent starts the tests on my-server with away --detach. The tests go on there for 40 minutes, also after the agent's turn has ended. Later, the agent gets all the output with away --wait.")
+    a, b = 70, 184
+    f.text("label", 16.5, a - 22, "Agent"); f.text("note", 70, a - 22, "In your workspace")
+    f.text("label", 16.5, b + 36, "my-server"); f.text("note", 104, b + 36, "Another machine of yours")
+    f.o.append(f'  <path d="M24 {a} L236 {a}" class="go"/>'); f.o.append(f'  <path d="M244 {a} L560 {a}" class="later"/>')
+    f.o.append(f'  <path d="M568 {a} L696 {a}" class="go"/>')
+    f.text("note", 402, a - 12, "Its turn is over, or it does something else", ' text-anchor="middle"')
+    f.o.append(f'  <path d="M130 {b} L600 {b}" class="go"/>')
+    f.text("name", 365, b - 14, "The tests go on, for 40 minutes", ' font-size="13" text-anchor="middle"')
+    for x, y in ((130, a), (130, b), (600, a), (600, b)):
+        f.o.append(f'  <circle cx="{x}" cy="{y}" r="6.5" class="dot"/>')
+    f.line((130, a + 8), (130, b - 8)); f.word("starts", 122, 117, "right"); f.text("code", 139, 140, "away --detach pnpm test")
+    f.line((600, b - 8), (600, a + 8)); f.word("gives all output", 608, 117, "left"); f.text("code", 591, 140, "away --wait 3f9a1c2e", ' text-anchor="end"')
+    f.save()
+
+
+def feature_back():
+    f = Fig("feature-back", 331, "Go back to an older save",
+            "roamspace makes a save about every five minutes. Then something goes wrong, such as files that an agent deleted. From a save, you or an agent get one file back, or all that is gone. You can also take the whole workspace back to how it was in that save.")
+    y = 76
+    f.text("label", 16.5, 34, "Workspace demo"); f.text("note", 162, 34, "A save about every 5 minutes")
+    f.o.append(f'  <path d="M24 {y} L360 {y}" class="go"/>')
+    for x, time in ((60, "10:00"), (160, "10:05"), (260, "10:10"), (360, "10:15")):
+        f.o.append(f'  <circle cx="{x}" cy="{y}" r="6.5" class="dot"/>')
+        f.text("note", x, y - 14, time, ' text-anchor="middle"')
+    f.o.append(f'  <path d="M368 {y} L452 {y}" class="later"/>'); f.cross(468, y)
+    f.text("name", 488, y + 5, "Something goes wrong", ' font-size="13"')
+    f.text("note", 488, y + 24, "Such as files deleted by accident")
+    cards = [("One file", "Older version, or deleted", ("workspace-restore", "  notes.md"), "An agent does this"),
+             ("All that is gone", "And nothing else", ("workspace-restore", "  --missing --apply"), "An agent does this"),
+             ("The whole workspace", "As it was in that save", ("roamspace start demo", "  --save 1a2b3c4d"), "You do this")]
+    for i, (label, note, code, who) in enumerate(cards):
+        x = 16.5 + 234 * i
+        f.card(label, note, x, 176.5, x + 219, 314.5, "space")
+        for j, one in enumerate(code):
+            f.text("code", x + 13.5, 250 + 18 * j, one)
+        f.text("note", x + 13.5, 299, who)
+        f.line((360, y + 8), (360, 128.5), (x + 109.5, 128.5), (x + 109.5, 175.5)) if i != 1 else f.line((360, y + 8), (360, 175.5))
+    f.word("bring back", 352, 152, "right")
+    f.save()
+
+
+def feature_docker():
+    f = Fig("feature-docker", 319, "Docker in each workspace",
+            "The workspace demo has a Docker of its own, with a database in the volume db. When the workspace moves from machine A to machine B, the volume moves along. Images and containers stay behind, and docker compose up makes them again on machine B.")
+    f.host("Machine A", 16.5, 16.5, 292.5, 302.5); f.host("Machine B", 427.5, 16.5, 703.5, 302.5)
+    for i, (label, was, now) in enumerate([("Workspace demo", "Was here", "The same threads and code"), ("Volume db", "Was here", "Your database, as it was")]):
+        y = 56.5 + 80 * i
+        f.card(label, was, 32.5, y, 276.5, cls="off"); f.card(label, now, 443.5, y, 687.5, cls="space")
+        f.line((277.5, y + 32), (442.5, y + 32)); f.word("moves", 360, y + 40)
+    f.card("Images and containers", "Stay behind", 32.5, 216.5, 276.5, cls="off")
+    f.card("Images and containers", "docker compose up makes them", 443.5, 216.5, 687.5, cls="next")
+    f.save()
+
+
+def feature_copy():
+    f = Fig("feature-copy", 235, "Keep a second copy of all saves",
+            "Your workspaces were saved in your storage on my-server, and each night all of it was copied to another disk, another machine or a bucket. Then my-server broke. The second copy becomes the storage, and your workspaces go on from there.")
+    f.host("Your machines", 16.5, 16.5, 206.5, 162.5); f.card("Your workspaces", "demo, site", 32.5, 56.5, 190.5, 142.5, "space")
+    f.host("my-server", 265.5, 16.5, 454.5, 162.5, "lost"); f.card("Your storage", "Broke with it", 281.5, 56.5, 438.5, 142.5, "off")
+    f.cross(430, 37)
+    f.host("Another disk or machine", 513.5, 16.5, 703.5, 162.5); f.card("Second copy", "Made each night", 529.5, 56.5, 687.5, 142.5, "space")
+    f.line((191.5, 99.5), (280.5, 99.5), cls="later"); f.word("saved", 236, 107)
+    f.line((439.5, 99.5), (528.5, 99.5), cls="later"); f.word("copied", 484, 107)
+    f.line((608.5, 143.5), (608.5, 202.5), (111.5, 202.5), (111.5, 143.5)); f.word("becomes the storage", 360, 210)
+    f.save()
+
+
+def feature_links():
+    f = Fig("feature-links", 239, "Open what an agent makes, on your phone",
+            "In the workspace demo, an agent made a website and runs it on port 3000. It sends you a link in the chat. You open the link on your phone, over your own tailnet, and see the website live.")
+    f.host("Workspace demo", 16.5, 16.5, 262.5, 222.5, "space")
+    f.card("Agent", "Makes a website", 32.5, 56.5, 246.5); f.card("Website", "Runs on port 3000", 32.5, 138.5, 246.5, cls="next")
+    f.host("Your phone", 497.5, 16.5, 703.5, 222.5)
+    f.card("T3 Code", "The chat", 513.5, 56.5, 687.5); f.card("Browser", "The website, live", 513.5, 138.5, 687.5)
+    f.line((247.5, 88.5), (512.5, 88.5)); f.word("sends a link", 380, 96)
+    f.line((512.5, 170.5), (247.5, 170.5)); f.word("opens", 380, 178)
+    f.text("note", 380, 192, "Only on your tailnet", ' text-anchor="middle"')
     f.save()
 
 
@@ -574,5 +657,6 @@ def broke():
 
 
 overview(); feature_move(); feature_restore(); feature_several(); feature_lend(); feature_rent(); feature_screens(); feature_relay()
+feature_detach(); feature_back(); feature_docker(); feature_copy(); feature_links()
 setup(); moving(); saves(); machines(); files()
 parts(); owner(); move(); lost(); broke(); command(); agents(); rented(); relay()

@@ -56,6 +56,7 @@
   <rect x="545.5" y="178.5" width="158" height="106" rx="10" class="card"/>
   <text x="559" y="204.5" class="label">You, in T3 Code</text>
   <text x="559" y="224.5" class="note">Take control</text>
+  <text x="559" y="260" class="note">Also on your phone</text>
   <path d="M544.5 231.5 L467.5 231.5" class="line"/>
   <path d="M473 237 L467.5 231.5 L473 226" class="line"/>
   <text x="513.5" y="215.5" class="word" text-anchor="middle">watches</text>

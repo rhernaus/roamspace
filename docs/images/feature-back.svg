@@ -1,0 +1,74 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="720" height="331" viewBox="0 0 720 331" role="img" aria-labelledby="title desc">
+  <title id="title">Go back to an older save</title>
+  <desc id="desc">roamspace makes a save about every five minutes. Then something goes wrong, such as files that an agent deleted. From a save, you or an agent get one file back, or all that is gone. You can also take the whole workspace back to how it was in that save.</desc>
+  <style>
+    text { font-family: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", system-ui, sans-serif; fill: #f5f5f5; }
+    .label { font-size: 16px; font-weight: 600; }
+    .note { font-size: 13px; fill: #a3a3a3; }
+    .word { font-size: 13px; font-weight: 600; fill: #d4d4d4; }
+    .no { font-size: 13px; font-weight: 600; fill: #f87171; }
+    .name { fill: #f5f5f5; font-weight: 600; }
+    .num { font-size: 12px; font-weight: 600; text-anchor: middle; }
+    .code { font-size: 12.5px; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; fill: #d4d4d4; }
+    .good { font-size: 13px; font-weight: 600; fill: #2dd4bf; }
+    .paid { font-size: 13px; font-weight: 600; fill: #fbbf24; }
+    .card { fill: #141414; stroke: #3a3a3a; }
+    .space { fill: #10201d; stroke: #2dd4bf; }
+    .next { fill: #080808; stroke: #2dd4bf; stroke-dasharray: 4 4; }
+    .off { fill: #080808; stroke: #3a3a3a; stroke-dasharray: 4 4; }
+    .host { fill: #080808; stroke: #2a2a2a; }
+    .lost { fill: #080808; stroke: #4a4a4a; stroke-dasharray: 4 4; }
+    .money { fill: #1c1608; stroke: #fbbf24; stroke-dasharray: 4 4; }
+    .step { fill: #000; stroke: #737373; }
+    .empty { fill: #262626; }
+    .full { fill: #2dd4bf; }
+    .busy { fill: #f87171; }
+    .spent { fill: #fbbf24; }
+    .dot { fill: #2dd4bf; }
+    .go { fill: none; stroke: #2dd4bf; stroke-width: 2.5; stroke-linecap: round; }
+    .bad { fill: none; stroke: #f87171; stroke-width: 2.5; stroke-linecap: round; }
+    .line { fill: none; stroke: #737373; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
+    .later { fill: none; stroke: #737373; stroke-width: 1.5; stroke-dasharray: 4 5; stroke-linecap: round; }
+  </style>
+  <rect width="720" height="331" rx="16" fill="#000"/>
+  <text x="16.5" y="34" class="label">Workspace demo</text>
+  <text x="162" y="34" class="note">A save about every 5 minutes</text>
+  <path d="M24 76 L360 76" class="go"/>
+  <circle cx="60" cy="76" r="6.5" class="dot"/>
+  <text x="60" y="62" class="note" text-anchor="middle">10:00</text>
+  <circle cx="160" cy="76" r="6.5" class="dot"/>
+  <text x="160" y="62" class="note" text-anchor="middle">10:05</text>
+  <circle cx="260" cy="76" r="6.5" class="dot"/>
+  <text x="260" y="62" class="note" text-anchor="middle">10:10</text>
+  <circle cx="360" cy="76" r="6.5" class="dot"/>
+  <text x="360" y="62" class="note" text-anchor="middle">10:15</text>
+  <path d="M368 76 L452 76" class="later"/>
+  <path d="M461 69 L475 83 M475 69 L461 83" class="bad"/>
+  <text x="488" y="81" class="name" font-size="13">Something goes wrong</text>
+  <text x="488" y="100" class="note">Such as files deleted by accident</text>
+  <rect x="16.5" y="176.5" width="219" height="138" rx="10" class="space"/>
+  <text x="30" y="202.5" class="label">One file</text>
+  <text x="30" y="222.5" class="note">Older version, or deleted</text>
+  <text x="30" y="250" class="code">workspace-restore</text>
+  <text x="30" y="268" class="code">  notes.md</text>
+  <text x="30" y="299" class="note">An agent does this</text>
+  <path d="M360 84 L360 120.5 Q360 128.5 352 128.5 L134 128.5 Q126.0 128.5 126 136.5 L126.0 175.5" class="line"/>
+  <path d="M120.5 170 L126.0 175.5 L131.5 170" class="line"/>
+  <rect x="250.5" y="176.5" width="219" height="138" rx="10" class="space"/>
+  <text x="264" y="202.5" class="label">All that is gone</text>
+  <text x="264" y="222.5" class="note">And nothing else</text>
+  <text x="264" y="250" class="code">workspace-restore</text>
+  <text x="264" y="268" class="code">  --missing --apply</text>
+  <text x="264" y="299" class="note">An agent does this</text>
+  <path d="M360 84 L360 175.5" class="line"/>
+  <path d="M354.5 170 L360 175.5 L365.5 170" class="line"/>
+  <rect x="484.5" y="176.5" width="219" height="138" rx="10" class="space"/>
+  <text x="498" y="202.5" class="label">The whole workspace</text>
+  <text x="498" y="222.5" class="note">As it was in that save</text>
+  <text x="498" y="250" class="code">roamspace start demo</text>
+  <text x="498" y="268" class="code">  --save 1a2b3c4d</text>
+  <text x="498" y="299" class="note">You do this</text>
+  <path d="M360 84 L360 120.5 Q360 128.5 368 128.5 L586 128.5 Q594.0 128.5 594 136.5 L594.0 175.5" class="line"/>
+  <path d="M588.5 170 L594.0 175.5 L599.5 170" class="line"/>
+  <text x="369" y="156.5" class="word" text-anchor="start">bring back</text>
+</svg>
