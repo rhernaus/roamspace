@@ -13,7 +13,7 @@ Do this on all machines at the same time. They all need the same version.
 3. May agents rent? Set each budget again, with `roamspace cloud budget`.
 4. Go on below.
 
-**From 0.21.0 on,** read the notes, do step 2, and run this on the machine where you added the others. It does steps 3 and 4 on
+**From 0.21.0 on,** read the notes, do step 2 below, and run this on the machine where you added the others. It does steps 3 and 4 below on
 all of them:
 
 ```sh
@@ -23,7 +23,7 @@ roamspace update --all --restart
 Each workspace restarts as soon as no agent in it is busy. At the end, it says which ones restarted, and what to do about the others. The
 machines restart them by themselves, so you can stop looking with Ctrl-C. In a script, add `--yes`.
 
-From 0.17.0 to 0.20.0, `roamspace update --all` does step 3 on all of them.
+From 0.17.0 to 0.20.0, `roamspace update --all` does step 3 below on all of them.
 
 1. Read [the notes](#notes-for-each-version) between your version and the new one. Some need a step before the update.
 2. End what is in use on other machines: `roamspace burst demo --stop`. Wait until `roamspace list` shows none.
