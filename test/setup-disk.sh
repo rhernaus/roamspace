@@ -18,6 +18,7 @@ end() {
   rm -f ~/.config/systemd/user/roamspace-storage.service
   ! mountpoint -q "$disk" || sudo umount "$disk"
   sudo cp "$HOME/fstab.before" /etc/fstab
+  sudo rm -f /etc/udev/rules.d/60-roamspace.rules
   sudo rm -rf --one-file-system "$work"
 }
 trap end EXIT
@@ -36,6 +37,8 @@ echo "$said"
 grep -q 'is ready for workspaces' <<< "$said" || fail "workspaces can start after setup"
 [ "$(findmnt -n -o FSTYPE -M "$disk")" = btrfs ] || fail "the disk is mounted"
 [ "$(stat -c '%u %a' "$disk")" = "$(id -u) 700" ] || fail "the disk is of this user"
+direct() { sudo udevadm settle; doctor '^ok    direct I/O' || { losetup -l; fail "$1"; }; }
+direct "the disk has direct I/O"
 echo "ok    setup makes the disk"
 
 # As after a restart: only with what is in /etc/fstab.
@@ -47,7 +50,16 @@ for option in noatime user_subvol_rm_allowed flushoncommit; do
   findmnt -n -o OPTIONS -M "$disk" | tr , '\n' | grep -qx "$option" || fail "/etc/fstab has the option $option"
 done
 doctor '^ok    btrfs$' || fail "workspaces can start on it"
+direct "it has direct I/O again"
 echo "ok    it comes back from /etc/fstab"
+
+# As a disk from an older version, which is in use.
+sudo losetup --direct-io=off "$(findmnt -nvo SOURCE -M "$disk")"
+sudo rm /etc/udev/rules.d/60-roamspace.rules
+turn_on=$(grep -o "echo 'KERNEL.*" <<< "$("$program" doctor)") || fail "the doctor sees that there is no direct I/O"
+sh -ec "$turn_on"
+direct "the command of the doctor turns it on"
+echo "ok    it turns on direct I/O while the disk is in use"
 
 touch "$disk/work"
 if said=$("$program" setup --disk 1G --yes 2>&1); then fail "it makes no second disk"; fi

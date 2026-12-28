@@ -16,6 +16,11 @@ check "its own systemd" WARN "Services and jobs with \`systemctl --user\` do not
 while IFS=$'\t' read -r state about todo; do
   case $state in ok) ok "$about" ;; -) echo "-     $about" ;; *) bad "$state" "$about" "$todo" ;; esac
 done < <(/opt/roamspace/lib/health)
+loop=$(findmnt -nvo SOURCE /state)
+case $(cat "/sys/block/${loop#/dev/}/loop/dio" 2> /dev/null) in
+  1) ok "direct I/O for the disk" ;;
+  0) bad WARN "no direct I/O for the disk" "This workspace can stop for a minute when programs read a lot at the same time. \`roamspace doctor\` on the machine gives the user the command that solves it." ;;
+esac
 looked=/state/home/.local/state/roamspace/looked
 if [ -e /state/no-updates ]; then echo "-     Automatic updates are off, because of /state/no-updates"
 elif long=$(find /state/home/.local/state/roamspace -maxdepth 1 -name "failed-*" -mmin +1440 -exec cat {} + 2> /dev/null) && [ -n "$long" ]; then bad WARN "automatic updates" "For more than a day, they fail for: $(paste -sd, <<< "$long"). See /state/home/.local/state/roamspace/upkeep.log."
