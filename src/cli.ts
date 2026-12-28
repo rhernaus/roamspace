@@ -1141,6 +1141,14 @@ const updateCommand = Command.make("update", {
         const wanted = yield* attempt(() => newest());
         const isOut = isNewer(wanted, version);
         if (isOut) yield* Console.log(`roamspace ${wanted} is out. Here is ${version}.\nWhat changes, and what to do first: ${NOTES}`);
+        if (flags.all || flags.restart) {
+          const others = yield* machine.known.pipe(
+            Effect.map(({ here, machines }) => machines.flatMap(({ name, peer }) => (name === here || peer !== undefined ? [] : [name]))),
+            Effect.orElseSucceed(() => []),
+          );
+          if (others.length > 0)
+            yield* Console.log(`Not included, because they were not added from here: ${others.join(", ")}. If you still have them, run this on the machine that added the others instead.`);
+        }
         if (!flags.yes && !isTerminal()) return yield* usage("Not a terminal, so nothing changed. Confirm with --yes.");
         if (isOut) {
           if (!(yield* confirm("Update now?"))) return;

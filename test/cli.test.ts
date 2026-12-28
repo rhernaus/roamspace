@@ -277,6 +277,8 @@ it.live("old copies go after a question, and ones with work that no save has onl
 
 it.live("an update never waits for an answer that nobody can give", () =>
   Effect.gen(function* () {
+    // It looks where the workspaces run.
+    const changed = () => ran().filter((line) => !line.startsWith("podman ps "));
     const refusal = "refused: Not a terminal, so nothing changed. Confirm with --yes.";
     assert.include(yield* run(["update"]), `roamspace 99.0.0 is out. Here is ${version}.`);
     // Also with the newest one, and for the other machines.
@@ -285,12 +287,12 @@ it.live("an update never waits for an answer that nobody can give", () =>
         release.newest = newest;
         assert.include(yield* run(["update", ...all]), refusal);
       }
-    assert.deepStrictEqual([release.installed, ran()], [[], []]);
+    assert.deepStrictEqual([release.installed, changed()], [[], []]);
     release.newest = "99.0.0";
     // Someone who presses Ctrl-C.
     terminal(true);
     assert.match(yield* run(["update"], { platform: Layer.mergeAll(NodeServices.layer, pressing()) }), /Left as is\.$/u);
-    assert.deepStrictEqual([release.installed, ran()], [[], []]);
+    assert.deepStrictEqual([release.installed, changed()], [[], []]);
   }),
 );
 
@@ -361,6 +363,10 @@ it.live("an update with --restart asks each machine for its restarts, and says h
     assert.include(shown, "Restarting demo, lab, each as soon as no agent in it is busy.");
     assert.include(shown, "✓ demo restarted.");
     assert.include(shown, "\nRestarted: demo.\nrefused: Not restarted:\n  lab on server: No room.\n    Solve that. Then run on server: roamspace restart lab --wait");
+    assert.notInclude(shown, "Not included");
+    // On a machine that did not add the one with a workspace, nothing else would tell that it stays behind.
+    const left = yield* run(["update", "--all", "--restart"], { bucket: bucketOf(new Map([["/b/p/workspaces/far.json", JSON.stringify({ ...RECORD, machine: "attic" })]])) });
+    assert.include(left, "Not included, because they were not added from here: attic. If you still have them, run this on the machine that added the others instead.\nrefused: Not a terminal");
     // What the program on each machine answers.
     stand.host = { ...quietAfter(0, []), local: Effect.succeed(["demo"]) };
     assert.strictEqual(yield* run(["restarts", "--ask"]), '[{"name":"demo","isDone":false}]');
