@@ -872,8 +872,8 @@ roamspace doctor
 ```
 
 `status` shows where each workspace runs, its last save and any problem. If you have them, it also shows which machines lend and who uses them, and
-what agents may rent and spent this month. Then it says in one line whether all is well with the workspaces, and how large the storage is. That last line can take some seconds
-with a lot of saves. For one workspace only, use `roamspace status demo`.
+what agents may rent and spent this month. Then it says whether all is well with the workspaces, and how large the storage is. That last line can take some seconds
+with a lot of saves. Of a workspace on another machine, it only knows the last save: some problems, such as damaged saves, only show there. For one workspace only, use `roamspace status demo`.
 
 `doctor` checks this machine, each disk that roamspace uses, and the workspaces on it. Before `setup`, it says what the machine still needs. It changes nothing, and says what to do
 about each problem. Agents can run `workspace-doctor`. If saves fail, the last one is more than 20 minutes old, or the disk has less than

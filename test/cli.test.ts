@@ -277,7 +277,8 @@ it.live("status also says who uses the machines that lend, what agents spent, ho
       "  office-pc: nobody uses it",
       "Agents may rent. Spent this month:",
       `  demo: ${["$0.00 of $5.00 at aws", "$1.20 of $5.00 at boat"].sort((a, b) => Object.keys(CLOUDS).indexOf(a.split(" ").at(-1)!) - Object.keys(CLOUDS).indexOf(b.split(" ").at(-1)!)).join(", ")}, $1.20 of $7.00 at all together`,
-      "✓ All is well with your workspaces. To check this machine too: roamspace doctor",
+      "✓ All is well, as far as this machine knows. To check this machine too: roamspace doctor",
+      "  The workspaces on office-pc, attic-pc can have a problem that only shows with `roamspace status` there.",
     ]);
     assert.strictEqual(lines.at(-1), "The storage has 3.0 MB, with all saves.");
 

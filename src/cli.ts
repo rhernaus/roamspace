@@ -1097,11 +1097,14 @@ const listCommand = Command.make("list", {
         if (spending._tag === "Failure") yield* Console.log(`It is not known what agents may rent. ${spending.failure.message}`);
         else if (spending.success[0].length > 0) yield* Console.log(`Agents may rent. Spent this month:\n${linesOfSpending(...spending.success)}`);
         if (workspaces.length === 0) return;
+        // The storage only has their saves. Damaged ones, Docker and a failed restart are known where a workspace runs.
+        const elsewhere = [...new Set(workspaces.flatMap(({ owned, record }) => (!owned && record?.state === "active" ? [record.machine] : [])))].join(", ");
         yield* Console.log(
           unwell.size > 0
             ? `✗ Not all is well. Look above at: ${[...unwell].join(", ")}.`
-            : `✓ All is well with your workspaces. To check this machine too: roamspace doctor`,
+            : `✓ All is well${elsewhere === "" ? " with your workspaces" : ", as far as this machine knows"}. To check this machine too: roamspace doctor`,
         );
+        if (elsewhere !== "") yield* Console.log(`  The workspaces on ${elsewhere} can have a problem that only shows with \`roamspace status\` there.`);
         const size = yield* Fiber.join(rest.size);
         yield* Console.log(
           size._tag === "Success" ? `The storage has ${sizeOf(size.success)}, with all saves.` : `It is not known how large the storage is. ${size.failure.message}`,
