@@ -18,4 +18,5 @@ machine, or `workspace-doctor` in the workspace.
 
 **Something else?** Ask an agent to "report this to roamspace". It writes the report and shows you the text. Only after
 your yes, it opens a [public issue](https://github.com/rhernaus/roamspace/issues), with `gh issue create -R rhernaus/roamspace`. Names, addresses
-and code stay out of it.
+and code stay out of it. It uses the headings of [the form](https://github.com/rhernaus/roamspace/issues/new?template=problem.yml): What happened,
+What you expected, How to make it happen again, Versions, Checks and logs, Screenshots.

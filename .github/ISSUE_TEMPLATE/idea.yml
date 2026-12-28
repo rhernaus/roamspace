@@ -1,0 +1,26 @@
+name: Idea
+description: Something that roamspace could do, or do better.
+labels: [enhancement]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        This is public. Leave out names, addresses, keys and private code. One idea in each issue.
+  - type: textarea
+    id: problem
+    attributes:
+      label: What you want to do
+      description: What you cannot do now, or what takes too much work.
+    validations:
+      required: true
+  - type: textarea
+    id: idea
+    attributes:
+      label: How it could work
+      description: What you would type or see. A sketch or a screenshot helps.
+    validations:
+      required: true
+  - type: textarea
+    id: now
+    attributes:
+      label: How you do it now

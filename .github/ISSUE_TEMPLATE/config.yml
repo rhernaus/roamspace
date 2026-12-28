@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: You see a message
+    url: https://github.com/rhernaus/roamspace/blob/main/docs/known-problems.md
+    about: The known problems say what to do, by the text of the message.
+  - name: A problem in T3 Code itself
+    url: https://github.com/pingdotgg/t3code/issues
+    about: roamspace is unofficial. Does it also happen without roamspace? Then report it there.

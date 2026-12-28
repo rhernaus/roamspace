@@ -255,6 +255,7 @@ Is the folder on `my-server` itself? Then leave out `ssh my-server` and the quot
 - **[Updating](docs/updates.md):** how to do it, and what changes
 - **[What broke?](docs/what-broke.md):** a machine or the storage is lost, or a machine is stolen
 - **[Known problems](docs/known-problems.md):** what to do about a message
+- **[Contributing](CONTRIBUTING.md):** report a problem or an idea, or open a pull request
 
 roamspace depends on a few details inside T3 Code, all in [`src/t3.ts`](src/t3.ts). [A daily
 check](.github/workflows/t3-nightly.yml) tests them against the newest T3 Code, and opens an issue when one changes.

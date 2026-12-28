@@ -54,6 +54,8 @@ podman build -t screens --build-arg T3_VERSION="$(sed -n 's/.*TESTED_T3 = "\(.*\
 ## Rules
 
 - **All texts are in plain, short English:** docs, messages, comments and commits. A message says what happened and what to do.
+- **Issues and pull requests follow [CONTRIBUTING.md](CONTRIBUTING.md)**, also when you open them with `gh` or a tool, which do not show the
+  templates. Does something change that people see? Then the pull request has pictures of before and after.
 - `src/t3.ts` holds every assumption about T3 Code's insides. Add new ones only there, with a check in
   `test/compat.sh` that fails without it.
 - A change in who owns a workspace needs a test in `test/Host.test.ts`, which repeats scenarios with a crash at every step.

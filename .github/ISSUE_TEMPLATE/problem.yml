@@ -1,0 +1,56 @@
+name: Problem
+description: Something does not work, or not as the docs say.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        This is public. Leave out names, addresses, keys and private code, also in pictures. One problem in each issue.
+  - type: checkboxes
+    id: looked
+    attributes:
+      label: Before you send it
+      options:
+        - label: I looked in the [known problems](https://github.com/rhernaus/roamspace/blob/main/docs/known-problems.md) and the open issues.
+          required: true
+  - type: textarea
+    id: happened
+    attributes:
+      label: What happened
+      description: The command or the step, and the whole message.
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What you expected
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: How to make it happen again
+      placeholder: |
+        1. roamspace start demo
+        2. ...
+    validations:
+      required: true
+  - type: textarea
+    id: versions
+    attributes:
+      label: Versions
+      description: What `roamspace --version` prints, and the system of the machine. Does it happen in T3 Code? Then its version too.
+      placeholder: roamspace 0.22.0, Ubuntu 26.04
+    validations:
+      required: true
+  - type: textarea
+    id: checks
+    attributes:
+      label: Checks and logs
+      description: What is wrong in `roamspace doctor` on the machine, or in `workspace-doctor` in the workspace. From `journalctl --user -u roamspace`, only the lines about this.
+      render: text
+  - type: textarea
+    id: screenshots
+    attributes:
+      label: Screenshots
+      description: For what looks wrong. Drag them in here.
