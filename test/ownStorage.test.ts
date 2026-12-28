@@ -617,6 +617,21 @@ for (const how of ["moved", "linked"]) it.live.skipIf(REAL !== undefined)(`after
   }),
 );
 
+for (const how of ["deleted", "emptied"]) it.live.skipIf(REAL !== undefined)(`after a bucket is ${how}, its copy becomes the storage`, () =>
+  Effect.gen(function* () {
+    const { machine, bucketAt } = world();
+    const [one, bucket, copy] = [machine("one"), bucketAt("s3"), bucketAt("copy")];
+    yield* one.setup(bucket);
+    yield* makeWorkspace(one, "demo");
+    yield* one.use((it) => it.copy({ storage: copy }, false));
+    assert.include((yield* Effect.flip(one.setup(copy))).message, "still works");
+    fs.rmSync(path.join(folder, "s3/b"), { recursive: true });
+    if (how === "emptied") fs.mkdirSync(path.join(folder, "s3/b"));
+    yield* one.setup(copy);
+    assert.deepStrictEqual(yield* (yield* recordsAt(one)).names, ["demo"]);
+  }),
+);
+
 it.live.skipIf(REAL !== undefined)("after a loss, a bucket with the copy becomes the storage on each machine, and nobody copies over it anymore", () =>
   Effect.gen(function* () {
     const { machine, bucketAt } = world();

@@ -790,8 +790,11 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
           });
         // Or some machines would use the one, and others the other.
         if (places?.copy) {
-          const to = yield* Effect.result(movedTo(yield* recordsAt(existing)));
-          if (to._tag === "Success" && to.success === undefined)
+          const old = yield* recordsAt(existing);
+          const hasMoved = Effect.map(movedTo(old), (to) => to !== undefined);
+          // One that was deleted or emptied answers too, but has no workspaces anymore.
+          const isGone = yield* Effect.orElseSucceed(Effect.flatMap(hasMoved, (moved) => (moved ? Effect.succeed(true) : Effect.map(old.names, ({ length }) => length === 0))), () => true);
+          if (!isGone)
             return yield* new WorkspaceSetupError({
               detail: "The storage of your workspaces still works, so this second copy cannot take its place. Nothing changed. To move there: roamspace storage move",
             });
