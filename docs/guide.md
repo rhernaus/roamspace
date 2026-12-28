@@ -440,8 +440,8 @@ no such line. The exit code alone does not say it:
 ![An agent starts the tests on my-server in the background. They go on there for 40 minutes, also after the agent's turn is over. Later, the agent gets all the output.](images/feature-detach.svg)
 
 An agent has a time limit for its own commands. `away --detach` starts one that goes on without it, and shows its ID.
-`away --wait <id>` gives all output and the exit code. While it runs, the workspace does not restart or move, unless you
-[interrupt it](updates.md#restart-while-an-agent-is-busy).
+`away --wait <id>` gives all output and the exit code. While it runs, the workspace does not move, and does not restart
+unless you [interrupt it](updates.md#restart-while-an-agent-is-busy).
 
 ### What happens with one command
 
