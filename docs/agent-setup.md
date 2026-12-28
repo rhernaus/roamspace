@@ -73,7 +73,7 @@ and then `roamspace machine lend` here.
 - If this machine is on a tailnet: do their agents or projects use addresses that only exist there? Then add
   `--dns 100.100.100.100 --dns 1.1.1.1` to `setup` in step 4.
 - **All that needs `sudo`, in one question:** the exact commands for what is missing after step 1, and the disk of step 5
-  with its size. That is a file, which is mounted with a line in `/etc/fstab`. At least 15 GB has to stay free beside it. For example, for what is missing:
+  with its size. That is a file, which is mounted with a line in `/etc/fstab`, and a rule for udev that makes it faster. At least 15 GB has to stay free beside it. For example, for what is missing:
 
   ```sh
   sudo apt-get update && sudo apt-get install -y podman crun btrfs-progs libatomic1 curl jq

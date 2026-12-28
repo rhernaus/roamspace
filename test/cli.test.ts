@@ -811,7 +811,7 @@ it.live("setup makes the disk last, and says it if that fails", () =>
     program("bin/mkfs.btrfs", "");
     program("bin/fallocate", 'touch "$3"');
     program("bin/mountpoint", `[ -e "${at("mounted")}" ]`);
-    program("bin/sudo", `case "$1" in mount) [ -e "${at("may-mount")}" ] && touch "${at("mounted")}";; chown) ;; tee) cat > "${at("fstab")}";; *) exec "$@";; esac`);
+    program("bin/sudo", `case "$1" in mount) [ -e "${at("may-mount")}" ] && touch "${at("mounted")}";; chown) ;; tee) case "\${@: -1}" in /etc/fstab) cat > "${at("fstab")}";; *) cat > /dev/null;; esac;; udevadm | rm) ;; *) exec "$@";; esac`);
     yield* onDisk({ type: () => (NodeFS.existsSync(at("mounted")) ? BTRFS : 0xef53) });
     const disk = () => run(["setup", "--disk", "100G", "--yes"], { bucket: bucketOf(new Map()) });
     assert.match(yield* disk(), /✓ .* is set up\.[^]*\nrefused: The disk is not made\. .*Nothing of it is left\./u);
