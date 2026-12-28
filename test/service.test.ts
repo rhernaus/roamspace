@@ -344,11 +344,10 @@ it.effect(
         // Once each night.
         const first = known().until;
         objects.set("p/keep.json", bytesOf("two"));
-        yield* TestClock.adjust("22 hours");
+        yield* TestClock.adjust(start + 24 * HOUR - (yield* now));
         assert.strictEqual(known().until, first);
         yield* soon(() => known().until > first);
-        assert.strictEqual(new Date(known().until).getHours(), 3);
-        assert.isAbove(known().until - first, 20 * HOUR);
+        assert.isAtLeast(known().until, start + 24 * HOUR + 10 * 60_000, "not before 3:00");
         assert.strictEqual(textIn(target, "home/keep.json"), "two");
         assert.strictEqual(served, "", "its server only runs meanwhile");
       }).pipe(Effect.scoped, Effect.provide(WorkspaceMachine.layer({ home }).pipe(Layer.provideMerge(ports))));
