@@ -7,7 +7,7 @@
 | Change machines | [Move](#add-a-machine-move-a-workspace) · [Bring projects and threads](#bring-projects-and-threads-along) · [Bring a large project](import.md) · [After a breakdown](#when-a-machine-is-lost) |
 | Work elsewhere | [Commands where only you can log in](#run-commands-where-only-you-can-log-in) |
 | Change a workspace | [Agents](#other-agents-and-accounts) · [Screens](#screens-for-agents) · [What agents can change](#what-agents-can-change) · [GPU](#gpu-and-virtual-machines) · [Automatic updates](#automatic-updates) · [Docker](#docker-in-a-workspace) · [Your own image](#your-own-image) |
-| Look after it | [Update](updates.md) · [Check](#check-your-machines) · [Make room](#make-room-on-a-machine) · [Delete](#delete) · [Remove roamspace](#remove-roamspace) |
+| Look after it | [Update](updates.md) · [Check](#check-your-machines) · [Known problems](known-problems.md) · [Make room](#make-room-on-a-machine) · [Delete](#delete) · [Remove roamspace](#remove-roamspace) |
 
 ## Set up the first machine
 

@@ -166,11 +166,24 @@ it("each command in the docs exists, with its options", () => {
   assert.isAbove(linesIn(read(GUIDE)).length, 50);
 });
 
-it("each command is in the guide", () => {
-  const used = linesIn(read(GUIDE)).map(({ program, words }) => `${[program, ...words].join(" ")} `);
+/** With a space at the end, so that `list` is not the start of another one. */
+const allCommands = (() => {
   const all = (known: Known, at: string): ReadonlyArray<string> =>
     known.children.size === 0 ? [at] : [...known.children].flatMap(([name, child]) => (child.isHidden ? [] : all(child, `${at}${name} `)));
-  assert.deepStrictEqual([...all(roamspace, "roamspace "), ...Object.keys(optionsOf).map((name) => `${name} `)].filter((name) => !used.some((one) => one.startsWith(name))), []);
+  return [...all(roamspace, "roamspace "), ...Object.keys(optionsOf).map((name) => `${name} `)];
+})();
+
+it("each command is in the guide", () => {
+  const used = linesIn(read(GUIDE)).map(({ program, words }) => `${[program, ...words].join(" ")} `);
+  assert.deepStrictEqual(allCommands.filter((name) => !used.some((one) => one.startsWith(name))), []);
+});
+
+it("each message in the known problems is still one that a program shows", () => {
+  const programs = ["src", "image"].flatMap((folder) => fs.readdirSync(folder).map((name) => read(`${folder}/${name}`)));
+  const messages = [...read("docs/known-problems.md").matchAll(/\*\*"([^"]+)"\*\*/gu)].map(([, message]) => message!);
+  // What differs each time is a `…` there.
+  assert.deepStrictEqual(messages.filter((message) => !programs.some((text) => message.split("…").every((part) => text.includes(part)))), []);
+  assert.isAbove(messages.length, 10);
 });
 
 it("each link to a file or a heading leads somewhere, also those that the programs show", () => {
