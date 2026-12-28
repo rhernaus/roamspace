@@ -34,4 +34,5 @@ elif { read -r docker < /run/away/out/docker; } 2> /dev/null && [ "$docker" != o
 else echo "-     Docker is off. The user can turn it on with \`roamspace start <workspace> --docker\`"; fi
 [ -w /dev/kvm ] && ok "KVM" || echo "-     KVM is not there. The user can turn it on with \`roamspace start <workspace> --devices\`"
 compgen -G "/dev/dri/renderD*" > /dev/null || [ -e /dev/nvidiactl ] && ok "GPU" || echo "-     A GPU is not there. If the machine has one, the user can turn it on with \`roamspace start <workspace> --devices\`"
+echo "-     Is something else wrong, or is this a fault of roamspace? See /opt/roamspace/docs/known-problems.md in the workspace"
 exit $failed

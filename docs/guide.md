@@ -2,12 +2,13 @@
 
 | I want to | Go to |
 | --- | --- |
-| Start | [Set up](#set-up-the-first-machine) · [Your own storage](#your-own-storage) · [Reach a workspace](#reach-a-workspace) |
+| Start | [Set up](#set-up-the-first-machine) · [Your own storage](#your-own-storage) · [Reach a workspace](#reach-a-workspace) · [An example without code](https://github.com/rhernaus/roamspace#try-it-without-code) |
+| Find a command | [All commands](commands.md), and where you run them |
 | Work faster | [Commands on other machines](#run-commands-on-other-machines) · [Lend](#lend-your-own-machines) · [Rent](#rent-a-machine) |
 | Change machines | [Move](#add-a-machine-move-a-workspace) · [Bring projects and threads](#bring-projects-and-threads-along) · [Bring a large project](import.md) · [After a breakdown](#when-a-machine-is-lost) |
 | Work elsewhere | [Commands where only you can log in](#run-commands-where-only-you-can-log-in) |
 | Change a workspace | [Agents](#other-agents-and-accounts) · [Screens](#screens-for-agents) · [What agents can change](#what-agents-can-change) · [GPU](#gpu-and-virtual-machines) · [Automatic updates](#automatic-updates) · [Docker](#docker-in-a-workspace) · [Your own image](#your-own-image) |
-| Look after it | [Update](updates.md) · [Check](#check-your-machines) · [Make room](#make-room-on-a-machine) · [Delete](#delete) · [Remove roamspace](#remove-roamspace) |
+| Look after it | [Update](updates.md) · [Check](#check-your-machines) · [Known problems](known-problems.md) · [Make room](#make-room-on-a-machine) · [Delete](#delete) · [Remove roamspace](#remove-roamspace) |
 
 ## Set up the first machine
 
@@ -182,7 +183,9 @@ of its own, and all its ports can be reached there, only from your tailnet:
 | `https://demo.<your tailnet>.ts.net:8443` | What a browser only allows with HTTPS, such as the camera. The agent runs `tailscale serve --bg --https=8443 3000` |
 | `https://demo.<your tailnet>.ts.net` | T3 Code itself. In a workspace, `tailscale serve` refuses to give this address to something else |
 
-A link for the whole internet, with `tailscale funnel`, is only made after your yes.
+- **No name yet?** Then the workspace is not on Tailscale: run the command above.
+- **Before `--https=8443`,** the agent looks with `tailscale serve status` if something else has that port. `tailscale serve --https=8443 off` ends it.
+- **A link for the whole internet,** with `tailscale funnel`, is only made after your yes.
 
 The address belongs to the workspace, and stays the same after a move. One workspace can hold many projects. You only
 need another one to keep projects, sign-ins or budgets apart.
@@ -201,6 +204,8 @@ roamspace move demo my-server
   `--share-login`, it also gets your agents' API keys.
 - **Before anything stops,** `move` asks the new machine whether it can run the workspace: Podman, btrfs, room on the disk, the
   storage, and the same version of roamspace. If something is missing, it says what to do, and the workspace goes on where it is.
+- **Was it on that machine before?** Then only what differs from [the old copy there](#make-room-on-a-machine) is downloaded. The check compares
+  the two first, which can take minutes for a large workspace. It goes on meanwhile.
 - **You can type it on any machine that reaches both** with `machine add`. To bring a workspace to the machine where you are, use
   that one's own name. `save`, `restart` and `burst` also run on the machine that has the workspace, if this one reaches it.
 - A move is refused while an agent works or waits for your answer, or while [its work in the background](updates.md#restart-while-an-agent-is-busy) runs.
@@ -651,7 +656,7 @@ time. A second AI compares it with what you asked in the chat.
 
 ![Seven steps: the agent asks roamspace for one command. roamspace uploads it to your storage, with what a second AI says about it. relay.sh, which you started on the other machine, fetches it. It runs if you asked for it, or if you allow it. relay.sh sends the output, by itself or if you say so. roamspace reads the answer, and tells the agent.](images/relay.svg)
 
-Is the network not yours? Then first show [`relay.sh`](../relay.sh) to whoever manages it: one file of about 300 lines,
+Is the network not yours? Then first show [`relay.sh`](https://github.com/rhernaus/roamspace/blob/main/relay.sh) to whoever manages it: one file of about 300 lines,
 without installation or root. What you send goes to your storage and to the provider of your agent.
 
 1. **Start** on the machine that runs the workspace, in your own words, without accents:
@@ -727,9 +732,9 @@ does not do that itself. roamspace's own tests only start threads with Claude Co
 agent can ask you to sign in again, because its sign-in was renewed since.
 
 Agents install languages and tools with [mise](https://mise.jdx.dev), `uv`, `npm` and `apt-get`. Those move along. A
-[short note](../image/agents.md) tells them how a workspace works. Your own rules for Claude Code go in
-`/state/claude/CLAUDE.md`. For Codex, put them below the note in `/state/codex/AGENTS.md`. For OpenCode,
-they go in `~/.config/opencode/AGENTS.md`. OpenCode gets the note, news about the workspace and the tools for a screen from a plugin.
+[short note](https://github.com/rhernaus/roamspace/blob/main/image/agents.md) tells them how a workspace works, and `/opt/roamspace/docs` has
+these docs, for the version that they work in. Your own rules for Claude Code go in `/state/claude/CLAUDE.md`. For Codex,
+put them below the note in `/state/codex/AGENTS.md`. For OpenCode, they go in `~/.config/opencode/AGENTS.md`. OpenCode gets the note, news about the workspace and the tools for a screen from a plugin.
 To turn that off, put `"plugins": ["-roamspace"]` in `~/.config/opencode/opencode.json`.
 
 **Very large projects**, and several dev servers at once, can need more file watchers on each machine:
@@ -910,8 +915,9 @@ them. On that machine:
 roamspace delete demo --old-copies
 ```
 
-It says how much room that gives and whether the saves have all the work, and asks. The workspace itself and its saves stay. If it
-comes back later, the machine downloads it again. In a script, add `--yes`, and also `--force` for a copy with work that can be in no save.
+It says how much room that gives and whether the saves have all the work, and asks. The workspace itself and its saves stay. But without
+the old copy, a return downloads everything, and not only what differs. In a script, add `--yes`, and also `--force` for a copy with work
+that can be in no save.
 What [its Docker](#docker-in-a-workspace) has on the machine stays until you delete the workspace: images, and volumes from before
 0.20.0 that did not come along yet.
 

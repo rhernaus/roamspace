@@ -361,6 +361,7 @@ it("tells each session what is wrong with the saves and the disk, for as long as
   health(undefined, 50);
   assert.strictEqual(news(), "");
   assert.include(doctor(), "-     When it was last saved is not known yet");
+  assert.match(doctor(), /See \/opt\/roamspace\/docs\/known-problems\.md in the workspace$/u);
   health(`${minutesAgo(4)}\n\n`, 50);
   assert.strictEqual(news(), "");
   assert.match(doctor(), /^ok {4}the last save: work until 4 minutes ago\nok {4}disk for \/: 50 GB free\nok {4}disk for \/tmp: 50 GB free$/mu);

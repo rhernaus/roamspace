@@ -229,7 +229,7 @@ export class WorkspaceHost extends Context.Service<
       name: string,
       which: { readonly save?: string | undefined; readonly before?: number | undefined },
     ) => Effect.Effect<WorkspaceSaves.Save, WorkspaceHostError>;
-    /** How much room its last save needs on a machine that gets it, in bytes. */
+    /** How much room its last save needs here, in bytes, beside the old copy if there is one. */
     readonly weigh: (name: string) => Effect.Effect<number, WorkspaceHostError>;
     /** What its saves have at `file`, or all of them without one. Also of a workspace on another machine. */
     readonly history: (name: string, file?: string) => Effect.Effect<History, WorkspaceHostError>;
@@ -740,7 +740,18 @@ const make = Effect.fn("WorkspaceHost.make")(function* (options: {
     return { id, lease: yield* publish(name, state, { id, at }, stored.record.claim) };
   });
 
-  /** Makes a directory with the files of a save. `over` has a disk that is much like it, so that only what differs is downloaded. */
+  /**
+   * The last copy here, which a restore begins with a snapshot of, so that only what differs is downloaded. Undefined if there is none.
+   * Its own files stay as they are, also those that are in no save.
+   */
+  const nearest = Effect.fn("WorkspaceHost.nearest")(function* (name: string, { current }: Lease, workspace: string) {
+    if (current?.workspace !== workspace || current.disk !== true) return undefined;
+    const directory = stateDir(name, current.state);
+    // After `roamspace delete --old-copies`, the lease still names it.
+    return (yield* local(fs.exists(directory))) ? directory : undefined;
+  });
+
+  /** Makes a directory with the files of a save. `over` is a disk that is much like it: see `nearest`. */
   const restore = Effect.fn("WorkspaceHost.restore")(function* (name: string, lease: Lease, workspace: string, save: string, over?: string) {
     yield* removeUnused(name, lease);
     const make = (first: (target: string) => Effect.Effect<void, WorkspaceContents.WorkspaceContentsError>) =>
@@ -753,7 +764,7 @@ const make = Effect.fn("WorkspaceHost.make")(function* (options: {
         return { state, disk };
       });
     if (over === undefined) return yield* make(contents.create);
-    return yield* make((target) => contents.snapshot(stateDir(name, over), target)).pipe(
+    return yield* make((target) => contents.snapshot(over, target)).pipe(
       // Such as with a link in the save where a folder with files is now: restic stops at that.
       Effect.catch((error) => Effect.andThen(Effect.logInfo(`Getting all of the save, instead of only what changed. ${error.message}`), make(contents.create))),
     );
@@ -892,8 +903,9 @@ const make = Effect.fn("WorkspaceHost.make")(function* (options: {
           const instead = back !== undefined && owned ? lease.current!.state : undefined;
           // Its own files are the ones of the last save, also if the release was interrupted before the lease said so.
           if (!owned || back !== undefined) {
-            const isWhole = back?.whole === true && lease.current?.disk === true;
-            const made = (from = yield* restore(name, lease, record.workspace, record.snapshot!, isWhole ? instead : undefined));
+            // One from before 0.18.0 has no system.
+            const over = back?.whole === false ? undefined : yield* nearest(name, lease, record.workspace);
+            const made = (from = yield* restore(name, lease, record.workspace, record.snapshot!, over));
             const home = homeDir(name, made);
             yield* Effect.gen(function* () {
               yield* contents.check(home);
@@ -1132,10 +1144,13 @@ const make = Effect.fn("WorkspaceHost.make")(function* (options: {
   const pick: WorkspaceHost["Service"]["pick"] = (name, which) => Effect.map(choose(name, which), ({ chosen }) => chosen.at(-1)!);
 
   const weigh: WorkspaceHost["Service"]["weigh"] = Effect.fn("WorkspaceHost.weigh")(function* (name) {
-    const { workspace, snapshot } = (yield* existing(name)).record;
+    const stored = yield* existing(name);
+    const { workspace, snapshot } = stored.record;
     if (snapshot === null) return 0;
-    // What is there already would not count. Nothing makes this folder.
-    return yield* saves.weigh(workspace, yield* pick(name, { save: snapshot }), null, path.join(options.directory, ".none"));
+    const lease = yield* readLease(name);
+    const over = lease && (yield* nearest(name, settled(lease, stored), workspace));
+    // Nothing makes that other folder, so there all of it counts.
+    return yield* saves.weigh(workspace, yield* pick(name, { save: snapshot }), null, over ?? path.join(options.directory, ".none"));
   });
 
   const names: WorkspaceHost["Service"]["names"] = Effect.fn("WorkspaceHost.names")(function* ({ name, target, ...which }) {

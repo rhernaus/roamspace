@@ -21,13 +21,13 @@ containers or disks**, and only count them as skipped. GitHub runs all but D for
 | `image/opencode.js` | The plugin that tells OpenCode about its workspace: `test/workspace.test.ts` | A |
 | `image/upkeep.sh`, `image/news.sh`, `image/missing.sh` | Updates, what an agent hears about them, and about a command that is not there: `test/system.test.ts`, `test/upkeep.test.ts` | A |
 | `image/away.mjs`, `src/asks.ts` | `away`, and how a workspace asks the service | A |
-| `src/image.ts` | Which files make the image. A new one in `image/` goes in its list | A |
+| `src/image.ts` | Which files make the image. A new one in `image/` goes in its list, and so does a new page in `docs/` | A |
 | `src/steps.ts` | Says which step of a command runs, and how far it is: `test/steps.test.ts` | |
 | `src/doctor.ts`, `image/doctor.sh` | `roamspace doctor`, also before `setup`, which uses the same checks, and `workspace-doctor` | A |
 | `src/disk.ts` | The disk of `roamspace setup --disk`: `test/disk-file.test.ts`. Only `test/setup-disk.sh` really makes one, and only at GitHub | |
 | `src/relay.ts`, `relay.sh` | Commands where only the user can log in | D |
 | `src/t3.ts` | What roamspace knows of T3 Code's insides | A |
-| `README.md`, `docs/`, `image/agents.md` | `test/docs.test.ts` checks commands, options and links | |
+| `README.md`, `docs/`, `image/agents.md` | `test/docs.test.ts` checks commands, options and links. A new command goes in `docs/commands.md`. At a release, `docs/updates.md` keeps the notes of the last two versions, and older ones go to `docs/older-versions.md` | |
 | `scripts/diagrams.py` | Draws `docs/images/`. Never change those by hand | |
 
 | | Command | Needs |
@@ -44,7 +44,12 @@ id=$(docker create "$(grep -o 'docker.io/restic/restic@sha256:[0-9a-f]*' src/Sav
 docker cp "$id:/usr/bin/restic" /tmp/restic && docker rm "$id"
 ```
 
-For the screens of agents only: `test/screens.sh <image>`, with an image that Podman built from `image/`.
+For the screens of agents only: `test/screens.sh <image>`, with an image that Podman built. That also needs the docs:
+
+```sh
+work=$(mktemp -d) && cp -r image "$work/" && mkdir "$work/image/docs" && cp docs/*.md "$work/image/docs/"
+podman build -t screens --build-arg T3_VERSION="$(sed -n 's/.*TESTED_T3 = "\(.*\)".*/\1/p' src/t3.ts)" "$work/image"
+```
 
 ## Rules
 

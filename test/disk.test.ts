@@ -342,6 +342,10 @@ describe.skipIf(IMAGE === undefined || DISK === undefined || RESTIC === undefine
     assert.isAbove(before.length, 900);
     await a!.use((host) => host.start({ name: "docker" }));
     assert.deepStrictEqual(volumes(listing(a!.directory("docker"))), before);
+    // It began with a snapshot of its old copy, so most of it is on this disk only once.
+    const du = execFileSync("podman", ["unshare", "btrfs", "filesystem", "du", "-s", "--raw", a!.directory("docker")], { encoding: "utf8" });
+    const [total, own] = /^ *(\d+) +(\d+) /mu.exec(du)!.slice(1).map(Number);
+    assert.isBelow(own!, total! / 2, du);
     assert.strictEqual(await a!.docker("docker"), "ready");
     // Its images and containers stayed on this machine.
     assert.strictEqual(a!.inside("docker", `docker images -q | wc -l; docker start db; ${SQL}; sql 'select min(n), count(*) from seen'`), `2\ndb\n-1|${count! + 1}`);

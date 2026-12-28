@@ -8,8 +8,12 @@ import { assert, it } from "@effect/vitest";
 import type { Command, HelpDoc } from "effect/cli";
 
 import { command } from "../src/cli.ts";
+import { RECIPE } from "../src/image.ts";
 
 const GUIDE = "docs/guide.md";
+const COMMANDS = "docs/commands.md";
+const UPDATES = "docs/updates.md";
+const OLDER = "docs/older-versions.md";
 const DOCS = ["README.md", "image/agents.md", ...fs.readdirSync("docs").filter((name) => name.endsWith(".md")).map((name) => `docs/${name}`)];
 const read = (file: string) => fs.readFileSync(file, "utf8");
 
@@ -161,22 +165,65 @@ const wrongCommands = (file: string, text: string) =>
 
 it("each command in the docs exists, with its options", () => {
   // The notes for each version also tell what older ones had.
-  const now = (file: string) => (file === "docs/updates.md" ? read(file).split("\n## Notes for each version\n")[0]! : read(file));
+  const now = (file: string) => ([UPDATES, OLDER].includes(file) ? read(file).split("\n## Notes for each version\n")[0]! : read(file));
   assert.deepStrictEqual(DOCS.flatMap((file) => wrongCommands(file, now(file))), []);
   assert.isAbove(linesIn(read(GUIDE)).length, 50);
 });
 
-it("each command is in the guide", () => {
-  const used = linesIn(read(GUIDE)).map(({ program, words }) => `${[program, ...words].join(" ")} `);
+/** With a space at the end, so that `list` is not the start of another one. */
+const allCommands = (() => {
   const all = (known: Known, at: string): ReadonlyArray<string> =>
     known.children.size === 0 ? [at] : [...known.children].flatMap(([name, child]) => (child.isHidden ? [] : all(child, `${at}${name} `)));
-  assert.deepStrictEqual([...all(roamspace, "roamspace "), ...Object.keys(optionsOf).map((name) => `${name} `)].filter((name) => !used.some((one) => one.startsWith(name))), []);
+  return [...all(roamspace, "roamspace "), ...Object.keys(optionsOf).map((name) => `${name} `)];
+})();
+
+it("each command is in the guide", () => {
+  const used = linesIn(read(GUIDE)).map(({ program, words }) => `${[program, ...words].join(" ")} `);
+  assert.deepStrictEqual(allCommands.filter((name) => !used.some((one) => one.startsWith(name))), []);
+});
+
+it("the table of all commands has each one, once", () => {
+  const rows = [...read(COMMANDS).matchAll(/^\| (`[^|]+) \|/gmu)].flatMap(([, cell]) => [...cell!.matchAll(/`([^`]+)`/gu)].map(([, one]) => `${one} `));
+  // This one has no options.
+  const all = [...allCommands, "workspace-doctor "];
+  assert.deepStrictEqual(all.filter((name) => rows.filter((row) => row.startsWith(name)).length !== 1), []);
+  assert.strictEqual(rows.length, all.length);
+});
+
+it("each message in the known problems is still one that a program shows", () => {
+  const programs = ["src", "image"].flatMap((folder) => fs.readdirSync(folder).map((name) => read(`${folder}/${name}`)));
+  const messages = [...read("docs/known-problems.md").matchAll(/\*\*"([^"]+)"\*\*/gu)].map(([, message]) => message!);
+  // What differs each time is a `…` there.
+  assert.deepStrictEqual(messages.filter((message) => !programs.some((text) => message.split("…").every((part) => text.includes(part)))), []);
+  assert.isAbove(messages.length, 10);
+});
+
+it("a link to the notes of a version still works after they moved", () => {
+  const moved = [...anchorsIn(read(OLDER))].filter((anchor) => anchor.startsWith("to-"));
+  assert.deepStrictEqual(moved.filter((anchor) => !read(UPDATES).includes(`<a id="${anchor}"></a>`)), []);
+  assert.include(moved, "to-0180");
 });
 
 it("each link to a file or a heading leads somewhere, also those that the programs show", () => {
   const programs = ["relay.sh", ...["src", "image"].flatMap((folder) => fs.readdirSync(folder).map((name) => `${folder}/${name}`))].filter((file) => !DOCS.includes(file) && fs.statSync(file).isFile());
   assert.deepStrictEqual(DOCS.flatMap((file) => brokenLinks(file, read(file))), []);
   assert.deepStrictEqual(programs.flatMap((file) => brokenLinks(file, [...read(file).matchAll(HERE)].join("\n"))), []);
+});
+
+it("each workspace gets all pages, and the links in them work there too", () => {
+  const pages = DOCS.filter((file) => file.startsWith("docs/"));
+  assert.deepStrictEqual(Object.keys(RECIPE).filter((file) => file.startsWith("docs/")).sort(), pages.toSorted());
+  assert.match(RECIPE.Dockerfile!, /^COPY docs\/ \/opt\/roamspace\/docs\/$/mu);
+  // The pictures stay behind, and their text says the same.
+  const linked = pages.flatMap((file) => [...RECIPE[file]!.replace(FENCE, "").matchAll(/(?<!!)\[[^\]]*\]\(([^)#\s]+)/gu)].map(([, to]) => to!).filter((to) => !/^[a-z]+:/u.test(to)).map((to) => path.join("docs", to)));
+  assert.deepStrictEqual(linked.filter((file) => !pages.includes(file)), []);
+  assert.isAbove(linked.length, 10);
+  const named = ["src", "image"].flatMap((folder) => fs.readdirSync(folder).map((name) => `${folder}/${name}`)).filter((file) => fs.statSync(file).isFile()).flatMap((file) => [...read(file).matchAll(/\/opt\/roamspace\/(docs\/[\w-]+\.md)/gu)].map(([, page]) => page!));
+  assert.deepStrictEqual(named.filter((file) => !pages.includes(file)), []);
+});
+
+it("the note that goes into every session of an agent stays short: the rest is in `--help` and the docs", () => {
+  assert.isBelow(read("image/agents.md").split(/\s+/u).length, 700);
 });
 
 it("each file in AGENTS.md exists", () => {

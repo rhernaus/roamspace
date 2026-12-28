@@ -49,8 +49,8 @@ run() {
     echo "There is no systemd for the whole system here, and $unit has no script in /etc/init.d. Start its program yourself, or as a service of yours, with a unit in ~/.config/systemd/user" >&2
     return 5
   fi
-  # Without this, that script calls systemctl, which is this one.
-  root env -i PATH=/usr/sbin:/usr/bin:/sbin:/bin LANG="${LANG:-}" SYSTEMCTL_SKIP_REDIRECT=1 "/etc/init.d/$unit" "$verb" "${@:3}"
+  # Without the first, that script calls systemctl, which is this one. Without the second, the one of Postgres does.
+  root env -i PATH=/usr/sbin:/usr/bin:/sbin:/bin LANG="${LANG:-}" SYSTEMCTL_SKIP_REDIRECT=1 _SYSTEMCTL_SKIP_REDIRECT=1 "/etc/init.d/$unit" "$verb" "${@:3}"
 }
 case $name in
   service)

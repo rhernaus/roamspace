@@ -199,6 +199,7 @@ describe.skipIf(RESTIC === undefined)("restic", () => {
     const write = (file: string, text: string) => NodeFS.writeFileSync(file, text);
     write(inDisk("system/etc/hosts"), "old");
     write(inDisk("system/etc/same"), "same");
+    write(inDisk("system/etc/as-long"), "text");
     NodeFS.linkSync(inDisk("system/etc/same"), inDisk("system/etc/hard"));
     write(inDisk("state/gone"), "comes back");
     NodeFS.symlinkSync("gone", inDisk("state/link"));
@@ -218,7 +219,18 @@ describe.skipIf(RESTIC === undefined)("restic", () => {
         return [name, stat.mode, stat.nlink, stat.isDirectory() ? 0 : stat.mtimeMs, what].join(" ");
       });
     const before = listing(disk);
+    const weigh = (directory: string) => Effect.runPromise(saves.weigh("w5", { id: old, at: 0, whole: true }, null, directory));
+    // Files that are the same get their rights and dates again, which takes room.
+    const all = await weigh(NodePath.join(root, "nothing"));
+    const bytes = ["old", "same", "text", "comes back", "of the save", "of the save"].join("").length;
+    assert.strictEqual(all, bytes + before.length * 4096);
+    assert.strictEqual(await weigh(disk), all - bytes);
 
+    // Only its text differs, and nothing else shows that.
+    const { atime, mtime } = NodeFS.statSync(inDisk("system/etc/as-long"));
+    write(inDisk("system/etc/as-long"), "TEXT");
+    NodeFS.utimesSync(inDisk("system/etc/as-long"), atime, mtime);
+    assert.strictEqual(await weigh(disk), all - bytes + 4);
     write(inDisk("system/etc/hosts"), "new");
     write(inDisk("system/etc/extra"), "only new");
     NodeFS.rmSync(inDisk("state/gone"));
