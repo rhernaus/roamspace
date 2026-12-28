@@ -1205,7 +1205,8 @@ const OFFERS = [
   { size: "small", cpus: 2, memoryGb: 4, price: 18_000, unavailable: null },
   { size: "huge", cpus: 1000, memoryGb: 2000, price: 1_800_000, unavailable: "needs another plan" },
 ];
-const MAY = { machine: "home", used: [] as object[], closed: null, currency: "$", left: 4_928_000, month: 5_000_000, hours: 2, offers: OFFERS, provider: "5 hours are left" };
+const BOAT = { cloud: "boat", currency: "$", left: 4_928_000, month: 5_000_000, hours: 2, offers: OFFERS, note: "5 hours are left" };
+const MAY = { machine: "home", used: [] as object[], closed: null, providers: [BOAT] };
 const overload = () => {
   env.AWAY_LOAD = String(os.cpus().length * 3);
   fs.writeFileSync(env.AWAY_PRESSURE!, "some avg10=9.00 avg60=61.33 avg300=1.00 total=1\nfull avg10=0 avg60=0 avg300=0 total=0\n");
@@ -1216,7 +1217,7 @@ it("shows how busy this machine is, and what can be rented", async () => {
   const short = await later(["--status"]);
   // The machines, and one line about renting.
   assert.match(short.out, /^home {2}CPU 0 of \d+ busy {2}load 0\.0 \d+\.\d \d+\.\d {2}memory \d+ of \d+ GB used {2}this machine$/mu);
-  assert.match(short.out, /^home .* this machine\none .* in use by this workspace\.\nRun a command on one of them: away --on <name> <command>\nYou can rent one\. Left this month: \$4\.928 of \$5\.00\. Sizes and prices: away --rent$/u);
+  assert.match(short.out, /^home .* this machine\none .* in use by this workspace\.\nRun a command on one of them: away --on <name> <command>\nYou can rent one\. Left this month: boat \$4\.928 of \$5\.00\. Sizes and prices: away --rent$/u);
   const free = await later(["--rent"]);
   assert.strictEqual(free.code, 0);
   assert.match(short.out, /^home {2}CPU 0 of \d+ busy {2}load 0\.0 \d+\.\d \d+\.\d {2}memory \d+ of \d+ GB used {2}this machine$/mu);
@@ -1229,8 +1230,8 @@ it("shows how busy this machine is, and what can be rented", async () => {
   service.stop();
   env.AWAY_LOAD = String(os.cpus().length / 2);
   const quiet = serve([
-    { state: "done", status: { ...MAY, offers: [{ ...OFFERS[0], cpus: os.cpus().length }] } },
-    { state: "done", status: { ...MAY, offers: [OFFERS[1]] } },
+    { state: "done", status: { ...MAY, providers: [{ ...BOAT, offers: [{ ...OFFERS[0], cpus: os.cpus().length }] }] } },
+    { state: "done", status: { ...MAY, providers: [{ ...BOAT, offers: [OFFERS[1]] }] } },
   ]);
   assert.include((await later(["--rent"])).out, "none of these is faster");
   const none = await later(["--rent"]);
@@ -1262,12 +1263,12 @@ it("shows how busy this machine is, and what can be rented", async () => {
   assert.match(silent.out, new RegExp(`^one +CPU ${cpus} of ${cpus} busy .* in use by this workspace.$`, "mu"));
   assert.include(silent.out, "Other machines: The owner's storage does not answer now.");
   assert.match(odd.out, /^one +CPU unknown +load unknown +memory unknown +in use by this workspace\.$/mu);
-  assert.include(odd.out, "Left this month: $4.928 of $5.00.");
+  assert.include(odd.out, "Left this month: boat $4.928 of $5.00.");
   for (const one of [closed, wrong]) {
     assert.strictEqual(one.code, 0, one.said);
     assert.match(one.out, /^one +CPU unknown +load unknown +memory unknown/mu);
   }
-  assert.include(rented.out, "Left this month: $4.928 of $5.00.");
+  assert.include(rented.out, "Left this month: boat $4.928 of $5.00.");
   assert.include(busy.out, `CPU ${cpus} of ${cpus} busy`);
   assert.include(busy.out, `this machine, overloaded. Work here gets about ${Math.max(Math.round(cpus / 4), 1)} CPUs`);
   assert.include(busy.out, "Not allowed. Sizes and prices: away --rent");
@@ -1367,8 +1368,6 @@ it("rents, and tells why not", async () => {
   assert.deepInclude(more.asked[1], { ask: "stop", size: "small-2" });
   // `away` is also a word that a command can start with.
   assert.strictEqual(away(["echo", "--status"]).out, "--status");
-  // The old name of --stop.
-  assert.strictEqual(away(["--stop-renting"]).code, 64);
 });
 
 it("runs in the container of the owner's own machine, where no Docker is", () => {
@@ -1389,7 +1388,7 @@ it("runs in the container of the owner's own machine, where no Docker is", () =>
 it("shows the owner's other machines, and which work is faster there", async () => {
   const cpus = os.cpus().length;
   const big = { size: "big", cpus: 4 * cpus, memoryGb: 15, memory: { total: 31, used: 6 }, price: 0, busy: 1.6, load: [1.6, 12.25, 0.4], unavailable: null };
-  const status = (own: object[]) => ({ state: "done", status: { ...MAY, closed: "Not allowed.", offers: [], own } });
+  const status = (own: object[]) => ({ state: "done", status: { ...MAY, closed: "Not allowed.", providers: [], own } });
   const service = serve([
     status([big, { ...big, size: "full", unavailable: "it has too little free memory" }]),
     status([{ ...big, busy: 4 * cpus - 1 }]),

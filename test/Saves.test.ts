@@ -74,16 +74,16 @@ const makeSaves = (repositories: Map<string, Set<string>>, rented = false) =>
 
 const input = { name: "demo", workspace: "w1", directory: "/", whole: true, at: Date.parse("2026-12-27T12:00:00.250Z") } as const;
 
-it.effect("a workspace of an older version is read from the shared place and saved to its own", () =>
+it.effect("a workspace has its saves in a place of its own, and one from before 0.3.0 says what to do", () =>
   Effect.scoped(
     Effect.gen(function* () {
       const repositories = new Map([["saves", new Set([OLD])]]);
       const { saves, calls } = yield* makeSaves(repositories);
-      assert.isFalse(yield* saves.restore("w1", OLD, "/target"));
-      // Its files are all of this machine's user, whatever number they had elsewhere.
-      assert.deepInclude(calls.at(-1), { repository: "saves", password: "owner", asRoot: false });
+      // The first ones were all in one place.
+      assert.include((yield* Effect.flip(saves.restore("w1", OLD, "/target"))).message, "save aaaaaaaa was not found in the storage. Try again. If it is from before roamspace 0.3.0, first start the workspace with 0.21.0");
+      assert.isFalse(calls.some(({ args }) => args[0] === "restore"));
 
-      // Restic fails on an earlier save that is in another repository.
+      // Restic fails on an earlier save that is not there, such as after the owner set damaged saves aside.
       assert.strictEqual(yield* saves.backup({ ...input, parent: OLD }), NEW);
       const first = calls.at(-1)!;
       // The time of the snapshot, in the time zone of restic, and not that of the upload.

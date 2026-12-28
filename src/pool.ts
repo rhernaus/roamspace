@@ -72,7 +72,6 @@ const refuse = (detail: string) => new CloudError({ detail, refused: true });
 export const makePool = (records: SharedRecords) => {
   const shared = makeShared({
     records,
-    // Until 0.7.1 it was `pool`, with one loan for each machine.
     key: "lenders",
     what: "list of machines that lend",
     schema: Pool,

@@ -279,15 +279,10 @@ it.effect("the service writes only where the workspace cannot, whatever that put
       // Closed by accident, or after a restore: the next look opens it again.
       assert.strictEqual(yield* fs.readFileString(`${out}/doors/rented/label`), "large");
       yield* world.door.clear((yield* world.file)!);
-      // Until 0.7.1, there was one door. An `away` from then must not try that anymore.
-      yield* fs.makeDirectory(`${out}/door`);
-      yield* fs.writeFileString(`${out}/door/ssh_config`, "old");
       yield* fs.remove(`${into}/used`);
       yield* tend;
       yield* use;
       assert.isTrue(yield* goesThere());
-      assert.isFalse(yield* fs.exists(`${out}/door`));
-
     }),
   ),
 );
@@ -511,6 +506,7 @@ it.effect("a command that died while renting leaves nothing behind", () =>
         name: "demo",
         workspace: "w1",
         machine: "rented",
+        label: "rented-large",
         cloud: "test",
         id: "id1",
         until: now + HOUR,
@@ -555,8 +551,8 @@ it.effect("machines that are added at the same time get different names", () =>
   ),
 );
 
-it.effect("each rental has its own file, also one from before 0.8.0", () =>
-  withWorld(({ files, rent, file, folder }) =>
+it.effect("each rental has its own file", () =>
+  withWorld(({ files, rent, file }) =>
     Effect.gen(function* () {
       yield* rent;
       const old = (yield* file)!;
@@ -568,16 +564,6 @@ it.effect("each rental has its own file, also one from before 0.8.0", () =>
       yield* files.forget(old);
       assert.isUndefined(yield* files.change(old, { problem: "late" }));
       assert.deepStrictEqual(yield* files.all, [newer]);
-
-      // Then the file had the name of the workspace, and the rental no label.
-      const fs = yield* FileSystem.FileSystem;
-      const { label: _, ...before } = newer;
-      yield* fs.remove(`${folder}/newer.json`);
-      yield* fs.writeFileString(`${folder}/demo.json`, JSON.stringify(before));
-      assert.deepStrictEqual(yield* files.all, [before]);
-      assert.strictEqual(Rentals.labelOf(before), "rented-machine");
-      yield* files.forget(before);
-      assert.deepStrictEqual(yield* files.all, []);
     }),
   ),
 );

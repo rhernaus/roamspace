@@ -316,8 +316,6 @@ export interface RelayPorts {
    * Undefined if it does not run here. Fails if nobody knows.
    */
   readonly workspace: (name: string) => Effect.Effect<string | undefined, { readonly message: string }>;
-  /** Fails if `away` in the workspace does not know about this yet. */
-  readonly check: (name: string) => Effect.Effect<void, { readonly message: string }>;
   /** Runs `REVIEWER` in the workspace, and gives what it prints. */
   readonly review: (name: string, input: string) => Effect.Effect<string, { readonly message: string }>;
   /** The last messages of a thread in the workspace. */
@@ -330,7 +328,7 @@ export interface RelayPorts {
   readonly waitMs?: number;
 }
 
-export const makeRelay = ({ root, machine, objects, workspace, check, review, chat, waitMs = WAIT_MS }: RelayPorts) => {
+export const makeRelay = ({ root, machine, objects, workspace, review, chat, waitMs = WAIT_MS }: RelayPorts) => {
   const place = (name: string) => NodePath.join(root, name);
   const current = (name: string) => NodePath.join(place(name), "current");
   const objectOf = (id: string, side: Side) => `relay/${id}/${side}`;
@@ -519,7 +517,6 @@ export const makeRelay = ({ root, machine, objects, workspace, check, review, ch
     const owner = yield* Effect.mapError(workspace(name), ({ message }) => new RelayError({ detail: message }));
     if (owner === undefined)
       return yield* fail(`${name} does not run on this machine. Do this where it runs. \`roamspace list\` shows that.`);
-    yield* Effect.mapError(check(name), ({ message }) => new RelayError({ detail: message }));
     const id = NodeCrypto.randomBytes(8).toString("hex");
     const code = Array.from({ length: 10 }, () => LETTERS[NodeCrypto.randomInt(LETTERS.length)]).join("");
     const secret = yield* stretch(code, id);
@@ -657,8 +654,7 @@ export const makeRelay = ({ root, machine, objects, workspace, check, review, ch
     if (joined === "waiting")
       return yield* fail("The user is not there yet. They first paste the line on the other machine, and type the code there.");
     const secret = secretOf(session);
-    // Without the second, it is from before 0.12.0, and its other side does not know these messages.
-    if (joined === "late" || secret === undefined || thereOf(session) === undefined) {
+    if (joined === "late" || secret === undefined) {
       yield* close(session.folder);
       return yield* over;
     }
@@ -899,9 +895,8 @@ export const makeRelay = ({ root, machine, objects, workspace, check, review, ch
         const there = thereOf(session);
         const until = `${time(session.until * 1000).slice(11, 16)} UTC`;
         if (!isOpen(session) || hasStopped(session)) return undefined;
-        // One from before 0.12.0 has neither.
         if (there === undefined)
-          return pairingOf(session) && "The user started a session. As far as this machine knows, they still have to type the code on the other machine.";
+          return "The user started a session. As far as this machine knows, they still have to type the code on the other machine.";
         return `Commands with \`away --relay\` run as ${there.user} on ${there.host}, ${there.limit} seconds each at most, until ${until}.`;
       }).pipe(Effect.catchCause(() => Effect.succeed(undefined))),
     /** Asks for a command, or without one waits on for the answer to the last. */
