@@ -681,7 +681,7 @@ is about output.
 | `c`, while it waits | Lets you choose again what may happen without you |
 | `p`, while it waits, or `p` and Enter at a question | Goes to the plain view, and back. That only prints lines, for a terminal that is slow or shows the other one badly. To start with it, first run `export RELAY_PLAIN=1` there |
 | Ctrl-C, while a command runs | Ends the command. From then on, everything needs your approval |
-| `q`, while it waits, or `q` and Enter at a question | Ends the session |
+| `q`, while it waits, or `q` and Enter at the question about a command | Ends the session |
 
 `roamspace relay demo` shows what was asked, what the second AI said, and what you decided.
 

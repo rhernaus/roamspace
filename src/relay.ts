@@ -437,6 +437,8 @@ export const makeRelay = ({ root, machine, objects, workspace, review, chat, wai
     if (answer === undefined) return "waiting";
     const { word, code, isAuto, rest } = answer;
     if (isAsking(word)) return word;
+    // They allowed it. The answer comes when it ended.
+    if (word === "runs") return "waiting";
     decide(
       session,
       last,

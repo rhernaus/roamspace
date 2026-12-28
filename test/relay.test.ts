@@ -1148,6 +1148,21 @@ describe.skipIf(process.platform !== "linux")("with the other machine", () => {
     assert.strictEqual((await got).out, "boom\n");
   });
 
+  it("a refusal with only a colon after it is a refusal", async () => {
+    review = () => Effect.succeed(verdict("high", "yes", "Deletes."));
+    for (const [typed, command, heard] of [["n:", "echo one", /refused/iu], ["N: too risky", "echo two", /They say: "too risky"/u]] as const) {
+      const from = screen.length;
+      const got = away("--why", "x", command);
+      await shows("[yes] run", from);
+      await sleep(300);
+      type(`${typed}\r`);
+      const { said, out } = await got;
+      assert.match(said, heard);
+      assert.strictEqual(out, "");
+      assert.isFalse(screen.slice(from).includes("Running"));
+    }
+  });
+
   it("the user decides as always when the reviewer does not answer, or finds that it does not fit", async () => {
     for (const [answer, expected, keys] of [
       [undefined, /\*\*\* UNKNOWN \*\*\* Not checked, so treat it as high/u, YES],
@@ -1619,6 +1634,16 @@ describe.skipIf(process.platform !== "linux")("with the other machine", () => {
     await sleep(3000);
     type("s\r");
     assert.deepStrictEqual([(await third).out, seen.at(-1) !== undefined], ["hi\n", true]);
+  });
+
+  it("the agent does not ask the user to allow what already runs", async () => {
+    relay = makeService(30_000, 3000);
+    env.RELAY_LIMIT = "20";
+    await again();
+    const got = away("--why", "x", "sleep 8; echo done");
+    await press("[y] run", "s");
+    const { code, out, said } = await got;
+    assert.deepStrictEqual([code, out], [0, "done\n"], said);
   });
 
   it("only q ends the session while it waits, and the agent hears it when the window closes", async () => {

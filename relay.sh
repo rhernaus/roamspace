@@ -157,7 +157,7 @@ scroll() {
 forget() { while read -rsn1 -t "${1:-0.1}"; do :; done; } # Keys that were pressed before now
 is_answer() { # is_answer <answers>. Puts what you typed in $key and $text. Only an answer with a : can have words after it
   key=${typed%% *} text=${typed#"${typed%% *}"} typed=''
-  key=${key,,} text=${text# }
+  key=${key,,} key=${key%:} text=${text# }
   case " $1 " in *" $key: "*) [ -n "$key" ] ;; *" $key "*) [ -n "$key" ] && [ -z "$text" ] ;; *) return 1 ;; esac
 }
 input() { # input <question>. Sets $typed. For what is not a choice
@@ -433,12 +433,15 @@ for ((n = 1; ; n += 1)); do
     q)
       note "$about You refused it:" "$command"
       : > "$dir/out"; send "$n" bye; over=1; stop "Stopped." 0 ;;
+    y | yes | s) ;;
+    *) stop "This is no answer, so nothing ran. Stopped." ;;
   esac
   if [ "$(date +%s)" -ge "$until" ]; then
     note "$about Not run, because the time was over:" "$command"; stop "The time of this session is over, so it did not run."
   fi
   [ "$key" = s ] && look=''
 
+  [ "$by" = auto ] || { pack "$n" runs /dev/null && put -m 5; } # So the agent does not ask you for what you did.
   [ "$by" = auto ] && note "$about Runs by itself:" "$command" || note "$about You allowed it:" "$command"
   now_is "runs #$n" 2; step=runs hint="Running since $(date +%T), $LIMIT seconds at most. Ctrl-C ends it."
   show_hint
