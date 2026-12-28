@@ -18,8 +18,8 @@ From 0.17.0 on, `roamspace update --all` does step 3 on all of them, after you r
      ~/.local/bin/roamspace refresh
    ```
 
-4. Restart each workspace once: `roamspace restart demo`. That gives it the new image, with the newest `away`. Is an agent
-   busy? Then wait, or [interrupt it](#restart-while-an-agent-is-busy).
+4. Restart each workspace once: `roamspace restart demo --wait`. That gives it the new image, with the newest `away`. It waits
+   until no agent is busy. You can also [interrupt them](#restart-while-an-agent-is-busy).
 
 A workspace with [your own image](guide.md#your-own-image) keeps that one. Build it again from the new version's image,
 push it under a new tag, and start the workspace with `--image`.
@@ -40,20 +40,25 @@ update.
 
 ## Restart while an agent is busy
 
-`roamspace restart demo` refuses while an agent is busy. To restart anyway:
+`roamspace restart demo` refuses while an agent is busy. Then choose:
 
 ```sh
-roamspace restart demo --interrupt
+roamspace restart demo --wait       # as soon as no agent is busy. Ctrl-C changes nothing
+roamspace restart demo --interrupt  # now
 ```
 
-T3 Code then continues the turn by itself, and tells the agent that it was cut short. This was tested with T3 Code 0.1.18.
+**A long job counts as work too,** also after the turn that started it: what an agent runs with `systemd-run --user`, such as a
+conversion of hours. The message names it, with the command that stops it. A service that an agent enabled, such as a dev server, does
+not count, because it starts again with the workspace.
+
+**With `--interrupt`,** T3 Code continues the turn by itself, and tells the agent that it was cut short. This was tested with T3 Code 0.1.18.
 **Commands that run are cut off**, such as a long test, and so are subagents. The agent has to start them again.
 
 - **Does an agent wait for your answer or approval?** Then it still refuses, because that turn would not continue.
 - **What you have to resume yourself:** messages that wait in a queue, and threads that you snoozed or settled. Also a turn
   that asked for approval in the last moment before the stop: tell the agent to continue.
 - **Keep the setting on** in T3 Code, also for each project: **Settings → Maintenance → Continue threads after restarts**.
-- **Not for a move:** `roamspace move` and `roamspace release` refuse while an agent is busy.
+- **Not for a move:** `roamspace move` and `roamspace release` refuse while an agent is busy. They have `--wait` too.
 
 ## To 0.20.0
 

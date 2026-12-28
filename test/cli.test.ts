@@ -309,6 +309,44 @@ it.live("an update lets the new program restart what runs, here and on the other
   }),
 );
 
+/** A workspace whose agent is done after `looks` looks. */
+const quietAfter = (looks: number, acts: string[]) => {
+  services();
+  let count = 0;
+  return {
+    status: () => Effect.succeed({ name: "demo", owned: true, container: "running", record: RECORD }),
+    prepare: () => Effect.sync(() => void acts.push("prepare")),
+    busy: () => Effect.sync(() => ((count += 1) > looks ? null : "A turn in demo is running.")),
+    start: () => Effect.sync(() => (acts.push(`start after ${count}`), { continuedFrom: null })),
+    release: () => Effect.sync(() => void acts.push(`release after ${count}`)),
+    docker: () => Effect.succeed("ready"),
+  };
+};
+
+it.live("--wait does it once no agent is busy, says what it waits for, and Ctrl-C changes nothing", () =>
+  Effect.gen(function* () {
+    put("home/machines.json", JSON.stringify({ server: { target: "server", command: at("roamspace") } }));
+    const waiting = "Waiting until no agent in demo is busy. Ctrl-C ends that, and changes nothing.\n  A turn in demo is running.\n";
+    for (const [args, acts, says] of [
+      [["restart", "demo"], ["prepare", "start after 2"], "✓ demo is running here"],
+      [["release", "demo"], ["release after 2"], "✓ demo is saved and released."],
+      [["move", "demo", "server"], ["release after 2"], "✓ demo is running on server."],
+    ] as const) {
+      const did: string[] = [];
+      stand.host = quietAfter(1, did);
+      const shown = yield* run([...args, "--wait"]);
+      assert.isTrue(shown.startsWith(waiting), shown);
+      assert.include(shown, says);
+      assert.deepStrictEqual(did, [...acts]);
+      did.length = 0;
+      stand.host = quietAfter(Infinity, did);
+      assert.isTrue(Option.isNone(yield* Effect.timeoutOption(run([...args, "--wait"]), "1 second")));
+      assert.deepStrictEqual(did.filter((one) => one !== "prepare"), []);
+    }
+    assert.include(yield* run(["restart", "demo", "--wait", "--interrupt"]), "refused: Use --wait or --interrupt, not both.");
+  }),
+);
+
 it.live("adding a machine says what it can do, and what it needs for the rest", () =>
   Effect.gen(function* () {
     const add = (reply: object) => {

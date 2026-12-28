@@ -56,6 +56,8 @@ const makeWorld = Effect.gen(function* () {
   const held: Array<() => boolean> = [];
   let busy = 0;
   let asking = 0;
+  /** What `systemd-run` started in the workspace. */
+  let jobs: ReadonlyArray<string> = [];
   const entered: string[] = [];
   /** What happens just before old saves are looked for. */
   let meanwhile = () => {};
@@ -216,6 +218,7 @@ const makeWorld = Effect.gen(function* () {
             }),
           ),
         exec: () => Effect.succeed(""),
+        jobs: (id) => external(Effect.sync(() => (containers.has(id) ? jobs : []))),
         enter: (id) =>
           Effect.sync(() => {
             entered.push(containers.get(id)?.status ?? "absent");
@@ -425,6 +428,7 @@ const makeWorld = Effect.gen(function* () {
       copies: use((host) => host.oldCopies(NAME)),
       removeCopies: (planned: ReadonlyArray<WorkspaceHost.OldCopy>) => use((host) => host.removeCopies(NAME, planned)),
       supervise: use((host) => host.supervise(NAME)),
+      busy: use((host) => host.busy(NAME)),
       docker: use((host) => host.docker(NAME)),
       status: use((host) => host.status(NAME)),
       one: (name = NAME) => use((host) => host.one(name)),
@@ -501,6 +505,9 @@ const makeWorld = Effect.gen(function* () {
     missingImages,
     setBusy: (runs: number) => {
       busy = runs;
+    },
+    setJobs: (names: ReadonlyArray<string>) => {
+      jobs = names;
     },
     setAsking: (questions: number) => {
       asking = questions;
@@ -1247,6 +1254,42 @@ it.effect("a busy workspace restarts only if the user says so, and never if an a
       }),
     ),
   ).pipe(provide),
+);
+
+it.effect("a job counts as work, and after it a restart or release that breaks off anywhere loses nothing", () =>
+  Effect.forEach(["restart", "release"] as const, (what) =>
+    atEveryStep((at, when) =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const world = yield* makeWorld;
+          const a = world.machine("a");
+          const label = `${what}, step ${at} ${when}`;
+          yield* a.start({ create: { image } });
+          yield* a.write("one");
+          const act = what === "restart" ? Effect.asVoid(a.start({ restart: true })) : a.release;
+          assert.isNull(yield* a.busy);
+          world.setJobs(["convert"]);
+          const refused = yield* Effect.flip(act);
+          assert.strictEqual(refused._tag === "WorkspaceRefusedError" && refused.reason, "busy");
+          assert.include(refused.message, "The job convert in demo is running. Let it finish, or stop it first: `roamspace exec demo -- systemctl --user stop convert`. Or add --wait");
+          assert.strictEqual(refused.message.includes("--interrupt"), what === "restart");
+          assert.isTrue(refused.message.startsWith((yield* a.busy)!));
+          assert.lengthOf(yield* a.running, 1, label);
+          // The user can still cut it off.
+          if (what === "restart") yield* a.start({ restart: true, interrupt: true });
+
+          world.setJobs([]);
+          const crashed = yield* world.crashing(at, when, act);
+          yield* a.supervise;
+          if ((yield* a.running).length === 0) yield* a.start();
+          assert.strictEqual(yield* a.work, "one\n", label);
+          yield* a.release;
+          assert.isNull(yield* a.busy, label);
+          return crashed;
+        }),
+      ),
+    ),
+  ).pipe(Effect.asVoid, provide),
 );
 
 type World = Effect.Success<typeof makeWorld>;

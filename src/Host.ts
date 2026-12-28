@@ -281,6 +281,8 @@ export class WorkspaceHost extends Context.Service<
     readonly removeCopies: (name: string, planned: ReadonlyArray<OldCopy>) => Effect.Effect<void, WorkspaceHostError>;
     /** One supervision step. Safe to repeat after any interruption. */
     readonly supervise: (name: string) => Effect.Effect<SupervisedState, WorkspaceHostError>;
+    /** What an agent does here that a stop would cut short, and how to end it. Null if there is nothing. */
+    readonly busy: (name: string) => Effect.Effect<string | null, WorkspaceHostError>;
     readonly runs: (
       name: string,
     ) => Effect.Effect<WorkspaceContents.WorkspaceRuns, WorkspaceHostError>;
@@ -654,14 +656,27 @@ const make = Effect.fn("WorkspaceHost.make")(function* (options: {
     yield* containers.erase(directory);
   });
 
-  const stopIdle = Effect.fn("WorkspaceHost.stopIdle")(function* (name: string, lease: Lease, hint = "") {
+  const workIn = Effect.fn("WorkspaceHost.workIn")(function* (name: string, lease: Lease) {
+    const runs = yield* contents.runs(homeDir(name, lease.current!));
+    if (runs.busy > 0) return { runs, busy: { with: "turn" as const, text: `A turn in ${name} is running or waiting for you. Finish or stop it first.` } };
+    const jobs = yield* containers.jobs(lease.id);
+    if (jobs.length === 0) return { runs, busy: null };
+    const [what, it] = jobs.length === 1 ? ["job", "is running. Let it finish, or stop it"] : ["jobs", "are running. Let them finish, or stop them"];
+    return { runs, busy: { with: "job" as const, text: `The ${what} ${jobs.join(", ")} in ${name} ${it} first: \`roamspace exec ${name} -- systemctl --user stop ${jobs.join(" ")}\`.` } };
+  });
+  const busy: WorkspaceHost["Service"]["busy"] = Effect.fn("WorkspaceHost.busy")(function* (name) {
+    const lease = yield* readLease(name);
+    // What a dead container left behind never ends by itself.
+    if (lease?.phase !== "running" || lease.current === null || (yield* containers.status(lease.id)) !== "running") return null;
+    return (yield* workIn(name, lease)).busy?.text ?? null;
+  });
+
+  /** What else someone can do, about a turn and about a job. */
+  type Hints = Readonly<Record<"turn" | "job", string>>;
+  const stopIdle = Effect.fn("WorkspaceHost.stopIdle")(function* (name: string, lease: Lease, hints: Hints = { turn: "", job: "" }) {
     const directory = homeDir(name, lease.current!);
-    const before = yield* contents.runs(directory);
-    if (before.busy > 0)
-      return yield* refuse(
-        "busy",
-        `A turn in ${name} is running or waiting for you. Finish or stop it first.${hint}`,
-      );
+    const { runs: before, busy } = yield* workIn(name, lease);
+    if (busy !== null) return yield* refuse("busy", `${busy.text}${hints[busy.with]}`);
     yield* containers.stop(lease.id);
     const after = yield* contents.runs(directory);
     if (after.busy > 0 || after.total !== before.total)
@@ -681,14 +696,17 @@ const make = Effect.fn("WorkspaceHost.make")(function* (options: {
     yield* containers.stop(lease.id);
   });
 
-  const CONTINUES =
-    " Or add --interrupt, if none waits for you: T3 Code then tries to continue it after the restart.";
+  const WAITS = " Or add --wait: this then happens as soon as no agent is busy.";
+  const CONTINUES: Hints = {
+    turn: " Or add --interrupt, if none waits for you: T3 Code then tries to continue it after the restart.",
+    job: " Or add --interrupt, which cuts it off.",
+  };
   /** Stops it, and makes a save that has all its work. */
   const saveStopped = Effect.fn("WorkspaceHost.saveStopped")(function* (
     name: string,
     { stored, lease }: { readonly stored: WorkspaceRecords.StoredRecord; readonly lease: Lease },
     state: "active" | "saved",
-    { note, hint, interrupt = false }: { readonly note?: string; readonly hint?: string; readonly interrupt?: boolean | undefined } = {},
+    { note, hint, interrupt = false }: { readonly note?: string; readonly hint?: Hints; readonly interrupt?: boolean | undefined } = {},
   ) {
     // Old saves can be on their way out for minutes. The workspace goes on meanwhile.
     yield* saves.free(stored.record.workspace);
@@ -812,7 +830,7 @@ const make = Effect.fn("WorkspaceHost.make")(function* (options: {
               yield* (
                 input.interrupt === true
                   ? stopBusy(name, lease)
-                  : stopIdle(name, lease, CONTINUES)
+                  : stopIdle(name, lease, input.restart === true ? { turn: WAITS + CONTINUES.turn, job: WAITS + CONTINUES.job } : CONTINUES)
               ).pipe(Effect.onError(() => (ready === undefined ? Effect.void : forget(name, ready))));
             }
             yield* claim(name, lease, lease.current!, stored, record, { ready });
@@ -842,7 +860,7 @@ const make = Effect.fn("WorkspaceHost.make")(function* (options: {
           let before: string | undefined;
           if (back !== undefined) {
             if (record.state === "active") {
-              const hint = " Or add --interrupt: that turn then ends, and is in the save of how it is now.";
+              const hint = { turn: " Or add --interrupt: that turn then ends, and is in the save of how it is now.", job: CONTINUES.job };
               const now = yield* saveStopped(name, { stored, lease }, "active", { note: `before going back to ${WorkspaceSaves.shortId(back.id)}`, hint, interrupt: input.interrupt });
               lease = now.lease;
               // That write changed the record.
@@ -1203,7 +1221,7 @@ const make = Effect.fn("WorkspaceHost.make")(function* (options: {
         yield* keep(name, releasedAs(lease, stored.record));
         return;
       }
-      const { lease: noted } = yield* saveStopped(name, { stored, lease }, "saved");
+      const { lease: noted } = yield* saveStopped(name, { stored, lease }, "saved", { hint: { turn: WAITS, job: WAITS } });
       yield* keep(name, { ...noted, phase: "released" });
     });
     return yield* exclusively(name, releasing).pipe(
@@ -1490,6 +1508,7 @@ const make = Effect.fn("WorkspaceHost.make")(function* (options: {
     oldCopies,
     removeCopies,
     supervise,
+    busy,
     runs,
     chat,
     status,

@@ -34,6 +34,7 @@ import * as ProcessRunner from "./ProcessRunner.ts";
 import * as WorkspaceMachine from "./Machine.ts";
 import { WorkspaceStorage } from "./Records.ts";
 import { lineFor } from "./relay.ts";
+import { whenQuiet } from "./restarts.ts";
 import { TESTED_T3 } from "./t3.ts";
 import { type Keep, KEEP } from "./thinning.ts";
 
@@ -260,6 +261,16 @@ const interruptFlag = Flag.Boolean("interrupt").pipe(
   Flag.withDefault(false),
 );
 
+const waitFlag = Flag.Boolean("wait").pipe(
+  Flag.withDescription("If an agent is busy, wait until none is, and then do it at once. Ctrl-C ends the waiting, and changes nothing."),
+  Flag.withDefault(false),
+);
+/** With `--wait`, does it as soon as no agent is busy, and says what it waits for. */
+const orWait = <A, E>(wait: boolean, host: WorkspaceHost["Service"], name: string, act: Effect.Effect<A, E>) =>
+  wait
+    ? whenQuiet(host, name, act, (what) => Console.log(`Waiting until no agent in ${name} is busy. Ctrl-C ends that, and changes nothing.\n  ${what}`))
+    : act;
+
 /** Says what going back changes, and asks. */
 const agreesToGoBack = Effect.fn("cli.agreesToGoBack")(function* (name: string, to: Save, { record }: WorkspaceStatus, yes: boolean) {
   const isReleased = record?.state === "saved";
@@ -385,6 +396,7 @@ const tellEnded = (extra: ReadonlyArray<Rental>) =>
 const releaseCommand = Command.make("release", {
   ...homeFlag,
   name: nameArgument,
+  wait: waitFlag,
 }).pipe(
   Command.withDescription("Save a workspace, stop it here, and let any of your machines run it."),
   Command.withHandler((flags) =>
@@ -393,7 +405,8 @@ const releaseCommand = Command.make("release", {
       Effect.fnUntraced(function* (machine) {
         yield* checkName(flags.name);
         const extra = yield* extraOf(machine, flags.name);
-        yield* (yield* machine.host).release(flags.name);
+        const host = yield* machine.host;
+        yield* orWait(flags.wait, host, flags.name, host.release(flags.name));
         yield* Console.log(`✓ ${flags.name} is saved and released.`);
         yield* tellEnded(extra);
       }),
@@ -404,6 +417,7 @@ const releaseCommand = Command.make("release", {
 const restartCommand = Command.make("restart", {
   ...homeFlag,
   name: nameArgument,
+  wait: waitFlag,
   interrupt: interruptFlag,
 }).pipe(
   Command.withDescription(
@@ -413,13 +427,21 @@ const restartCommand = Command.make("restart", {
     withMachine(
       flags,
       Effect.fnUntraced(function* (machine) {
-        const { name } = flags;
+        const { name, wait, interrupt } = flags;
         yield* checkName(name);
+        if (wait && interrupt) return yield* usage("Use --wait or --interrupt, not both.");
         yield* machine.ensureService;
         const host = yield* machine.host;
-        if ((yield* host.status(name)).record?.state === "saved")
-          return yield* usage(`${name} is not running. Start it with \`roamspace start ${name}\`.`);
-        yield* host.start({ name, restart: true, interrupt: flags.interrupt });
+        const { record } = yield* host.status(name);
+        // Building an image takes minutes. Then nobody has to wait for that once it is quiet.
+        if (wait && record?.state === "active") yield* host.prepare(record.image);
+        const restart = Effect.gen(function* () {
+          // Someone can have released it while this waited.
+          if ((yield* host.status(name)).record?.state === "saved")
+            return yield* usage(`${name} is not running. Start it with \`roamspace start ${name}\`.`);
+          yield* host.start({ name, restart: true, interrupt });
+        });
+        yield* orWait(wait, host, name, restart);
         yield* tellRunning(host, name);
         yield* tellDocker(host, name);
       }),
@@ -547,6 +569,7 @@ const moveCommand = Command.make("move", {
   machine: Argument.String("machine").pipe(
     Argument.withDescription("A machine added with `roamspace machine add`."),
   ),
+  wait: waitFlag,
 }).pipe(
   Command.withDescription("Release a workspace here and start it on another of your machines. Its extra machines end."),
   Command.withHandler((flags) =>
@@ -565,7 +588,7 @@ const moveCommand = Command.make("move", {
         // Building an image takes minutes. Do it while the workspace still runs here.
         if (record) yield* runOn(peer.target, `${peer.command} prepare ${quote(record.image)}`);
         const extra = yield* extraOf(machine, flags.name);
-        yield* host.release(flags.name);
+        yield* orWait(flags.wait, host, flags.name, host.release(flags.name));
         yield* Console.log(`✓ Saved. Starting on ${flags.machine}…`);
         yield* tellEnded(extra);
         yield* runOn(peer.target, `${peer.command} start ${flags.name}`).pipe(
