@@ -310,6 +310,15 @@ it.live("status is short for whoever lends and rents nothing, and never says tha
     program("bin/podman", `case "$*" in ps*) printf 'roamspace-c\\trunning\\n' ;; esac`);
     const well = (yield* run(["status"], { bucket })).split("\n");
     assert.deepStrictEqual(well.slice(2), ["✓ All is well with your workspaces. To check this machine too: roamspace doctor", size]);
+    // On a full disk, nobody can write down why a rented machine is still there.
+    const until = Date.now() - 3_600_000;
+    put("home/rentals/m1.json", JSON.stringify({
+      ...{ name: "demo", workspace: "w", machine: "m1", label: "rented-large", cloud: "hetzner", id: "7", until, startBy: until, idleMs: 1 },
+      ...{ access: null, ending: false, stop: false, seenAt: until, problem: null },
+    }));
+    const late = yield* run(["status"], { bucket });
+    assert.match(late, /^rented-large \(m1\): .*\n {2}problem: It should be gone by now\. Look at hetzner if it still costs money\./mu);
+    assert.include(late, "✗ Not all is well. Look above at: rented-large.");
     const silent = yield* run(["status"]);
     assert.include(silent, "Not all is known, because the storage does not answer.");
     assert.notInclude(silent, "All is well");

@@ -314,8 +314,8 @@ export const billOf = ({ agent, until, ranMs = 0 }: Rental, now: number) => {
 /** Deletes a rented machine. Safe to repeat until it succeeds. */
 export const end = Effect.fn("Rentals.end")(function* (ports: RentalPorts, rental: Rental) {
   const { cloud, files, door } = ports;
-  // First, so that a try that fails halfway does not open the door again.
-  if (!rental.ending) yield* files.change(rental, { ending: true });
+  // First, so that a try that fails halfway does not open the door again. On a full disk it cannot, and the machine has to go too.
+  if (!rental.ending) yield* Effect.ignore(files.change(rental, { ending: true }));
   const finish = Effect.fnUntraced(function* (bill?: Bill) {
     if (bill !== undefined) yield* ports.budget.settle(rental, bill);
     yield* door.clear(rental);
