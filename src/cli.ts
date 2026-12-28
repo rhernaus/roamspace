@@ -1624,7 +1624,8 @@ const showExtra = Effect.fnUntraced(function* (
   const extra = yield* extraOf(machine, name);
   const { record, owned } = yield* (yield* machine.host).status(name);
   if (isGone(record)) return yield* usage(`There is no workspace named ${name}.`);
-  yield* Console.log(extra.length === 0 ? `${name} has no extra machine from here.` : extra.map(lineOf).join("\n"));
+  const now = yield* Clock.currentTimeMillis;
+  yield* Console.log(extra.length === 0 ? `${name} has no extra machine from here.` : extra.map((one) => lineOf(one, now)).join("\n"));
   if (record?.state === "saved") return yield* Console.log("It is not running.");
   if (record && !owned) return yield* Console.log(`It is on ${record.machine}. Run this there.`);
   const all = yield* machine.offers;

@@ -319,6 +319,7 @@ it.live("status is short for whoever lends and rents nothing, and never says tha
     const late = yield* run(["status"], { bucket });
     assert.match(late, /^rented-large \(m1\): .*\n {2}problem: It should be gone by now\. Look at hetzner if it still costs money\./mu);
     assert.include(late, "✗ Not all is well. Look above at: rented-large.");
+    assert.include(yield* run(["burst", "demo"], { bucket }), "problem: It should be gone by now.");
     const silent = yield* run(["status"]);
     assert.include(silent, "Not all is known, because the storage does not answer.");
     assert.notInclude(silent, "All is well");
