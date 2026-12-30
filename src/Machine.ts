@@ -649,7 +649,7 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
         rented: machine.rented === true,
         imagesFile: files.images,
         cacheDir: path.join(root, "cache"),
-        binary: path.join(root, "restic"),
+        binary: path.join(root, `restic-${WorkspaceSaves.RESTIC_VERSION}`),
       }).pipe(Layer.provide(containers)),
     );
     return WorkspaceHost.layer({ directory: files.workspaces, machine: machine.name }).pipe(

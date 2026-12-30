@@ -146,8 +146,10 @@ export const ImagesAccess = Schema.Struct({
 });
 const decodeImagesAccess = Schema.decodeEffect(Schema.fromJsonString(ImagesAccess));
 
+/** Part of the program's name, so that a newer one replaces it. */
+export const RESTIC_VERSION = "0.20.0";
 const RESTIC_IMAGE =
-  "docker.io/restic/restic@sha256:39d9072fb5651c80d75c7a811612eb60b4c06b32ffe87c2e9f3c7222e1797e76";
+  "docker.io/restic/restic@sha256:93999df80d4ac6cb148e82d2ef1fe6a81996f17ff535e772723538211b31555a";
 /** Marks a save of a whole disk. */
 const WHOLE = "disk";
 /** Marked a save of files that changed meanwhile, before 0.18.0. Nobody can restore from it. */
@@ -430,11 +432,16 @@ const make = Effect.fn("WorkspaceSaves.make")(function* (options: {
       Effect.catch((error) => (error.missing === true ? Effect.succeed([]) : Effect.fail(error))),
     );
   });
-  // A save never changes. "Not there" is asked again: restic also says it when it could not look.
+  // A save never changes. "Not there" is asked again, because it can come from another machine.
   const known = new Map<string, { readonly whole: boolean; readonly bytes?: number | undefined }>();
   /** Whether it has a whole disk, and how large it is. Undefined if it is not there. */
   const lookAt = Effect.fn("WorkspaceSaves.lookAt")(function* (workspace: string, snapshot: string) {
-    const [found] = known.has(snapshot) ? [] : yield* list({ workspace }, ["--", snapshot]);
+    // Of one that is gone, restic only says that it could not load it. The list of all saves tells that from other trouble.
+    const [found] = known.has(snapshot)
+      ? []
+      : yield* list({ workspace }, ["--", snapshot]).pipe(
+          Effect.catch(() => Effect.map(list({ workspace }, []), (all) => all.filter(({ id }) => id === snapshot))),
+        );
     if (found !== undefined) known.set(snapshot, { whole: found.tags?.includes(WHOLE) === true, bytes: found.summary?.total_bytes_processed });
     return known.get(snapshot);
   });

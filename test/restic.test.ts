@@ -83,6 +83,10 @@ describe.skipIf(RESTIC === undefined)("restic", () => {
     for (const folder of [root, bin]) NodeFS.rmSync(folder, { recursive: true, force: true });
   });
 
+  it("is the version in the name of the program, so that an update replaces an older one", () => {
+    assert.match(spawnSync(NodePath.join(bin, "restic"), ["version"], { encoding: "utf8" }).stdout, new RegExp(`^restic ${WorkspaceSaves.RESTIC_VERSION} `, "u"));
+  });
+
   it("finds and restores exactly what was asked for, whatever its name is", async () => {
     const odd = ["a b/x -> y.txt", "a[b]*c/n?.txt", "back\\slash", "-flag", "é/ü", "$HOME"].map((name) => `workspaces/site/${name}`);
     for (const file of odd) put(file, file);

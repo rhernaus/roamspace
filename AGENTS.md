@@ -37,7 +37,7 @@ containers or disks**, and only count them as skipped. GitHub runs all but D for
 | **C** | `RESTIC=/tmp/restic pnpm test test/restic.test.ts` | restic |
 | **D** | `node scripts/check-reviewer.ts` | Claude Code, signed in. Only after a change to the reviewer's instructions |
 
-`test/compat.sh` takes the tested T3 Code, or another one: `test/compat.sh <version>`. For the restic that roamspace runs, 0.18.1:
+`test/compat.sh` takes the tested T3 Code, or another one: `test/compat.sh <version>`. For the restic that roamspace runs, 0.20.0:
 
 ```sh
 id=$(docker create "$(grep -o 'docker.io/restic/restic@sha256:[0-9a-f]*' src/Saves.ts)")

@@ -16,6 +16,7 @@ import * as TestClock from "effect/testing/TestClock";
 import * as WorkspaceMachine from "../src/Machine.ts";
 import { SERVER_VERSION } from "../src/ownStorage.ts";
 import * as ProcessRunner from "../src/ProcessRunner.ts";
+import { RESTIC_VERSION } from "../src/Saves.ts";
 import { bytesOf, inFolder, textIn } from "./storage.ts";
 
 const NOW = Date.parse("2026-12-27T12:00:00Z");
@@ -59,7 +60,7 @@ it.effect(
       write("machine.json", { name: "here", engine: ["docker"], dns: [] });
       write("storage.json", { endpoint: "https://s3.example.com", bucket: "b", prefix: "p", region: "auto", accessKeyId: "id", secretAccessKey: "secret" });
       write("save.key", "key");
-      write("restic", "");
+      write(`restic-${RESTIC_VERSION}`, "");
       NodeFS.mkdirSync(NodePath.join(home, "asks/demo/out"), { recursive: true });
       const bucket = new Map<string, { text: string; etag: number }>();
       const put = (key: string, value: unknown) =>
@@ -95,7 +96,7 @@ it.effect(
       const run: ProcessRunner.ProcessRunner["Service"]["run"] = (input) =>
         Effect.suspend(() => {
           const what = ["backup", "prune"].find((one) => input.args.includes(one));
-          if (what === undefined || !input.command.endsWith("/restic")) return answerTo(input);
+          if (what === undefined || !input.command.endsWith(`/restic-${RESTIC_VERSION}`)) return answerTo(input);
           // Each workspace has saves of its own.
           const where = input.env!.RESTIC_REPOSITORY!;
           if (busy.has(where)) overlaps = `${what} in ${where}`;
@@ -109,7 +110,7 @@ it.effect(
       const answerTo: typeof run = ({ command, args, env }) =>
         Effect.sync(() => {
           const answer = (stdout: string, code = 0, stderr = "") => ({ code, stdout, stderr });
-          if (!command.endsWith("/restic")) {
+          if (!command.endsWith(`/restic-${RESTIC_VERSION}`)) {
             commands.push([command, ...args].join(" "));
             // The newest first, as engines do. One is of its owner.
             if (args[0] === "images") return answer(["roamspace:9-3333333333", "roamspace:9-2222222222", "roamspace:9-1111111111", "roamspace:mine"].map((name) => `localhost/${name}`).join("\n"));
@@ -205,7 +206,7 @@ it.effect(
       write("machine.json", { name: "here", engine: ["podman"], dns: [] });
       write("storage.json", { endpoint: "https://s3.example.com", bucket: "b", prefix: "p", region: "auto", accessKeyId: "id", secretAccessKey: "secret" });
       write("save.key", "key");
-      write("restic", "");
+      write(`restic-${RESTIC_VERSION}`, "");
       NodeFS.mkdirSync(NodePath.join(home, "asks/demo/out"), { recursive: true });
       const [workspace, snapshot] = ["00000000-0000-4000-8000-00000000000d", id("demo", 9)];
       const claim = { claim: "demo", workspace, state: "s", from: snapshot, disk: true, docker: true };
@@ -284,7 +285,7 @@ it.effect(
       write(at("machine.json"), { name: "here", engine: ["podman"], dns: [] });
       write(at("storage.json"), { endpoint: "https://s3.example.com", bucket: "b", prefix: "p", region: "auto", accessKeyId: "id", secretAccessKey: "secret" });
       write(at("save.key"), "key");
-      write(at("restic"), "");
+      write(at(`restic-${RESTIC_VERSION}`), "");
       NodeFS.mkdirSync(at("workspaces"));
       const state = { place: folder, nightly: true, until: start - HOUR, problem: null };
       write(at("copy.json"), { to: { folder }, state });
