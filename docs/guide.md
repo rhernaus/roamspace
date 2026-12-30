@@ -189,8 +189,8 @@ roamspace move demo my-server
   `--share-login`, it also gets your agents' API keys.
 - **Before anything stops,** `move` asks the new machine whether it can run the workspace: Podman, btrfs, room on the disk, the
   storage, and the same version of roamspace. If something is missing, it says what to do, and the workspace goes on where it is.
-- **Was it on that machine before?** Then only what differs from [the old copy there](#make-room-on-a-machine) is downloaded. The check compares
-  the two first, which can take minutes for a large workspace. It goes on meanwhile.
+- **Was it on that machine before?** Then only what differs from [the old copy there](#make-room-on-a-machine) is downloaded. It first
+  compares the two, which can take minutes for a large workspace, and the workspace is off meanwhile.
 - **You can type it on any machine that reaches both** with `machine add`. To bring a workspace to the machine where you are, use
   that one's own name. `save`, `restart` and `burst` also run on the machine that has the workspace, if this one reaches it.
 - A move is refused while an agent works or waits for your answer, or while [its work in the background](updates.md#restart-while-an-agent-is-busy) runs.
