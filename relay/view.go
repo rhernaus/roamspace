@@ -22,10 +22,13 @@ type view struct {
 	query      string
 	body       []row // Of the page that is there now
 	height     int
-	airy       bool   // Whether there is room for boxes and empty rows
-	listed     []int  // For each command, its row in the list
-	listRoom   int    // Rows of the list that fit
-	back       string // The page to go to after that with the keys
+	airy       bool      // Whether there is room for boxes and empty rows
+	listed     []int     // For each command, its row in the list
+	listRoom   int       // Rows of the list that fit
+	back       string    // The page to go to after that with the keys
+	picked     int       // The permissions that are chosen on their page, before Enter
+	settled    time.Time // Until then, no new command comes in: the user may go on to other permissions
+	noted      int       // The permissions that are in the log
 	shownTitle string
 }
 
@@ -40,7 +43,13 @@ type place struct {
 	cols   int
 }
 
-var modes = []string{"", "nothing runs without you", "what you asked for runs", "what you asked for runs and is sent"}
+// permissions are what may happen without the user. The names are those of T3 Code, and its log and the texts use them too.
+var permissions = []struct{ name, color, does string }{
+	{},
+	{"Supervised", cyan, "Ask before each command, and before its output is sent."},
+	{"Auto-accept commands", magenta, "Run what you asked for. Ask before its output is sent, and before other commands."},
+	{"Auto", yellow, "Run what you asked for, and send its output. Ask before other commands."},
+}
 
 func (a *app) say(text string) { a.notice = text }
 func (a *app) at(page string) *place {
@@ -121,6 +130,12 @@ func (a *app) press(key string) {
 		a.measure()
 		return
 	}
+	if key == "shift-tab" && a.mode > 0 && a.page != "choice" {
+		a.permit(a.mode%3 + 1)
+		a.settled = time.Now().Add(1500 * time.Millisecond)
+		a.say(permissions[a.mode].name + ": " + permissions[a.mode].does)
+		return
+	}
 	if a.input != "" {
 		sign, size := utf8.DecodeRuneInString(key)
 		switch {
@@ -151,6 +166,20 @@ func (a *app) press(key string) {
 		a.input = key
 	case a.page == "list":
 		a.pressInList(key)
+	case a.page == "choice" && key != "esc":
+		switch {
+		case key == "up" || key == "k":
+			a.picked = max(1, a.picked-1)
+		case key == "down" || key == "j":
+			a.picked = min(3, a.picked+1)
+		case isOne(key, "1 2 3"):
+			a.picked = int(key[0] - '0')
+		case key == "enter":
+			a.permit(a.picked)
+			a.turn("list")
+			a.selected = max(0, len(a.steps)-1)
+			a.enter("waits")
+		}
 	case key == "esc":
 		switch {
 		case a.page == "keys":
@@ -165,11 +194,27 @@ func (a *app) press(key string) {
 		}
 		a.selected = min(max(0, a.selected+map[string]int{"left": -1, "right": 1}[key]), len(a.steps)-1)
 		a.turn("open")
-	case (a.page == "question" || a.page == "choice") && len([]rune(key)) == 1 && key != " ":
+	case a.page == "question" && len([]rune(key)) == 1 && key != " ":
 		a.input = key
 	default:
 		a.move(key)
 	}
+}
+
+// permit is for the next commands. A question that is there now stays, but the output of what runs by itself gets one if
+// the user wants to see it from now on.
+func (a *app) permit(mode int) { a.mode = mode }
+
+// settle writes to the log what the user chose, once they are done with that.
+func (a *app) settle() bool {
+	if a.page == "choice" || time.Now().Before(a.settled) {
+		return false
+	}
+	if a.noted != a.mode {
+		a.noted = a.mode
+		a.note("Permissions: "+permissions[a.mode].name+". "+permissions[a.mode].does, "")
+	}
+	return true
 }
 
 func (a *app) pressInList(key string) {
@@ -195,12 +240,12 @@ func (a *app) pressInList(key string) {
 		if a.hasQuestion() {
 			a.turn("question")
 		}
-	case "c":
+	case "p":
 		if a.phase == "waits" {
 			a.turn("choice")
-			a.since = time.Now()
+			a.picked, a.since = a.mode, time.Now()
 		} else {
-			a.say("You can choose again while it waits for the agent.")
+			a.say("That list is there while it waits for the agent. Shift+Tab always works.")
 		}
 	case "q":
 		a.input = key
@@ -368,13 +413,6 @@ func (a *app) typed(all string) {
 	word, text = strings.TrimSuffix(strings.ToLower(word), ":"), strings.TrimSpace(text)
 	p := a.at("question")
 	switch {
-	case a.page == "choice" && text == "" && isOne(word, "1 2 3"):
-		a.mode = int(word[0] - '0')
-		a.note("From now on: "+strings.ToUpper(modes[a.mode][:1])+modes[a.mode][1:]+".", "")
-		a.turn("list")
-		a.selected = max(0, len(a.steps)-1)
-		a.enter("waits")
-		return
 	case a.page == "list" && all == "q" && a.phase == "waits":
 		a.stop("Stopped.", 0)
 		return

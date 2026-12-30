@@ -933,9 +933,9 @@ describe.skipIf(process.platform !== "linux")("with the other machine", () => {
     await sleep(500);
     type(keys);
   };
-  /** What may happen without the user: 1 is nothing, 2 what they asked for, and with 3 its output goes to the agent too. */
+  /** The permissions: 1 is Supervised, 2 runs what they asked for, and with 3 its output goes to the agent too. */
   const pick = async (mode: string) => {
-    await press("Type 1, 2 or 3 and press Enter.", `${mode}\r`);
+    await press("enter select", `${mode}\r`);
     await see("waits for the agent");
   };
   const connect = async (mode = "1", size?: { columns?: number; height?: number }) => {
@@ -1048,7 +1048,7 @@ describe.skipIf(process.platform !== "linux")("with the other machine", () => {
     const lines = log().split("\n").map((line) => line.replace(/^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d /u, ""));
     assert.match(lines.shift()!, /^Session started, as \S+ on \S+\. You asked: find out why the disk is full$/u);
     assert.deepStrictEqual(lines, [
-      "From now on: Nothing runs without you.",
+      "Permissions: Supervised. Ask before each command, and before its output is sent.",
       "#1 risk=low fits=yes Reads only. You allowed it:",
       `    | touch ${made}; echo "a  b"; echo problem >&2; exit 3`,
       lines.find((line) => /^#1 ended with exit code 3 after [0-3] seconds\.$/u.test(line)),
@@ -1454,10 +1454,10 @@ describe.skipIf(process.platform !== "linux")("with the other machine", () => {
   it("the user chooses for commands and for output, and can change that later", async () => {
     await again("2");
     assert.strictEqual((await ask("echo one", [["s send it", "s\r"]])).out, "one\n");
-    await press("waits for the agent", "c");
+    await press("waits for the agent", "p");
     await pick("1");
     assert.strictEqual((await ask("echo two", [["y run, then", "s\r"]])).out, "two\n");
-    await press("waits for the agent", "c");
+    await press("waits for the agent", "p");
     // Nothing runs while they choose.
     const early = away("--why", "x", "echo early");
     await sleep(3500);
@@ -1469,10 +1469,40 @@ describe.skipIf(process.platform !== "linux")("with the other machine", () => {
     await see("runs #4");
     await sleep(500);
     type("\x03");
-    await see("from now on everything needs your approval");
+    await see("the permissions are Supervised again");
     await press("s send it", "s\r");
     assert.match((await long).out, /^begin\n\n\[relay: the user ended it\]/u);
     assert.strictEqual((await ask("echo three", RUN)).out, "three\n");
+  });
+
+  it("Shift+Tab changes the permissions for what comes next", async () => {
+    await again("1", { columns: 118, height: 40 });
+    await see(/^ {2}● Supervised \(shift\+tab changes the permissions\)$/mu);
+    const NEXT = "\x1b[Z";
+    // What was asked before that still needs an answer, and what comes while they go on waits for them.
+    const first = away("--why", "x", "echo first");
+    await see("Run it, and then I look");
+    await sleep(500);
+    type(NEXT);
+    await see("● Auto-accept commands (shift");
+    type(NEXT);
+    await see(/^ {2}● Auto \(shift/mu);
+    await sleep(2000);
+    assert.isTrue(has("Run it, and then I look") && !has("the clock here") && !log().includes("| echo first"), now24());
+    type("y\r");
+    await press("Send it to the agent", "s\r");
+    assert.strictEqual((await first).out, "first\n");
+    assert.strictEqual((await ask("echo second", [])).out, "second\n");
+    // Back to Supervised while a command runs: then they see its output first.
+    const third = away("--why", "x", "echo third; sleep 2");
+    await see("runs #3");
+    type(NEXT);
+    await see("● Supervised (shift");
+    await press("Send it to the agent", "s\r");
+    assert.strictEqual((await third).out, "third\n");
+    assert.strictEqual((await ask("echo fourth", [["Run it, and then I look", "y\r"], ["Send it to the agent", "s\r"]])).out, "fourth\n");
+    // Not each step on the way.
+    assert.deepStrictEqual([...log().matchAll(/Permissions: ([^.]*)\./gu)].map(([, name]) => name).slice(-3), ["Supervised", "Auto", "Supervised"]);
   });
 
   it("runs a long command as it is, and shows all of it before the question", async () => {

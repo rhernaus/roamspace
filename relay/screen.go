@@ -141,7 +141,7 @@ func (s *screen) draw(rows []line, top, end int, cursor [2]int) {
 
 var names = map[string]string{
 	"[A": "up", "OA": "up", "[B": "down", "OB": "down", "[C": "right", "OC": "right", "[D": "left", "OD": "left",
-	"[5~": "back", "[6~": "next", "[H": "home", "OH": "home", "[1~": "home", "[7~": "home", "[F": "end", "OF": "end", "[4~": "end", "[8~": "end",
+	"[Z": "shift-tab", "[5~": "back", "[6~": "next", "[H": "home", "OH": "home", "[1~": "home", "[7~": "home", "[F": "end", "OF": "end", "[4~": "end", "[8~": "end",
 }
 
 // keys gives each sign that is typed, or the name of another key. It ends with the terminal.

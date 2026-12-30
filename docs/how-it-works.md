@@ -261,7 +261,7 @@ machine: the program that you start there looks in the bucket every two seconds.
 - **The first answer to a command is written down, and counts.** If a session ends without one, the agent hears that
   nobody knows whether the command ran.
 
-**What runs by itself**, if you chose that:
+**What runs by itself**, if the permissions are Auto-accept commands or Auto:
 
 - **Only what follows from your own words.** The service at home reads the thread from T3 Code's database, and gives the
   reviewer the last messages, also those of the thread that delegated the work to this one. Only what you typed in the
@@ -277,7 +277,7 @@ machine: the program that you start there looks in the bucket every two seconds.
 - **This stops mistakes and agents that were misled, not one that attacks its own workspace.** The chat and the reviewer
   are in the same container as the agent. An agent that changes T3 Code's database can put words in your mouth.
 - **It also trusts the machine at home.** Whoever can log in there as you, can send commands as if you asked for them.
-  So if a workspace has an SSH key for the machine that runs it, choose to be asked each time.
+  So if a workspace has an SSH key for the machine that runs it, choose Supervised.
 
 ## Root and screens
 

@@ -129,7 +129,7 @@ func (a *app) bar() line {
 	}
 	end := join(words(normal, "  "), words(color, sign+state), words(dim, " "+clock(a.since)))
 	right := words(dim, "until "+a.until.Format("15:04")+space)
-	if long := join(words(dim, modes[a.mode]+", "), right); a.mode > 0 && len(space)+len(a.host)+len(end)+len(long)+2 <= a.cols {
+	if long := join(words(permissions[a.mode].color, permissions[a.mode].name), words(dim, ", "), right); a.mode > 0 && !a.airy && len(space)+len(a.host)+len(end)+len(long)+2 <= a.cols {
 		right = long
 	}
 	host := a.host[:max(0, min(len(a.host), a.cols-len(space)-len(end)-len(right)-1))]
@@ -296,14 +296,20 @@ func (a *app) hints() []hint {
 	switch a.page {
 	case "keys":
 		return []hint{{"esc", "back", ""}}
+	case "choice":
+		all := []hint{{draws.arrows, "choose", ""}, {"enter", "select", ""}}
+		if a.mode > 0 {
+			all = append(all, hint{"esc", "back", ""})
+		}
+		return all
 	case "open":
 		return []hint{move, {"space", "next page", ""}, {"left/right", "other command", ""}, search, {"esc", "back", ""}, keys}
 	case "list":
 		does := map[string][]hint{
 			"asks": {{"esc", "to the question", ""}}, "looks": {{"esc", "to the question", ""}}, "runs": {{"ctrl-c", "end it", ""}},
-			"waits": {{"c", "choose again", ""}, {"q", "stop", ""}},
+			"waits": {{"q", "stop", ""}},
 		}[a.phase]
-		return append(does, hint{draws.arrows, "choose", ""}, hint{"enter", "open", ""}, search, keys)
+		return append(does, hint{draws.arrows, "choose", ""}, hint{"enter", "open", ""}, search, hint{"shift+tab", "permissions", ""}, keys)
 	case "question":
 		if a.phase == "asks" {
 			return []hint{{"q", "stop", ""}, {"esc", "look back", ""}, search, keys}
@@ -327,11 +333,9 @@ func flow(all []hint, width int) []line {
 	return rows
 }
 
-const choose = "Type 1, 2 or 3 and press Enter."
-
 // foot is what the user can do, and what they type. The cursor is in its own rows and columns, from 1.
 func (a *app) foot() (foot []line, cursor [2]int) {
-	isTyping := a.page == "question" || a.page == "choice" || a.input != ""
+	isTyping := a.page == "question" || a.input != ""
 	var says []line
 	if a.silent != "" {
 		says = a.text(yellow, "The storage does not answer ("+a.silent+"). Trying again.")
@@ -344,8 +348,6 @@ func (a *app) foot() (foot []line, cursor [2]int) {
 	if !a.airy {
 		if a.page == "question" {
 			foot = flow(append(a.choices(), a.hints()...), a.cols)
-		} else if a.page == "choice" {
-			foot = a.text(bold, choose)
 		} else {
 			foot = flow(a.hints(), a.cols)
 		}
@@ -357,38 +359,39 @@ func (a *app) foot() (foot []line, cursor [2]int) {
 		return foot, cursor
 	}
 	space := words(normal, strings.Repeat(" ", margin))
-	var below []line
 	foot = []line{nil}
 	for _, l := range says {
 		foot = append(foot, join(space, l))
 	}
 	switch {
-	case a.page == "question" || a.page == "choice":
+	case a.page == "choice":
+		foot = append(append(foot, a.box(yellow, "Permissions", nil, a.toPermit())...), a.gap()...)
+	case a.page == "question":
 		var rows []line
-		title := "What do you want?"
-		if a.page == "choice" {
-			title, rows = "What may happen without you?", mayHappen()
-		} else {
-			if asks := a.asks(); asks != "" {
-				rows = append(a.text(yellow, asks), nil)
-			}
-			for _, one := range a.choices() {
-				rows = append(rows, join(words(bold, fmt.Sprintf("%-7s", one.key)), words(normal, one.long)))
-			}
+		title := "Do you want to run this?"
+		if a.phase == "looks" {
+			title = "Do you want to send this output?"
 		}
-		rows = append(rows, nil, input)
-		foot = append(foot, a.box(yellow, title, nil, rows)...)
+		if asks := a.asks(); asks != "" {
+			rows = append(a.text(yellow, asks), nil)
+		}
+		for _, one := range a.choices() {
+			rows = append(rows, join(words(bold, fmt.Sprintf("%-7s", one.key)), words(normal, one.long)))
+		}
+		foot = append(foot, a.box(yellow, title, nil, append(rows, nil, input))...)
 		cursor = [2]int{len(foot) - 1, margin + 2 + len(input) + 1}
-		below = a.gap()
+		foot = append(foot, a.gap()...)
 	case isTyping:
 		foot = append(foot, join(space, input), nil)
 		cursor = [2]int{len(foot) - 1, margin + len(input) + 1}
 	}
-	foot = append(foot, below...)
-	if a.page == "choice" {
-		return append(foot, join(space, words(bold, choose))), cursor
+	hints := a.hints()
+	if a.mode > 0 && a.page != "choice" {
+		hints = slices.DeleteFunc(hints, func(h hint) bool { return h.key == "shift+tab" })
+		now := permissions[a.mode]
+		foot = append(foot, join(space, words(now.color, draws.dot+" "+now.name), words(dim, " (shift+tab changes the permissions)")))
 	}
-	for _, l := range flow(a.hints(), a.cols-2*margin) {
+	for _, l := range flow(hints, a.cols-2*margin) {
 		foot = append(foot, join(space, l))
 	}
 	return foot, cursor
@@ -645,9 +648,29 @@ func (a *app) short(s *step, room int) []line {
 	return a.box(dim, s.scriptTitle(), nil, a.some(script, room-2, false))
 }
 
-func mayHappen() (rows []line) {
-	for i, one := range []string{"nothing", "what I asked for runs, and I look at the output", "that, and its output goes to the agent"} {
-		rows = append(rows, join(words(bold, fmt.Sprint(i+1)), words(normal, "  "+one)))
+// toPermit is the list of permissions, as in the tools that the user knows.
+func (a *app) toPermit() (rows []line) {
+	for i, one := range permissions[1:] {
+		mark, style := "  ", normal
+		if i+1 == a.picked {
+			mark, style = "> ", bold
+		}
+		name := one.name
+		if i+1 == a.mode {
+			name += " (current)"
+		}
+		wide := 34
+		if a.width() < 70 {
+			rows, name, wide = append(rows, join(words(bold, mark), words(style, name))), "", 2
+			mark = "  "
+		}
+		for _, l := range fold(words(normal, one.does), a.width()-wide-2) {
+			l = join(words(bold, mark), words(style, fmt.Sprintf("%-*s", wide, name)), l)
+			if i+1 == a.picked {
+				l = chosen(pad(l, a.width()))
+			}
+			rows, mark, name = append(rows, l), "  ", ""
+		}
 	}
 	return rows
 }
@@ -658,7 +681,7 @@ func (a *app) asks() string {
 	if a.phase != "asks" {
 		return ""
 	}
-	if s.isOld(15*time.Minute) || s.asks == "" && a.mode > 1 {
+	if s.isOld(15*time.Minute) || s.late {
 		return fmt.Sprintf("This needs your approval, because it is from %d minutes ago, or the clock here (%s) is wrong.", int(time.Since(s.asked).Minutes()), time.Now().Format("15:04"))
 	}
 	return s.asks
@@ -751,10 +774,9 @@ func (a *app) start() page {
 		return p
 	}
 	add(nil, 3)
-	add(words(normal, "What may happen without you?"), 4)
-	add(nil, 5)
-	for i, l := range mayHappen() {
-		add(l, 6+i)
+	add(words(bold, "Permissions"), 4)
+	for i, l := range a.toPermit() {
+		add(l, 5+i)
 	}
 	return p
 }
@@ -769,6 +791,8 @@ func (a *app) keys() page {
 		{"Tab", "the next line with a !, which can hold a secret"},
 		{"Esc", "back. At a question, it shows the list, and then the question again"},
 		{"/word", "and Enter: search. Only / goes on"},
+		{"Shift+Tab", "changes the permissions for the next commands"},
+		{"p", "in the list, while it waits: shows all permissions"},
 		{"Ctrl-C", "ends the command that runs"},
 		{"Ctrl-L", "draws the screen again"},
 		{},

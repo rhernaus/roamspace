@@ -141,8 +141,8 @@ func main() {
 	home, _ := os.UserHomeDir()
 	a := &app{
 		wire: w, user: user, host: host, goal: goal, until: until, limit: time.Duration(limit) * time.Second,
-		logTo: firstOf(os.Getenv("RELAY_LOG"), filepath.Join(home, "relay.log")), n: 1, page: "choice", touched: time.Now(),
-		sent: hello, // If the user stops at once, the service at home may not have read it yet.
+		logTo: firstOf(os.Getenv("RELAY_LOG"), filepath.Join(home, "relay.log")), n: 1,
+		view: view{page: "choice", picked: 1, touched: time.Now()}, sent: hello, // If the user stops at once, the service at home may not have read it yet.
 	}
 	gone := make(chan os.Signal, 4)
 	signal.Notify(gone, syscall.SIGHUP, syscall.SIGTERM, syscall.SIGINT)

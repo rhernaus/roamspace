@@ -14,6 +14,7 @@ type step struct {
 	at, asked                        time.Time
 	command, why, risk, fits, reason string
 	asks                             string // Why it needs approval, if the user chose that some do not
+	late                             bool   // It would run by itself, but took too long to get here
 	auto, look                       bool
 	state                            string // asks, runs, looks, sent, kept or refused
 	since                            time.Time
@@ -82,7 +83,7 @@ type app struct {
 	user, host, goal, logTo string
 	until                   time.Time
 	limit                   time.Duration
-	mode                    int // What may happen without the user: 1 nothing, 2 what they asked for runs, 3 and its output is sent
+	mode                    int // Which permissions: 1 Supervised, 2 Auto-accept commands, 3 Auto. See permissions
 	n                       int // The number of the next command, or of the one that is not answered yet
 	steps                   []*step
 	phase                   string // waits, asks, runs, looks or sends
@@ -152,7 +153,10 @@ func (a *app) loop(typed <-chan string, resized, gone <-chan os.Signal) int {
 			done, wait = a.now().running.done, 200*time.Millisecond
 		}
 		// No message comes in while the user chooses, because the choice is about the next one.
-		if a.phase == "waits" && a.page != "choice" {
+		mails := a.mail
+		if !a.settle() {
+			mails = nil
+		} else if a.phase == "waits" {
 			if !time.Now().Before(a.until) {
 				a.stop("The time of this session is over.", 0)
 				break
@@ -180,7 +184,7 @@ func (a *app) loop(typed <-chan string, resized, gone <-chan os.Signal) int {
 			a.stop("The terminal is gone.", 1)
 		case <-resized:
 			a.measure()
-		case got := <-a.mail:
+		case got := <-mails:
 			a.next = time.Now().Add(2 * time.Second)
 			a.receive(got)
 		case one := <-done:
@@ -239,6 +243,8 @@ func (a *app) take(s *step) {
 		s.auto = s.fits == "yes" && !s.isOld(2*time.Minute)
 		if s.fits != "yes" {
 			s.asks = "This needs your approval, because it may not be what you asked for."
+		} else {
+			s.late = !s.auto
 		}
 	}
 	if s.auto {
@@ -292,14 +298,16 @@ func (a *app) ran(got result) {
 			s.marked[n] = true
 		}
 	}
+	if s.auto && a.mode < 3 { // Also if the user chose that while it ran.
+		s.look = true
+	}
 	a.enter("looks")
 	a.note(fmt.Sprintf("#%d ended with exit code %d after %d seconds.", s.n, s.code, int(s.took.Seconds())), "")
 	if byUser {
 		s.look = true
 		if a.mode > 1 {
-			a.mode = 1
-			a.say("You ended it, so from now on everything needs your approval. c lets you choose again.")
-			a.note(fmt.Sprintf("You ended #%d, so everything needs your approval again.", s.n), "")
+			a.permit(1)
+			a.say("You ended it, so the permissions are Supervised again. Shift+Tab changes that.")
 		}
 	}
 	switch {

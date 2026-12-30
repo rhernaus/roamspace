@@ -639,20 +639,22 @@ storage and to the provider of your agent.
 2. **Paste** the line that this shows on the other machine. It gets a program of 1.3 MB from your storage, checks it, and starts it. Then **type**
    the code, such as `ABCDE-FGHJK`. It works once, within 30 minutes. The first machine then says that you are connected.
 
-3. **Choose** there what may happen without you:
+3. **Choose** the permissions there, with Up, Down and Enter. The names are those of T3 Code:
 
-   ```text
-   1  nothing
-   2  what I asked for runs, and I look at the output
-   3  that, and its output goes to the agent
-   ```
+   | Permissions | What the relay does |
+   | --- | --- |
+   | **Supervised** | Asks before each command, and before its output is sent |
+   | **Auto-accept commands** | Runs what you asked for. Asks before its output is sent, and before other commands |
+   | **Auto** | Runs what you asked for, and sends its output. Asks before other commands |
+
+   Shift+Tab changes them for the next commands, at any time.
 
 4. **Tell** an agent in `demo` what you want done there. It knows `away --relay`.
 
 While it waits or runs something, you see one line for each command, and the chosen one below it. A `!` is at output that can hold a secret:
 
 ```text
-box01  ● runs #4 0:05               what you asked for runs and is sent, until 19:33
+box01  ● runs #4 0:05                                                Auto, until 19:33
 You asked  Find out why the disk is full. Change nothing yet.
   ✓ #1   11:40   0 s   see which disk is full
   ✗ #2   11:41   2 s   look for large logs                                    exit 1
@@ -664,7 +666,7 @@ You asked  Find out why the disk is full. Change nothing yet.
 **What you did not ask for always needs your approval**, whatever you chose. The other machine then beeps, and shows this:
 
 ```text
-  box01   #8 needs you  0:24          what you asked for runs and is sent, until 19:33
+  box01   #8 needs you  0:24                                          until 19:33
 
   ╭─ #8  Agent request ─────────────────────────────────────────────────── 11:58 ─╮
   │ free up space                                                                 │
@@ -676,7 +678,7 @@ You asked  Find out why the disk is full. Change nothing yet.
   │     1  truncate -s 0 /var/log/shop/debug.log                                  │
   ╰─────────────────────────────────────────────────────────── you saw all of it ─╯
 
-  ╭─ What do you want? ───────────────────────────────────────────────────────────╮
+  ╭─ Do you want to run this? ────────────────────────────────────────────────────╮
   │ This needs your approval, because it may not be what you asked for.           │
   │                                                                               │
   │ yes    Run it, and then I look at the output                                  │
@@ -684,6 +686,7 @@ You asked  Find out why the disk is full. Change nothing yet.
   │                                                                               │
   │ > n first make a copy                                                         │
   ╰───────────────────────────────────────────────────────────────────────────────╯
+  ● Auto (shift+tab changes the permissions)
 ```
 
 In a window of less than 34 rows or 80 columns, there are no boxes, so that a script has more room.
@@ -709,8 +712,9 @@ is about output.
 | Tab, at output | Goes to the next line with a `!` |
 | Enter, in the list | Opens a command, with all its output. Left and Right go to the one before and after it |
 | Esc | Goes back. At a question, you can look at the list first, and go back to the question |
-| `c`, while it waits | Lets you choose again what may happen without you |
-| Ctrl-C, while a command runs | Ends the command. From then on, everything needs your approval |
+| Shift+Tab | Changes the permissions for the next commands. A question that is there stays |
+| `p`, in the list while it waits | Shows all permissions |
+| Ctrl-C, while a command runs | Ends the command. From then on, the permissions are Supervised |
 | `?` | Shows all keys |
 
 `roamspace relay demo` shows what was asked, what the second AI said, and what you decided.
@@ -719,7 +723,7 @@ is about output.
   what you gave to `roamspace relay`. The last words count most. "Yes" agrees to what the agent proposed right before
   it, once, and to no more. Your answer on a question card counts too, and the question on it counts as the agent's
   words.
-- **A command that you asked for also runs by itself if its risk is high.** Is that not what you want? Choose `1`.
+- **A command that you asked for also runs by itself if its risk is high.** Is that not what you want? Choose **Supervised**.
 - **The second AI can be wrong**, and it never sees output. It is Claude Code in the workspace, with your sign-in.
   Without a sign-in, everything needs your approval.
 - **If output goes to the agent by itself**, so does a password in it. The `!` stops nothing, and it is a guess: it misses some.
