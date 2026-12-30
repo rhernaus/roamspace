@@ -187,7 +187,10 @@ it.skipIf(!HAS_APT)("does not mark a package as chosen by someone, or `away` wou
 
 it.skipIf(!HAS_APT)("has one limit for a whole round", () => {
   write("hangs", "");
-  run("upkeep.sh", "eval \"$(declare -f system | sed 's/3600/5/')\"; try system 'the system'");
+  // The hour is almost over when it begins to install. Not earlier: what comes before that takes long on a busy machine.
+  const almost = `eval "$(declare -f root | sed '1s/root/as_root/')"
+root() { if [[ "$*" = *" install "* && -z \${begun:-} ]]; then begun=1 end=$((SECONDS + 3)); fi; as_root "$@"; }`;
+  run("upkeep.sh", `${almost}; try system 'the system'`);
   assert.isFalse(isDone());
   // Not once more for each package.
   assert.strictEqual(fs.readFileSync(at("asked"), "utf8").split("\n").filter((one) => / install /u.test(one) && !one.includes(" -s ")).length, 1);
