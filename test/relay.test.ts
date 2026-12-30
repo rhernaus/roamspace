@@ -1581,6 +1581,9 @@ describe.skipIf(process.platform !== "linux")("with the other machine", () => {
     assert.strictEqual(await styles("echo 'a # look'", "# look"), "text");
     for (const [command, what] of [
       ["echo \\ # look; id", "# look"],
+      ["echo foo\\\n#look; id", "#look"],
+      ["echo $(id)#look; id", "#look"],
+      ["[[ $a =~ (a #look) ]]; id", "#look"],
       ['echo "a $(id # look\n)"', "id #"],
       ["cat <<E\n$(id) 'look\nE\nid 'b'", "$(id)"],
       ["echo 'a\n# look; id", "# look"],

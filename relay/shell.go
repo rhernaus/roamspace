@@ -22,21 +22,22 @@ func shell(script string) []line {
 	isLetter := func(b byte) bool {
 		return b == '_' || b >= 'a' && b <= 'z' || b >= 'A' && b <= 'Z' || b >= '0' && b <= '9'
 	}
+	if strings.Contains(script, "=~") {
+		return plain(script) // What comes after it can have a # that is no comment.
+	}
 	isStart := true // Whether a command can begin here
-	word := -1      // Where something ended that belongs to a word, such as an escaped space
+	word := -1      // The end of what was escaped: a # there belongs to a word
 	for i := 0; i < len(script); {
 		rest, one := script[i:], script[i]
 		size, style, in := 1, normal, last()
-		begins := i != word && (i == 0 || strings.IndexByte(" \t\n;&|()", script[i-1]) >= 0)
+		begins := i != word && (i == 0 || strings.IndexByte(" \t\n;&|", script[i-1]) >= 0)
 		if in == '"' || in == '}' {
 			style = map[byte]string{'"': green, '}': cyan}[in]
 		}
 		switch {
 		case one == '\\':
 			size, isStart = min(2, len(rest)), false
-			if !strings.HasPrefix(rest, "\\\n") {
-				word = i + size
-			}
+			word = i + size
 		case one == '$' && strings.HasPrefix(rest, "$("):
 			size, style, isStart = 2, normal, true
 			open = append(open, ')')
