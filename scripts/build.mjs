@@ -3,6 +3,8 @@ import { execFileSync } from "node:child_process";
 import { chmodSync, writeFileSync } from "node:fs";
 import { build } from "esbuild";
 
+import { buildRelay } from "./relay.mjs";
+
 await build({
   entryPoints: ["src/main.ts"],
   outfile: "dist/roamspace.cjs",
@@ -24,6 +26,7 @@ await build({
   ],
 });
 if (process.argv.includes("--bundle-only")) process.exit();
+buildRelay("dist/roamspace-relay");
 writeFileSync(
   "dist/sea.json",
   JSON.stringify({
@@ -31,6 +34,7 @@ writeFileSync(
     output: "dist/roamspace",
     disableExperimentalSEAWarning: true,
     useCodeCache: true,
+    assets: { relay: "dist/roamspace-relay" },
   }),
 );
 execFileSync(process.execPath, ["--build-sea", "dist/sea.json"], { stdio: "inherit" });

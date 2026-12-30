@@ -130,7 +130,7 @@ After [a lost machine](what-broke.md#a-machine-is-lost), two more rules hold for
 ### The second copy
 
 - **It copies the encrypted files as they are,** so a copy can take the place of the storage. All is in it, except for restic's locks and messages
-  of the moment, such as those of `relay.sh`.
+  of the moment, such as those of `roamspace relay`.
 - **The copy from before stays whole until the new one is.** First it only adds files: the data, then the lists that name it, and then the
   saves. Were old saves deleted meanwhile? Then it does that workspace again. Only at the end it deletes what the storage no longer has.
 - **A storage that lost something takes nothing from the copy.** Saves only go if their workspace was deleted, or if the storage still has
@@ -235,15 +235,15 @@ there, it also says why. [`src/hetzner.ts`](https://github.com/rhernaus/roamspac
 ## Commands where only you can log in
 
 [The steps](guide.md#run-commands-where-only-you-can-log-in) are in the guide. Nothing connects to the other
-machine: `relay.sh` looks in the bucket every two seconds.
+machine: the program that you start there looks in the bucket every two seconds.
 
 | What | Who has it | What it can do |
 | --- | --- | --- |
 | **The code**, 10 letters, for 30 minutes | You | Open one message, together with the link. Nothing after that |
 | **The link** in the line that you paste | You | Read that message, which only the code opens |
-| **`relay.sh`**, for 30 minutes | Your storage | Nothing without the code. The line that you paste has its checksum, so nobody can put another one there |
-| **The secret** of the session | The service at home, and `relay.sh` | Encrypt and sign messages (AES-256-CBC, then HMAC-SHA256) |
-| **Two links**, for 8 hours, in that message | `relay.sh` | Read the command, and write the answer. Nothing else in the bucket |
+| **The program**, for 30 minutes | Your storage | Nothing without the code. The line that you paste has its checksum, so nobody can put another one there |
+| **The secret** of the session | The service at home, and the program there | Encrypt and sign messages (AES-256-CBC, then HMAC-SHA256) |
+| **Two links**, for 8 hours, in that message | The program there | Read the command, and write the answer. Nothing else in the bucket |
 | **Your request, and the history** | The service at home | An agent cannot change them |
 
 - **The code only starts the session.** With it, both sides prove who they are, and make the secret with a key exchange
@@ -256,8 +256,8 @@ machine: `relay.sh` looks in the bucket every two seconds.
   of PBKDF2, so trying them all takes a fast graphics card decades. After 30 minutes, the code is worth nothing.
 - **Someone with only the bucket or the proxy** can hold a message back, but not read, change, add or repeat one. Each
   has a number, and belongs to one session and one direction.
-- **`relay.sh` takes only messages of the service at home.** They have plain characters, and
-  everything in them is on the screen. It stops at anything else. After 15 minutes, only a typed `yes` still runs one.
+- **The program takes only messages of the service at home.** They have plain characters, and
+  everything in them is on the screen. It stops at anything else. It only asks whether to run a command once each row of it was there. After 15 minutes, only a typed `yes` still runs one.
 - **The first answer to a command is written down, and counts.** If a session ends without one, the agent hears that
   nobody knows whether the command ran.
 

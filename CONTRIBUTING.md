@@ -26,7 +26,7 @@ and use each `label` as a heading, in the same order. First show the user the te
 
 Does something change that people see? Then show it **before and after**, in the same situation and at the same size. That goes for:
 
-- what a command prints, and the screens of `relay.sh`
+- what a command prints, and the screens of the relay program
 - a web page, such as the one that shows the screen of an agent
 - a picture in the docs
 

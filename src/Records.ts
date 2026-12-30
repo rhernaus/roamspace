@@ -143,7 +143,7 @@ export class WorkspaceRecords extends Context.Service<
         seconds: number,
       ) => Effect.Effect<string, StorageUnavailableError>;
       readonly read: (key: string) => Effect.Effect<string | undefined, StorageUnavailableError>;
-      readonly write: (key: string, text: string) => Effect.Effect<void, StorageUnavailableError>;
+      readonly write: (key: string, body: string | Uint8Array<ArrayBuffer>) => Effect.Effect<void, StorageUnavailableError>;
       readonly remove: (key: string) => Effect.Effect<void, StorageUnavailableError>;
     };
     readonly files: StoredFiles;
@@ -376,7 +376,9 @@ const make = Effect.fn("WorkspaceRecords.make")(function* (storage: WorkspaceSto
       link,
       read: readText,
       write: (key, body) =>
-        Effect.flatMap(request("PUT", key, { body }), ({ status }) =>
+        typeof body !== "string"
+          ? files.write(key, body)
+          : Effect.flatMap(request("PUT", key, { body }), ({ status }) =>
           status === 200 || status === 204
             ? Effect.void
             : Effect.fail(new StorageUnavailableError({ detail: `HTTP ${status}`, rejected: false })),

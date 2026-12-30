@@ -1,6 +1,6 @@
 /**
  * Commands on a machine that only the owner can reach. An agent asks for one with `away --relay`. It goes
- * through the bucket, encrypted and signed, to `relay.sh` on that machine. There the owner decides, or chose that
+ * through the bucket, encrypted and signed, to the program in `relay/` on that machine. There the owner decides, or chose that
  * what they asked for runs by itself. Whether they did is for the reviewer to say, from the chat.
  *
  * The secret, the owner's request and what was decided are in a folder here, which no workspace sees.
@@ -9,6 +9,7 @@ import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 import { promisify } from "node:util";
+import * as NodeZlib from "node:zlib";
 
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
@@ -30,7 +31,7 @@ const JOIN_LATE_S = 300;
 const LETTERS = "ABCDEFGHJKMNPRSTVWXYZ";
 /** Trying all codes takes a fast graphics card decades, and a code is worth nothing after half an hour. */
 const STRETCH = 1_000_000;
-/** What `relay.sh` has to know. Raise it when the messages change. */
+/** What the program there has to know. Raise it here and in `relay/main.go` when the messages change. */
 const FORMAT = 3;
 /** Agents stop a program that takes longer than two minutes, and `away` waits a little longer than this. */
 const WAIT_MS = 85_000;
@@ -38,7 +39,7 @@ const LOOK_EVERY = "1500 millis";
 const SEND_AGAIN_MS = 15_000;
 /** Whoever looks at the other machine has answered by then, and does not have to hear about it. */
 const TELL_AFTER_MS = 20_000;
-/** What `relay.sh` says while it waits for the owner. It is no answer yet. */
+/** What the other machine says while it waits for the owner. It is no answer yet. */
 const ASKS = { "asks-run": "allow the command", "asks-send": "look at the output, because the command ran" };
 const isAsking = (word: string): word is keyof typeof ASKS => Object.hasOwn(ASKS, word);
 
@@ -145,8 +146,8 @@ const plain = (text: string, longest = LONGEST) => {
 type Keys = Pick<Open, "id" | "secret">;
 /** `start` is only for whoever has the code, `in` for the other machine, and `out` for here. */
 type Side = "start" | "in" | "out";
-/** All that a session has in the bucket. The other machine gets `relay.sh` there too: it may reach nothing else. */
-const OBJECTS = ["relay.sh", "start", "in", "out"] as const;
+/** All that a session has in the bucket. The other machine gets its program there too: it may reach nothing else. */
+const OBJECTS = ["relay.gz", "start", "in", "out"] as const;
 const macOf = ({ id, secret }: Keys, side: Side, n: number, body: string) =>
   NodeCrypto.createHmac("sha256", NodeCrypto.createHash("sha256").update(`mac-${secret}`).digest())
     .update(`${id}|${side}|${n}|${body}`)
@@ -194,7 +195,7 @@ const unseal = (
 
 // ---------------------------------------------------------------- the code, and the secret that both sides make with it
 
-/** What `relay.sh` makes of the code with `openssl enc -P`. */
+/** What the other machine makes of the code. */
 const stretch = (code: string, id: string) =>
   Effect.promise(() => promisify(NodeCrypto.pbkdf2)(code, Buffer.from(id, "hex"), STRETCH, 32, "sha256")).pipe(
     Effect.map((key) => key.toString("hex")),
@@ -202,14 +203,18 @@ const stretch = (code: string, id: string) =>
 const publicOf = (key: NodeCrypto.KeyObject) =>
   NodeCrypto.createPublicKey(key).export({ format: "der", type: "spki" }).toString("base64");
 /**
- * What the owner runs on the other machine. Nobody can put another `relay.sh` in the bucket: the line has its checksum.
+ * What the owner runs on the other machine. Nobody can put another program in the bucket: the line has its checksum. That is
+ * the one of the program itself, so that others can make the same one from the source, and compare.
+ * It first removes an older one, because one that still runs cannot be written over.
  * The link is worth nothing without the code.
  */
-const lineFor = (script: string, from: string, link: string) =>
+const lineFor = (program: Uint8Array, from: string, link: string) =>
   [
-    `curl -fsSo relay.sh '${from}'`,
-    `echo '${NodeCrypto.createHash("sha256").update(script).digest("hex")}  relay.sh' | sha256sum -c --quiet`,
-    `bash relay.sh '${link}'`,
+    "rm -f roamspace-relay",
+    `curl -fsS '${from}' | gunzip > roamspace-relay`,
+    `echo '${NodeCrypto.createHash("sha256").update(program).digest("hex")}  roamspace-relay' | sha256sum -c --quiet`,
+    "chmod +x roamspace-relay",
+    `./roamspace-relay '${link}'`,
   ].join(" && ");
 
 // ---------------------------------------------------------------- the second opinion
@@ -510,7 +515,7 @@ export const makeRelay = ({ root, machine, objects, workspace, review, chat, wai
     if (pairing !== undefined) {
       NodeFS.rmSync(NodePath.join(folder, "pairing.json"), { force: true });
       // If this fails, its link still ends soon.
-      for (const one of ["start", "relay.sh"] as const) yield* Effect.ignore(objects.remove(objectOf(id, one)));
+      for (const one of ["start", "relay.gz"] as const) yield* Effect.ignore(objects.remove(objectOf(id, one)));
     }
     return "done";
   });
@@ -519,7 +524,7 @@ export const makeRelay = ({ root, machine, objects, workspace, review, chat, wai
    * Starts a session for a workspace that runs here, in place of an earlier one. Gives the line for the other machine,
    * and the code to type there.
    */
-  const start = Effect.fn("relay.start")(function* (name: string, goal: string, script: string) {
+  const start = Effect.fn("relay.start")(function* (name: string, goal: string, program: Uint8Array) {
     if (goal.trim() === "" || goal.length > LONGEST)
       return yield* fail(`Say what you want done, in at most ${LONGEST} characters.`);
     // The other side shows only plain ones, and the reviewer has to judge the same words.
@@ -540,8 +545,8 @@ export const makeRelay = ({ root, machine, objects, workspace, review, chat, wai
       yield* objects.link("PUT", objectOf(id, "out"), HOURS * 3600),
     ];
     const link = yield* objects.link("GET", objectOf(id, "start"), JOIN_MINUTES * 60);
-    const from = yield* objects.link("GET", objectOf(id, "relay.sh"), JOIN_MINUTES * 60);
-    yield* objects.write(objectOf(id, "relay.sh"), script);
+    const from = yield* objects.link("GET", objectOf(id, "relay.gz"), JOIN_MINUTES * 60);
+    yield* objects.write(objectOf(id, "relay.gz"), new Uint8Array(NodeZlib.gzipSync(program, { level: 9 })));
     // Without it, the other side knows that the session is over, or that the code was used.
     yield* objects.write(objectOf(id, "in"), "0\n");
     const first = [FORMAT, until, joinUntil, ...links, goal, publicOf(privateKey), ""].join("\n");
@@ -575,7 +580,7 @@ export const makeRelay = ({ root, machine, objects, workspace, review, chat, wai
     );
     return {
       id,
-      line: lineFor(script, from, link),
+      line: lineFor(program, from, link),
       code: `${code.slice(0, 5)}-${code.slice(5)}`,
       minutes: JOIN_MINUTES,
       hours: HOURS,
@@ -727,7 +732,7 @@ export const makeRelay = ({ root, machine, objects, workspace, review, chat, wai
         return tell(
           // Until then, the same text works in a second place.
           n === 1
-            ? "The user stopped the session, and this command did not run there. If they had `relay.sh` open twice, ask them."
+            ? "The user stopped the session, and this command did not run there. If they had relay open twice, ask them."
             : "The user stopped the session. This command did not run.",
         );
       default:

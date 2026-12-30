@@ -10,11 +10,9 @@ const [part, parts] = PART.split("/").map(Number) as [number, number];
 let count = 0;
 const isMine = () => (count += 1) % parts === part % parts;
 const pick =
-  (skip: boolean, mine = isMine) =>
+  (skip: boolean) =>
   (name: string, test: () => unknown, timeout?: number) => {
-    if (mine()) every.skipIf(skip)(name, test as () => void, timeout);
+    if (isMine()) every.skipIf(skip)(name, test as () => void, timeout);
   };
 
 export const it = Object.assign(pick(false), { skipIf: (skip: boolean) => pick(skip) });
-/** For a test that disturbs the others. It has a run of its own after them, which vitest.config.ts has only for relay. */
-export const alone = (skip: boolean) => pick(skip, () => PART === "1/1" || PART === "alone");

@@ -4,10 +4,10 @@ import { defineConfig } from "vitest/config";
 import { BaseSequencer, type TestSpecification } from "vitest/node";
 
 /** These take minutes, so each runs in this many parts at once. See test/part.ts. */
-const PARTS = { relay: 10, away: 5 };
-const part = (name: string, title: string, TEST_PART: string, groupOrder = 0) => ({
+const PARTS = { relay: 14, away: 5 };
+const part = (name: string, title: string, TEST_PART: string) => ({
   extends: true as const,
-  test: { name: `${name} ${title}`, include: [`test/${name}.test.ts`], env: { TEST_PART }, sequence: { groupOrder } },
+  test: { name: `${name} ${title}`, include: [`test/${name}.test.ts`], env: { TEST_PART } },
 });
 /** One test by its line, such as `test/away.test.ts:76`, is only in one of the parts, and Vitest wants it in all. */
 const isLine = process.argv.some((one) => /\.test\.ts:\d+$/u.test(one));
@@ -45,7 +45,6 @@ export default defineConfig({
         const parts = isLine ? 1 : count;
         return Array.from({ length: parts }, (_, i) => part(name, `${i + 1}`, `${i + 1}/${parts}`));
       }),
-      ...(isLine ? [] : [part("relay", "alone", "alone", 1)]),
     ],
   },
 });

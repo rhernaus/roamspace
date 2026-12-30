@@ -3,6 +3,7 @@ import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
+import { getRawAsset, isSea } from "node:sea";
 
 import * as Clock from "effect/Clock";
 import * as Console from "effect/Console";
@@ -19,7 +20,6 @@ import { Argument, Command, Flag, Prompt } from "effect/cli";
 import * as CliError from "effect/cli/CliError";
 
 import packageJson from "../package.json" with { type: "json" };
-import relayScript from "../relay.sh" with { type: "text" };
 import { money } from "./agents.ts";
 import { CAP_CURRENCY, LATE_MS, spentIn } from "./budget.ts";
 import type { Offer } from "./clouds.ts";
@@ -1743,6 +1743,8 @@ const relayCommand = Command.make("relay", {
         // What an agent or a script runs ends up in a transcript.
         if (Option.isSome(flags.request) && !(process.stdin.isTTY && process.stdout.isTTY))
           return yield* usage("Run this yourself, in a terminal. It shows a secret that only you may have.");
+        // scripts/build.mjs puts it in there.
+        const program = Option.isSome(flags.request) && isSea() ? new Uint8Array(getRawAsset("relay")) : undefined;
         // Before the relay reads where the storage is.
         const problem = Option.isNone(flags.request) ? null : yield* machine.notPublic;
         const relay = yield* machine.relay;
@@ -1758,15 +1760,16 @@ const relayCommand = Command.make("relay", {
             );
           return;
         }
+        if (program === undefined) return yield* usage("This is not the packaged roamspace, so it has no program for the other machine. Run `pnpm build` first.");
         yield* machine.ensureService;
         if (problem !== null) yield* Console.log(`The other machine has to be on your tailnet. ${problem}\n`);
-        const { id, line, code, minutes, hours, unknown } = yield* relay.start(name, flags.request.value, relayScript);
+        const { id, line, code, minutes, hours, unknown } = yield* relay.start(name, flags.request.value, program);
         if (unknown !== undefined)
           yield* Console.log(
             `The session before this one is over. Nobody here knows whether its last command ran, so look on the other side:\n  ${unknown}\n`,
           );
         yield* Console.log(
-          `1. Paste this line on the other machine. It gets relay.sh, checks it, and starts it:\n\n${line}\n\n2. Type this code there. It works once, in the next ${minutes} minutes. Keep it to yourself until then:\n\n   ${code}\n\nWaiting for the other machine. Ctrl-C stops only this waiting.`,
+          `1. Paste this line on the other machine. It gets a program from your storage, checks it, and starts it:\n\n${line}\n\n   Does it say \"Permission denied\"? Then programs may not start in that folder. Go to another one, and paste it again.\n\n2. Type this code there. It works once, in the next ${minutes} minutes. Keep it to yourself until then:\n\n   ${code}\n\nWaiting for the other machine. Ctrl-C stops only this waiting.`,
         );
         const there = yield* relay.joined(name, id);
         if (there === undefined) return yield* usage("The code was not used in time, or this session is over. Run this again for a new one.");

@@ -1,6 +1,6 @@
 # Working on roamspace
 
-Run `pnpm install`, and for each change `pnpm check` and `pnpm test`. Those pass **without the tests that need real
+Install [Go](https://go.dev/doc/install), run `pnpm install`, and for each change `pnpm check` and `pnpm test`. Those pass **without the tests that need real
 containers or disks**, and only count them as skipped. GitHub runs all but D for each pull request.
 
 | Change in | What it does | Also run |
@@ -25,7 +25,7 @@ containers or disks**, and only count them as skipped. GitHub runs all but D for
 | `src/steps.ts` | Says which step of a command runs, and how far it is: `test/steps.test.ts` | |
 | `src/doctor.ts`, `image/doctor.sh` | `roamspace doctor`, also before `setup`, which uses the same checks, and `workspace-doctor` | A |
 | `src/disk.ts` | The disk of `roamspace setup --disk`: `test/disk-file.test.ts`. Only `test/setup-disk.sh` really makes one, and only at GitHub | |
-| `src/relay.ts`, `relay.sh` | Commands where only the user can log in | D |
+| `src/relay.ts`, `relay/` | Commands where only the user can log in, and the program for that machine, in Go: `test/relay.test.ts`, which needs Go. After a change in `relay/`, also `gofmt -l relay` and `go -C relay vet .` | D |
 | `src/t3.ts` | What roamspace knows of T3 Code's insides | A |
 | `README.md`, `docs/`, `image/agents.md` | `test/docs.test.ts` checks commands, options and links. A new command goes in `docs/commands.md`. At a release, `docs/updates.md` keeps the notes of the last two versions, and older ones go to `docs/older-versions.md` | |
 | `scripts/diagrams.py` | Draws `docs/images/`. Never change those by hand | |
@@ -74,7 +74,7 @@ podman build -t screens --build-arg T3_VERSION="$(sed -n 's/.*TESTED_T3 = "\(.*\
 - What is in `/opt/roamspace` in the image reaches each workspace at its next start. All else in the image only reaches new ones, so
   put programs of roamspace, and settings that have to change with them, in there.
 - `test/relay.test.ts` and `test/away.test.ts` run in parts at the same time (`test/part.ts`). So a test there uses
-  nothing outside its own folder, or it is `alone`. Only relay has a run for that, in `vitest.config.ts`.
+  nothing outside its own folder.
 - roamspace is unofficial. Use the names T3 Code and T3 Connect only to say what it works with, and never
   their logos.
 - When a T3 Code update breaks the check: find what changed in pingdotgg/t3code, support the old and the
