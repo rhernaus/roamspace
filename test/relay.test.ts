@@ -1507,10 +1507,10 @@ describe.skipIf(process.platform !== "linux")("with the other machine", () => {
     await sleep(500);
     type(NEXT);
     await see("● Auto (shift");
-    type(NEXT);
-    await see("● Supervised (shift");
-    type(NEXT);
-    await see("● Auto (shift");
+    for (const next of ["Full access", "Supervised", "Auto"]) {
+      type(NEXT);
+      await see(`● ${next} (shift`);
+    }
     await sleep(2000);
     assert.isTrue(has("Run it, and then I look") && !has("the clock here") && !log().includes("| echo first"), now24());
     type("y\r");
@@ -1518,8 +1518,12 @@ describe.skipIf(process.platform !== "linux")("with the other machine", () => {
     assert.strictEqual((await first).out, "first\n");
     assert.strictEqual((await ask("echo second", [])).out, "second\n");
     // Back to Supervised while a command runs: then they see its output first.
-    const third = away("--why", "x", "echo third; sleep 2");
+    // It ends while they pass Full access, and that must not send it.
+    const third = away("--why", "x", "echo third; sleep 0.7");
     await see("runs #3");
+    type(NEXT);
+    await see("● Full access (shift");
+    await sleep(1000);
     type(NEXT);
     await see("● Supervised (shift");
     await press("Send it to the agent", "s\r");
@@ -1545,8 +1549,13 @@ describe.skipIf(process.platform !== "linux")("with the other machine", () => {
     assert.deepStrictEqual((await Effect.runPromise(relay.history("demo")))!.steps.map(({ fits, isAuto }) => [fits, isAuto]), [["no", true], ["unknown", true]]);
     // The number has the color of the risk.
     assert.deepStrictEqual([colors("#1 ")[0], colors("#2 ")[0]], [RED, RED], now24());
-    // Only the list leads there.
-    for (const next of ["Supervised", "Auto", "Supervised"]) {
+    // The list of permissions is there while it waits.
+    await see(/ p permissions /u);
+    type("p");
+    await see(/^.*> Full access \(current\)/mu);
+    type("\x1b");
+    await see(/ p permissions /u);
+    for (const next of ["Supervised", "Auto", "Full access", "Supervised"]) {
       type("\x1b[Z");
       await see(`● ${next} (shift`);
     }
@@ -1860,11 +1869,13 @@ describe.skipIf(process.platform !== "linux")("with the other machine", () => {
     const command = "printf 'host=a\\nPassWord=hunter22\\nport=1\\ncurl https://hooks.example.com/T04/9f3c1e77ab\\n'";
     const got = away("--why", "x", command);
     await press("y run, then", "y\r");
-    await see(/^-- output, 4 lines, 2 with a ! can hold a secret -+\n> {3}1 \| host=a\n ! {2}2 \| PassWord=hunter22\n {4}3 \| port=1\n ! {2}4 \| curl/mu);
+    await see(/^-- output, 4 lines, 2 with a ! can hold a secret -+\n {4}1 \| host=a\n>! {2}2 \| PassWord=hunter22\n {4}3 \| port=1\n ! {2}4 \| curl/mu);
     assert.deepStrictEqual(colors("!  2 |"), [YELLOW]);
     await sleep(500);
-    type("\t");
-    await see(/^>! {2}2 \|/mu);
+    for (const n of [4, 2]) {
+      type("\t");
+      await see(new RegExp(`^>! {2}${n} \\|`, "mu"));
+    }
     type("h\r");
     await see("2 | [relay: the user hid this line]");
     // And shows it again.

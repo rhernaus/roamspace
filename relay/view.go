@@ -27,7 +27,7 @@ type view struct {
 	listRoom   int       // Rows of the list that fit
 	back       string    // The page to go to after that with the keys
 	picked     int       // The permissions that are chosen on their page, before Enter
-	settled    time.Time // Until then, no new command comes in: the user may go on to other permissions
+	settled    time.Time // Until then, no command starts or ends: the user may go on to other permissions
 	noted      int       // The permissions that are in the log
 	shownTitle string
 }
@@ -39,6 +39,7 @@ type place struct {
 	all    bool // Whether all of them were
 	end    bool // Whether the last one is there now
 	cursor int  // The chosen line of the output
+	aimed  bool // Whether one was chosen
 	found  int  // The row that a search found, and one more
 	cols   int
 }
@@ -131,9 +132,7 @@ func (a *app) press(key string) {
 		return
 	}
 	if key == "shift-tab" && a.mode > 0 && a.page != "choice" {
-		if a.mode++; a.mode > 2 { // Full access is only in the list, so that nobody gets there by accident.
-			a.mode = 1
-		}
+		a.mode = a.mode%3 + 1
 		a.settled = time.Now().Add(1500 * time.Millisecond)
 		a.say(permissions[a.mode].name + ": " + permissions[a.mode].does)
 		return
@@ -320,7 +319,20 @@ func (a *app) move(key string) {
 	}
 	p.top = min(max(0, top), max(0, len(a.body)-a.height))
 	if isOutput {
-		p.cursor = a.body[min(p.top, len(a.body)-1)].of
+		a.aim()
+	}
+}
+
+// aim chooses the first line on the screen that looks like a secret, because that is the one to hide. If there is none, the first.
+func (a *app) aim() {
+	p, s := a.at("question"), a.now()
+	p.aimed = true
+	p.cursor = max(0, a.body[min(p.top, len(a.body)-1)].of)
+	for _, r := range a.body[p.top:min(p.top+a.height, len(a.body))] {
+		if s.marked[r.of] && !s.hidden[r.of] {
+			p.cursor = r.of
+			return
+		}
 	}
 }
 

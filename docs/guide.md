@@ -647,7 +647,8 @@ storage and to the provider of your agent.
    | **Auto** | Runs what you asked for. Sends its output if no secret is seen in it. Asks otherwise |
    | **Full access** | Runs every command and sends its output, without asking |
 
-   Shift+Tab goes from Supervised to Auto and back, at any time. For Full access, press `p` in the list while it waits.
+   Shift+Tab goes to the next one, at any time. The new permissions count once you have not pressed it for 1.5 seconds. `p` shows this list again
+   while it waits.
 
 4. **Tell** an agent in `demo` what you want done there. It knows `away --relay`.
 
@@ -710,10 +711,10 @@ is about output.
 | --- | --- |
 | Space | Shows the next page. Only Enter does that too, and it never runs or sends anything |
 | Up, Down, Page Up, Page Down, Home and End | Choose a line, or look around |
-| Tab, at output | Goes to the next line with a `!` |
+| Tab, at output | Goes to the next line with a `!`. The first one on the screen is already chosen |
 | Enter, in the list | Opens a command, with all its output. Left and Right go to the one before and after it |
 | Esc | Goes back. At a question, you can look at the list first, and go back to the question |
-| Shift+Tab | Changes the permissions for the next commands. A question that is there stays |
+| Shift+Tab | Goes to the next permissions, for the next commands. A question that is there stays |
 | `p`, in the list while it waits | Shows all permissions |
 | Ctrl-C, while a command runs | Ends the command. From then on, the permissions are Supervised |
 | `?` | Shows all keys |

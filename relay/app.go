@@ -147,15 +147,15 @@ func (a *app) loop(typed <-chan string, resized, gone <-chan os.Signal) int {
 	a.mail = make(chan mail, 1)
 	for a.over == nil {
 		a.show()
+		mails := a.mail
 		var done <-chan result
 		wait := time.Second
 		if a.phase == "runs" {
 			done, wait = a.now().running.done, 200*time.Millisecond
 		}
-		// No message comes in while the user chooses, because the choice is about the next one.
-		mails := a.mail
+		// While the user chooses, no command starts, and no output goes: they can pass Full access on their way.
 		if !a.settle() {
-			mails = nil
+			mails, done = nil, nil
 		} else if a.phase == "waits" {
 			if !time.Now().Before(a.until) {
 				a.stop("The time of this session is over.", 0)

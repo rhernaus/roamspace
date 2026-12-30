@@ -170,6 +170,11 @@ func (a *app) show() {
 			break
 		}
 	}
+	if a.page == "question" && a.phase == "looks" && !p.aimed { // Only now it is known what fits.
+		a.aim()
+		a.show()
+		return
+	}
 	rows := slices.Concat([]line{bar}, head, body, tail)
 	rows = append(rows, make([]line, max(0, a.rows-len(rows)-len(foot)))...)
 	if cursor[0] > 0 {
@@ -309,7 +314,11 @@ func (a *app) hints() []hint {
 			"asks": {{"esc", "to the question", ""}}, "looks": {{"esc", "to the question", ""}}, "runs": {{"ctrl-c", "end it", ""}},
 			"waits": {{"q", "stop", ""}},
 		}[a.phase]
-		return append(does, hint{draws.arrows, "choose", ""}, hint{"enter", "open", ""}, search, hint{"shift+tab", "permissions", ""}, keys)
+		does = append(does, hint{draws.arrows, "choose", ""}, hint{"enter", "open", ""}, search)
+		if a.phase == "waits" {
+			does = append(does, hint{"p", "permissions", ""})
+		}
+		return append(does, hint{"shift+tab", "next permissions", ""}, keys)
 	case "question":
 		if a.phase == "asks" {
 			return []hint{{"q", "stop", ""}, {"esc", "look back", ""}, search, keys}
@@ -803,8 +812,8 @@ func (a *app) keys() page {
 		{"Tab", "the next line with a !, which can hold a secret"},
 		{"Esc", "back. At a question, it shows the list, and then the question again"},
 		{"/word", "and Enter: search. Only / goes on"},
-		{"Shift+Tab", "changes the permissions for the next commands, but never to Full access"},
-		{"p", "in the list, while it waits: all permissions, with Full access"},
+		{"Shift+Tab", "the next permissions, for the commands after this"},
+		{"p", "in the list, while it waits: all permissions"},
 		{"Ctrl-C", "ends the command that runs"},
 		{"Ctrl-L", "draws the screen again"},
 		{},
