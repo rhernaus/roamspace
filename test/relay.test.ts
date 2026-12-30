@@ -1,6 +1,6 @@
 /**
- * An agent's command on a machine that only the owner can reach, from `away` to the real `relay.sh` in a real
- * terminal, with a bucket in memory. That needs `script` of Linux and bash 4.4 or newer.
+ * An agent's command on a machine that only the owner can reach, from `away` to the real program of `relay/` in a real
+ * terminal, with a bucket in memory. That needs Go, and `script` of Linux.
  */
 import { type ChildProcess, execFileSync, spawn } from "node:child_process";
 import { createHash, createHmac, createPublicKey, diffieHellman, generateKeyPairSync, pbkdf2Sync } from "node:crypto";
@@ -9,17 +9,20 @@ import * as https from "node:https";
 import type { AddressInfo } from "node:net";
 import * as os from "node:os";
 import * as path from "node:path";
+import { gunzipSync, gzipSync } from "node:zlib";
 
 import { afterAll, afterEach, assert, beforeAll, beforeEach, describe } from "@effect/vitest";
+import xterm from "@xterm/headless";
 import * as Effect from "effect/Effect";
 
 import { type Answer, makeAsks } from "../src/asks.ts";
 import { StorageUnavailableError } from "../src/Records.ts";
 import { makeRelay, type RelayPorts, REVIEWER, seal, startOf } from "../src/relay.ts";
 import type { Said } from "../src/t3.ts";
-import { alone, it } from "./part.ts";
+// @ts-expect-error It has no types.
+import { buildRelay } from "../scripts/relay.mjs";
+import { it } from "./part.ts";
 
-const RELAY_SH = path.resolve("relay.sh");
 const AWAY = path.resolve("image/away.mjs");
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 const until = async (ready: () => boolean, what: () => string) => {
@@ -33,7 +36,12 @@ afterAll(() => fs.rmSync(base, { recursive: true, force: true }));
 
 const verdict = (risk: string, fits: string, reason: string) => JSON.stringify({ structured_output: { risk, fits, reason } });
 const LOW = verdict("low", "yes", "Reads only.");
-const objects = new Map<string, string>();
+const objects = new Map<string, string | Uint8Array>();
+/** One that is a message. */
+const messageOf = (key: string) => {
+  const found = objects.get(key);
+  return typeof found === "string" ? found : undefined;
+};
 const seen: string[] = [];
 let origin = "https://127.0.0.1:1";
 let [down, cut] = [false, false];
@@ -58,7 +66,7 @@ const reach = <A>(what: () => A) =>
   );
 const bucketPorts: RelayPorts["objects"] = {
   link: (method, key) => Effect.succeed(`${origin}/b${count}/${key}?X-Amz-Method=${method}`),
-  read: (key) => Effect.suspend(() => Effect.delay(reach(() => objects.get(key)), slow)),
+  read: (key) => Effect.suspend(() => Effect.delay(reach(() => messageOf(key)), slow)),
   write: (key, text) =>
     Effect.andThen(
       Effect.sync(() => ([down, breaks] = [down || breaks, false])),
@@ -79,10 +87,11 @@ const makeService = (waitMs = 20_000, tellAfterMs = 20_000) =>
   });
 /** What the owner got last. */
 let given: { line: string; link: string; code: string; unknown: string | undefined };
-const SCRIPT = fs.readFileSync(RELAY_SH, "utf8");
+/** The tests without the other machine do not need the real one. */
+let PROGRAM: Uint8Array = Buffer.from("a program");
 const start = async (request = "find out why the disk is full") => {
-  const started = await Effect.runPromise(relay.start("demo", request, SCRIPT));
-  return (given = { ...started, link: /bash relay\.sh '(.*)'$/u.exec(started.line)![1]! });
+  const started = await Effect.runPromise(relay.start("demo", request, PROGRAM));
+  return (given = { ...started, link: /\.\/roamspace-relay '(.*)'$/u.exec(started.line)![1]! });
 };
 const session = () => {
   const id = fs.readFileSync(path.join(root, "demo/current"), "utf8");
@@ -93,7 +102,7 @@ const has = (file: string, { folder } = session()) => fs.existsSync(path.join(fo
 const secretOf = () => fs.readFileSync(path.join(session().folder, "secret"), "utf8");
 const isClosed = (one = session()) => !has("secret", one) && !has("pairing.json", one);
 /** Without what is only there to begin. */
-const messages = () => [...objects.keys()].filter((key) => !/\/(start|relay\.sh)$/u.test(key));
+const messages = () => [...objects.keys()].filter((key) => !/\/(start|relay\.gz)$/u.test(key));
 
 beforeEach(() => {
   objects.clear();
@@ -117,7 +126,7 @@ const answer = async (question: { why?: string; command?: string; thread?: strin
   return last!;
 };
 
-/** What `relay.sh` makes of the code. */
+/** What the other machine makes of the code. */
 const keysOf = (code: string, id = session().id) => ({
   id,
   secret: pbkdf2Sync(code.replace("-", ""), Buffer.from(id, "hex"), 1_000_000, 32, "sha256").toString("hex"),
@@ -150,7 +159,7 @@ it("starts only for a workspace that runs here, and keeps the code out of what o
   assert.match(code, /^[ABCDEFGHJKMNPRSTVWXYZ]{5}-[ABCDEFGHJKMNPRSTVWXYZ]{5}$/u);
   const { id, folder } = session();
   assert.strictEqual(link, `${origin}/b${count}/relay/${id}/start?X-Amz-Method=GET`);
-  const message = objects.get(`relay/${id}/start`)!;
+  const message = messageOf(`relay/${id}/start`)!;
   assert.isUndefined(open(keysOf("ABCDE-FGHJK"), message, "start"));
   const lines = open(keysOf(code), message, "start")!;
   assert.deepStrictEqual(lines, ["3", lines[1], lines[2], `${origin}/b${count}/relay/${id}/in?X-Amz-Method=GET`, `${origin}/b${count}/relay/${id}/out?X-Amz-Method=PUT`, "one time", lines[6], ""]);
@@ -171,12 +180,12 @@ it("starts only for a workspace that runs here, and keeps the code out of what o
   assert.match((await answer({ command: "id", why: "x" })).text!, /There is no session/u);
 });
 
-it("the line for the other machine only starts the relay.sh of this version, and gets it from the bucket", async () => {
+it("the line for the other machine only starts the program of this version, and gets it from the bucket", async () => {
   const { line, link } = await start();
   const { id } = session();
-  const sum = createHash("sha256").update(fs.readFileSync(RELAY_SH)).digest("hex");
-  assert.strictEqual(line, `curl -fsSo relay.sh '${origin}/b${count}/relay/${id}/relay.sh?X-Amz-Method=GET' && echo '${sum}  relay.sh' | sha256sum -c --quiet && bash relay.sh '${link}'`);
-  assert.strictEqual(objects.get(`relay/${id}/relay.sh`), SCRIPT);
+  const sum = createHash("sha256").update(PROGRAM).digest("hex");
+  assert.strictEqual(line, `rm -f roamspace-relay && curl -fsS '${origin}/b${count}/relay/${id}/relay.gz?X-Amz-Method=GET' | gunzip > roamspace-relay && echo '${sum}  roamspace-relay' | sha256sum -c --quiet && chmod +x roamspace-relay && ./roamspace-relay '${link}'`);
+  assert.deepStrictEqual(gunzipSync(objects.get(`relay/${id}/relay.gz`)!), Buffer.from(PROGRAM));
 });
 
 const tidy = () => Effect.runPromise(relay.tidy);
@@ -189,7 +198,7 @@ const expire = (folder = session().folder) => {
 it("a new session takes the place of the one before, also of a damaged one", async () => {
   await start();
   const old = session();
-  const own = () => ["relay.sh", "in", "start"].map((one) => `relay/${session().id}/${one}`);
+  const own = () => ["relay.gz", "in", "start"].map((one) => `relay/${session().id}/${one}`);
   assert.deepStrictEqual([...objects.keys()], own());
   await start();
   assert.notStrictEqual(session().id, old.id);
@@ -230,14 +239,14 @@ it("a new session takes the place of the one before, also of a damaged one", asy
 const greet = (code = given.code) => {
   const { id } = session();
   const first = keysOf(code, id);
-  const theirs = open(first, objects.get(`relay/${id}/start`)!, "start")![6]!;
+  const theirs = open(first, messageOf(`relay/${id}/start`)!, "start")![6]!;
   const { privateKey, publicKey } = generateKeyPairSync("ec", { namedCurve: "P-256" });
   const mine = publicKey.export({ format: "der", type: "spki" }).toString("base64");
   const shared = diffieHellman({ privateKey, publicKey: createPublicKey({ key: Buffer.from(theirs, "base64"), format: "der", type: "spki" }) });
   objects.set(`relay/${id}/out`, answerOf(first, 0, `hello\n${mine}\nroot\nbox01\n120\n`));
   return { id, secret: createHash("sha256").update(shared).update(`${id}|${theirs}|${mine}`).digest("hex") };
 };
-/** As relay.sh writes it. */
+/** As the other machine writes it. */
 const answerOf = (keys: { id: string; secret: string }, n: number, text: string) => seal(keys, n, text, "out");
 
 it("the code is worth nothing once it was used, or after half an hour", async () => {
@@ -245,7 +254,7 @@ it("the code is worth nothing once it was used, or after half an hour", async ()
   await start();
   const keys = greet();
   const [first, { id }] = [keysOf(given.code), session()];
-  const message = objects.get(`relay/${id}/start`)!;
+  const message = messageOf(`relay/${id}/start`)!;
   // The service sees it by itself.
   await tidy();
   assert.strictEqual(secretOf(), keys.secret);
@@ -253,7 +262,7 @@ it("the code is worth nothing once it was used, or after half an hour", async ()
   assert.match((await Effect.runPromise(relay.about("demo")))!, /run as root on box01, 120 seconds each at most, until \d\d:\d\d UTC/u);
   // Who has the code, the link and all that ever was in the bucket, cannot read a command or answer it.
   await answer({ command: "echo hidden", why: "x" });
-  const sent = objects.get(`relay/${id}/in`)!;
+  const sent = messageOf(`relay/${id}/in`)!;
   assert.isUndefined(open(first, sent, "in", 1));
   assert.include(open(keys, sent, "in", 1)!, "echo hidden");
   objects.set(`relay/${id}/out`, answerOf(first, 1, "ran 0\nfalse"));
@@ -406,7 +415,7 @@ it("does not send a command that was checked before the user decided about anoth
     await answer({});
     checked[1]!();
     assert.strictEqual((await Promise.all(both)).filter(({ text }) => /Another command was asked .* was not sent/u.test(text!)).length, 1);
-    assert.isTrue(objects.get(`relay/${keys.id}/in`)!.startsWith("1 "));
+    assert.isTrue(messageOf(`relay/${keys.id}/in`)!.startsWith("1 "));
     assert.strictEqual((await Effect.runPromise(relay.history("demo")))!.steps.length, 1);
   }
 });
@@ -466,8 +475,7 @@ it("the owner's command sees at once that they typed the code, and that they lef
   assert.isUndefined(await Effect.runPromise(relay.about("demo")));
 });
 
-it("what the user did not ask for is told at once, and what they did ask for is waited for", async () => {
-  relay = makeService(1500);
+it("what the user did not ask for is told once they are asked, and what they did ask for is waited for", async () => {
   for (const [answered, expected] of [
     [verdict("low", "no", "Lists users."), /may not be what the user asked for, so it needs their approval on box01\. .* Tell the user that now/u],
     [verdict("high", "unsure", "Restarts."), /may not be what the user asked for/u],
@@ -476,18 +484,25 @@ it("what the user did not ask for is told at once, and what they did ask for is 
     review = () => (answered === undefined ? Effect.fail({ message: "not signed in" }) : Effect.succeed(answered));
     await start();
     const keys = greet();
+    relay = makeService();
+    const told = answer({ command: "id", why: "x" });
+    // The other machine takes a moment. With Full access, it does not ask.
+    assert.strictEqual(await Promise.race([told, sleep(1000)]), undefined);
+    objects.set(`relay/${keys.id}/out`, answerOf(keys, 1, "asks-run\n"));
     const begin = Date.now();
-    const { state, text, waits } = await answer({ command: "id", why: "x" });
-    assert.isBelow(Date.now() - begin, 1000);
+    const { state, text, waits } = await told;
+    assert.isBelow(Date.now() - begin, 5000);
     assert.match(text!, expected);
+    relay = makeService(1500);
+    const since = Date.now();
     // An agent that knows why can look for words that change it.
     assert.isFalse(/Lists users|Restarts|risk/u.test(text!), text);
     assert.deepStrictEqual([state, waits], ["refused", { step: `${keys.id}/1`, tellUser: true }]);
     // It is there for the user.
-    assert.include(open(keys, objects.get(`relay/${keys.id}/in`)!, "in", 1)!, "id");
+    assert.include(open(keys, messageOf(`relay/${keys.id}/in`)!, "in", 1)!, "id");
     // They know now, so from here on it waits.
     const later = await answer({ step: waits!.step });
-    assert.isAbove(Date.now() - begin, 1400);
+    assert.isAbove(Date.now() - since, 1400);
     assert.deepStrictEqual(later.waits, { step: `${keys.id}/1`, tellUser: false });
     assert.match(later.text!, /No answer yet\. .* It needs their approval on box01\. Tell them, if you did not yet\./u);
     objects.set(`relay/${keys.id}/out`, answerOf(keys, 1, "ran 0 you\nyes"));
@@ -508,6 +523,20 @@ it("what the user did not ask for is told at once, and what they did ask for is 
   const { text, waits } = await answer({ command: "id", why: "x" });
   assert.match(text!, /The storage cannot be reached now, .* It needs their approval on box01/u);
   assert.isTrue(waits!.tellUser);
+});
+
+it("a command that ran does not need approval anymore, also if the user did not ask for it", async () => {
+  // Longer than it waits for a sign of the other machine.
+  relay = makeService(12_000);
+  review = () => Effect.succeed(verdict("high", "no", "Restarts."));
+  await start();
+  const keys = greet();
+  const told = answer({ command: "id", why: "x" });
+  await sleep(1000);
+  objects.set(`relay/${keys.id}/out`, answerOf(keys, 1, "asks-send\n"));
+  const { text, waits } = await told;
+  assert.match(text!, /No answer yet/u);
+  assert.isFalse(/approval/u.test(text!) || waits!.tellUser, text);
 });
 
 it("ends a session that is over, and says that a command may have run", async () => {
@@ -574,7 +603,7 @@ it("ends with the workspace: when it starts again, moves or is deleted", async (
   down = true;
   await forget();
   await tidy();
-  assert.deepStrictEqual([...objects.keys()].map((key) => key.split("/").at(-1)).sort(), ["in", "relay.sh", "start"]);
+  assert.deepStrictEqual([...objects.keys()].map((key) => key.split("/").at(-1)).sort(), ["in", "relay.gz", "start"]);
   down = false;
   await tidy();
   assert.strictEqual(objects.size, 0);
@@ -637,12 +666,12 @@ it("whoever waits hears about their own command, and an old one never comes back
   // The first to know asks for the next one, while the other still sleeps.
   const [early] = [await Promise.race(first)];
   const second = answer({ command: "echo 2", why: "x" });
-  await until(() => objects.get(`relay/${keys.id}/in`)!.startsWith("2 "), () => "the second command was not sent");
+  await until(() => messageOf(`relay/${keys.id}/in`)!.startsWith("2 "), () => "the second command was not sent");
   put(2, "refused\n");
   for (const one of [early, ...(await Promise.all(first))])
     assert.deepStrictEqual(one.relay, { command: "echo 1", code: 0, output: base64("one") });
   assert.match((await second).text!, /^The user refused this/u);
-  assert.isTrue(objects.get(`relay/${keys.id}/in`)!.startsWith("2 "));
+  assert.isTrue(messageOf(`relay/${keys.id}/in`)!.startsWith("2 "));
 });
 
 it("an answer that nobody waited for is not lost when the session ends", async () => {
@@ -689,10 +718,10 @@ it("nothing of an old session comes back when the owner starts another, in anoth
     slow = bucketTakes;
     const waiting = answer({ command: "echo old", why: "x" });
     await sleep(startAfter);
-    await Effect.runPromise(command.start("demo", "something else", SCRIPT));
+    await Effect.runPromise(command.start("demo", "something else", PROGRAM));
     assert.notStrictEqual((await waiting).state, "done");
     slow = 0;
-    assert.deepStrictEqual([messages(), objects.get(`relay/${session().id}/in`)], [[`relay/${session().id}/in`], "0\n"], `${bucketTakes} ${startAfter}`);
+    assert.deepStrictEqual([messages(), messageOf(`relay/${session().id}/in`)], [[`relay/${session().id}/in`], "0\n"], `${bucketTakes} ${startAfter}`);
   }
 }, 60_000);
 
@@ -783,7 +812,7 @@ it("the reviewer is a program that an agent cannot change, without the settings 
 
 it("one workspace's trouble does not hold up the others", async () => {
   await start();
-  await Effect.runPromise(relay.start("site", "look", SCRIPT));
+  await Effect.runPromise(relay.start("site", "look", PROGRAM));
   const id = fs.readFileSync(path.join(root, "site/current"), "utf8");
   expire(path.join(root, "site", id));
   fs.chmodSync(path.join(root, "demo/current"), 0);
@@ -802,7 +831,7 @@ it("leaves a session alone that cannot be read now", async () => {
     fs.chmodSync(file, 0o600);
   }
   assert.strictEqual(session().id, id);
-  assert.deepStrictEqual([...objects.keys()].map((key) => key.split("/").at(-1)).sort(), ["in", "relay.sh", "start"]);
+  assert.deepStrictEqual([...objects.keys()].map((key) => key.split("/").at(-1)).sort(), ["in", "relay.gz", "start"]);
 });
 
 it("sends nothing for a workspace that moved during the review", async () => {
@@ -811,7 +840,7 @@ it("sends nothing for a workspace that moved during the review", async () => {
   const { id } = greet();
   review = () => Effect.sync(() => ((running = "w1 again"), LOW));
   assert.match((await answer({ command: "id", why: "x" })).text!, /There is no session/u);
-  assert.strictEqual(objects.get(`relay/${id}/in`), "0\n");
+  assert.strictEqual(messageOf(`relay/${id}/in`), "0\n");
 });
 
 it("says which command an answer belongs to, and needs a reason", async () => {
@@ -843,12 +872,17 @@ describe.skipIf(process.platform !== "linux")("with the other machine", () => {
   let server: https.Server;
   let certificate: string;
   let box: ChildProcess;
-  let screen = "";
+  let terminal: InstanceType<typeof xterm.Terminal>;
+  /** All that came to the terminal, also what is gone from the screen. */
+  let raw = "";
   let env: NodeJS.ProcessEnv;
   let serving: ReturnType<typeof setInterval>;
+  const file = path.join(base, "roamspace-relay");
 
   beforeAll(async () => {
-    // relay.sh accepts only HTTPS, so this makes a certificate that only these tests trust.
+    buildRelay(file);
+    PROGRAM = fs.readFileSync(file);
+    // It accepts only HTTPS, so this makes a certificate that only these tests trust.
     const [key, cert] = [path.join(base, "key"), path.join(base, "cert")];
     execFileSync("openssl", ["req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "2", "-subj", "/CN=127.0.0.1", "-addext", "subjectAltName=IP:127.0.0.1", "-keyout", key, "-out", cert], { stdio: "ignore" });
     certificate = cert;
@@ -862,55 +896,78 @@ describe.skipIf(process.platform !== "linux")("with the other machine", () => {
         if (down) return void ((response.statusCode = 503), response.end());
         seen.push(`${request.method} ${name.split("/").at(-1)}`);
         if (request.method === "PUT") return void (objects.set(name, body), response.end());
-        const text = objects.get(name);
-        if (text === undefined) return void ((response.statusCode = 404), response.end());
-        if (!cut) return void response.end(text);
+        const found = objects.get(name);
+        if (found === undefined) return void ((response.statusCode = 404), response.end());
+        if (!cut) return void response.end(found);
         // The connection breaks halfway.
-        response.writeHead(200, { "content-length": text.length }).write(text.slice(0, 80), () => response.destroy());
+        response.writeHead(200, { "content-length": found.length }).write(found.slice(0, 80), () => response.destroy());
       });
     });
     await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
     origin = `https://127.0.0.1:${(server.address() as AddressInfo).port}`;
-  });
+  }, 120_000);
   afterAll(() => void server?.close());
 
   const type = (text: string) => box.stdin!.write(text);
-  const shows = async (text: string, from = 0) => {
-    // Making the secret takes long on a busy machine.
-    for (let i = 0; i < 300 && !screen.slice(from).includes(text); i += 1) await sleep(100);
-    assert.isTrue(screen.slice(from).includes(text), `no "${text}" in:\n${screen.slice(from)}`);
+  /** What someone sees now. */
+  const rows = () => {
+    const { active } = terminal.buffer;
+    return Array.from({ length: terminal.rows }, (_, i) => active.getLine(active.viewportY + i)?.translateToString(true) ?? "");
   };
+  const now24 = () => rows().join("\n");
+  const has = (what: string | RegExp) => (typeof what === "string" ? rows().join(" ").replace(/\s+/gu, " ").includes(what) : what.test(now24()));
+  /** Waits until it is on the screen. A text can go on in the next row. */
+  const see = async (what: string | RegExp) => {
+    // Making the secret takes long on a busy machine.
+    for (let i = 0; i < 600 && !has(what); i += 1) await sleep(50);
+    assert.isTrue(has(what), `no ${what} in:\n${now24()}`);
+  };
+  /** The color of the first sign of a text in each row that has it. -1 is the usual one. */
+  const colors = (text: string) =>
+    rows().flatMap((row, y) => (row.includes(text) ? [terminal.buffer.active.getLine(terminal.buffer.active.viewportY + y)!.getCell(row.indexOf(text))!.getFgColor()] : []));
+  const [RED, YELLOW] = [1, 3];
   /** In a real terminal, as for a person. With a shell around it, because `script` kills what it started itself. */
-  const openBox = (link: string, columns = 80) => {
-    screen = "";
-    box = spawn("script", ["-qfec", `stty rows 24 cols ${columns}; bash ${RELAY_SH} '${link}'; true`, "/dev/null"], { env });
-    const mine = box;
+  const openBox = (link: string, { columns = 80, height = 24, command = `${file} '${link}'` } = {}) => {
+    raw = "";
+    terminal = new xterm.Terminal({ rows: height, cols: columns, allowProposedApi: true });
+    box = spawn("script", ["-qfec", `stty rows ${height} cols ${columns}; ${command}; true`, "/dev/null"], { env, cwd: home });
+    const [mine, screen] = [box, terminal];
     for (const side of [box.stdout!, box.stderr!])
-      side.on("data", (data) => {
+      side.on("data", (data: Buffer) => {
+        screen.write(data);
         // Not what an earlier one says when its terminal goes away.
-        if (mine === box) screen += String(data).replaceAll("\r", "");
+        if (mine === box) raw += data.toString();
       });
   };
-  const press = async (question: string, keys: string, from = 0) => {
-    await shows(question, from);
-    await sleep(300);
-    type(`${keys}\r`);
+  /** The terminal that the program runs in. */
+  const ttyOf = () =>
+    fs.readdirSync("/proc").filter((one) => /^\d+$/u.test(one)).flatMap((one) => {
+      try {
+        return fs.readFileSync(`/proc/${one}/cmdline`, "utf8").includes(session().id) ? [fs.readlinkSync(`/proc/${one}/fd/0`)] : [];
+      } catch {
+        return [];
+      }
+    }).find((one) => one.startsWith("/dev/pts/"))!;
+  const press = async (question: string | RegExp, keys: string) => {
+    await see(question);
+    await sleep(500);
+    type(keys);
   };
-  /** What may happen without the user: 1 is nothing, 2 what they asked for, and with 3 its output goes to the agent too. */
-  const pick = async (mode: string, from = 0) => {
-    await press("[p] plain or full view > ", mode, from);
-    await shows("Waiting for the agent", from);
+  /** The permissions: 1 is Supervised, 2 is Auto, and 3 is Full access. */
+  const pick = async (mode: string) => {
+    await press("enter select", `${mode}\r`);
+    await see("waits for the agent");
   };
-  const connect = async (columns?: number, mode = "1") => {
+  const connect = async (mode = "1", size?: { columns?: number; height?: number }) => {
     const { link, code, unknown } = await start();
-    openBox(link, columns);
-    await press("Code: ", code);
+    openBox(link, size);
+    await press("Code: ", `${code}\r`);
     await pick(mode);
     return { link, code, unknown };
   };
-  const again = async (columns?: number, mode?: string) => {
+  const again = async (mode?: string, size?: { columns?: number; height?: number }) => {
     box.kill();
-    return connect(columns, mode);
+    return connect(mode, size);
   };
   const away = (...args: string[]) =>
     new Promise<{ out: string; raw: Buffer; said: string; code: number | null }>((resolve) => {
@@ -921,18 +978,13 @@ describe.skipIf(process.platform !== "linux")("with the other machine", () => {
       child.on("close", (code) => resolve({ out: raw.toString(), raw, said, code }));
     });
   /** Asks, answers on the other side once each question is there, and returns what the agent gets. */
-  const ask = async (command: string, keys: ReadonlyArray<readonly [string, string]>, why = "because") => {
-    const from = screen.length;
+  const ask = async (command: string, keys: ReadonlyArray<readonly [string | RegExp, string]>, why = "because") => {
     const got = away("--why", why, command);
-    for (const [text, key] of keys) {
-      await shows(text, from);
-      await sleep(300);
-      type(key);
-    }
-    return { ...(await got), shown: screen.slice(from) };
+    for (const [text, key] of keys) await press(text, key);
+    return got;
   };
-  const RUN = [["[q] stop > ", "y\r"], ["Exit code", "s\r"]] as const;
-  const YES = [["[q] stop > ", "yes\r"], ["Exit code", "s\r"]] as const;
+  const RUN = [["y run, then", "y\r"], ["s send it", "s\r"]] as const;
+  const YES = [["yes run, then", "yes\r"], ["s send it", "s\r"]] as const;
   const messageIn = () => `relay/${session().id}/in`;
   const log = () => fs.readFileSync(path.join(home, "relay.log"), "utf8");
   /** Some of it is written just after the screen or the agent has it. */
@@ -945,11 +997,11 @@ describe.skipIf(process.platform !== "linux")("with the other machine", () => {
   /** Changes what the code opens. */
   const change = (lines: Record<number, string | number>) => {
     const [keys, name] = [keysOf(given.code), `relay/${session().id}/start`];
-    objects.set(name, seal(keys, 0, open(keys, objects.get(name)!, "start")!.map((line, i) => lines[i] ?? line).join("\n"), "start"));
+    objects.set(name, seal(keys, 0, open(keys, messageOf(name)!, "start")!.map((line, i) => lines[i] ?? line).join("\n"), "start"));
   };
 
   beforeEach(async () => {
-    env = { ...process.env, HOME: home, TERM: "xterm", RELAY_PLAIN: "1", RELAY_LIMIT: "3", CURL_CA_BUNDLE: certificate, AWAY_ASKS: path.join(home, "asks/demo"), T3CODE_THREAD_ID: "one", PATH: `${home}/bin:${process.env.PATH}` };
+    env = { ...process.env, HOME: home, TERM: "xterm", LC_ALL: "C.UTF-8", RELAY_LIMIT: "3", CURL_CA_BUNDLE: certificate, AWAY_ASKS: path.join(home, "asks/demo"), T3CODE_THREAD_ID: "one", PATH: `${home}/bin:${process.env.PATH}` };
     // As the service does it.
     const asks = makeAsks(path.join(home, "asks"));
     await Effect.runPromise(asks.prepare("demo"));
@@ -967,22 +1019,41 @@ describe.skipIf(process.platform !== "linux")("with the other machine", () => {
   afterEach(() => {
     clearInterval(serving);
     box.kill();
-    // Bash itself has nothing to say here.
-    assert.isFalse(/relay\.sh: line/u.test(screen), screen);
+    // A mistake in the program itself.
+    assert.isFalse(/goroutine \d/u.test(raw), raw);
+  });
+
+  it("the line that the user pastes gets the program, checks it and starts it, also in place of one that runs", async () => {
+    await start();
+    fs.copyFileSync(file, path.join(home, "roamspace-relay"));
+    const older = spawn(path.join(home, "roamspace-relay"), [], { cwd: home });
+    await new Promise((resolve) => older.on("close", resolve));
+    box.kill();
+    openBox("", { command: given.line });
+    await press("Code: ", `${given.code}\r`);
+    await pick("1");
+    assert.strictEqual((await ask("echo hi", RUN)).out, "hi\n");
+    // Not one that someone else put there.
+    box.kill();
+    await start();
+    objects.set(`relay/${session().id}/relay.gz`, gzipSync("#!/bin/sh\necho wrong\n"));
+    openBox("", { command: given.line });
+    await see(/roamspace-relay: FAILED/u);
+    await sleep(500);
+    assert.isFalse(raw.includes("Code: ") || raw.includes("wrong"));
   });
 
   it("runs a command only after y, and sends the output only after s", async () => {
     const made = path.join(home, "made");
     const asked = away("--why", "to see it", `touch ${made}; echo "a  b"; echo problem >&2; exit 3`);
-    await shows("[y] run");
-    assert.include(screen, "You asked:  find out why the disk is full");
-    assert.include(screen, "Agent says: to see it");
-    assert.include(screen, "Risk:       low. Reads only.");
+    await see("y run, then");
+    assert.isTrue(has(/^Agent {4}to see it$/mu) && has(/^Risk {5}low\. Reads only\.$/mu), now24());
     await sleep(1000);
     assert.isFalse(fs.existsSync(made));
     type("y\r");
-    await shows("Exit code 3");
+    await see("Exit code 3");
     const sent = () => seen.filter((one) => one === "PUT out").length;
+    await sleep(500);
     const before = sent();
     // Enter is not enough: it is pressed too easily.
     type("\r");
@@ -997,7 +1068,7 @@ describe.skipIf(process.platform !== "linux")("with the other machine", () => {
     const lines = log().split("\n").map((line) => line.replace(/^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d /u, ""));
     assert.match(lines.shift()!, /^Session started, as \S+ on \S+\. You asked: find out why the disk is full$/u);
     assert.deepStrictEqual(lines, [
-      "From now on: Nothing runs without you.",
+      "Permissions: Supervised. Ask before each command, and before its output is sent.",
       "#1 risk=low fits=yes Reads only. You allowed it:",
       `    | touch ${made}; echo "a  b"; echo problem >&2; exit 3`,
       lines.find((line) => /^#1 ended with exit code 3 after [0-3] seconds\.$/u.test(line)),
@@ -1011,14 +1082,16 @@ describe.skipIf(process.platform !== "linux")("with the other machine", () => {
   });
 
   it("tells the agent what the user decided, and nothing more", async () => {
-    const refused = await ask("rm -r /tmp/x", [["[q] stop > ", "n too risky\r"]]);
+    const refused = await ask("rm -r /tmp/x", [["y run, then", "n too risky\r"]]);
     assert.strictEqual(refused.code, 75);
     assert.match(refused.said, /refused this, and it did not run\. They say: "too risky"\. Do what they say, and no more than that/u);
-    const kept = await ask("echo password", [["[q] stop > ", "y\r"], ["Exit code", "x only the user name\r"]]);
+    const kept = await ask("echo password", [["y run, then", "y\r"], ["s send it", "x only the user name\r"]]);
     assert.deepStrictEqual([kept.code, kept.out], [75, ""]);
     assert.match(kept.said, /keeps the output to themselves\. They say: "only the user name"/u);
     await logs(/#1 .* You refused it:\n {4}\| rm -r \/tmp\/x\n/u);
     await logs(/#2 you kept the output\.\n$/u);
+    // The list says it too.
+    await see(/^ {2}✗ #1 {3}\d\d:\d\d +because +refused\n {10}you: too risky\n> ✓ #2 {3}\d\d:\d\d +\d s {3}because +kept\n {10}you: only the user name$/mu);
     // The reviewer hears what was asked and decided, and not the output, which can try to mislead it.
     let heard = "";
     review = (input) => Effect.sync(() => ((heard = input), LOW));
@@ -1042,11 +1115,11 @@ describe.skipIf(process.platform !== "linux")("with the other machine", () => {
   it("does not count keys that were typed before the question was there", async () => {
     type("y\ry\ry\r");
     const got = away("--why", "x", "sleep 1; echo secret");
-    await shows("[y] run");
+    await see("y run, then");
     await sleep(1500);
-    assert.isFalse(screen.includes("Running"));
+    assert.isFalse(log().includes("You allowed it"));
     type("y\rs\rs\r");
-    await shows("Exit code 0");
+    await see("Exit code 0");
     assert.strictEqual(await Promise.race([got, sleep(1500).then(() => "waits")]), "waits");
     type("x\r");
     assert.strictEqual((await got).out, "");
@@ -1055,7 +1128,6 @@ describe.skipIf(process.platform !== "linux")("with the other machine", () => {
   it("a message that roamspace does not make runs nothing, and ends the session", async () => {
     const made = path.join(home, "made");
     const bad: ReadonlyArray<ReadonlyArray<string | number>> = [
-      // Bash runs what is in the brackets when it counts with such a number.
       ["command", `a[$(touch ${made})]`, "low", "yes", "r", "w", "echo fine"],
       ["command", now(), "low\r\x1b[2K", "yes", "r", "w", "echo fine"],
       ["command", now(), "low", "yes ", "r", "w", "echo fine"],
@@ -1069,10 +1141,10 @@ describe.skipIf(process.platform !== "linux")("with the other machine", () => {
     ];
     for (const [i, lines] of bad.entries()) {
       // Also if what the user asked for runs by itself.
-      if (i > 0) await again(80, "3");
+      if (i > 0) await again("2");
       await forge(lines);
-      await shows("not from roamspace itself");
-      assert.isFalse(screen.includes("Command:"));
+      await see("not from roamspace itself");
+      assert.isFalse(raw.includes("Agent"));
       await sleep(300);
       assert.isFalse(fs.existsSync(made));
     }
@@ -1083,33 +1155,30 @@ describe.skipIf(process.platform !== "linux")("with the other machine", () => {
 
   it("an old command runs only after a typed yes, and so does one from the future", async () => {
     for (const [i, off] of [-1000, 1000].entries()) {
-      if (i > 0) await again(80, "3");
+      if (i > 0) await again("2");
       await forge(["command", now() + off, "low", "yes", "r", "w", "echo old"]);
-      await shows(`This is from ${i > 0 ? "-" : ""}16 minutes ago, or the clock here`);
-      await press("[yes] run", "y");
-      await sleep(500);
-      assert.isFalse(screen.includes("Exit code"));
+      await see(`it is from ${i > 0 ? "-" : ""}16 minutes ago, or the clock here`);
+      await press("yes run, then", "y\r");
+      await see("For this one, type yes.");
+      assert.isFalse(log().includes("You allowed it") && i === 0);
       type("yes\r");
-      await shows("Exit code 0");
+      await see("Exit code 0");
     }
     // Also if it became old while the question was there.
     await again();
     await forge(["command", now() - 890, "low", "yes", "r", "w", "echo old"]);
-    await shows("[y] run");
-    await sleep(12_000);
-    type("y\r");
-    await press("[yes] run", "yes");
-    await shows("Exit code 0");
+    await see("y run, then");
+    await see("yes run, then");
+    type("yes\r");
+    await see("Exit code 0");
   });
 
   it("ends with the terminal, and the same code does not work again", async () => {
     const { link, code } = await again();
     const made = path.join(home, "made");
     void away("--why", "x", `sleep 2; touch ${made}`);
-    await shows("[y] run");
-    await sleep(300);
-    type("y\r");
-    await shows("Running");
+    await press("y run, then", "y\r");
+    await see("runs #1");
     await sleep(500);
     box.kill("SIGKILL");
     await sleep(3000);
@@ -1117,67 +1186,64 @@ describe.skipIf(process.platform !== "linux")("with the other machine", () => {
     await logs(/You allowed it:\n {4}\| sleep 2.*\n.* Session ended\. The terminal is gone/u);
     // So an approved command cannot come back.
     openBox(link);
-    await shows("This line was used before");
+    await see("This line was used before");
     // Nor if someone kept the message.
     box.kill();
     const kept = given;
     await start();
     openBox(given.link);
     objects.set(messageIn(), "1 used\n");
-    await press("Code: ", given.code);
-    await shows("this code was used before");
+    await press("Code: ", `${given.code}\r`);
+    await see("this code was used before");
     assert.notStrictEqual(kept.code, given.code);
     assert.strictEqual(kept.code, code);
     // The owner hears it when they start over.
     assert.strictEqual(given.unknown, `sleep 2; touch ${made}`);
   });
 
-  it("a high or unknown risk needs more than one key", async () => {
-    review = () => Effect.succeed(verdict("high", "yes", "Deletes."));
+  it("a high or unknown risk needs more than one key, and all of it is red", async () => {
+    review = () => Effect.succeed(verdict("high", "yes", `Deletes it. ${"What was in it is gone. ".repeat(4)}`));
     const got = away("--why", "x", "echo boom");
-    await shows("Risk:       *** HIGH *** Deletes.");
-    // Keys from before the question do not count.
-    const question = "[q] stop > ";
-    await press(question, "y");
-    await shows(question, screen.indexOf(question) + question.length);
-    assert.isFalse(screen.includes("Running"));
-    type("yes\r");
-    await shows("Exit code 0");
-    await sleep(300);
+    await see("Risk HIGH. Deletes it.");
+    // Also on the rows where it goes on, and nothing after it.
+    assert.deepStrictEqual([colors("HIGH"), colors("is gone.")], [[RED], [RED, RED]], now24());
+    assert.deepStrictEqual(colors("echo boom"), [-1]);
+    await press("yes run, then", "y\r");
+    await see("For this one, type yes.");
     type("s\r");
+    await sleep(500);
+    assert.isFalse(log().includes("You allowed it"));
+    type("yes\r");
+    await press("s send it", "s\r");
     assert.strictEqual((await got).out, "boom\n");
   });
 
   it("a refusal with only a colon after it is a refusal", async () => {
     review = () => Effect.succeed(verdict("high", "yes", "Deletes."));
     for (const [typed, command, heard] of [["n:", "echo one", /refused/iu], ["N: too risky", "echo two", /They say: "too risky"/u]] as const) {
-      const from = screen.length;
-      const got = away("--why", "x", command);
-      await shows("[yes] run", from);
-      await sleep(300);
-      type(`${typed}\r`);
-      const { said, out } = await got;
+      const { said, out } = await ask(command, [["yes run, then", `${typed}\r`]], "x");
       assert.match(said, heard);
       assert.strictEqual(out, "");
-      assert.isFalse(screen.slice(from).includes("Running"));
     }
+    assert.isFalse(log().includes("You allowed it"));
   });
 
   it("the user decides as always when the reviewer does not answer, or finds that it does not fit", async () => {
     for (const [answer, expected, keys] of [
-      [undefined, /\*\*\* UNKNOWN \*\*\* Not checked, so treat it as high/u, YES],
-      ["{}", /\*\*\* UNKNOWN \*\*\*/u, YES],
-      [verdict("low", "yes", " "), /\*\*\* UNKNOWN \*\*\*/u, YES],
-      [verdict("low", "no", "Lists users."), /\*\*\* HIGH \*\*\* This is not what you asked for\. Lists users\./u, YES],
-      [verdict("low", "unsure", "Lists users."), /medium\. It is not clear/u, RUN],
+      [undefined, "Risk UNKNOWN. Not checked, so treat it as high", YES],
+      ["{}", "Risk UNKNOWN.", YES],
+      [verdict("low", "yes", " "), "Risk UNKNOWN.", YES],
+      [verdict("low", "no", "Lists users."), "Risk HIGH. This is not what you asked for. Lists users.", YES],
+      [verdict("low", "unsure", "Lists users."), "Risk medium. It is not clear", RUN],
     ] as const) {
       review = () => (answer === undefined ? Effect.fail({ message: "not signed in" }) : Effect.succeed(answer));
-      const { code, said, shown } = await ask("echo a", keys);
-      assert.match(shown, expected);
+      const { code, said } = await ask("echo a", [[expected, ""]]);
       // Otherwise the user hears about it only when they look at that screen.
       assert.strictEqual(code, 75);
       assert.match(said, /needs their approval on \S+\. .* Tell the user that now/u);
-      assert.strictEqual((await away("--wait")).out, "a\n");
+      const got = away("--wait");
+      for (const [text, key] of keys) await press(text, key);
+      assert.strictEqual((await got).out, "a\n");
     }
   });
 
@@ -1190,33 +1256,38 @@ describe.skipIf(process.platform !== "linux")("with the other machine", () => {
     // One that asks for a password fails at once, instead of waiting where nobody sees it.
     assert.match((await ask("read -r x < /dev/tty || echo no terminal", RUN)).out, /no terminal/u);
     // Ctrl-C ends the command only, also when it is pressed more than once.
-    const from = screen.length;
     const long = away("--why", "x", "echo begin; sleep 50");
-    await shows("[y] run", from);
-    await sleep(300);
-    type("y\r");
-    await shows("Running", from);
+    await press("y run, then", "y\r");
+    await see("runs #3");
     await sleep(500);
     for (const pause of [100, 300, 500]) {
       type("\x03");
       await sleep(pause);
     }
-    await shows("Exit code", from);
+    await see("Exit code");
     type("\x03");
-    await sleep(300);
-    type("s\r");
+    await press("s send it", "s\r");
     assert.strictEqual((await long).out, "begin\n\n[relay: the user ended it]\n");
   });
 
+  it("shows what a command prints while it runs", async () => {
+    env.RELAY_LIMIT = "20";
+    await again();
+    const got = away("--why", "x", "echo first; sleep 3; echo second; sleep 3");
+    await press("y run, then", "y\r");
+    await see(/^\S+ {2}● runs #1 0:0[1-3] /mu);
+    assert.isTrue(has("| first") && !has("| second"), now24());
+    await see("| second");
+    assert.isTrue(has("runs #1"));
+    await press("s send it", "s\r");
+    assert.strictEqual((await got).out, "first\nsecond\n");
+  });
+
   it("what comes after you looked at the output does not go along", async () => {
-    const from = screen.length;
     const got = away("--why", "x", "setsid bash -c 'sleep 6; echo UNSEEN' & sleep 0.5; printf 'a\\tb\\n'");
-    await shows("[y] run", from);
-    await sleep(300);
-    type("y\r");
-    await shows("Exit code 0", from);
-    assert.include(screen, "| a       b\n");
-    assert.include(screen, "something that this started still runs");
+    await press("y run, then", "y\r");
+    await see("Exit code 0");
+    assert.isTrue(has(/\| a {7}b$/mu) && has("something that this started still runs"), now24());
     await sleep(5000);
     type("s\r");
     const { out } = await got;
@@ -1228,61 +1299,39 @@ describe.skipIf(process.platform !== "linux")("with the other machine", () => {
   it("ends a command that takes too long, and sends only output that was all on the screen", async () => {
     const slow = await ask("echo start; sleep 30", RUN);
     assert.deepStrictEqual([slow.code, slow.out], [124, "start\n\n[relay: it was ended after 3 seconds]\n"]);
-    assert.strictEqual((await ask("exit 124", RUN)).out, "");
+    assert.strictEqual((await ask("exit 124", [["y run, then", "y\r"]])).out, "");
     // Also one that does not want to stop.
     assert.match((await ask("trap '' TERM; while :; do sleep 1; done", RUN)).out, /ended after 3 seconds/u);
-    const long = await ask("seq 100", [["[q] stop > ", "y\r"], ["20 of 100 lines", "\r"], ["40 of 100", "\r"], ["60 of 100", "\r"], ["80 of 100", "\r"], ["Exit code", "s\r"]]);
-    assert.strictEqual(long.out, `${long.shown.replaceAll("\x07", "").match(/^\| \d+$/gmu)!.map((line) => line.slice(2)).join("\n")}\n`);
-    assert.strictEqual(long.out.trim().split("\n").length, 100);
-    // Nothing leaves a screen of 24 lines before the next question.
-    for (const part of long.shown.split(/ > [a-z]*\n/u)) assert.isAtMost(part.split("\n").length, 23, part);
-    const all = await ask("seq 100", [["[q] stop > ", "y\r"], ["20 of 100 lines", "a\r"], ["Exit code", "s\r"]]);
-    assert.strictEqual(all.out, long.out);
-    assert.include(all.shown, "| 99\n| 100\n#");
-    const bored = await ask("seq 100", [["[q] stop > ", "y\r"], ["20 of 100 lines", "x\r"]]);
+    const all = Array.from({ length: 100 }, (_, i) => `${i + 1}\n`).join("");
+    const long = away("--why", "x", "seq 100");
+    await press("y run, then", "y\r");
+    const shown = new Set<string>();
+    for (;;) {
+      await see("Exit code 0");
+      await sleep(500);
+      for (const [, one] of now24().matchAll(/ \| (\d+)$/gmu)) shown.add(one!);
+      if (has("s send it")) break;
+      // Too early.
+      type("s\r");
+      await see("First look at all of it.");
+      type(" ");
+    }
+    assert.strictEqual(shown.size, 100);
+    type("s\r");
+    assert.strictEqual((await long).out, all);
+    assert.strictEqual((await ask("seq 100", [["y run, then", "y\r"], ["of 100 lines", "\x1b[F"], ["s send it", "s\r"]])).out, all);
+    const bored = await ask("seq 100", [["y run, then", "y\r"], ["of 100 lines", "x\r"]]);
     assert.deepStrictEqual([bored.code, bored.out], [75, ""]);
     // More than can be sent. The command goes on to its end, and everyone hears that something is missing.
-    await again(200);
     const done = path.join(home, "done");
-    const pages = Array.from({ length: 13 }, (_, i) => [`${(i + 1) * 20} of 2`, "\r"] as const);
-    const huge = await ask(`head -c 90000 /dev/zero | tr '\\0' x | fold -w 180; touch ${done}`, [["[q] stop > ", "y\r"], ...pages, ["Exit code 0", "s\r"]]);
+    const huge = await ask(`head -c 90000 /dev/zero | tr '\\0' x | fold -w 180; touch ${done}`, [["y run, then", "y\r"], ["end all of it", "\x1b[F"], ["cut off here", "s\r"]]);
     assert.match(huge.out, /\[relay: cut off here, 4\d{4} more bytes\]/u);
-    assert.isTrue(fs.existsSync(done) && huge.shown.includes("cut off here"));
+    assert.isTrue(fs.existsSync(done));
   }, 120_000);
 
-  const shm = fs.existsSync("/dev/shm") ? fs.statfsSync("/dev/shm") : undefined;
-  // The others keep their files there too.
-  alone(shm === undefined || shm.blocks * shm.bsize > 2 ** 28)("a full disk is never shown as complete output", async () => {
-    const fill = "/dev/shm/relay-test-fill";
-    try {
-      for (const [i, left] of [0, 12, 40].entries()) {
-        if (i > 0) await again();
-        void away("--why", "x", `head -c 1G /dev/zero > ${fill}; truncate -s -${left}K ${fill}; seq 1 6000; touch ${home}/end${i}`);
-        await shows("[y] run");
-        await sleep(300);
-        type("y\r");
-        await shows("There is no space for the output, so it was not sent. The command did run");
-        assert.isFalse(screen.includes("[s] send") || screen.includes("No output"));
-        assert.isTrue(fs.existsSync(`${home}/end${i}`));
-        fs.rmSync(fill);
-      }
-    } finally {
-      fs.rmSync(fill, { force: true });
-    }
-  });
-
-  it("sends output as it is, and none that could not be shown", async () => {
-    const odd = await ask("printf 'caf\\351\\000\\377'", RUN);
-    assert.include(odd.shown, "| cafM-i^@M-^?");
-    assert.deepStrictEqual([...odd.raw], [...Buffer.from("caf"), 0o351, 0, 0o377]);
-    // Something goes wrong halfway.
-    fs.writeFileSync(path.join(home, "bin/expand"), "#!/bin/bash\necho one\nexit 1\n", { mode: 0o755 });
-    const from = screen.length;
-    void away("--why", "x", "printf 'one\\ntwo\\n'");
-    await shows("[y] run", from);
-    await sleep(300);
-    type("y\r");
-    await shows("This cannot be shown, so it was not sent. The command did run, with exit code 0.");
+  it("sends output as it is, and shows what is hidden in it", async () => {
+    const odd = await ask("printf 'caf\\351\\000\\377 caf\\303\\251 \\342\\200\\256'", [RUN[0], ["| caf<e9>^@<ff> café <202e>", "s\r"]]);
+    assert.deepStrictEqual([...odd.raw], [...Buffer.from("caf"), 0o351, 0, 0o377, ...Buffer.from(" café \u202e")]);
   });
 
   it("does not run a command when the session is over", async () => {
@@ -1291,31 +1340,25 @@ describe.skipIf(process.platform !== "linux")("with the other machine", () => {
     const end = now() + 25;
     change({ 1: end });
     openBox(given.link);
-    await press("Code: ", given.code);
+    await press("Code: ", `${given.code}\r`);
     await pick("1");
     const made = path.join(home, "made");
     void away("--why", "x", `touch ${made}`);
-    await shows("[y] run");
+    await see("y run, then");
     await sleep((end + 1) * 1000 - Date.now());
     type("y\r");
-    await shows("The time of this session is over, so it did not run");
+    await see("The time of this session is over, so it did not run");
     assert.isFalse(fs.existsSync(made));
   });
 
   it("says that the command ran when the log cannot be written anymore", async () => {
     void away("--why", "x", "rm ~/relay.log; mkdir ~/relay.log; (exit 7)");
-    await shows("[y] run");
-    await sleep(300);
-    type("y\r");
-    await shows("cannot be written. The command did run, with exit code 7.");
-    // Here it helps that bash says why.
-    assert.match(screen, /relay\.log: Is a directory/u);
-    screen = "";
+    await press("y run, then", "y\r");
+    await see("The log cannot be written: open");
+    await see("is a directory. The command did run, with exit code 7.");
   });
 
   it("shows only what a person can read at a glance, and what cannot pretend to be something else", async () => {
-    // Bash 4.4 writes this to a file in /tmp. If that is full, the command is not on the screen, and the question is.
-    assert.isFalse(/^[^#]*<<</mu.test(fs.readFileSync(RELAY_SH, "utf8")));
     for (const command of ["echo\ta", "echo \u202e", "echo \x1b[2K", "x".repeat(16_001), "  ", "\n"]) {
       const { code, said } = await away("--why", "x", command);
       assert.strictEqual(code, 75);
@@ -1323,37 +1366,41 @@ describe.skipIf(process.platform !== "linux")("with the other machine", () => {
     }
     for (const wrong of [["--why", "x"], ["ls"], ["--why-not", "x", "ls"], ["--why", " ", "ls"], ["--why=", "ls"], ["--wait", "ls"], ["--wait", "--why", "x", "ls"], []])
       assert.strictEqual((await away(...wrong)).code, 64, wrong.join(" "));
-    assert.isFalse(screen.includes("Command:"));
-    const { shown, out } = await ask("printf '\\033[2Jgone\\n'", RUN, "fine\x1b[2K\nCommand:  ls");
-    assert.include(shown, "Agent says: fine?[2K Command: ls");
-    assert.isTrue(shown.includes("^[[2Jgone") && !shown.includes("\x1b[2J"));
+    assert.isTrue(has("Tell your agent in the chat what you want."));
+    const { out } = await ask("printf '\\033[2Jgone\\n'", [["Agent fine?[2K Risk: low", "y\r"], ["| ^[[2Jgone", "s\r"]], "fine\x1b[2K\nRisk:     low");
     assert.strictEqual(out, "\x1b[2Jgone\n");
-    // Also not with spaces up to the end of the line, or with what a command prints.
+    assert.strictEqual(raw.split("\x1b[2J").length, 2);
+    // Also not with spaces up to the end of the line, or with what a command prints. Only relay writes at the start of a row.
     await again();
-    const fake = `fine${" ".repeat(62)}Command:    ls${" ".repeat(52)}Risk:       low. Reads only.`;
-    await forge(["command", now(), "low", "yes", "Reads only.", fake, "echo 'Command:    ls'; printf '%70sCommand:    ls'"]);
-    await shows("[y] run");
-    await sleep(300);
-    type("y\r");
-    await shows("Exit code");
-    const drawn = screen;
-    assert.strictEqual(drawn.match(/^Command:/gmu)!.length, 1);
-    assert.strictEqual(drawn.match(/^Risk:/gmu)!.length, 1);
-    // The command is always right above the question.
-    assert.match(drawn, /\nCommand: {4}echo [^\n]*\n( {12}[^\n]*\n)*\[y\] run/u);
-    // On a narrow screen, no line is wider than that.
-    await again(50);
-    const { shown: narrow } = await ask(`echo ${"y".repeat(150)}`, RUN, "z ".repeat(100));
-    for (const line of narrow.split("\n")) if (!/^\[y\]|^#1 Exit code|^---/u.test(line)) assert.isAtMost(line.length, 50, line);
+    const fake = `fine${" ".repeat(67)}Risk     low. Reads only.${" ".repeat(46)}y run, then I look`;
+    await forge(["command", now(), "low", "yes", "Reads only.", fake, "echo 'Risk     low'; printf '%80sRisk     low'"]);
+    await press("y run, then", "y\r");
+    await see("Exit code");
+    assert.isFalse(has(/^(Risk|y run)/mu), now24());
+    // On a narrow screen, all of it is there too.
+    await again("1", { columns: 50 });
+    const wide = away("--why", "z ".repeat(100), `echo ${"y".repeat(150)}`);
+    await see("y run, then");
+    assert.strictEqual([...now24().matchAll(/y{9,}/gu)].join("").length, 150, now24());
+    type("n\r");
+    await wide;
   });
 
   it("a command makes files with the usual rights, and does not see what relay keeps", async () => {
-    env.secret = "from the owner's own shell";
-    await again();
     assert.strictEqual((await ask("umask", RUN)).out, `${process.umask().toString(8).padStart(4, "0")}\n`);
     assert.strictEqual(fs.statSync(path.join(home, "relay.log")).mode & 0o077, 0);
-    assert.isFalse((await ask("printenv", [["[q] stop > ", "y\r"], ["[Enter] more", "x\r"]])).shown.includes(secretOf()));
-    assert.deepStrictEqual([(await ask("printenv secret", RUN)).code], [1]);
+    const kept = await ask("printenv; ls -l /proc/self/fd; cat /proc/$PPID/cmdline", [["y run, then", "y\r"], ["end all of it", "\x1b[F"], ["s send it", "s\r"]]);
+    assert.isFalse(kept.out.includes(secretOf()));
+    // What was open before the relay started goes along with every program, such as two pipes of the runner at GitHub.
+    const before = fs.readdirSync("/proc/self/fd").flatMap((fd) => {
+      try {
+        return [fs.readlinkSync(`/proc/self/fd/${fd}`)];
+      } catch {
+        return []; // The one that read this folder
+      }
+    });
+    const open = [...kept.out.matchAll(/ (\d+) -> (.*)$/gmu)].filter(([, fd, to]) => Number(fd) < 3 || !before.includes(to!));
+    assert.deepStrictEqual(open.map(([, fd]) => fd), ["0", "1", "2", "3"], kept.out);
   });
 
   it("connects only to one address, which it shows first", async () => {
@@ -1364,24 +1411,22 @@ describe.skipIf(process.platform !== "linux")("with the other machine", () => {
     seen.length = 0;
     for (const wrong of ["", "x", link.replace("https", "http"), "file:///etc/passwd", `https://a@other.example${tail}`, `https://\x1b[2K${tail}`, link.replace("/start", "/in")]) {
       openBox(wrong);
-      await shows("Run the whole line");
+      await see("Run the whole line");
       assert.deepStrictEqual(seen, []);
       box.kill();
     }
     // Only the code opens what is there, and that has the same address.
     openBox(link);
-    await shows("Code: ");
-    assert.include(screen, `This connects only to ${origin}.`);
-    for (const wrong of ["", "ABCDE-FGHJK", code.slice(0, -1), `${code}A`, "01234-56789"]) {
-      const from = screen.length;
-      await press("Code: ", wrong);
-      await shows("That is not the code", from);
+    await see("Code:");
+    assert.include(raw, `This connects only to ${origin}.`);
+    for (const [i, wrong] of ["", "ABCDE-FGHJK", code.slice(0, -1), `${code}A`, "01234-56789"].entries()) {
+      type(`${wrong}\r`);
+      await until(() => raw.split("That is not the code").length === i + 2, now24);
     }
-    assert.isFalse(screen.includes("find out why"));
-    const from = screen.length;
     // As people type it.
     type(`${code.toLowerCase().replace("-", " ")} \r`);
-    await shows("You asked:  find out why the disk is full", from);
+    await pick("1");
+    await see("You asked find out why the disk is full");
     box.kill();
     await logs(/(Session ended[^]*){2}/u);
     for (const lines of [{ 3: "https://other.example/x" }, { 4: `${origin.replace("https", "http")}/x` }, { 5: "fine\x1b[2K" }, { 6: "AAAA" }, { 0: 1 }, { 2: now() - 1 }]) {
@@ -1390,22 +1435,19 @@ describe.skipIf(process.platform !== "linux")("with the other machine", () => {
       change(lines);
       openBox(given.link);
       seen.length = 0;
-      await press("Code: ", given.code);
-      await shows(0 in lines ? "from another version of roamspace" : 2 in lines ? "This code is too old" : "not from roamspace itself");
+      await press("Code:", `${given.code}\r`);
+      await see(0 in lines ? "from another version of roamspace" : 2 in lines ? "This code is too old" : "not from roamspace itself");
       assert.deepStrictEqual(seen, ["GET start"]);
     }
   });
 
   it("what the user asked for runs by itself, and the rest needs their approval", async () => {
-    await again(80, "3");
-    const { out, code, shown } = await ask("echo one; exit 4", []);
+    await again("2");
+    const { out, code } = await ask("echo one; exit 4", []);
     assert.deepStrictEqual([out, code], ["one\n", 4]);
-    await until(() => /#1 Exit code 4, [01] s\. Sent\./u.test(screen), () => screen);
-    assert.include(shown, "You asked for this, so it runs by itself.");
     // Everything is on the screen all the same.
-    assert.include(screen, "Agent says: because\nRisk:       low. Reads only.\nCommand:    echo one; exit 4\n");
-    assert.include(screen, "| one\n");
-    assert.isFalse(screen.includes("[y] run") || screen.includes("[s] send"));
+    await see(/^> ✗ #1 .* because +exit 4\n-- #1, \d\d:\d\d, exit 4, sent by itself -+$/mu);
+    assert.isTrue(has(/^Agent {4}because\nRisk {5}low\. Reads only\.\n {4}1 {2}echo one; exit 4\n-- output, 1 line -+\n {4}1 \| one$/mu), now24());
     // Also with a high risk: that is what they asked for.
     review = () => Effect.succeed(verdict("high", "yes", "Restarts it."));
     assert.strictEqual((await ask("seq 100", [])).out.split("\n").length, 101);
@@ -1413,13 +1455,12 @@ describe.skipIf(process.platform !== "linux")("with the other machine", () => {
     const made = path.join(home, "made");
     for (const fits of ["no", "unsure", undefined]) {
       review = () => (fits === undefined ? Effect.fail({ message: "away" }) : Effect.succeed(verdict("low", fits, "Makes a file.")));
-      const from = screen.length;
+      const bells = raw.split(/\x1b\][^\x07]*\x07/u).join("").split("\x07").length;
       const { code, said } = await away("--minutes", "1", "--why", "x", `touch ${made}`);
       assert.strictEqual(code, 75);
       assert.match(said, /needs their approval on \S+\. .* Tell the user that now, before you wait/u);
-      await shows("This needs your approval, because it may not be what you asked for.\nAgent says:", from);
-      await shows("[n] refuse", from);
-      assert.include(screen.slice(from), "\x07");
+      await see("This needs your approval, because it may not be what you asked for. Agent x");
+      assert.strictEqual(raw.split(/\x1b\][^\x07]*\x07/u).join("").split("\x07").length, bells + 1);
       await sleep(1000);
       assert.isFalse(fs.existsSync(made));
       const waiting = away("--wait");
@@ -1433,62 +1474,221 @@ describe.skipIf(process.platform !== "linux")("with the other machine", () => {
   });
 
   it("the user chooses for commands and for output, and can change that later", async () => {
-    await again(80, "2");
-    assert.strictEqual((await ask("echo one", [["Exit code 0", "s\r"]])).out, "one\n");
-    let from = screen.length;
-    await shows("Waiting for the agent", from - 200);
-    type("c");
-    await pick("1", from);
-    assert.strictEqual((await ask("echo two", [["[q] stop > ", "s\r"]])).out, "two\n");
-    from = screen.length;
-    await sleep(500);
-    type("c");
-    await pick("3", from);
-    // A key that they press just before a command comes, counts.
-    from = screen.length;
+    await again("2");
+    assert.strictEqual((await ask("echo one", [])).out, "one\n");
+    await press("waits for the agent", "p");
+    await pick("1");
+    assert.strictEqual((await ask("echo two", [["y run, then", "s\r"]])).out, "two\n");
+    await press("waits for the agent", "p");
+    // Nothing runs while they choose.
     const early = away("--why", "x", "echo early");
-    for (let i = 0; i < 40 && !screen.slice(from).includes("echo early"); i += 1) (type("x"), await sleep(50));
-    // The last x can come after the question. Ctrl-U clears the line.
-    await press("because you pressed a key.\nAgent says", "\x15y", from);
-    await press("Exit code", "s", from);
+    await sleep(3500);
+    assert.isFalse(log().includes("early"));
+    await pick("2");
     assert.strictEqual((await early).out, "early\n");
     // Who ends a command wants to look at it, and at what comes next.
-    from = screen.length;
     const long = away("--why", "x", "echo begin; sleep 50");
-    await shows("Running", from);
+    await see("runs #4");
     await sleep(500);
     type("\x03");
-    await press("Exit code", "s", from);
+    await see("the permissions are Supervised again");
+    await press("s send it", "s\r");
     assert.match((await long).out, /^begin\n\n\[relay: the user ended it\]/u);
-    assert.include(screen.slice(from), "from now on everything needs your approval");
     assert.strictEqual((await ask("echo three", RUN)).out, "three\n");
+  });
+
+  it("Shift+Tab changes the permissions for what comes next", async () => {
+    await again("1", { columns: 118, height: 40 });
+    await see(/^ {2}● Supervised \(shift\+tab changes the permissions\)$/mu);
+    const NEXT = "\x1b[Z";
+    // What was asked before that still needs an answer, and what comes while they go on waits for them.
+    const first = away("--why", "x", "echo first");
+    await see("Run it, and then I look");
+    await sleep(500);
+    type(NEXT);
+    await see("● Auto (shift");
+    for (const next of ["Full access", "Supervised", "Auto"]) {
+      type(NEXT);
+      await see(`● ${next} (shift`);
+    }
+    await sleep(2000);
+    assert.isTrue(has("Run it, and then I look") && !has("the clock here") && !log().includes("| echo first"), now24());
+    type("y\r");
+    await press("Send it to the agent", "s\r");
+    assert.strictEqual((await first).out, "first\n");
+    assert.strictEqual((await ask("echo second", [])).out, "second\n");
+    // Back to Supervised while a command runs: then they see its output first.
+    // It ends while they pass Full access, and that must not send it.
+    const third = away("--why", "x", "echo third; sleep 0.7");
+    await see("runs #3");
+    type(NEXT);
+    await see("● Full access (shift");
+    await sleep(1000);
+    type(NEXT);
+    await see("● Supervised (shift");
+    await press("Send it to the agent", "s\r");
+    assert.strictEqual((await third).out, "third\n");
+    assert.strictEqual((await ask("echo fourth", [["Run it, and then I look", "y\r"], ["Send it to the agent", "s\r"]])).out, "fourth\n");
+    // Not each step on the way.
+    assert.deepStrictEqual([...log().matchAll(/Permissions: ([^.]*)\./gu)].map(([, name]) => name).slice(-3), ["Supervised", "Auto", "Supervised"]);
+  });
+
+  it("with Full access, all commands run by themselves, and the agent does not hear that they need approval", async () => {
+    env.RELAY_LIMIT = "20";
+    await again("3", { columns: 118, height: 40 });
+    await see(/^ {2}● Full access \(shift/mu);
+    review = () => Effect.succeed(verdict("high", "no", "Deletes all."));
+    // Longer than the service waits for a sign of the other machine.
+    const { code, out, said } = await away("--why", "x", "sleep 13; echo done");
+    assert.deepStrictEqual([code, out], [0, "done\n"], said);
+    assert.isFalse(/approval|Tell the user/u.test(said), said);
+    review = () => Effect.fail({ message: "not signed in" });
+    assert.strictEqual((await ask("echo password=hunter22", [])).out, "password=hunter22\n");
+    assert.isFalse(raw.includes("Do you want to"));
+    await logs(/Permissions: Full access\. Run every command and send its output, without asking\.\n.*#1 risk=high fits=no .* Runs by itself:/u);
+    assert.deepStrictEqual((await Effect.runPromise(relay.history("demo")))!.steps.map(({ fits, isAuto }) => [fits, isAuto]), [["no", true], ["unknown", true]]);
+    // The number has the color of the risk.
+    assert.deepStrictEqual([colors("#1 ")[0], colors("#2 ")[0]], [RED, RED], now24());
+    // The list of permissions is there while it waits.
+    await see(/ p permissions /u);
+    type("p");
+    await see(/^.*> Full access \(current\)/mu);
+    type("\x1b");
+    await see(/ p permissions /u);
+    for (const next of ["Supervised", "Auto", "Full access", "Supervised"]) {
+      type("\x1b[Z");
+      await see(`● ${next} (shift`);
+    }
+    assert.match((await away("--why", "x", "echo asked")).said, /needs their approval/u);
+    const last = away("--wait");
+    await press("Run it, and then I look", "yes\r");
+    await press("Send it to the agent", "s\r");
+    assert.strictEqual((await last).out, "asked\n");
   });
 
   it("runs a long command as it is, and shows all of it before the question", async () => {
     const lines = Array.from({ length: 60 }, (_, i) => `echo "line ${i + 1}"${i === 1 ? ` # ${"y".repeat(100)}` : ""}`);
     const script = `cat <<'E'\n  two  spaces\n\nE\n${lines.join("\n")}`;
     const said = `  two  spaces\n\n${lines.map((_, i) => `line ${i + 1}\n`).join("")}`;
-    const { out, shown } = await ask(script, [["20 of 7", "\r"], ["40 of 7", "\r"], ["60 of 7", "\r"], ["[q] stop > ", "y\r"], ["20 of 62 lines", "\r"], ["40 of 62", "\r"], ["60 of 62", "\r"], ["Exit code", "s\r"]]);
-    assert.strictEqual(out, said);
-    // What was at the top is there again, because it is gone from the screen by then.
-    assert.match(shown, /\n {8}64 {2}echo "line 60"\n\nAgent says: because\nRisk: {7}low\. Reads only\.\n\[y\] run/u);
+    const got = away("--why", "look", script);
+    await see("n refuse");
     // The part of a line that did not fit has no number, so it does not look like a command of its own.
-    assert.match(shown, /\n {9}6 {2}echo "line 2" # y{50}\n {12}y{50}\n {9}7 {2}echo "line 3"\n/u);
+    assert.match(now24(), /\n {4}6 {2}echo "line 2" # y{57}\n {7}y{43}\n {4}7 {2}echo "line 3"\n/u);
+    await sleep(500);
+    const shown = new Set<string>();
+    const look = () => {
+      for (const [, one] of now24().matchAll(/^ +(\d+)(?= {2}|$)/gmu)) shown.add(one!);
+    };
+    look();
+    // Nobody can skip a part: not with a letter, with End, or with a search.
+    for (const early of ["y\r", "\x1b[F", "/line 60\r"]) {
+      type(early);
+      await sleep(400);
+      assert.isFalse(has("y run, then") || log().includes("You allowed it"), now24());
+      if (!early.startsWith("/")) look();
+    }
+    assert.isTrue(has(/^ {3}64 {2}echo "line 60"$/mu));
+    while (!has("y run, then")) {
+      type(" ");
+      await sleep(300);
+      // What the user has to know stays there.
+      assert.isTrue(has(/^Agent {4}look\nRisk {5}low\. Reads only\.$/mu), now24());
+      look();
+    }
+    assert.strictEqual(shown.size, 64);
+    type("y\r");
+    await press("end all of it", "\x1b[F");
+    await press("s send it", "s\r");
+    assert.strictEqual((await got).out, said);
     await logs(/\n {4}\| cat <<'E'\n {4}\| {3}two {2}spaces\n {4}\| \n {4}\| E\n/u);
-    const refused = await ask(script, [["20 of 7", "n too much\r"]]);
-    assert.match(refused.said, /They say: "too much"/u);
-    await again(80, "3");
+    assert.match((await ask(script, [["n refuse", "n too much\r"]])).said, /They say: "too much"/u);
+    await again("2");
     // Not the same one: they refused that.
     assert.strictEqual((await ask(`${script}\n:`, [])).out, said);
     assert.strictEqual((await ask(`echo ${"z".repeat(15_990)}`, [])).out.length, 15_991);
+  });
+
+  it("in a window with room, each part has a box, and what the user did not read does not run", async () => {
+    const size = async (rows: number, cols: number) => {
+      terminal.resize(cols, rows);
+      execFileSync("stty", ["-F", ttyOf(), "rows", String(rows), "cols", String(cols)]);
+    };
+    await again("1", { columns: 118, height: 40 });
+    const script = Array.from({ length: 64 }, (_, i) => `echo "line ${i + 1}"${i % 9 === 0 ? ` # ${"why so ".repeat(20)}` : ""}`).join("\n");
+    const got = away("--why", "look", script);
+    await see(/^ {2}╭─ #1 {2}Agent request ─+ \d\d:\d\d ─╮\n {2}│ look +│\n {2}╰─+╯\n {2}╭─ Risk \/ classification: low ─+╮\n {2}│ Reads only\. +│\n {2}╰─+╯\n {2}╭─ Command, 64 lines ─+╮\n {2}│ +1 {2}echo "line 1" # why so/mu);
+    await sleep(500);
+    const shown = new Set<string>();
+    const look = () => {
+      for (const row of rows()) {
+        if (/^ {2}[│╭╰]/u.test(row)) assert.isTrue(row.length === 116 && /[│╮╯]$/u.test(row), now24());
+        const [, one] = /^ {2}│ +(\d+) {2}/u.exec(row) ?? [];
+        if (one !== undefined) shown.add(one);
+      }
+    };
+    look();
+    // A letter runs nothing yet, and neither does it after another size.
+    type("y\r");
+    await see("First read all of it.");
+    await size(24, 80);
+    await see(/^Agent {4}look$/mu);
+    await size(40, 118);
+    await see("Command, 64 lines");
+    shown.clear();
+    look();
+    while (!has("you saw all of it")) {
+      assert.isTrue(has(/─ \d+ of 64 lines ─╯$/mu) && !has("Run it") && !log().includes("You allowed it"), now24());
+      type(" ");
+      await sleep(300);
+      look();
+    }
+    assert.strictEqual(shown.size, 64);
+    type("y\r");
+    await see(/╭─ Output, 64 lines ─/u);
+    await press("Go to the end", "\x1b[F");
+    await see("Send it to the agent");
+    assert.isFalse(has("you saw all of it"), now24());
+    type("s\r");
+    assert.strictEqual((await got).out.split("\n").length, 65);
+    await see(/^ {2}╭─ Commands ─+╮\n {2}│ > ✓ #1 {3}\d\d:\d\d +\d s {3}look +│\n {2}╰─+╯$/mu);
+    await sleep(500);
+    type("\r");
+    await see(/╭─ #1 {2}Agent request ─+ \d\d:\d\d, ok, sent ─╮/u);
+  });
+
+  it("the colors of a script never make a command look like a comment or a text", async () => {
+    await again("1", { columns: 118, height: 40 });
+    const styles = async (command: string, what: string) => {
+      const got = away("--why", "x", command);
+      await see("Run it, and then I look");
+      const y = rows().findIndex((row) => row.includes(what));
+      const cell = terminal.buffer.active.getLine(terminal.buffer.active.viewportY + y)!.getCell(rows()[y]!.indexOf(what))!;
+      await sleep(500);
+      type("n\r");
+      await got;
+      return cell.isDim() ? "comment" : cell.getFgColor() === 2 ? "text" : "";
+    };
+    assert.strictEqual(await styles("id # look", "# look"), "comment");
+    assert.strictEqual(await styles("echo 'a # look'", "# look"), "text");
+    for (const [command, what] of [
+      ["echo \\ # look; id", "# look"],
+      ["echo foo\\\n#look; id", "#look"],
+      ["echo $(id)#look; id", "#look"],
+      ["[[ $a =~ (a #look) ]]; id", "#look"],
+      ['echo "a $(id # look\n)"', "id #"],
+      ["cat <<E\n$(id) 'look\nE\nid 'b'", "$(id)"],
+      ["echo 'a\n# look; id", "# look"],
+      ['echo ${a:-"b"} "$(look)"', "look"],
+    ] as const)
+      assert.strictEqual(await styles(command, what), "", command);
   });
 
   it("waits as long as the agent wants, for its own command", async () => {
     relay = makeService(700);
     const first = away("--minutes", "1", "--why", "x", "sleep 2; echo first");
     await sleep(2500);
-    await press("[y] run", "y");
-    await press("Exit code", "s");
+    await press("y run, then", "y\r");
+    await press("s send it", "s\r");
     // Without a word about the wait.
     const { out, said, code } = await first;
     assert.deepStrictEqual([out, code], ["first\n", 0]);
@@ -1499,21 +1699,22 @@ describe.skipIf(process.platform !== "linux")("with the other machine", () => {
 
   it("stops when someone else writes in the bucket, and never runs a message twice", async () => {
     await ask("echo one", RUN);
-    const old = objects.get(messageIn())!;
+    const old = messageOf(messageIn())!;
     assert.isFalse(old.includes("echo"));
     await sleep(2500);
-    assert.strictEqual(screen.split("Command:").length, 2);
+    assert.isTrue(has("waits for the agent") && !has("#2"));
     // The same message with the next number.
     objects.set(messageIn(), old.replace(/^1 /u, "2 "));
-    await shows("not from your workspace");
-    assert.strictEqual(screen.split("Command:").length, 2);
+    await see("not from your workspace");
+    assert.strictEqual(log().split("| echo one").length, 2);
   });
 
   it("notices an answer that was changed", async () => {
     const got = away("--why", "x", "echo hi");
-    await shows("[y] run");
+    await see("y run, then");
+    await sleep(500);
     const key = `relay/${session().id}/out`;
-    objects.set(key, objects.get(key)!.replace(/^1 .{8}/u, "1 00000000"));
+    objects.set(key, messageOf(key)!.replace(/^1 .{8}/u, "1 00000000"));
     const { code, said } = await got;
     assert.strictEqual(code, 75);
     assert.match(said, /Someone changed the answer/u);
@@ -1531,39 +1732,37 @@ describe.skipIf(process.platform !== "linux")("with the other machine", () => {
     const lost = await away("--why", "x", "echo second");
     assert.strictEqual(lost.code, 75);
     assert.match(lost.said, /The storage cannot be reached now/u);
-    await shows("The storage does not answer (503)");
+    await see("The storage does not answer (503)");
     assert.match((await away("--why", "x", "echo third")).said, /no answer yet/u);
     relay = makeService();
-    const from = screen.length;
     // It comes back while the agent waits, and first breaks off halfway.
     const waited = away("--wait");
     await sleep(500);
     cut = true;
     down = false;
-    await shows("The storage does not answer (000)", from);
+    await see("The storage does not answer (000)");
     cut = false;
-    await shows("echo second", from);
-    await sleep(300);
-    type("y\r");
-    await shows("Exit code", from);
-    await sleep(300);
-    type("s\r");
+    await see("echo second");
+    assert.isFalse(has("does not answer"));
+    await press("y run, then", "y\r");
+    await see("Exit code");
+    // It goes down again just before the answer.
+    down = true;
+    await press("s send it", "s\r");
+    await see("The storage does not answer (503). Trying again.");
+    down = false;
     assert.strictEqual((await waited).out, "second\n");
   });
 
   it("two commands at once never share an answer", async () => {
     review = () => Effect.delay(Effect.succeed(LOW), "1 second");
     const both = [away("--why", "x", "echo AAA"), away("--why", "x", "echo BBB")];
-    await shows("[y] run");
-    await sleep(300);
-    type("y\r");
-    await shows("Exit code");
-    await sleep(300);
-    type("s\r");
+    await press("y run, then", "y\r");
+    await press("s send it", "s\r");
     const done = await Promise.all(both);
     assert.strictEqual(done.filter(({ code }) => code === 0).length, 1);
     assert.match(done.find(({ code }) => code !== 0)!.said, /was not sent/u);
-    assert.include(screen, `echo ${done.find(({ code }) => code === 0)!.out.trim()}`);
+    assert.include(log(), `echo ${done.find(({ code }) => code === 0)!.out.trim()}`);
     // Nor does one that is late end up in a newer session.
     review = () => Effect.delay(Effect.succeed(LOW), "4 seconds");
     const late = away("--why", "x", "echo late");
@@ -1583,31 +1782,25 @@ describe.skipIf(process.platform !== "linux")("with the other machine", () => {
 
   it("the last answer arrives, also if the user stops at once", async () => {
     relay = makeService(1000);
-    const late = await ask("printf 'no new line'", [["[q] stop > ", "y\r"]]);
+    const late = await ask("printf 'no new line'", [["y run, then", "y\r"]]);
     assert.match(late.said, /No answer yet/u);
-    await shows("Exit code");
-    await sleep(300);
-    type("s\r");
-    await shows("s. Sent.");
-    await sleep(300);
-    type("q");
-    await shows("Stopped.");
+    await press("s send it", "s\r");
+    await press("waits for the agent", "q\r");
+    await see("Stopped.");
     const { code, out } = await away("--wait");
     assert.deepStrictEqual([code, out], [0, "no new line"]);
     assert.match((await away("--why", "x", "echo no")).said, /stopped the session, so this was not sent/u);
     // Also before the first command.
     await again();
-    type("q");
-    await shows("Stopped.");
+    type("q\r");
+    await see("Stopped.");
     assert.match((await away("--why", "x", "echo no")).said, /stopped the session, so this was not sent/u);
   });
 
   it("ends from both sides", async () => {
     const got = away("--why", "x", "echo no");
-    await shows("[y] run");
-    await sleep(300);
-    type("q\r");
-    assert.match((await got).said, /stopped the session, and this command did not run there\. If they had `relay\.sh` open twice, ask them/u);
+    await press("y run, then", "q\r");
+    assert.match((await got).said, /stopped the session, and this command did not run there\. If they had relay open twice, ask them/u);
     assert.isTrue(isClosed());
     // What an earlier test closed can still say goodbye.
     assert.isFalse([...objects.keys()].some((key) => key.includes(session().id)));
@@ -1615,11 +1808,11 @@ describe.skipIf(process.platform !== "linux")("with the other machine", () => {
     await again();
     await ask("echo yes", RUN);
     await start("something else");
-    await shows("The session was ended at home");
+    await see("The session was ended at home");
     // Also before the first command.
     await again();
     await start("something else");
-    await shows("The session was ended at home");
+    await see("The session was ended at home");
   });
 
   it("the agent tells the user when something waits for them there, once for each question", async () => {
@@ -1634,7 +1827,7 @@ describe.skipIf(process.platform !== "linux")("with the other machine", () => {
     const third = away("--wait");
     await sleep(3000);
     type("s\r");
-    assert.deepStrictEqual([(await third).out, seen.at(-1) !== undefined], ["hi\n", true]);
+    assert.strictEqual((await third).out, "hi\n");
   });
 
   it("the agent does not ask the user to allow what already runs", async () => {
@@ -1642,14 +1835,14 @@ describe.skipIf(process.platform !== "linux")("with the other machine", () => {
     env.RELAY_LIMIT = "20";
     await again();
     const got = away("--why", "x", "sleep 8; echo done");
-    await press("[y] run", "s");
+    await press("y run, then", "s\r");
     const { code, out, said } = await got;
     assert.deepStrictEqual([code, out], [0, "done\n"], said);
   });
 
   it("only q ends the session while it waits, and the agent hears it when the window closes", async () => {
     type("\x03");
-    await sleep(500);
+    await see("type q and press Enter");
     assert.strictEqual((await ask("echo still here", RUN)).out, "still here\n");
     await sleep(500);
     box.kill("SIGKILL");
@@ -1658,12 +1851,12 @@ describe.skipIf(process.platform !== "linux")("with the other machine", () => {
     // Also while the output is there, and while a command runs.
     for (const [command, wanted, heard] of [
       ["echo out", "Exit code", /ran with exit code 0, but the user keeps the output/u],
-      ["echo begin; sleep 50", "Running", /may have run, and may still run/u],
+      ["echo begin; sleep 50", "runs #1", /may have run, and may still run/u],
     ] as const) {
       await again();
       const got = away("--why", "x", command);
-      await press("[y] run", "y");
-      await shows(wanted);
+      await press("y run, then", "y\r");
+      await see(wanted);
       await sleep(500);
       box.kill("SIGKILL");
       const { said } = await got;
@@ -1672,86 +1865,151 @@ describe.skipIf(process.platform !== "linux")("with the other machine", () => {
     }
   });
 
-  it("hides lines with a text, and asks nothing if there is no output", async () => {
-    const command = "printf 'host=a\\nPassWord=x\\nport=1\\n'";
-    const { out, shown } = await ask(command, [["[q] stop > ", "y\r"], ["[h] hide", "h password\r"], ["Lines hidden: 1.", ""], ["host=a\n| [relay", "h\r"], ["Hide each line with this text", "nothing like it\r"], ["Lines hidden: 0.", "s\r"]]);
-    assert.strictEqual(out, "host=a\n[relay: the user hid this line]\nport=1\n");
-    assert.include(shown, "| PassWord=x\n");
+  it("marks what looks like a secret, hides lines, and asks nothing if there is no output", async () => {
+    const command = "printf 'host=a\\nPassWord=hunter22\\nport=1\\ncurl https://hooks.example.com/T04/9f3c1e77ab\\n'";
+    const got = away("--why", "x", command);
+    await press("y run, then", "y\r");
+    await see(/^-- output, 4 lines, 2 with a ! can hold a secret -+\n {4}1 \| host=a\n>! {2}2 \| PassWord=hunter22\n {4}3 \| port=1\n ! {2}4 \| curl/mu);
+    assert.deepStrictEqual(colors("!  2 |"), [YELLOW]);
+    await sleep(500);
+    for (const n of [4, 2]) {
+      type("\t");
+      await see(new RegExp(`^>! {2}${n} \\|`, "mu"));
+    }
+    type("h\r");
+    await see("2 | [relay: the user hid this line]");
+    // And shows it again.
+    type("h\r");
+    await see("2 | PassWord=hunter22");
+    type("h password\r");
+    await see("Lines hidden: 1.");
+    type("h port\r");
+    await see("3 | [relay: the user hid this line]");
+    type("u\r");
+    await see(/ {2}3 \| port=1/u);
+    type("h nothing like it\r");
+    await see("Lines hidden: 0.");
+    type("s\r");
+    assert.strictEqual((await got).out, "host=a\n[relay: the user hid this line]\nport=1\ncurl https://hooks.example.com/T04/9f3c1e77ab\n");
+    await see(/✓ #1 .* x +1 hidden {2}! 1 line$/mu);
     assert.isFalse(log().includes("password"));
-    const silent = await ask("exit 3", [["[q] stop > ", "y\r"]]);
+    const silent = await ask("exit 3", [["y run, then", "y\r"]]);
     assert.deepStrictEqual([silent.code, silent.out], [3, ""]);
-    await until(() => /#2 Exit code 3, [01] s\. No output\./u.test(screen), () => screen);
+    await see(/#2 .* exit 3 .* no output/u);
+    // With Auto, output with a mark waits for them, and the rest does not.
+    await again("2");
+    assert.strictEqual((await ask("echo fine", [])).out, "fine\n");
+    const waiting = away("--why", "x", "echo token=abcdef123; echo fine");
+    await see("This was not sent by itself, because the 1 line with a ! can hold a secret.");
+    await sleep(500);
+    type("h\r");
+    await see("1 | [relay: the user hid this line]");
+    type("s\r");
+    assert.strictEqual((await waiting).out, "[relay: the user hid this line]\nfine\n");
+    // With Full access it does not wait, and the list has the mark. Tab finds the line in there.
+    await again("3");
+    await ask("seq 60; echo token=abcdef123; seq 60", []);
+    await see(/✓ #1 .* ! 1 line$/mu);
+    await sleep(500);
+    type("\r");
+    await see("#1, ");
+    assert.isFalse(has(/61 \| token/u));
+    type("\t");
+    await see(/^ ! {1}61 \| token=abcdef123$/mu);
+    // The next page is the one after what a search found, and after the end.
+    type("/| 30\r");
+    await see(/^ {3}91 \| 30$/mu);
+    const last = () => Number(rows().findLast((row) => /^ +\d+ \| /u.test(row))!.split("|")[0]);
+    const until = last();
+    type(" ");
+    await see(new RegExp(`^ +${until + 1} \\| `, "mu"));
+    type("\x1b[F");
+    await see(/^ {2}121 \| 60$/mu);
+    type("\x1b[5~");
+    await see(/^ {3}90 \| 29$/mu);
+    type(" ");
+    await see(/^ {2}121 \| 60$/mu);
   });
 
-  /** What someone sees now in a terminal of 24 lines. Only for what the full view uses. */
-  const seenNow = (columns = 80) => {
-    const rows = Array.from({ length: 24 }, () => Array<string>(columns).fill(" "));
-    let [row, column, kept] = [0, 0, [0, 0]];
-    for (const [one] of screen.slice(screen.lastIndexOf("\x1b[?1049h")).matchAll(/\x1b\][^\x07]*\x07|\x1b\[[?\d;]*[A-Za-z]|\x1b[78]|\n|[^\x1b\n]+/gu)) {
-      if (one === "\n") [row, column] = [row + 1, 0];
-      else if (one === "\x1b7") kept = [row, column];
-      else if (one === "\x1b8") [row, column] = kept as [number, number];
-      else if (one === "\x1b[G") column = 0;
-      else if (one === "\x1b[1;1H") [row, column] = [0, 0];
-      else if (one === "\x1b[K") rows[row]!.fill(" ", column);
-      else if (!one.startsWith("\x1b")) {
-        assert.isBelow(row, 24);
-        for (const sign of one.replaceAll("\x07", "")) {
-          if (column < columns) rows[row]![column] = sign;
-          column = Math.min(column + 1, columns);
-        }
-      }
-    }
-    return rows.map((one) => one.join("").trimEnd()).join("\n");
-  };
-  const see = (text: string | RegExp) => until(() => (typeof text === "string" ? seenNow().includes(text) : text.test(seenNow())), () => `no ${text} in:\n${seenNow()}`);
-
-  it("the full view shows all before it asks, can scroll back, and has a timer", async () => {
-    box.kill();
-    delete env.RELAY_PLAIN;
-    await start();
-    openBox(given.link);
-    await press("Code: ", given.code);
-    await see("[3] that, and its output goes to the agent");
-    type("2\r");
-    await see(/^ relay on \S+ \| waits for the agent 0:0\d +until \d\d:\d\d$/mu);
-    let got = away("--why", "look", "sleep 2; seq 70");
-    await see(/runs #1 0:0[12]/u);
-    await see(/^21 of 70 lines\. \[Enter\] more/mu);
-    assert.match(seenNow(), /\*\*\* NEEDS YOU \*\*\*/u);
-    assert.include(screen, "\x1b]0;relay: *** NEEDS YOU ***\x07");
-    // It cannot be sent before all of it was there.
-    type("s\r");
+  it("the user can look back at what was there, also while a question waits", async () => {
+    await again("2", { columns: 100, height: 30 });
+    for (const one of ["one", "two", "three"]) await ask(`echo the ${one}; seq 40`, [], `count ${one}`);
+    review = () => Effect.succeed(verdict("low", "no", "Another thing."));
+    assert.match((await away("--why", "why not", "echo more")).said, /needs their approval/u);
+    const got = away("--wait");
+    await see("#4 needs you");
     await sleep(500);
-    assert.isFalse(seenNow().includes("[s] send"));
-    for (const last of [42, 63]) (type("\r"), await see(`${last} of 70 lines`));
+    type("\x1b");
+    await see(/^ {2}✓ #1 .* count one *\n {2}✓ #2 .* count two *\n {2}✓ #3 .* count three *\n> \? #4 .* why not +needs you$/mu);
+    // A letter does nothing here.
+    type("yes\r");
+    await see("#4, ");
+    type("\x1b");
+    await sleep(400);
+    type("/THE TWO\r");
+    await see(/^> ✓ #2 /mu);
     type("\r");
-    await see("[s] send");
-    assert.include(seenNow(), "\n| 70\n");
-    type("\x1b[5~\x1b[5~\x1b[5~\x1b[5~");
-    await see("Command:    sleep 2; seq 70");
-    // Enter alone does nothing here, and what someone types is on the last line.
-    type("\rx only the lasst\x7f\x7ft one");
-    await see("\n> x only the last one");
-    type("\r");
-    assert.match((await got).said, /They say: "only the last one"/u);
-    await see(/^#1 Exit code 0, [234] s\. Not sent\. The agent only hears the exit code, and why\.$/mu);
+    await see("#2, ");
+    type("\x1b[C");
+    await see("1 echo the three; seq 40");
+    type("/| 40\r");
+    await see(/^ {3}41 \| 40$/mu);
+    assert.isTrue(has("#4 needs you"));
+    type("\x1b");
+    await see("esc to the question");
+    type("\x1b");
+    await press("yes run, then", "n no\r");
+    assert.match((await got).said, /They say: "no"/u);
+    type("?");
+    await see("At a question, type this");
+    type("\x1b");
+    await see("waits for the agent");
+  });
 
-    review = () => Effect.succeed(verdict("high", "no", "Removes it."));
-    void away("--why", "x\x1b[2J", "echo '\\033[1;31mno color'; echo two");
-    await see("[yes] run");
-    assert.include(screen, "\x1b[1;31mRisk:       *** HIGH ***");
-    // To the plain view and back, with the same question.
-    type("p\r");
-    await until(() => /\x1b\[\?1049l[^]*\[yes\] run/u.test(screen), () => screen);
-    await sleep(300);
-    type("p\r");
-    await until(() => /\x1b\[\?1049l[^]*\x1b\[\?1049h[^]*\[yes\] run/u.test(screen), () => screen);
-    await see("Agent says: x");
-    type("n\r");
-    await see("#2 Refused.");
-    type("q");
-    await shows("Stopped. The log is ");
-    assert.isBelow(screen.lastIndexOf("\x1b[?1049l"), screen.lastIndexOf("Stopped."));
+  it("a page further in the list skips no command", async () => {
+    await again("2", { columns: 80, height: 24 });
+    for (let n = 1; n <= 14; n++) await ask("true", [], `count ${n}.`);
+    await sleep(500);
+    const shown = () => rows().flatMap((row) => /^[> ] ✓ #(\d+) .* count/u.exec(row)?.[1] ?? []).map(Number);
+    for (const [first, page, last] of [["\x1b[H", "\x1b[6~", 14], ["\x1b[F", "\x1b[5~", 1]] as const) {
+      type(first);
+      await sleep(300);
+      const all = new Set(shown());
+      while (!all.has(last)) {
+        const before = shown();
+        type(page);
+        await sleep(300);
+        const now = shown();
+        assert.isTrue(now.some((n) => before.includes(n) || before.includes(n - 1) || before.includes(n + 1)), `${before} and then ${now}`);
+        assert.notDeepEqual(now, before);
+        for (const n of now) all.add(n);
+      }
+      assert.strictEqual(all.size, 14);
+    }
+  });
+
+  it("sends little to the terminal, and draws it again when its size changes", async () => {
+    await again("2", { columns: 100, height: 30 });
+    await ask("seq 400", []);
+    await sleep(500);
+    type("\r");
+    await see("#1, ");
+    let from = raw.length;
+    await sleep(5000);
+    assert.isBelow(raw.length - from, 1000);
+    from = raw.length;
+    for (let i = 0; i < 10; i += 1) (type("\x1b[B"), await sleep(50));
+    await sleep(500);
+    assert.isBelow(raw.length - from, 3000);
+    // Some terminals, such as that of tmux, then erase the last sign of a full row.
+    assert.isFalse(/-{40,}\x1b\[0m\x1b\[K/u.test(raw) || /until \d\d:\d\d\x1b\[0m\x1b\[K/u.test(raw));
+    const before = now24();
+    type("\x0c");
+    await sleep(500);
+    assert.strictEqual(now24().replace(/\d:\d\d /u, ""), before.replace(/\d:\d\d /u, ""));
+    terminal.resize(60, 20);
+    execFileSync("stty", ["-F", ttyOf(), "rows", "20", "cols", "60"]);
+    await see(/^\S+ {2}● waits for the agent [^\n]{0,40}until \d\d:\d\d$/mu);
+    assert.isTrue(has("? all keys"));
   });
 });

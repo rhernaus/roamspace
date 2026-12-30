@@ -56,7 +56,7 @@ everything in `~/.roamspace/storage`. The saves in it are encrypted.
 | **You need** | Nothing else for one machine. For more, Tailscale on all of them, with [HTTPS](https://tailscale.com/docs/how-to/set-up-https-certificates) | An account with a provider, or your own S3 server |
 | **While it is off** | Running work goes on. Saves, starts and moves wait | The same |
 | **If that machine breaks** | You need [a second copy](#a-second-copy), or all saves are gone | The saves are safe |
-| **Rented machines and `relay.sh`** | Only [with an address on the internet](#an-address-on-the-internet), or on your tailnet | They work |
+| **Rented machines and `roamspace relay`** | Only [with an address on the internet](#an-address-on-the-internet), or on your tailnet | They work |
 
 How large is it? Look with `du -sh ~/.roamspace/storage`. [Which old saves stay](#delete-old-saves) is your choice.
 
@@ -98,7 +98,7 @@ It first copies everything, while your work goes on. Then it says which workspac
 only copies what is new, asks you, and tells your other machines.
 
 **Was one of them off?** It starts nothing until you run `roamspace machine add` for it. Once all machines know the new place, you can
-delete the old one. The command says where it is. A `relay.sh` that runs has to be started again.
+delete the old one. The command says where it is. A session of `roamspace relay` has to be started again.
 
 ### An address on the internet
 
@@ -625,10 +625,10 @@ If you make it stricter, it stays like that. Google's own rule `default-allow-ss
 For a machine that your workspace cannot reach, such as a server behind a jump host. Agents ask for one command at a
 time. A second AI compares it with what you asked in the chat.
 
-![Seven steps: the agent asks roamspace for one command. roamspace uploads it to your storage, with what a second AI says about it. relay.sh, which you started on the other machine, fetches it. It runs if you asked for it, or if you allow it. relay.sh sends the output, by itself or if you say so. roamspace reads the answer, and tells the agent.](images/relay.svg)
+![Seven steps: the agent asks roamspace for one command. roamspace uploads it to your storage, with what a second AI says about it. The relay program, which you started on the other machine, fetches it. It runs if you asked for it, or if you allow it. The relay program sends the output, by itself or if you say so. roamspace reads the answer, and tells the agent.](images/relay.svg)
 
-Is the network not yours? Then first show [`relay.sh`](https://github.com/rhernaus/roamspace/blob/main/relay.sh) to whoever manages it: one file of about 470 lines,
-without installation or root. What you send goes to your storage and to the provider of your agent.
+Is the network not yours? Then first [show whoever manages it](#for-whoever-manages-that-network) what runs there. What you send goes to your
+storage and to the provider of your agent.
 
 1. **Start** on the machine that runs the workspace, in your own words, without accents:
 
@@ -636,55 +636,88 @@ without installation or root. What you send goes to your storage and to the prov
    roamspace relay demo "Find out why the disk is full. Change nothing yet."
    ```
 
-2. **Paste** the line that this shows on the other machine. It gets `relay.sh` from your storage, checks it, and starts it. Then **type**
+2. **Paste** the line that this shows on the other machine. It gets a program of 1.3 MB from your storage, checks it, and starts it. Then **type**
    the code, such as `ABCDE-FGHJK`. It works once, within 30 minutes. The first machine then says that you are connected.
 
-3. **Choose** there what may happen without you:
+3. **Choose** the permissions there, with Up, Down and Enter. The names are those of T3 Code:
 
-   ```text
-   [1] nothing
-   [2] what I asked for runs, and I look at the output
-   [3] that, and its output goes to the agent
-   ```
+   | Permissions | What the relay does |
+   | --- | --- |
+   | **Supervised** | Asks before each command, and before its output is sent |
+   | **Auto** | Runs what you asked for. Sends its output if no secret is seen in it. Asks otherwise |
+   | **Full access** | Runs every command and sends its output, without asking |
+
+   Shift+Tab goes to the next one, at any time. The new permissions count once you have not pressed it for 1.5 seconds. `p` shows this list again
+   while it waits.
 
 4. **Tell** an agent in `demo` what you want done there. It knows `away --relay`.
 
-**What you did not ask for always needs your approval**, whatever you chose. The other machine then beeps, and shows this:
+While it waits or runs something, you see one line for each command, and the chosen one below it. A `!` is at output that can hold a
+secret, and a red or yellow number is a command with a high or medium risk:
 
 ```text
- relay on box01 | *** NEEDS YOU *** 0:24                  until 19:33
-
----- #8, 11:42 ----------------------------------------
-This needs your approval, because it may not be what you asked for.
-Agent says: free up space
-Risk:       *** HIGH *** This is not what you asked for. This empties the log.
-Command:    truncate -s 0 /var/log/shop/debug.log
-
-[yes] run, then I look   [n] refuse, or n and why   [q] stop
-> n first make a copy
+box01  ● runs #4 0:05                                                Auto, until 19:33
+You asked  Find out why the disk is full. Change nothing yet.
+  ✓ #1   11:40   0 s   see which disk is full
+  ✗ #2   11:41   2 s   look for large logs                                    exit 1
+-- since you last pressed a key, 11:41 --
+  ✓ #3   11:52   1 s   read the settings of the shop                        ! 1 line
+> ● #4   11:53         count the old logs                                  runs 0:05
 ```
+
+**What you did not ask for needs your approval**, unless you gave Full access. The other machine then beeps, and shows this:
+
+```text
+  box01   #8 needs you  0:24                                          until 19:33
+
+  ╭─ #8  Agent request ─────────────────────────────────────────────────── 11:58 ─╮
+  │ free up space                                                                 │
+  ╰───────────────────────────────────────────────────────────────────────────────╯
+  ╭─ Risk / classification: HIGH ─────────────────────────────────────────────────╮
+  │ This is not what you asked for. This empties the log.                         │
+  ╰───────────────────────────────────────────────────────────────────────────────╯
+  ╭─ Command, 1 line ─────────────────────────────────────────────────────────────╮
+  │     1  truncate -s 0 /var/log/shop/debug.log                                  │
+  ╰─────────────────────────────────────────────────────────── you saw all of it ─╯
+
+  ╭─ Do you want to run this? ────────────────────────────────────────────────────╮
+  │ This needs your approval, because it may not be what you asked for.           │
+  │                                                                               │
+  │ yes    Run it, and then I look at the output                                  │
+  │ n      Refuse it. Write why behind it, and the agent hears that               │
+  │                                                                               │
+  │ > n first make a copy                                                         │
+  ╰───────────────────────────────────────────────────────────────────────────────╯
+  ● Auto (shift+tab changes the permissions)
+```
+
+In a window of less than 34 rows or 80 columns, there are no boxes, so that a script has more room.
 
 You do not have to watch it. If a question there is open for 20 seconds, the agent tells you in the chat, also when it
 is about output.
 
 | Type, and press Enter | What it does |
 | --- | --- |
-| `y`, or `yes` if the risk is high or unknown, or if it waited for more than 15 minutes | Runs it, and shows you the output |
+| `y`, or `yes` if the risk is high or unknown, or if it waited for more than 15 minutes | Runs it, and shows you the output. Only once you have seen all of the command |
 | `s`, at a command | Runs it, and sends the output before you look |
 | `s`, at the output | Sends it. Look for passwords and personal data first |
-| `h`, or `h password` | Hides each line with that text, and shows you the output again |
+| `h`, or `h password` | Hides the chosen line or shows it again, or hides each line with that text. `u` undoes it |
 | `x`, or `x only the last 20 lines please` | Keeps the output. The agent only hears the exit code, and why |
 | `n`, or `n first make a copy` | Refuses it. The agent hears why |
-| Only Enter | Shows the next page. It never runs or sends anything |
-| `a`, at long output | Goes to the end of it |
+| `/disk` | Searches in what is there. In the list, it searches all commands and their output |
+| `q`, while it waits, or at the question about a command | Ends the session |
 
 | Press | What it does |
 | --- | --- |
-| Up, Down, Page Up and Page Down | Look back at what was there |
-| `c`, while it waits | Lets you choose again what may happen without you |
-| `p`, while it waits, or `p` and Enter at a question | Goes to the plain view, and back. That only prints lines, for a terminal that is slow or shows the other one badly. To start with it, first run `export RELAY_PLAIN=1` there |
-| Ctrl-C, while a command runs | Ends the command. From then on, everything needs your approval |
-| `q`, while it waits, or `q` and Enter at the question about a command | Ends the session |
+| Space | Shows the next page. Only Enter does that too, and it never runs or sends anything |
+| Up, Down, Page Up, Page Down, Home and End | Choose a line, or look around |
+| Tab, at output | Goes to the next line with a `!`. The first one on the screen is already chosen |
+| Enter, in the list | Opens a command, with all its output. Left and Right go to the one before and after it |
+| Esc | Goes back. At a question, you can look at the list first, and go back to the question |
+| Shift+Tab | Goes to the next permissions, for the next commands. A question that is there stays |
+| `p`, in the list while it waits | Shows all permissions |
+| Ctrl-C, while a command runs | Ends the command. From then on, the permissions are Supervised |
+| `?` | Shows all keys |
 
 `roamspace relay demo` shows what was asked, what the second AI said, and what you decided.
 
@@ -692,22 +725,38 @@ is about output.
   what you gave to `roamspace relay`. The last words count most. "Yes" agrees to what the agent proposed right before
   it, once, and to no more. Your answer on a question card counts too, and the question on it counts as the agent's
   words.
-- **A command that you asked for also runs by itself if its risk is high.** Is that not what you want? Choose `1`.
+- **A command that you asked for also runs by itself if its risk is high.** Is that not what you want? Choose **Supervised**.
+- **With Full access, nobody looks before a command runs.** An agent that makes a mistake, or that a text misled, can do all that your account can do there, and
+  what it prints goes to the agent. The second AI still says what it thinks of each command, but stops none.
 - **The second AI can be wrong**, and it never sees output. It is Claude Code in the workspace, with your sign-in.
-  Without a sign-in, everything needs your approval.
-- **If output goes to the agent by itself**, so does a password in it.
+  Without a sign-in, everything needs your approval, except with Full access.
+- **With Auto, output with a `!` waits for you.** That mark is a guess: it misses some secrets, and those go to the agent. With Full access, all output goes.
 - **A command has no terminal**, so `sudo` works only without a password. It ends after 120 seconds. For more, first run
   `export RELAY_LIMIT=600` there. The first 50,000 bytes of output are kept.
 - **Behind a web proxy**, first run `export https_proxy=http://proxy:3128` there. The
-  line gets `relay.sh` from your storage, so that machine needs to reach nothing else.
-- **If your connection breaks**, your login on the jump host can go on, and so do `relay.sh` and the command. Look there
+  line gets the program from your storage, so that machine needs to reach nothing else.
+- **"Permission denied"** after you paste the line means that programs may not start in that folder. Go to another one, and paste it again.
+- **If your connection breaks**, your login on the jump host can go on, and so do the session and the command. Look there
   first. Is `tmux` on the other machine? Start it before you paste the line. Then you can always come back, with `tmux attach`.
 - **The session ends** after 8 hours, when you start another one, and when the workspace stops, starts again or moves.
-- **The other machine** needs HTTPS to your [storage](#your-own-storage), bash 4.4, curl and openssl 1.1.1. It is tested on Rocky Linux 8 and
+- **The other machine** needs HTTPS to your [storage](#your-own-storage), an x64 processor, bash and curl. It is tested on Rocky Linux 8 and
   Debian 12. It keeps a log in `~/relay.log`, or where `RELAY_LOG` says: every command, why it ran, and who allowed it.
   The output is not in it.
 
 [How it keeps that safe](how-it-works.md#commands-where-only-you-can-log-in)
+
+### For whoever manages that network
+
+- **What it is:** one program, `roamspace-relay`, that a user starts in a terminal. It installs nothing, needs no root, and ends with the terminal.
+- **What it does:** it reads commands from one HTTPS address, which it shows first, and writes the answers there, with the `curl` of that machine.
+  The commands run with `bash`, with the rights of that user. Its log has each command, and who allowed it.
+- **Its source** is in [`relay/`](https://github.com/rhernaus/roamspace/tree/main/relay): about 2,600 lines of Go, and one module of the Go project itself for the terminal.
+- **To check it,** build it from the source of the same version, with [Go](https://go.dev/doc/install). The checksum has to be the one in the line that the user pastes:
+
+  ```sh
+  git clone --branch v<version> https://github.com/rhernaus/roamspace && cd roamspace/relay
+  CGO_ENABLED=0 go build -trimpath -buildvcs=false -ldflags="-s -w" -o roamspace-relay . && sha256sum roamspace-relay
+  ```
 
 ## Other agents and accounts
 

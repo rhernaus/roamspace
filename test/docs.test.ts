@@ -216,7 +216,7 @@ it("the headings that messages of released versions name are still in the guide"
 });
 
 it("each link to a file or a heading leads somewhere, also those that the programs show", () => {
-  const programs = ["relay.sh", ...["src", "image"].flatMap((folder) => fs.readdirSync(folder).map((name) => `${folder}/${name}`))].filter((file) => !DOCS.includes(file) && fs.statSync(file).isFile());
+  const programs = [...["src", "image", "relay"].flatMap((folder) => fs.readdirSync(folder).map((name) => `${folder}/${name}`))].filter((file) => !DOCS.includes(file) && fs.statSync(file).isFile());
   assert.deepStrictEqual(DOCS.flatMap((file) => brokenLinks(file, read(file))), []);
   assert.deepStrictEqual(programs.flatMap((file) => brokenLinks(file, [...read(file).matchAll(HERE)].join("\n"))), []);
 });
