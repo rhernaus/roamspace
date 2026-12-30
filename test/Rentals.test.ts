@@ -124,6 +124,28 @@ type World = Effect.Success<typeof makeWorld>;
 const withWorld = <E>(test: (world: World) => Effect.Effect<void, E, FileSystem.FileSystem>) =>
   Effect.scoped(Effect.flatMap(makeWorld, test)).pipe(Effect.provide(NodeServices.layer));
 
+it.effect("a machine takes commands as soon as it answers, and not only when the service looks again", () =>
+  withWorld((world) =>
+    Effect.gen(function* () {
+      // The service does nothing here.
+      Object.assign(world.ports.files, { current: world.files.current });
+      assert.strictEqual(yield* world.rent, "Success");
+      assert.isTrue(yield* world.goesThere());
+    }),
+  ),
+);
+
+it.effect("a machine takes no commands of a workspace that left meanwhile", () =>
+  withWorld((world) =>
+    Effect.gen(function* () {
+      Object.assign(world.ports.files, { current: world.files.current });
+      world.record = { state: "active", workspace: "w1", machine: "elsewhere" };
+      assert.strictEqual(yield* world.rent, "Failure");
+      assert.isFalse(yield* world.goesThere());
+    }),
+  ),
+);
+
 it.effect("a rented machine takes commands as long as someone uses it", () =>
   withWorld(({ machines, file, tend, rent, goesThere, use }) =>
     Effect.gen(function* () {

@@ -252,6 +252,9 @@ describe.skipIf(RESTIC === undefined)("restic", () => {
     const all = await weigh(NodePath.join(root, "nothing"));
     const bytes = ["old", "same", "text", "comes back", "of the save", "of the save"].join("").length;
     assert.strictEqual(all, bytes + before.length * 4096);
+    // The save says about the same, without a look at the disk: with each hard link, and without the symbolic one.
+    assert.strictEqual(await Effect.runPromise(saves.most("w5", old)), all + "same".length - 4096);
+    assert.isUndefined(await Effect.runPromise(saves.most("w5", "f".repeat(64)).pipe(Effect.orElseSucceed(() => undefined))));
     assert.strictEqual(await weigh(disk), all - bytes);
 
     // Only its text differs, and nothing else shows that.

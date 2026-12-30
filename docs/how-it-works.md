@@ -165,7 +165,8 @@ again.
   you [go back to an older save](#going-back-to-an-older-save). The old copy itself does not change. It goes with the first save after the
   return, unless it has work that is in no save.
 - **restic reads all of the old copy to compare it.** So over a fast network, a return takes about as long as a first move.
-- **The check before a move compares in the same way,** so it asks for room only for what differs.
+- **The check before a move is quick if there is room for the whole workspace.** If not, it compares in the same way, so it asks for room only for
+  what differs.
 
 ## Extra machines
 

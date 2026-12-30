@@ -88,6 +88,11 @@ export class WorkspaceSaves extends Context.Service<
       file: string | ReadonlyArray<string> | null,
       directory: string,
     ) => Effect.Effect<number, SaveError>;
+    /**
+     * How much room all of a save needs, whatever is there already. That is quick: the save tells it. It counts each hard link as a file,
+     * and symbolic links not at all, because they need almost nothing. Undefined if the save does not tell.
+     */
+    readonly most: (workspace: string, snapshot: string) => Effect.Effect<number | undefined, SaveError>;
     /** Puts one file or folder of a save in `directory`, which is empty, under its own name. Several come with the folders above them. */
     readonly bring: (
       workspace: string,
@@ -170,6 +175,8 @@ const MOST_REPACKED = "500M";
 export const CHECK_PARTS = 26;
 /** Each save has about 800 characters in the list, and without thinning there are 100,000 in a year. */
 const LONGEST_LIST = 400_000_000;
+/** What a file or folder needs beside its contents, in bytes. */
+export const ENTRY = 4096;
 /** In what restic takes for a pattern. */
 const escape = (file: string) => file.replace(/[\\*?[]/gu, "\\$&");
 /** Where a save has a file of the workspace. Undefined if it cannot have it. */
@@ -217,7 +224,15 @@ const Listed = Schema.Struct({
   id: Schema.String,
   time: Schema.optionalKey(Schema.String),
   tags: Schema.optionalKey(Schema.NullOr(Schema.Array(Schema.String))),
-  summary: Schema.optionalKey(Schema.Struct({ total_bytes_processed: Schema.optionalKey(Schema.Number) })),
+  summary: Schema.optionalKey(
+    Schema.Struct({
+      total_bytes_processed: Schema.optionalKey(Schema.Number),
+      total_files_processed: Schema.optionalKey(Schema.Number),
+      dirs_new: Schema.optionalKey(Schema.Number),
+      dirs_changed: Schema.optionalKey(Schema.Number),
+      dirs_unmodified: Schema.optionalKey(Schema.Number),
+    }),
+  ),
 });
 const snapshotList = Schema.decodeUnknownEffect(Schema.fromJsonString(Schema.Array(Listed)));
 /** What `backup` and `restore` say on the way, from 0 to 1. A backup does not know how much there is. Undefined for any other line. */
@@ -570,9 +585,14 @@ const make = Effect.fn("WorkspaceSaves.make")(function* (options: {
       const output = yield* restic(operation, { workspace }, args, { timeout: file === null ? "12 hours" : "30 minutes", asRoot: save.whole });
       const { total_bytes = 0, total_files = 0, files_skipped = 0 } = yield* parse(operation, restored(output.trim().split("\n").at(-1)));
       // An empty file takes room too, and one that is the same gets its rights and dates again, which a snapshot then no longer shares.
-      return total_bytes + (total_files + files_skipped) * 4096;
+      return total_bytes + (total_files + files_skipped) * ENTRY;
     },
   );
+  const most: WorkspaceSaves["Service"]["most"] = Effect.fn("WorkspaceSaves.most")(function* (workspace, snapshot) {
+    const [found] = yield* list({ workspace }, ["--", snapshot]);
+    const { total_bytes_processed: bytes, total_files_processed: files, dirs_new = 0, dirs_changed = 0, dirs_unmodified = 0 } = found?.summary ?? {};
+    return bytes === undefined || files === undefined ? undefined : bytes + (files + dirs_new + dirs_changed + dirs_unmodified) * ENTRY;
+  });
   const bring: WorkspaceSaves["Service"]["bring"] = Effect.fn("WorkspaceSaves.bring")(
     function* (workspace, save, file, directory) {
       yield* restic("restore from", { workspace }, ["restore", "--quiet", "--target", directory, ...only(save, file)], { timeout: "30 minutes", asRoot: save.whole });
@@ -695,6 +715,7 @@ const make = Effect.fn("WorkspaceSaves.make")(function* (options: {
     find,
     list: listNames,
     weigh,
+    most,
     bring,
     surplus,
     free,

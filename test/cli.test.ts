@@ -917,6 +917,7 @@ esac
     start: () => Effect.as(here("start"), { continuedFrom: null }),
     docker: () => Effect.succeed("ready"),
     local: Effect.succeed([]),
+    weighMost: () => Effect.succeed(1),
     weigh: () => Effect.succeed(1),
   };
   /** What ran since the last time. */
@@ -1039,6 +1040,8 @@ it.live("a move can bring a workspace here, if this machine can run it", () =>
     yield* onDisk({ type: () => BTRFS, free: 5 });
     assert.match(yield* move(), /refused: Nothing changed, because home cannot run demo yet\. For that:\n {2}- disk at \S+, with workspaces.*: 5 GB free\. The workspace needs 1 GB, and 5 GB more has to stay free\. Make room\.\nThen try again\./u);
     assert.deepStrictEqual(what(), ["office: --version"]);
+    // There is no room for all of it, but there is for what the old copy here does not have.
+    Object.assign(stand.host!, { weighMost: () => Effect.succeed(2 ** 60) });
     yield* onDisk({ type: () => BTRFS });
     assert.match(yield* move(), /✓ demo is running on home\.$/u);
     assert.deepStrictEqual(what(), ["office: --version", "home: prepare", "office: release demo", "home: start"]);
