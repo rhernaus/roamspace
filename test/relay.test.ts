@@ -525,6 +525,20 @@ it("what the user did not ask for is told once they are asked, and what they did
   assert.isTrue(waits!.tellUser);
 });
 
+it("a command that ran does not need approval anymore, also if the user did not ask for it", async () => {
+  // Longer than it waits for a sign of the other machine.
+  relay = makeService(12_000);
+  review = () => Effect.succeed(verdict("high", "no", "Restarts."));
+  await start();
+  const keys = greet();
+  const told = answer({ command: "id", why: "x" });
+  await sleep(1000);
+  objects.set(`relay/${keys.id}/out`, answerOf(keys, 1, "asks-send\n"));
+  const { text, waits } = await told;
+  assert.match(text!, /No answer yet/u);
+  assert.isFalse(/approval/u.test(text!) || waits!.tellUser, text);
+});
+
 it("ends a session that is over, and says that a command may have run", async () => {
   relay = makeService(100);
   await tidy();

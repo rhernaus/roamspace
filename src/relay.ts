@@ -765,15 +765,15 @@ export const makeRelay = ({ root, machine, objects, workspace, review, chat, wai
     /** Only for who asked it just now: after that they know. */
     const isNew = target.fits !== undefined;
     let sentAt: number | undefined;
-    /** Also what the user did not ask for, if they gave Full access. */
-    let isRunning = false;
+    /** That it runs, or did. Also what the user did not ask for, if they gave Full access. */
+    let hasBegun = false;
     let asking: { readonly word: keyof typeof ASKS; readonly at: number } | undefined;
     /** Ends with true if something was written down. */
     const look = Effect.fn("relay.look")(function* (step: Step, now: number) {
       const state = yield* collect(folder);
       asking = !isAsking(state) ? undefined : asking?.word === state ? asking : { word: state, at: now };
-      isRunning = state === "runs";
-      if (state !== "waiting" && !isRunning && asking === undefined) return state === "done";
+      hasBegun = state === "runs" || state === "asks-send";
+      if (state !== "waiting" && !hasBegun && asking === undefined) return state === "done";
       const session = loadFrom(folder);
       if (session === undefined) return true;
       if (secretOf(session) === undefined || now / 1000 > session.until) return yield* close(folder);
@@ -796,7 +796,7 @@ export const makeRelay = ({ root, machine, objects, workspace, review, chat, wai
         error.isBusy === true ? Effect.succeed(false) : Effect.fail(error),
       );
       if (isDone) continue;
-      const needsApproval = step.fits !== undefined && step.fits !== "yes" && !isRunning;
+      const needsApproval = step.fits !== undefined && step.fits !== "yes" && !hasBegun;
       const waits = { step: `${NodePath.basename(folder)}/${n}`, tellUser: isNew && needsApproval };
       if (waits.tellUser && sentAt !== undefined && (asking?.word === "asks-run" || now - sentAt >= HEAR_MS))
         return yield* new RelayError({
