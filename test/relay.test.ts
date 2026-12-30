@@ -1710,10 +1710,16 @@ describe.skipIf(process.platform !== "linux")("with the other machine", () => {
     const silent = await ask("exit 3", [["[y] run", "y\r"]]);
     assert.deepStrictEqual([silent.code, silent.out], [3, ""]);
     await see(/#2 .* exit 3 .* no output/u);
-    // Output that goes by itself does not wait for the mark, and the list has it.
+    // Output that goes by itself does not wait for the mark, and the list has it. Tab finds it in there.
     await again("3");
-    assert.strictEqual((await ask("echo token=abcdef123", [])).out, "token=abcdef123\n");
+    await ask("seq 60; echo token=abcdef123; seq 60", []);
     await see(/#1 .* !sent by itself/u);
+    await sleep(500);
+    type("\r");
+    await see("#1, ");
+    assert.isFalse(has(/61 \| token/u));
+    type("\t");
+    await see(/^ ! {1}61 \| token=abcdef123$/mu);
   });
 
   it("the user can look back at what was there, also while a question waits", async () => {
@@ -1749,6 +1755,28 @@ describe.skipIf(process.platform !== "linux")("with the other machine", () => {
     await see("At a question, type this");
     type("\x1b");
     await see("waits for the agent");
+  });
+
+  it("a page further in the list skips no command", async () => {
+    await again("3", { columns: 80, height: 24 });
+    for (let n = 1; n <= 14; n++) await ask("true", [], `count ${n}.`);
+    await sleep(500);
+    const shown = () => rows().flatMap((row) => /^[> ] #(\d+) .* count/u.exec(row)?.[1] ?? []).map(Number);
+    for (const [first, page, last] of [["\x1b[H", "\x1b[6~", 14], ["\x1b[F", "\x1b[5~", 1]] as const) {
+      type(first);
+      await sleep(300);
+      const all = new Set(shown());
+      while (!all.has(last)) {
+        const before = shown();
+        type(page);
+        await sleep(300);
+        const now = shown();
+        assert.isTrue(now.some((n) => before.includes(n) || before.includes(n - 1) || before.includes(n + 1)), `${before} and then ${now}`);
+        assert.notDeepEqual(now, before);
+        for (const n of now) all.add(n);
+      }
+      assert.strictEqual(all.size, 14);
+    }
   });
 
   it("sends little to the terminal, and draws it again when its size changes", async () => {

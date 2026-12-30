@@ -22,6 +22,8 @@ type view struct {
 	query      string
 	body       []row // Of the page that is there now
 	height     int
+	listed     []int  // For each command, its row in the list
+	listRoom   int    // Rows of the list that fit
 	back       string // The page to go to after that with the keys
 	shownTitle string
 }
@@ -316,6 +318,7 @@ func (a *app) list(height int) []line {
 		return rows
 	}
 	var list []line
+	a.listed = nil
 	chosen, isNew := 0, false
 	for i, s := range a.steps {
 		if since := a.leftAt(); !isNew && i > 0 && !since.IsZero() && s.at.After(since) {
@@ -323,6 +326,7 @@ func (a *app) list(height int) []line {
 			list = append(list, rule("since you last pressed a key, "+since.Format("15:04"), a.cols))
 		}
 		mark := "  "
+		a.listed = append(a.listed, len(list))
 		if i == a.selected {
 			mark, chosen = "> ", len(list)
 		}
@@ -341,6 +345,7 @@ func (a *app) list(height int) []line {
 		}
 	}
 	room := min(len(list), max(3, (height-2)*9/20))
+	a.listRoom = room
 	top := min(max(0, chosen-room+2), len(list)-room)
 	rows = append(rows, list[top:top+room]...)
 	s := a.steps[a.selected]
@@ -600,9 +605,9 @@ func (a *app) pressInList(key string) {
 	case "down", "j":
 		a.selected++
 	case "back":
-		a.selected -= 10
+		a.pageInList(-1)
 	case "next", " ":
-		a.selected += 10
+		a.pageInList(1)
 	case "home":
 		a.selected = 0
 	case "end":
@@ -628,11 +633,26 @@ func (a *app) pressInList(key string) {
 	a.selected = max(0, min(a.selected, last))
 }
 
+// pageInList goes on by as much as the list shows, so that no command is skipped.
+func (a *app) pageInList(by int) {
+	from := a.selected
+	for a.selected += by; ; a.selected += by {
+		next := a.selected + by
+		if next < 0 || next >= len(a.listed) || max(a.listed[next]-a.listed[from], a.listed[from]-a.listed[next]) >= a.listRoom {
+			return
+		}
+	}
+}
+
 // move goes through the page. What the user has to read cannot be skipped.
 func (a *app) move(key string) {
 	p := a.at(a.page)
 	isOutput := a.page == "question" && a.phase == "looks"
 	isScript := a.page == "question" && a.phase == "asks"
+	if key == "tab" && a.page == "open" {
+		a.nextMark()
+		return
+	}
 	p.found = 0
 	top := p.top
 	switch key {
@@ -702,6 +722,40 @@ func (a *app) choose(n int) {
 	}
 }
 
+// after is the row where a search goes on.
+func (p *place) after() int {
+	if p.found > 0 {
+		return p.found
+	}
+	return p.top
+}
+
+// point shows a row, in another color.
+func (a *app) point(n int) {
+	p := a.at(a.page)
+	if n < p.top || n >= p.top+a.height {
+		p.top = n
+	}
+	p.found = n + 1
+}
+
+// nextMark goes to the next line with a ! of a command that the user opened. Its output is what comes after the last rule.
+func (a *app) nextMark() {
+	s := a.steps[a.selected]
+	output := len(a.body)
+	for output > 0 && a.body[output-1].of >= 0 {
+		output--
+	}
+	for i := range a.body {
+		n := (a.at("open").after() + i) % len(a.body)
+		if of := a.body[n].of; n >= output && s.marked[of] && !s.hidden[of] && a.body[n-1].of != of {
+			a.point(n)
+			return
+		}
+	}
+	a.say("No line here looks like a secret. That is only a guess.")
+}
+
 func (a *app) search(what string) {
 	if what != "" {
 		a.query = strings.ToLower(what)
@@ -720,19 +774,12 @@ func (a *app) search(what string) {
 		}
 	} else {
 		p := a.at(a.page)
-		from := p.top
-		if p.found > 0 {
-			from = p.found
-		}
 		for i := range a.body {
-			if n := (from + i) % len(a.body); has(a.body[n].String()) {
+			if n := (p.after() + i) % len(a.body); has(a.body[n].String()) {
 				if a.page == "question" && a.phase == "looks" && a.body[n].of >= 0 {
 					a.choose(a.body[n].of)
 				}
-				if n < p.top || n >= p.top+a.height {
-					p.top = n
-				}
-				p.found = n + 1
+				a.point(n)
 				return
 			}
 		}
