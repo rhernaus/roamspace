@@ -12,12 +12,12 @@ import (
 	"golang.org/x/term"
 )
 
-// The screen writes only what changed, because this can go over a slow connection.
+// The screen writes only what changed, also within a row, because this can go over a slow connection.
 type screen struct {
 	before     *term.State
 	rows, cols int
 	shown      []line
-	cursor     int
+	cursor     [2]int
 }
 
 func (s *screen) open() error {
@@ -87,8 +87,8 @@ func (s *screen) scrolled(rows []line, top, end int) int {
 	return best
 }
 
-// draw shows these rows. What is between top and end can have scrolled. The cursor goes in the last row, or nowhere with -1.
-func (s *screen) draw(rows []line, top, end, cursor int) {
+// draw shows these rows. What is between top and end can have scrolled. The cursor goes to this row and column, or nowhere if they are 0.
+func (s *screen) draw(rows []line, top, end int, cursor [2]int) {
 	var out strings.Builder
 	if s.shown == nil {
 		out.WriteString("\x1b[0m\x1b[2J")
@@ -112,9 +112,16 @@ func (s *screen) draw(rows []line, top, end, cursor int) {
 		if i < len(rows) {
 			next = rows[i][:min(len(rows[i]), s.cols)]
 		}
-		if !slices.Equal(next, s.shown[i]) {
-			fmt.Fprintf(&out, "\x1b[%d;1H%s", i+1, next.paint())
-			if len(next) < s.cols {
+		if old := s.shown[i]; !slices.Equal(next, old) {
+			from, to := 0, len(next)
+			for from < min(len(next), len(old)) && next[from] == old[from] {
+				from++
+			}
+			for len(next) == len(old) && next[to-1] == old[to-1] {
+				to--
+			}
+			fmt.Fprintf(&out, "\x1b[%d;%dH%s", i+1, from+1, next[from:to].paint())
+			if len(next) < len(old) || old == nil {
 				out.WriteString("\x1b[K")
 			}
 			s.shown[i] = next
@@ -122,8 +129,8 @@ func (s *screen) draw(rows []line, top, end, cursor int) {
 	}
 	if out.Len() > 0 || cursor != s.cursor {
 		s.cursor = cursor
-		if cursor >= 0 {
-			fmt.Fprintf(&out, "\x1b[%d;%dH\x1b[?25h", s.rows, cursor+1)
+		if cursor[0] > 0 {
+			fmt.Fprintf(&out, "\x1b[%d;%dH\x1b[?25h", cursor[0], cursor[1])
 		} else {
 			out.WriteString("\x1b[?25l")
 		}

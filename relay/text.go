@@ -29,7 +29,8 @@ type line []cell
 // row is a line on the screen, and which line of the command or the output it shows. That is -1 for relay's own words.
 type row struct {
 	line
-	of int
+	of     int
+	output bool
 }
 
 func words(style, text string) line {
@@ -54,12 +55,12 @@ func (l line) String() string {
 	return text.String()
 }
 
-// fold breaks a line that is too wide, after a space if it can and may.
-func fold(l line, width int, atSpaces bool) []line {
+// fold breaks a line that is too wide, after a space if there is one that leaves no large hole.
+func fold(l line, width int) []line {
 	var all []line
 	for len(l) > width {
 		at := width
-		for i := width; atSpaces && i > 0; i-- {
+		for i := width; i > width/2; i-- {
 			if l[i-1].sign == ' ' {
 				at = i
 				break
@@ -84,11 +85,11 @@ const label = 9
 // it has the same color.
 func field(name, style, text string, width int) []line {
 	var all []line
-	for i, part := range fold(words(style, text), max(20, width-label), true) {
+	for i, part := range fold(words(style, text), max(20, width-label)) {
 		if i > 0 {
 			name = ""
 		}
-		all = append(all, join(words(bold, fmt.Sprintf("%-*s", label, name)), part))
+		all = append(all, join(words(dim, fmt.Sprintf("%-*s", label, name)), part))
 	}
 	return all
 }
@@ -100,15 +101,12 @@ func numbered(lines []line, width int, edge string, mark func(int) line) []row {
 	room := max(20, width-digits-2-len(edge))
 	for n, l := range lines {
 		number := fmt.Sprintf("%*d", digits, n+1)
-		for _, part := range fold(l, room, false) {
-			all = append(all, row{join(mark(n), words(dim, number+edge), part), n})
+		for _, part := range fold(l, room) {
+			all = append(all, row{join(mark(n), words(dim, number+edge), part), n, false})
 			number = strings.Repeat(" ", digits)
 		}
 	}
 	return all
-}
-func rule(text string, width int) line {
-	return words(dim, "-- "+text+" "+strings.Repeat("-", max(0, width-4-utf8.RuneCountInString(text))))
 }
 
 var letters = regexp.MustCompile(`(?i)utf-?8`).MatchString(firstOf(os.Getenv("LC_ALL"), os.Getenv("LC_CTYPE"), os.Getenv("LANG")))

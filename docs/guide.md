@@ -642,9 +642,9 @@ storage and to the provider of your agent.
 3. **Choose** there what may happen without you:
 
    ```text
-   [1] nothing
-   [2] what I asked for runs, and I look at the output
-   [3] that, and its output goes to the agent
+   1  nothing
+   2  what I asked for runs, and I look at the output
+   3  that, and its output goes to the agent
    ```
 
 4. **Tell** an agent in `demo` what you want done there. It knows `away --relay`.
@@ -652,28 +652,41 @@ storage and to the provider of your agent.
 While it waits or runs something, you see one line for each command, and the chosen one below it. A `!` is at output that can hold a secret:
 
 ```text
- box01 | runs #4 0:05               what you asked for runs and is sent | until 19:33
+box01  ● runs #4 0:05               what you asked for runs and is sent, until 19:33
 You asked  Find out why the disk is full. Change nothing yet.
-  #1   11:40  ok         0 s   sent by itself  see which disk is full
-  #2   11:41  exit 1     2 s   sent by itself  look for large logs
--- since you last pressed a key, 11:41 ----------------------------------------------
-  #3   11:52  ok         1 s  !sent by itself  read the settings of the shop
-> #4   11:53  runs             0:05            count the old logs
+  ✓ #1   11:40   0 s   see which disk is full
+  ✗ #2   11:41   2 s   look for large logs                                    exit 1
+-- since you last pressed a key, 11:41 --
+  ✓ #3   11:52   1 s   read the settings of the shop                        ! 1 line
+> ● #4   11:53         count the old logs                                  runs 0:05
 ```
 
 **What you did not ask for always needs your approval**, whatever you chose. The other machine then beeps, and shows this:
 
 ```text
- box01 | *** #8 NEEDS YOU *** 0:24  what you asked for runs and is sent | until 19:33
-This needs your approval, because it may not be what you asked for.
-Agent    free up space
-Risk     HIGH. This is not what you asked for. This empties the log.
--- command, 1 line ------------------------------------------------------------------
-    1  truncate -s 0 /var/log/shop/debug.log
+  box01   #8 needs you  0:24          what you asked for runs and is sent, until 19:33
 
-[yes] run, then I look   [n] refuse, or n and why   [q] stop   [Esc] look back
-> n first make a copy
+  ╭─ #8  Agent request ─────────────────────────────────────────────────── 11:58 ─╮
+  │ free up space                                                                 │
+  ╰───────────────────────────────────────────────────────────────────────────────╯
+  ╭─ Risk / classification: HIGH ─────────────────────────────────────────────────╮
+  │ This is not what you asked for. This empties the log.                         │
+  ╰───────────────────────────────────────────────────────────────────────────────╯
+  ╭─ Command, 1 line ─────────────────────────────────────────────────────────────╮
+  │     1  truncate -s 0 /var/log/shop/debug.log                                  │
+  ╰─────────────────────────────────────────────────────────── you saw all of it ─╯
+
+  ╭─ What do you want? ───────────────────────────────────────────────────────────╮
+  │ This needs your approval, because it may not be what you asked for.           │
+  │                                                                               │
+  │ yes    Run it, and then I look at the output                                  │
+  │ n      Refuse it. Write why behind it, and the agent hears that               │
+  │                                                                               │
+  │ > n first make a copy                                                         │
+  ╰───────────────────────────────────────────────────────────────────────────────╯
 ```
+
+In a window of less than 34 rows or 80 columns, there are no boxes, so that a script has more room.
 
 You do not have to watch it. If a question there is open for 20 seconds, the agent tells you in the chat, also when it
 is about output.
@@ -729,7 +742,7 @@ is about output.
 - **What it is:** one program, `roamspace-relay`, that a user starts in a terminal. It installs nothing, needs no root, and ends with the terminal.
 - **What it does:** it reads commands from one HTTPS address, which it shows first, and writes the answers there, with the `curl` of that machine.
   The commands run with `bash`, with the rights of that user. Its log has each command, and who allowed it.
-- **Its source** is in [`relay/`](https://github.com/rhernaus/roamspace/tree/main/relay): about 2,000 lines of Go, and one module of the Go project itself for the terminal.
+- **Its source** is in [`relay/`](https://github.com/rhernaus/roamspace/tree/main/relay): about 2,600 lines of Go, and one module of the Go project itself for the terminal.
 - **To check it,** build it from the source of the same version, with [Go](https://go.dev/doc/install). The checksum has to be the one in the line that the user pastes:
 
   ```sh

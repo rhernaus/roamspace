@@ -22,6 +22,7 @@ type view struct {
 	query      string
 	body       []row // Of the page that is there now
 	height     int
+	airy       bool   // Whether there is room for boxes and empty rows
 	listed     []int  // For each command, its row in the list
 	listRoom   int    // Rows of the list that fit
 	back       string // The page to go to after that with the keys
@@ -81,432 +82,6 @@ func (a *app) attend() {
 	a.deaf = time.Now().Add(300 * time.Millisecond)
 }
 func (a *app) hasQuestion() bool { return a.phase == "asks" || a.phase == "looks" }
-
-// ---- What is on the screen
-
-func clock(since time.Time) string {
-	seconds := int(time.Since(since).Seconds())
-	return fmt.Sprintf("%d:%02d", seconds/60, seconds%60)
-}
-func (a *app) bar() line {
-	state, color := "", "30;46"
-	switch {
-	case a.hasQuestion():
-		state, color = fmt.Sprintf("*** #%d NEEDS YOU ***", a.n), "30;43"
-	case a.phase == "runs":
-		state, color = fmt.Sprintf("runs #%d", a.n), "30;42"
-	case a.phase == "sends":
-		state = fmt.Sprintf("sends #%d", a.n)
-	case a.page == "choice":
-		state, color = "waits for your choice", "30;43"
-	default:
-		state = "waits for the agent"
-	}
-	a.title(state)
-	left := fmt.Sprintf(" %s | %s %s", a.host, state, clock(a.since))
-	right := "until " + a.until.Format("15:04") + " "
-	if long := modes[a.mode] + " | " + right; a.mode > 0 && len(left)+len(long)+2 <= a.cols {
-		right = long
-	}
-	left = left[:min(len(left), a.cols-len(right)-1)]
-	return words(color, left+strings.Repeat(" ", a.cols-len(left)-len(right))+right)
-}
-
-// title is for the window, so it can be seen there too. Never with text of an agent.
-func (a *app) title(state string) {
-	if state != a.shownTitle {
-		a.shownTitle = state
-		fmt.Printf("\x1b]0;relay: %s\a", state)
-	}
-	if a.bell {
-		a.bell = false
-		fmt.Print("\a")
-	}
-}
-
-// show draws all of it. What is below the page depends on what the user has seen of it, and takes rows from it. So this lays
-// out the page again until that fits: a row that is not on the screen must not count as seen.
-func (a *app) show() {
-	bar := a.bar()
-	p := a.at(a.page)
-	before := *p
-	var head, body, foot []line
-	cursor, space := -1, 0
-	for below := 1; ; below = len(foot) {
-		*p = before
-		space = max(3, a.rows-1-below)
-		head, body = a.lay(space)
-		foot, cursor = a.foot()
-		if len(foot) <= below || space == 3 {
-			break
-		}
-	}
-	rows := append(append([]line{bar}, head...), body...)
-	rows = append(rows, make([]line, max(0, a.rows-len(rows)-len(foot)))...)
-	rows = append(rows, foot...)
-	a.draw(rows, 1+len(head), 1+len(head)+len(body), cursor)
-}
-
-// lay gives what stays at the top, and what scrolls below it.
-func (a *app) lay(space int) (head, shown []line) {
-	if a.page == "list" {
-		rows := a.list(space)
-		return rows[:min(len(rows), space)], nil
-	}
-	head, body := a.content()
-	if space-len(head) < 5 { // Then the start of it scrolls too.
-		first := make([]row, len(head))
-		for i, l := range head {
-			first[i] = row{l, -1}
-		}
-		head, body = nil, append(first, body...)
-	}
-	return head, a.scrolled(body, space-len(head))
-}
-
-// foot is what the user can do, and what they type.
-func (a *app) foot() (foot []line, cursor int) {
-	foot = fold(words(bold, a.hints()), a.cols, true)
-	if a.silent != "" {
-		foot = append(foot, words(yellow, "The storage does not answer ("+a.silent+"). Trying again."))
-	} else if a.notice != "" {
-		foot = append(foot, fold(words(yellow, a.notice), a.cols, true)...)
-	}
-	if a.page != "question" && a.page != "choice" && a.input == "" {
-		return foot, -1
-	}
-	typed := []rune(a.input)
-	typed = typed[max(0, len(typed)-a.cols+4):]
-	return append(foot, words(normal, "> "+string(typed))), 2 + len(typed)
-}
-
-// scrolled is the part of the page that fits, and remembers what was there.
-func (a *app) scrolled(body []row, height int) []line {
-	p := a.at(a.page)
-	if p.cols != a.cols && p.cols != 0 && len(a.body) > 0 { // The rows are other ones now, so look for the same line.
-		of := a.body[min(p.top, len(a.body)-1)].of
-		p.top, p.seen, p.found = max(0, slices.IndexFunc(body, func(r row) bool { return r.of == of })), 0, 0
-	}
-	p.cols, a.body, a.height = a.cols, body, height
-	last := max(0, len(body)-height)
-	if a.page == "open" && p.end && a.steps[a.selected].running != nil {
-		p.top = last
-	}
-	p.top = min(max(0, p.top), last)
-	if p.top <= p.seen {
-		p.seen = max(p.seen, min(len(body), p.top+height))
-	}
-	p.all, p.end = p.all || p.seen >= len(body), p.top == last
-	var rows []line
-	for i := p.top; i < min(len(body), p.top+height); i++ {
-		l := body[i].line
-		if i+1 == p.found {
-			l = words(found, l.String())
-		}
-		rows = append(rows, l)
-	}
-	return rows
-}
-
-func (s *step) risks(width int) []line {
-	switch {
-	case s.isHigh():
-		return field("Risk", red, strings.ToUpper(s.risk)+". "+s.reason, width)
-	case s.risk == "medium":
-		return field("Risk", yellow, "medium. "+s.reason, width)
-	}
-	return field("Risk", green, "low. "+s.reason, width)
-}
-func none(int) line { return words(normal, "  ") }
-func (s *step) script(width int) []row {
-	var lines []line
-	for _, l := range strings.Split(s.command, "\n") {
-		lines = append(lines, words(normal, l))
-	}
-	return numbered(lines, width, "  ", none)
-}
-
-// printed is the output. The user can choose a line of it, if chosen is not -1.
-func (s *step) printed(width, chosen int) []row {
-	var lines []line
-	for n, l := range s.lines() {
-		if s.hidden[n] {
-			lines = append(lines, words(magenta, hiddenLine))
-		} else {
-			lines = append(lines, visible(l))
-		}
-	}
-	return numbered(lines, width, " | ", func(n int) line {
-		mark := words(normal, "  ")
-		if n == chosen {
-			mark[0] = cell{'>', bold}
-		}
-		if s.marked[n] && !s.hidden[n] {
-			mark[1] = cell{'!', yellow}
-		}
-		return mark
-	})
-}
-func count(n int, what string) string {
-	if n == 1 {
-		return "1 " + what
-	}
-	return fmt.Sprintf("%d %ss", n, what)
-}
-func (s *step) outputRule(width int) line {
-	text := "output, " + count(len(s.lines()), "line")
-	if len(s.hidden) > 0 {
-		text += fmt.Sprintf(", %d hidden", len(s.hidden))
-	}
-	if n := s.open(); n > 0 {
-		text += fmt.Sprintf(", %d with a ! can hold a secret", n)
-	}
-	return rule(text, width)
-}
-
-// open counts the lines that look like a secret and are not hidden.
-func (s *step) open() int {
-	count := 0
-	for n := range s.marked {
-		if !s.hidden[n] {
-			count++
-		}
-	}
-	return count
-}
-
-// became says in a few words what happened, for the list, and with which color.
-func (s *step) became() (what, style, output string) {
-	switch s.state {
-	case "asks":
-		return "asks", yellow, "needs you"
-	case "refused":
-		return "refused", yellow, ""
-	case "runs":
-		return "runs", green, clock(s.since)
-	}
-	what, style = "ok", green
-	if s.code != 0 {
-		what, style = fmt.Sprintf("exit %d", s.code), red
-	}
-	switch {
-	case s.state == "looks":
-		output = "needs you"
-	case s.state == "kept":
-		output = "kept"
-	case len(s.output) == 0:
-		output = "no output"
-	case !s.look:
-		output = "sent by itself"
-	default:
-		output = "sent"
-	}
-	if len(s.hidden) > 0 && s.state == "sent" {
-		output += fmt.Sprintf(", %d hidden", len(s.hidden))
-	}
-	return what, style, output
-}
-
-// list has one line for each command, and below it the chosen one.
-func (a *app) list(height int) []line {
-	rows := []line{clip(join(words(bold, "You asked  "), words(normal, a.goal)), a.cols)}
-	if len(a.steps) == 0 {
-		rows = append(rows, nil)
-		for _, l := range fold(words(normal, "Tell your agent in the chat what you want. Its commands come here."), a.cols, true) {
-			rows = append(rows, l)
-		}
-		return rows
-	}
-	var list []line
-	a.listed = nil
-	chosen, isNew := 0, false
-	for i, s := range a.steps {
-		if since := a.leftAt(); !isNew && i > 0 && !since.IsZero() && s.at.After(since) {
-			isNew = true
-			list = append(list, rule("since you last pressed a key, "+since.Format("15:04"), a.cols))
-		}
-		mark := "  "
-		a.listed = append(a.listed, len(list))
-		if i == a.selected {
-			mark, chosen = "> ", len(list)
-		}
-		what, style, output := s.became()
-		took, warn := "", " "
-		if s.took > 0 {
-			took = fmt.Sprintf("%d s", int(s.took.Seconds()))
-		}
-		if s.open() > 0 && s.state == "sent" {
-			warn = "!"
-		}
-		list = append(list, clip(join(words(bold, mark), words(normal, fmt.Sprintf("#%-4d%s  ", s.n, s.at.Format("15:04"))), words(style, fmt.Sprintf("%-8s", what)),
-			words(normal, fmt.Sprintf(" %5s  ", took)), words(yellow, warn), words(normal, fmt.Sprintf("%-16s", output)), words(normal, s.why)), a.cols))
-		if s.words != "" {
-			list = append(list, clip(words(dim, strings.Repeat(" ", 15)+"you: "+s.words), a.cols))
-		}
-	}
-	room := min(len(list), max(3, (height-2)*9/20))
-	a.listRoom = room
-	top := min(max(0, chosen-room+2), len(list)-room)
-	rows = append(rows, list[top:top+room]...)
-	s := a.steps[a.selected]
-	rows = append(rows, rule(fmt.Sprintf("#%d", s.n), a.cols))
-	return append(rows, a.short(s, height-len(rows))...)
-}
-
-// short is as much of a command as fits.
-func (a *app) short(s *step, height int) []line {
-	rows := append(field("Agent", normal, s.why, a.cols), s.risks(a.cols)...)
-	some := func(all []row, room int, isEnd bool) {
-		if len(all) > room {
-			room = max(0, room-1)
-			more := words(dim, "     ... "+count(len(all)-room, "more line"))
-			if isEnd {
-				rows, all = append(rows, more), all[len(all)-room:]
-			} else {
-				defer func() { rows = append(rows, more) }()
-				all = all[:room]
-			}
-		}
-		for _, r := range all {
-			rows = append(rows, r.line)
-		}
-	}
-	script, output := s.script(a.cols), s.printed(a.cols, -1)
-	room := height - len(rows)
-	if len(output) == 0 {
-		some(script, room, false)
-		return rows
-	}
-	room--
-	forOutput := min(len(output), max(room/2, room-len(script)))
-	some(script, room-forOutput, false)
-	rows = append(rows, s.outputRule(a.cols))
-	some(output, forOutput, s.running != nil)
-	return rows
-}
-
-// content is what stays at the top of a page, and what can scroll below it.
-func (a *app) content() (head []line, body []row) {
-	switch a.page {
-	case "choice":
-		return nil, a.text(
-			"Commands run as "+a.user+" on "+a.host+", "+fmt.Sprint(int(a.limit.Seconds()))+" seconds each at most. The log is "+a.logTo+".", "",
-			"A second AI compares each command with what you asked, here and in the chat. It can be wrong. What you did not ask for always needs your approval.", "",
-			"What may happen without you?", "",
-			"[1] nothing", "[2] what I asked for runs, and I look at the output", "[3] that, and its output goes to the agent")
-	case "keys":
-		for i, one := range [][2]string{
-			{"Up, Down", "look around, also with Page Up and Page Down"},
-			{"Space, Enter", "the next page"},
-			{"Home, End", "the start and the end. At a command, only as far as you read it"},
-			{"Left, Right", "the command before or after, if you opened one"},
-			{"Tab", "the next line with a !, which can hold a secret"},
-			{"Esc", "back. At a question, it shows the list, and then the question again"},
-			{"/word", "and Enter: search. Only / goes on"},
-			{"Ctrl-C", "ends the command that runs"},
-			{"Ctrl-L", "draws the screen again"},
-			{},
-			{"At a question, type this and press Enter:"},
-			{"y, or yes", "runs it, and then you look at the output"},
-			{"s", "runs it and sends the output, or sends the output that is there"},
-			{"n, n and why", "refuses it"},
-			{"h", "hides the chosen line of the output, or shows it again"},
-			{"h word", "hides each line with that word"},
-			{"u", "undoes the last h"},
-			{"x, x and why", "does not send the output"},
-			{"q", "stops, also while it waits"},
-			{},
-			{"You asked", a.goal},
-			{"The log is", a.logTo},
-		} {
-			name := fmt.Sprintf("%-14s", one[0])
-			for _, l := range fold(words(normal, one[1]), a.cols-14, true) {
-				body = append(body, row{join(words(bold, name), l), i})
-				name = strings.Repeat(" ", 14)
-			}
-		}
-		return nil, body
-	}
-	if a.page == "open" {
-		s := a.steps[a.selected]
-		what, style, output := s.became()
-		head = append(head, join(words(bold, fmt.Sprintf("#%d", s.n)), words(normal, ", "+s.at.Format("15:04")+"  "), words(style, what), words(normal, "  "+output)))
-		if s.words != "" {
-			head = append(head, field("You", normal, s.words, a.cols)...)
-		}
-		head = append(append(head, field("Agent", normal, s.why, a.cols)...), s.risks(a.cols)...)
-		body = s.script(a.cols)
-		head = append(head, rule("command, "+count(body[len(body)-1].of+1, "line"), a.cols))
-		if output := s.printed(a.cols, -1); len(output) > 0 {
-			body = append(append(body, row{s.outputRule(a.cols), -1}), output...)
-		}
-		return head, body
-	}
-	s := a.now()
-	if a.phase == "looks" {
-		head = append(head, join(words(bold, fmt.Sprintf("#%d", s.n)), words(normal, fmt.Sprintf("  Exit code %d after %d s. The agent gets what you see here, if you send it.", s.code, int(s.took.Seconds())))))
-		head = append(head, field("Agent", normal, s.why, a.cols)...)
-		first, _, isMore := strings.Cut(s.command, "\n")
-		if isMore {
-			first += " ..."
-		}
-		head = append(head, clip(join(words(bold, "Command  "), words(normal, first)), a.cols), s.outputRule(a.cols))
-		return head, s.printed(a.cols, a.at("question").cursor)
-	}
-	asks := s.asks
-	if s.isOld(15*time.Minute) || asks == "" && a.mode > 1 {
-		asks = fmt.Sprintf("This needs your approval, because it is from %d minutes ago, or the clock here (%s) is wrong.", int(time.Since(s.asked).Minutes()), time.Now().Format("15:04"))
-	}
-	if asks != "" {
-		head = append(head, fold(words(normal, asks), a.cols, true)...)
-	}
-	head = append(append(head, field("Agent", normal, s.why, a.cols)...), s.risks(a.cols)...)
-	body = s.script(a.cols)
-	return append(head, rule("command, "+count(body[len(body)-1].of+1, "line"), a.cols)), body
-}
-func (a *app) text(all ...string) []row {
-	var rows []row
-	for i, one := range all {
-		for _, l := range fold(words(normal, one), a.cols, true) {
-			rows = append(rows, row{l, i})
-		}
-	}
-	return rows
-}
-
-func (a *app) hints() string {
-	switch a.page {
-	case "choice":
-		return "Type 1, 2 or 3 and press Enter."
-	case "keys":
-		return "[Esc] back"
-	case "open":
-		return "[Up] [Down] [Space] move   [Left] [Right] other command   [/] search   [Esc] back   [?] keys"
-	case "list":
-		does := map[string]string{"asks": "[Esc] to the question   ", "looks": "[Esc] to the question   ", "runs": "[Ctrl-C] end it   ", "waits": "[c] choose again   [q] stop   "}[a.phase]
-		return does + "[Up] [Down] choose   [Enter] open   [/] search   [?] keys"
-	}
-	p := a.at("question")
-	where := ""
-	if !p.all && p.seen > 0 && p.seen <= len(a.body) {
-		last := a.body[len(a.body)-1].of + 1
-		where = fmt.Sprintf("%d of %d lines. [Space] more   ", a.body[p.seen-1].of+1, last)
-	}
-	if a.phase == "looks" {
-		if p.all {
-			return "[s] send   [h] hide or show line " + fmt.Sprint(p.cursor+1) + ", or h and a word   [u] undo   [x] do not send, or x and why   [?] keys"
-		}
-		return where + "[End] all of it   [h] hide   [x] do not send, or x and why   [?] keys"
-	}
-	does := where
-	if p.all {
-		does = "[y] run, then I look   [s] run and send   "
-		if a.now().needsYes() {
-			does = "[yes] run, then I look   "
-		}
-	}
-	return does + "[n] refuse, or n and why   [q] stop   [Esc] look back   [?] keys"
-}
 
 // ---- The keys
 
@@ -739,16 +314,12 @@ func (a *app) point(n int) {
 	p.found = n + 1
 }
 
-// nextMark goes to the next line with a ! of a command that the user opened. Its output is what comes after the last rule.
+// nextMark goes to the next line with a ! of a command that the user opened.
 func (a *app) nextMark() {
 	s := a.steps[a.selected]
-	output := len(a.body)
-	for output > 0 && a.body[output-1].of >= 0 {
-		output--
-	}
 	for i := range a.body {
 		n := (a.at("open").after() + i) % len(a.body)
-		if of := a.body[n].of; n >= output && s.marked[of] && !s.hidden[of] && a.body[n-1].of != of {
+		if one := a.body[n]; one.output && s.marked[one.of] && !s.hidden[one.of] && a.body[n-1].of != one.of {
 			a.point(n)
 			return
 		}
@@ -826,7 +397,7 @@ func (a *app) typed(all string) {
 			return
 		case text == "" && isOne(word, "y s"):
 			if !p.all {
-				a.say("First read all of it. [Space] shows more.")
+				a.say("First read all of it. Space shows more.")
 			} else {
 				a.say("For this one, type yes.")
 			}
@@ -841,7 +412,7 @@ func (a *app) typed(all string) {
 			a.record = fmt.Sprintf("#%d you sent the output, %d bytes.", s.n, len(output))
 			return
 		case word == "s" && text == "":
-			a.say("First look at all of it. [Space] shows more, and [End] goes to the end.")
+			a.say("First look at all of it. Space shows more, and End goes to the end.")
 			return
 		case word == "x":
 			s.words = text
@@ -858,7 +429,7 @@ func (a *app) typed(all string) {
 			return
 		}
 	}
-	a.say("That is no answer here. [?] shows all keys.")
+	a.say("That is no answer here. ? shows all keys.")
 }
 
 // hide hides the chosen line or shows it again, or hides all lines with a text.

@@ -298,7 +298,7 @@ func (a *app) ran(got result) {
 		s.look = true
 		if a.mode > 1 {
 			a.mode = 1
-			a.say("You ended it, so from now on everything needs your approval. [c] lets you choose again.")
+			a.say("You ended it, so from now on everything needs your approval. c lets you choose again.")
 			a.note(fmt.Sprintf("You ended #%d, so everything needs your approval again.", s.n), "")
 		}
 	}
@@ -364,7 +364,7 @@ func (a *app) leave() int {
 	}
 	a.screen.close()
 	fmt.Fprintln(os.Stderr)
-	for _, l := range fold(words(normal, a.over.text+" The log is "+a.logTo+"."), max(40, a.cols), true) {
+	for _, l := range fold(words(normal, a.over.text+" The log is "+a.logTo+"."), max(40, a.cols)) {
 		fmt.Fprintln(os.Stderr, l)
 	}
 	if !a.quiet {
