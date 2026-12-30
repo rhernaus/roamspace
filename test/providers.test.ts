@@ -13,6 +13,7 @@ import { HttpClient, HttpClientResponse } from "effect/http";
 import { firstStart } from "../src/clouds.ts";
 import { CLOUDS, forAgents } from "../src/providers.ts";
 import { bootScript } from "../src/rented.ts";
+import { passing } from "./clock.ts";
 
 const NAME = "roamspace-1a2b3c4d";
 const request = { name: NAME, size: "some-size", seconds: 7200, boot: "echo hi" };
@@ -50,12 +51,8 @@ const patiently = <A, E>(effect: Effect.Effect<A, E>) =>
   Effect.gen(function* () {
     let done = false;
     const running = yield* Effect.forkChild(Effect.ensuring(effect, Effect.sync(() => (done = true))));
-    // Signing takes real time, so the code can start to wait after the clock has moved.
-    // How often depends on how fast this machine is. If it never ends, the test's own time limit tells.
-    while (!done) {
-      yield* TestClock.adjust("5 seconds");
-      yield* Effect.promise(() => new Promise((resolve) => setTimeout(resolve, 1)));
-    }
+    // If it never ends, the test's own time limit tells.
+    while (!done) yield* passing("5 seconds");
     return yield* Fiber.join(running);
   });
 

@@ -3,7 +3,7 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 
-import { afterAll, assert, beforeEach } from "@effect/vitest";
+import { afterAll, afterEach, assert, beforeEach } from "@effect/vitest";
 
 import { it } from "./part.ts";
 
@@ -273,9 +273,11 @@ it("runs here without another machine or without Git, and says so", () => {
 });
 
 it("stops the command there when it is stopped here, also the hard way", async () => {
+  // As with a real connection: when that is killed here, the other end goes on, and still ends the command.
+  script("ssh", `while [ "$1" != there ]; do shift; done; shift; enter "$*"`);
   // Also one that does not want to.
   for (const [signal, trap] of [["SIGTERM", ""], ["SIGKILL", ""], ["SIGTERM", "trap '' TERM; "]] as const) {
-    const child = spawn(process.execPath, [AWAY, `${trap}sleep 300 & echo $! > pids; echo $$ >> pids; echo up; wait; wait`], { cwd: home, env });
+    const child = spawn(process.execPath, [AWAY, `${trap}sleep 900 & echo $! > pids; echo $$ >> pids; echo up; wait; wait`], { cwd: home, env });
     await new Promise((resolve) => child.stdout.on("data", resolve));
     const pids = fs.readFileSync(copy("pids"), "utf8").trim().split("\n").map(Number);
     child.kill(signal);
@@ -288,8 +290,7 @@ it("stops the command there when it is stopped here, also the hard way", async (
           return false;
         }
       });
-    for (let i = 0; i < 80 && alive().length > 0; i += 1) await new Promise((resolve) => setTimeout(resolve, 100));
-    assert.deepStrictEqual(alive(), [], signal);
+    await until(() => alive().length === 0);
   }
 });
 
@@ -303,11 +304,13 @@ const later = (args: string[], cwd = home, hear = (_said: string) => {}) => {
     child.on("close", (code) => resolve({ code, out: out.trim(), said })),
   );
 };
+/** For five minutes. When all is well, it takes a moment. */
 const until = async (ready: () => boolean) => {
-  for (let i = 0; i < 400 && !ready(); i += 1) await new Promise((resolve) => setTimeout(resolve, 50));
-  assert.isTrue(ready());
+  for (const end = Date.now() + 300_000; !ready(); await new Promise((resolve) => setTimeout(resolve, 50)))
+    assert.isBelow(Date.now(), end, `it never came to this: ${ready}`);
 };
-const waits = (file: string, times = 200) => `for i in $(seq ${times}); do [ -e ${file} ] && break; sleep 0.05; done`;
+/** For a command or a stand-in: goes on when this file is there, or after five minutes. */
+const waits = (file: string) => `for i in $(seq 6000); do [ -e "${file}" ] && break; sleep 0.05; done`;
 
 it("sets variables as a shell does", () => {
   const show = 'echo "$A-$B-$1"';
@@ -542,7 +545,7 @@ it("waits for a command that began before the folder had Git", async () => {
   const root = path.join(env.AWAY_PROJECTS!, "plain");
   fs.mkdirSync(root, { recursive: true });
   fs.writeFileSync(path.join(root, "a.txt"), "one\n");
-  const running = later(["--send", "a.txt", `touch up; ${waits("go", 500)}`], root);
+  const running = later(["--send", "a.txt", `touch up; ${waits("go")}`], root);
   await until(() => fs.existsSync(path.join(there, root, "up")));
   git("init", "-q", "-b", "main", root);
   let heard = "";
@@ -554,7 +557,7 @@ it("waits for a command that began before the folder had Git", async () => {
   const { code, out, said } = await next;
   assert.deepStrictEqual([code, out], [0, "one"], said);
   assert.include(said, "waiting for another command");
-}, 30_000);
+});
 
 it("runs when another command ends just as it looks at that one", () => {
   assert.strictEqual(away(["true"]).code, 0);
@@ -572,7 +575,7 @@ it("lets commands run at the same time only if they need the same files and no o
   assert.isFalse(together);
   assert.strictEqual(out, "newer");
   assert.include(said, "waiting for another command");
-}, 30_000);
+});
 
 it("runs on the branch of here, also if another one is at the same commit", async () => {
   away(["mkdir -p dist"]);
@@ -588,7 +591,7 @@ it("runs on the branch of here, also if another one is at the same commit", asyn
     // Otherwise it came too late to join.
     assert.include(said, "waiting for another command");
   }
-}, 30_000);
+});
 
 it("says that a file with a name that is not UTF-8 stays here", () => {
   fs.mkdirSync(path.join(home, "dist"));
@@ -622,7 +625,7 @@ it("starts every command with the files from here, not with leftovers of another
   fs.writeFileSync(copy("dist/go"), "");
   await long;
   assert.strictEqual((await next).out, "one\na.txt\ndist\nsub");
-}, 30_000);
+});
 
 it("is not held up by what a restart of the container left behind", () => {
   away(["true"]);
@@ -644,7 +647,8 @@ it("goes on when the connection comes back, and can be stopped while it waits", 
   child.kill("SIGTERM");
   const start = Date.now();
   await new Promise((resolve) => child.on("close", resolve));
-  assert.isBelow(Date.now() - start, 2000);
+  // Without the signal, it would try for a minute.
+  assert.isBelow(Date.now() - start, 30_000);
   assert.strictEqual(read("a.txt"), "one\n");
 });
 
@@ -654,7 +658,7 @@ it("runs a command alone if it brings back files or was sent extra ones", async 
     assert.isFalse((await overlap(alone, () => {}, [])).together, `${alone} first`);
     assert.isFalse((await overlap([], () => {}, alone)).together, `${alone} second`);
   }
-}, 60_000);
+});
 
 it("keeps new files with secrets here, whatever the project's own rules say", () => {
   write(".gitignore", ".env*\n!.env.test\n");
@@ -814,7 +818,7 @@ it("goes on with sending when the agent stops waiting for it", async () => {
   // It waits there for the next command.
   assert.isFalse(fs.existsSync(copy("dist/big")));
   assert.strictEqual(away(["--send", "dist", "cat dist/big"]).out, "big");
-}, 30_000);
+});
 
 it("keeps later work here when a sent file changes there, whoever sent it", async () => {
   write("dist/in", "old\n");
@@ -843,7 +847,7 @@ it("keeps later work here when a sent file changes there, whoever sent it", asyn
   fs.rmSync(path.join(home, "dist/out"));
   assert.strictEqual(away(["--back", "dist", "true"]).code, 0);
   assert.strictEqual(read("dist/out"), "made\nmore\n");
-}, 40_000);
+});
 
 it("brings back a build over an old one of here, and only what the command changed", () => {
   write("dist/app", "built here long ago\n");
@@ -934,12 +938,14 @@ it("gives each waiting command the files that it sent itself", async () => {
   for (const text of ["1\n", "2\n"]) {
     write("dist/in", text);
     waiting.push(later(["--send", "dist", "cat dist/in"]));
-    await new Promise((resolve) => setTimeout(resolve, 2500));
+    // Until it is sent. It waits there for the first one.
+    const store = path.join(there, "store");
+    await until(() => fs.readdirSync(store, { recursive: true }).some((one) => /arriving.*files\/dist\/in$/u.test(String(one)) && fs.readFileSync(path.join(store, String(one)), "utf8") === text));
   }
   fs.writeFileSync(copy("go"), "");
   await first;
   assert.deepStrictEqual((await Promise.all(waiting)).map(({ out }) => out), ["1", "2"]);
-}, 40_000);
+});
 
 it("sends a file that Git knew until now", () => {
   away(["true"]);
@@ -960,7 +966,7 @@ it("does not change the files under a command that still runs", async () => {
   fs.writeFileSync(copy("dist/go"), "");
   assert.deepStrictEqual([(await one).out, (await two.ended).out], ["old", "new"]);
   assert.include((await two.ended).said, "waiting for another command");
-}, 30_000);
+});
 
 it("takes a file name as it is, not as a pattern", () => {
   write("dist/file[1].txt", "1\n");
@@ -1082,9 +1088,10 @@ it("starts with a clean Git there, whatever an earlier command did to it", () =>
 });
 
 it("forgets a waiting command that was cancelled", async () => {
-  away(["true"]);
-  const first = later([`touch up; ${waits("go")}; touch ended`]);
-  await until(() => fs.existsSync(copy("up")));
+  // In a folder that Git ignores: with a new file in the project, the last command could not run beside the first one.
+  away(["mkdir -p dist"]);
+  const first = later([`touch dist/up; ${waits("dist/go")}; touch dist/ended`]);
+  await until(() => fs.existsSync(copy("dist/up")));
   write("a.txt", "newer\n");
   const waiting = spawn(process.execPath, [AWAY, "touch ran"], { cwd: home, env });
   await new Promise((resolve) => waiting.stderr.on("data", (data) => `${data}`.includes("waiting") && resolve(undefined)));
@@ -1092,8 +1099,8 @@ it("forgets a waiting command that was cancelled", async () => {
   // This one needs what the first one needs, and does not wait for a dead one.
   write("a.txt", "one\n");
   assert.strictEqual(away(["cat a.txt"]).out, "one");
-  assert.isFalse(fs.existsSync(copy("ended")));
-  fs.writeFileSync(copy("go"), "");
+  assert.isFalse(fs.existsSync(copy("dist/ended")));
+  fs.writeFileSync(copy("dist/go"), "");
   await first;
   assert.isFalse(fs.existsSync(copy("ran")));
 });
@@ -1115,15 +1122,15 @@ it("ends with nothing left behind, also what does not want to stop", async () =>
 });
 
 it("goes on sending when an agent gives up on a slow first command", async () => {
-  script("ssh", `case "$*" in *git-receive-pack*) sleep 3; echo "Warning: slow" >&2;; esac
+  const [sending, go] = ["sending", "go"].map((name) => path.join(home, "..", name)) as [string, string];
+  script("ssh", `case "$*" in *git-receive-pack*) touch "${sending}"; ${waits(go)}; echo "Warning: slow" >&2;; esac
 while [ "$1" != there ]; do shift; done; shift; echo "$*" >> "${home}/../calls"; exec enter "$*"`);
   const child = spawn(process.execPath, [AWAY, "echo done"], { cwd: home, env, detached: true, stdio: "ignore" });
   const calls = () => fs.readFileSync(path.join(home, "../calls"), "utf8").match(/git-receive-pack/gu)?.length ?? 0;
-  const pushing = () => spawnSync("pgrep", ["-f", `/ssh_config-${child.pid}`]).status === 0;
-  await until(() => fs.existsSync(path.join(home, "../calls")) && pushing());
-  await new Promise((resolve) => setTimeout(resolve, 1000));
+  await until(() => fs.existsSync(sending));
   process.kill(-child.pid!, "SIGKILL");
   assert.strictEqual(calls(), 0);
+  fs.writeFileSync(go, "");
   await until(() => calls() === 1);
   // Nothing is left to send.
   const { status, stdout } = spawnSync(process.execPath, [AWAY, "echo done"], { cwd: home, env, encoding: "utf8" });
@@ -1133,15 +1140,16 @@ while [ "$1" != there ]; do shift; done; shift; echo "$*" >> "${home}/../calls";
 });
 
 it("shows that it is in use while it sends much", async () => {
-  script("ssh", `case "$*" in *git-receive-pack*) sleep 7;; esac
+  const go = path.join(home, "../go");
+  script("ssh", `case "$*" in *git-receive-pack*) ${waits(go)};; esac
 while [ "$1" != there ]; do shift; done; shift; exec enter "$*"`);
   fs.mkdirSync(path.join(env.AWAY_ASKS!, "in"), { recursive: true });
   const running = later(["true"]);
   const used = () => fs.statSync(path.join(env.AWAY_ASKS!, "in/used/roamspace-1"), { throwIfNoEntry: false })?.mtimeMs ?? 0;
   await until(() => used() > 0);
   const first = used();
-  await new Promise((resolve) => setTimeout(resolve, 6000));
-  assert.isAbove(used(), first + 3000);
+  await until(() => used() > first + 3000);
+  fs.writeFileSync(go, "");
   assert.strictEqual((await running).code, 0);
 });
 
@@ -1167,11 +1175,11 @@ case "$*" in *"--there run"*) ${text};; *) exec "$@";; esac`);
   assert.isFalse(fs.existsSync(copy("began")));
   script("mise", "true");
   // It still runs there. Nobody would see the rest, and a second try must not meet it.
-  broken('"$@" < <(exec sleep 30 2> /dev/null) & sleep 2; exit 255');
+  broken(`"$@" < <(exec sleep 900 2> /dev/null) & until [ -s "${copy("pid")}" ]; do sleep 0.1; done; exit 255`);
   const start = Date.now();
-  const unknown = away([`echo $$ > pid; exec sleep 60 > /dev/null 2>&1`]);
+  const unknown = away([`echo $$ > pid; exec sleep 900 > /dev/null 2>&1`]);
   // It did not end by itself.
-  assert.isBelow(Date.now() - start, 15_000);
+  assert.isBelow(Date.now() - start, 300_000);
   assert.strictEqual(unknown.code, 75);
   assert.match(unknown.said, /nobody knows how far the command got\. Nothing here changed\. Run it again only if doing it twice does no harm\.$/u);
   const pid = Number(fs.readFileSync(copy("pid"), "utf8"));
@@ -1184,22 +1192,40 @@ case "$*" in *"--there run"*) ${text};; *) exec "$@";; esac`);
   });
 });
 
-/** The service on the owner's machine. It answers each question with the next of these. */
+/** Those of `serve`, which a test that fails does not stop. */
+const serving = new Set<() => void>();
+afterEach(() => {
+  for (const stop of serving) stop();
+  serving.clear();
+});
+/**
+ * The service on the owner's machine. It answers each question with the next of these. Of a list, the second one comes by itself, or
+ * with `go` if the first one has a text: the test says when that was heard.
+ */
 const serve = (answers: Array<object | object[]>) => {
   const [into, out] = ["in", "out"].map((side) => path.join(env.AWAY_ASKS!, side)) as [string, string];
   for (const side of [into, out]) fs.mkdirSync(side, { recursive: true });
   const asked: Array<Record<string, unknown>> = [];
   const answering: Array<NodeJS.Timeout> = [];
+  let go = () => {};
   const timer = setInterval(() => {
     for (const file of fs.readdirSync(into).filter((name) => name.endsWith(".json"))) {
       asked.push(JSON.parse(fs.readFileSync(path.join(into, file), "utf8")));
       fs.rmSync(path.join(into, file));
-      [answers.shift() ?? { state: "failed" }].flat().forEach((answer, i) =>
-        answering.push(setTimeout(() => fs.writeFileSync(path.join(out, file), JSON.stringify(answer)), i * 800)),
-      );
+      const write = (answer: object) => {
+        // As the real one: never half an answer.
+        fs.writeFileSync(path.join(out, `${file}.new`), JSON.stringify(answer));
+        fs.renameSync(path.join(out, `${file}.new`), path.join(out, file));
+      };
+      const [first, ...rest] = [answers.shift() ?? { state: "failed" }].flat() as [object, ...object[]];
+      write(first);
+      go = () => rest.splice(0).forEach(write);
+      if (!("text" in first)) answering.push(setTimeout(go, 800));
     }
   }, 50);
-  return { asked, stop: () => [timer, ...answering].forEach((one) => clearTimeout(one)) };
+  const stop = () => [timer, ...answering].forEach((one) => clearTimeout(one));
+  serving.add(stop);
+  return { asked, stop, go: () => go() };
 };
 const OFFERS = [
   { size: "small", cpus: 2, memoryGb: 4, price: 18_000, unavailable: null },
@@ -1253,9 +1279,9 @@ it("shows how busy this machine is, and what can be rented", async () => {
   script("ssh", `echo '{"busy":"x","cpus":{},"memory":{}}'`);
   fs.rmSync(env.AWAY_DIR!, { recursive: true, force: true });
   fs.writeFileSync(env.AWAY_DIR!, "not a folder");
-  const closed = away(["--status"]);
+  const closed = await later(["--status"]);
   fs.rmSync(env.AWAY_DIR!);
-  const wrong = away(["--status"]);
+  const wrong = await later(["--status"]);
   fs.writeFileSync(path.join(bin, "ssh"), ssh);
   again.stop();
   const cpus = os.cpus().length;
@@ -1322,7 +1348,7 @@ it("rents, and tells why not", async () => {
     [{ state: "working" }, { state: "failed", text: "It did not get ready." }],
     [{ state: "working" }, { state: "done", text: "It is over." }],
   ]);
-  const rented = await later(["--rent", "small", "--hours", "2"]);
+  const rented = await later(["--rent", "small", "--hours", "2"], home, (said) => said.includes("getting small.") && service.go());
   assert.strictEqual(rented.code, 0, rented.said);
   assert.include(rented.said, "getting small.");
   assert.include(rented.said, "small is ready. It costs $0.036 at most.");
@@ -1464,7 +1490,7 @@ it("runs on several machines at the same time, each with its own copy", async ()
   assert.strictEqual(one!.out, `${copy("").replace(/\/$/u, "")}\none\ngo`, one!.said);
   assert.strictEqual(other!.out, `${two.disk}${home}\none\ngo`, other!.said);
   assert.include(other!.said, "ran on two for");
-}, 30_000);
+});
 
 it("stays on the machine that a project used last, and takes the quietest one for a new project", async () => {
   const two = addMachine("two");
@@ -1494,7 +1520,7 @@ it("gets a machine of the owner that is named, and runs nothing elsewhere if it 
     { state: "working" },
   ]);
   setTimeout(() => fs.writeFileSync(path.join(two.door, "ssh_config"), config), 600);
-  const got = await later(["--on", "two", "pwd"]);
+  const got = await later(["--on", "two", "pwd"], home, (said) => said.includes("It is free.") && service.go());
   assert.deepStrictEqual([got.code, got.out], [0, `${two.disk}${home}`], got.said);
   assert.include(got.said, "two is ready. It is free.");
   // This never rents.
@@ -1510,7 +1536,7 @@ it("gets a machine of the owner that is named, and runs nothing elsewhere if it 
   assert.include(away(["--on", "two", "touch ran"], plain).said, "it cannot go to two.\naway: nothing ran");
   for (const folder of [home, plain]) assert.isFalse(fs.existsSync(path.join(folder, "ran")));
   for (const wrong of [["--on"], ["--on", "../x", "true"], ["--on", "", "true"]]) assert.strictEqual(away(wrong).code, 75);
-}, 30_000);
+});
 
 it("uses one machine for all projects of the workspace, each with its own copy", () => {
   const second = path.join(home, "../second");
@@ -1563,12 +1589,14 @@ it("brings the tools that were installed here, also later ones, and installs wha
   assert.strictEqual(there(), '[tools]\nnode = "26"\n\n[tools.rust]\nversion = "1.94.1"\npostinstall = """\n[ -d x ]\n"""\n\n[[tools."npm:a[b]"]]\nversion = "3.13"\n');
   assert.notInclude(away(["true"]).said, "first");
   // A command that still runs keeps its tools.
-  const running = later(["touch node_modules; sleep 4"]);
+  const running = later([`touch node_modules; ${waits("node_modules-go")}; rm node_modules-go`]);
   await until(() => fs.existsSync(copy("node_modules")));
   fs.writeFileSync(list, 'jq = "1.7"\n');
   fs.writeFileSync(missing, "jq  1.7 (missing)");
   fs.writeFileSync(`${list}-broken`, "");
-  const next = away(["true"]);
+  const second = await beside(["true"]);
+  fs.writeFileSync(copy("node_modules-go"), "");
+  const next = await second.ended;
   assert.include(next.said, "waiting for another command");
   assert.include(next.said, "tools are missing in this copy, so this runs there first: mise install.");
   assert.include(next.said, "Install them with `away mise install`");
@@ -1579,7 +1607,7 @@ it("brings the tools that were installed here, also later ones, and installs wha
   assert.notInclude(away(["true"]).said, "first");
   assert.strictEqual(there(), '[tools]\njq = "1.7"\n');
   assert.strictEqual(fs.readFileSync(log, "utf8"), "install\ninstall\n");
-}, 30_000);
+});
 
 /** What apt knows about a machine: its packages, and which of them came along with another one. */
 const installed = (root: string, names: string[], along: string[] = []) => {
@@ -1827,24 +1855,23 @@ it("without Git, still runs a Setup action that comes after a command that neede
 });
 
 it("goes on with the setup of a copy when the agent stops waiting for it", async () => {
-  const log = path.join(home, "../setup-log");
+  const [log, go] = ["setup-log", "go"].map((name) => path.join(home, "..", name)) as [string, string];
   script("mise", `case "$1" in ls) echo "node  24.1.0 (missing)";; install) echo tools >> "${log}"; sleep 2;; esac`);
   // What it leaves behind must not change the files under the next command.
-  setup(`echo begin >> "${log}"; sleep 3; echo end >> "${log}"; (sleep 2; echo late > a.txt) & exit 4`);
+  setup(`echo begin >> "${log}"; ${waits(go)}; echo end >> "${log}"; (sleep 2; echo late > a.txt) & exit 4`);
   const child = spawn(process.execPath, [AWAY, "touch dist"], { cwd: home, env, stdio: ["ignore", "ignore", "pipe"] });
   await until(() => fs.existsSync(log));
   child.stderr!.destroy();
-  const stopped = Date.now();
   child.kill("SIGTERM");
+  // The setup does not end before the next command waits for it, so this one did not.
   await new Promise((resolve) => child.on("close", resolve));
-  assert.isBelow(Date.now() - stopped, 2000);
-  const next = await later([`cat "${log}"; ls; sleep 3; cat a.txt`]);
+  const next = await later([`cat "${log}"; ls; sleep 3; cat a.txt`], home, (said) => said.includes("still being set up") && fs.writeFileSync(go, ""));
   assert.strictEqual(next.out, "tools\nbegin\nend\na.txt\nsub\nt3.json\none", next.said);
   assert.include(next.said, "still being set up");
   // Who comes next hears what nobody heard, once.
   assert.include(next.said, "failed with exit code 4");
   assert.notMatch(away(["true"]).said, /being set up|failed/u);
-}, 30_000);
+});
 
 it("says once that a setup was interrupted, and does not repeat it", () => {
   away(["true"]);
@@ -1862,16 +1889,16 @@ it("says once that a setup was interrupted, and does not repeat it", () => {
 it("does not wait forever for a setup that does not end", () => {
   // Nor for mise.
   env.AWAY_MISE_MS = "500";
-  script("mise", "sleep 60");
-  env.AWAY_SETUP_MS = "1000";
-  setup("echo watching; sleep 60");
+  script("mise", "exec sleep 900");
+  env.AWAY_SETUP_MS = "3000";
+  setup("echo watching; sleep 900");
   const start = Date.now();
   const { out, said } = away(["cat a.txt"]);
-  assert.isBelow(Date.now() - start, 20_000);
+  assert.isBelow(Date.now() - start, 300_000);
   assert.strictEqual(out, "one");
   assert.include(said, "did not end in time");
   assert.include(said, "watching");
-}, 30_000);
+});
 
 it("asks for a free machine of the owner when this one is overloaded, and waits for nothing", async () => {
   fs.rmSync(path.join(dir, "ssh_config"));
@@ -1898,7 +1925,7 @@ it("asks for a free machine of the owner when this one is overloaded, and waits 
   // A service that does not answer holds nobody up.
   const start = Date.now();
   assert.include((await later(["true"])).said, "overloaded");
-  assert.isBelow(Date.now() - start, 5000);
+  assert.isBelow(Date.now() - start, 15_000); // It waits 20 seconds for an answer that it needs.
   assert.strictEqual(service.asked.length, 1);
 });
 
@@ -2124,17 +2151,18 @@ const statusAlone = () => {
   return stdout;
 };
 
-it("runs a command in the background, and gives its output and exit code to who asks later", () => {
+it("runs a command in the background, and gives its output and exit code to who asks later", async () => {
   env.AWAY_READY_MS = "1000";
   const { id, said } = detach("--on", "one", "echo first; until [ -e go ]; do sleep 0.1; done; echo second; exit 3");
   assert.match(said, /^away: this runs on one now\..* A restart of this workspace ends it\.$/u);
+  await until(() => fs.readFileSync(path.join(env.AWAY_LOGS!, `away-${id}.log`), "utf8").includes("first"));
   const early = away(["--wait", id]);
   assert.strictEqual(early.code, 75);
   assert.match(early.said, new RegExp(`^away: it still runs on one, for \\d+ s\\. Go on with \`away --wait ${id}\`\\. Its last output:$`, "u"));
   assert.include(early.out, "first");
   assert.match(statusAlone(), new RegExp(`^${id}  runs on one for \\d+ s  echo first; until`, "mu"));
   fs.writeFileSync(copy("go"), "");
-  const done = away(["--minutes", "1", "--wait", id]);
+  const done = away(["--minutes", "5", "--wait", id]);
   assert.strictEqual(done.code, 3);
   assert.match(done.out, /first\nsecond\naway: ran on one for \d+ s, exit code 3\. That is from the command itself\.$/u);
   assert.deepStrictEqual(away(["--wait", id]), done);
@@ -2173,7 +2201,7 @@ while [ "$1" != there ]; do shift; done; shift; exec enter "$*"`);
     } catch {
       // The second one can have ended by itself.
     }
-    const { code, out } = away(["--minutes=1", `--wait=${id}`]);
+    const { code, out } = away(["--minutes=5", `--wait=${id}`]);
     assert.strictEqual(code, 0, out);
     assert.match(out, /done\naway: ran on one for \d+ s, exit code 0\.$/u);
   }
@@ -2183,7 +2211,7 @@ it("sends, brings back and gives variables in the background too, and keeps no v
   write("dist/in", "in\n");
   env.TOKEN = "s3cret";
   const { id } = detach("--send", "dist", "--back", "sub", "--env", "TOKEN", 'cat dist/in > sub/out; echo "${#TOKEN}" >> sub/out');
-  const { code, out } = away(["--minutes", "1", "--wait", id]);
+  const { code, out } = away(["--minutes", "5", "--wait", id]);
   assert.strictEqual(code, 0, out);
   assert.include(out, "brought back 1 changed file.");
   assert.strictEqual(read("sub/out"), "in\n6\n");

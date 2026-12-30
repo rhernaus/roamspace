@@ -31,8 +31,10 @@ export default defineConfig({
     },
   ],
   test: {
-    // Some tests repeat a scenario with a crash at each step, and they are slower beside others.
-    testTimeout: 120_000,
+    // Some tests repeat a scenario with a crash at each step, and they are slower beside others. What waits in a test does so for five
+    // minutes at most and then says for what, so this is a little longer.
+    testTimeout: 330_000,
+    hookTimeout: 330_000,
     // More than there are CPUs, because the long ones mostly wait.
     maxWorkers: Math.min(16, 4 * availableParallelism()),
     sequence: { sequencer: InOrder },

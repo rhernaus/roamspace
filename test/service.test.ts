@@ -7,7 +7,6 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import * as Clock from "effect/Clock";
-import type * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import { HttpClient, HttpClientError, HttpClientResponse } from "effect/http";
@@ -17,23 +16,19 @@ import * as WorkspaceMachine from "../src/Machine.ts";
 import { SERVER_VERSION } from "../src/ownStorage.ts";
 import * as ProcessRunner from "../src/ProcessRunner.ts";
 import { RESTIC_VERSION } from "../src/Saves.ts";
+import { passing } from "./clock.ts";
 import { bytesOf, inFolder, textIn } from "./storage.ts";
 
 const NOW = Date.parse("2026-12-27T12:00:00Z");
 const HOUR = 3_600_000;
 const id = (name: string, i: number) => `${name === "demo" ? "d" : "e"}${String(i).padStart(63, "0")}`;
 
-/** Files and locks take real time, and all else goes by the clock of the test. */
-const passing = Effect.fnUntraced(function* (time: Duration.Input) {
-  yield* TestClock.adjust(time);
-  yield* Effect.promise(() => new Promise((resolve) => setTimeout(resolve, 5)));
-});
 const pass = passing("5 seconds");
 /** Goes on until it is so, on a busy machine too. */
-const until = Effect.fnUntraced(function* (isSo: () => boolean, time: () => Duration.Input = () => "5 seconds") {
-  for (const end = performance.now() + 100_000; !isSo(); ) {
+const until = Effect.fnUntraced(function* (isSo: () => boolean) {
+  for (const end = performance.now() + 300_000; !isSo(); ) {
     assert.isBelow(performance.now(), end, `it never came to this: ${isSo}`);
-    yield* passing(time());
+    yield* pass;
   }
 });
 
@@ -191,7 +186,6 @@ it.effect(
       }).pipe(Effect.scoped, Effect.provide(WorkspaceMachine.layer({ home }).pipe(Layer.provideMerge(ports))));
       clean(home);
     }).pipe(Effect.scoped),
-  300_000,
 );
 
 it.effect(
@@ -266,7 +260,6 @@ it.effect(
       }).pipe(Effect.scoped, Effect.provide(WorkspaceMachine.layer({ home }).pipe(Layer.provideMerge(ports))));
       clean(home);
     }),
-  300_000,
 );
 
 it.effect(
@@ -326,19 +319,17 @@ it.effect(
         const known = () => JSON.parse(NodeFS.readFileSync(at("copy.json"), "utf8")).state as { until: number; problem: string | null };
         const now = Clock.currentTimeMillis;
         // The disk is away at night. That is told, and nothing is written in its place.
-        // Files take real time, and no limit may pass meanwhile.
-        const soon = (isSo: () => boolean) => until(isSo, () => (served === "" ? "5 seconds" : "50 millis"));
-        yield* soon(() => known().problem !== null);
+        yield* until(() => known().problem !== null);
         const tried = yield* now;
         assert.isAtLeast(tried, start + 10 * 60_000, "not before 3:00");
         assert.include(known().problem ?? "", `${folder} is not there. Is its disk connected?`);
-        yield* soon(() => textIn(objects, "p/copies.json")?.includes("is not there") === true);
+        yield* until(() => textIn(objects, "p/copies.json")?.includes("is not there") === true);
         assert.isFalse(NodeFS.existsSync(folder));
         // It is back, and the next hour has the copy.
         write(NodePath.join(folder, "keys.json"), keys);
         yield* TestClock.adjust("50 minutes");
         assert.strictEqual(known().until, start - HOUR);
-        yield* soon(() => known().until > start);
+        yield* until(() => known().until > start);
         assert.isAtLeast((yield* now) - tried, HOUR);
         assert.isNull(known().problem);
         const target = inFolder(NodePath.join(folder, "data", keys.bucket));
@@ -348,12 +339,11 @@ it.effect(
         objects.set("p/keep.json", bytesOf("two"));
         yield* TestClock.adjust(start + 24 * HOUR - (yield* now));
         assert.strictEqual(known().until, first);
-        yield* soon(() => known().until > first);
+        yield* until(() => known().until > first);
         assert.isAtLeast(known().until, start + 24 * HOUR + 10 * 60_000, "not before 3:00");
         assert.strictEqual(textIn(target, "home/keep.json"), "two");
         assert.strictEqual(served, "", "its server only runs meanwhile");
       }).pipe(Effect.scoped, Effect.provide(WorkspaceMachine.layer({ home }).pipe(Layer.provideMerge(ports))));
       NodeFS.rmSync(root, { recursive: true, force: true });
     }),
-  300_000,
 );

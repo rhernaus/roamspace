@@ -165,6 +165,18 @@ onDisk("can be used if snapshots work, and a snapshot fails loudly if not", (con
   }),
 );
 
+/** For five minutes, while what writes there begins or goes on. */
+const until = Effect.fnUntraced(function* (isSo: () => boolean) {
+  const now = () => {
+    try {
+      return isSo();
+    } catch {
+      return false;
+    }
+  };
+  for (const end = performance.now() + 300_000; !now(); yield* Effect.sleep("50 millis")) assert.isBelow(performance.now(), end, `it never came to this: ${isSo}`);
+});
+
 onDisk("a snapshot has no file that was written and renamed as an empty one", (contents, state, stage) =>
   Effect.gen(function* () {
     // As Git does it, without a sync. Without `flushoncommit`, nearly each snapshot has some.
@@ -186,7 +198,7 @@ onDisk("a snapshot has no file that was written and renamed as an empty one", (c
     try {
       let seen = 0;
       for (let round = 0; round < 6; round += 1) {
-        yield* Effect.sleep("1 second");
+        yield* until(() => NodeFS.readdirSync(state, { recursive: true }).length > seen + 1000);
         yield* contents.snapshot(state, stage);
         const names = execFileSync("find", [stage, "-type", "f", "!", "-name", "new", "-printf", "%s\n"], { encoding: "utf8", maxBuffer: 1 << 28 }).trim().split("\n");
         assert.isAbove(names.length, seen);
@@ -252,7 +264,7 @@ onDisk("a snapshot during writes has an intact database", (contents, state, stag
       };
       let before = 0;
       for (let round = 0; round < 5; round += 1) {
-        yield* Effect.sleep("400 millis");
+        yield* until(() => count(state).a > before + 50);
         yield* contents.snapshot(state, stage);
         yield* contents.check(stage);
         const { a, c } = count(stage);

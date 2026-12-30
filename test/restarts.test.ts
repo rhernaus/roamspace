@@ -17,6 +17,7 @@ import { vi } from "vitest";
 import { WorkspaceContentsError } from "../src/Contents.ts";
 import * as ProcessRunner from "../src/ProcessRunner.ts";
 import { type Asked, type Place, restartAll, whenQuiet } from "../src/restarts.ts";
+import { passing } from "./clock.ts";
 
 /** Takes the place of all that runs workspaces. */
 const stand = { host: {} as object };
@@ -31,12 +32,10 @@ let home = "";
 beforeEach(() => void (home = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "restarts-"))));
 afterEach(() => NodeFS.rmSync(home, { recursive: true, force: true }));
 
-/** Files take real time, and all else goes by the clock of the test. */
 const until = Effect.fnUntraced(function* (isSo: () => boolean) {
-  for (const end = performance.now() + 60_000; !isSo(); ) {
+  for (const end = performance.now() + 300_000; !isSo(); ) {
     assert.isBelow(performance.now(), end, `it never came to this: ${isSo}`);
-    yield* TestClock.adjust("1 second");
-    yield* Effect.promise(() => new Promise((resolve) => setTimeout(resolve, 2)));
+    yield* passing("1 second");
   }
 });
 

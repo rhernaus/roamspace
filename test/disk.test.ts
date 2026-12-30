@@ -321,7 +321,7 @@ describe.skipIf(IMAGE === undefined || DISK === undefined || RESTIC === undefine
       ${SQL}
       sql 'create table seen(n int primary key)'
       docker exec -d db sh -c 'i=0; while [ $i -lt 100000 ] && psql -h 127.0.0.1 -qU postgres -c "insert into seen values ($i)"; do echo $i > /tmp/next; mv /tmp/next /tmp/last; i=$((i+1)); done'
-      for _ in $(seq 1200); do [ "$(docker exec db cat /tmp/last 2> /dev/null || echo 0)" -lt 20 ] || break; sleep 0.25; done`);
+      for _ in $(seq 1200); do [ "$(docker exec db cat /tmp/last)" -ge 20 ] 2> /dev/null && break; sleep 0.25; done`);
     const confirmed = Number(a!.inside("docker", "docker exec db cat /tmp/last"));
     assert.isAtLeast(confirmed, 20);
     await a!.use((host) => host.save("docker"));
@@ -344,8 +344,9 @@ describe.skipIf(IMAGE === undefined || DISK === undefined || RESTIC === undefine
     assert.isAbove(before.length, 900);
     await a!.use((host) => host.start({ name: "docker" }));
     assert.deepStrictEqual(volumes(listing(a!.directory("docker"))), before);
-    // It began with a snapshot of its old copy, so most of it is on this disk only once.
-    const du = execFileSync("podman", ["unshare", "btrfs", "filesystem", "du", "-s", "--raw", a!.directory("docker")], { encoding: "utf8" });
+    // It began with a snapshot of its old copy, so most of it is on this disk only once. In here, nothing writes: `du` gives up when a
+    // file goes meanwhile.
+    const du = execFileSync("podman", ["unshare", "btrfs", "filesystem", "du", "-s", "--raw", `${a!.directory("docker")}/system/usr`], { encoding: "utf8" });
     const [total, own] = /^ *(\d+) +(\d+) /mu.exec(du)!.slice(1).map(Number);
     assert.isBelow(own!, total! / 2, du);
     assert.strictEqual(await a!.docker("docker"), "ready");

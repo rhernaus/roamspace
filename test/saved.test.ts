@@ -231,7 +231,7 @@ Together 7 files, 18 bytes.
   assert.deepStrictEqual([wrong.code, wrong.out], [75, ""]);
   assert.match(wrong.errors, /^That save has no \/state\/sit\. Is that where it was\?/u);
   assert.deepStrictEqual(leftovers(), []);
-}, 60_000);
+});
 
 it("puts thousands of single files back with few questions", async () => {
   const names = Array.from({ length: 2600 }, (_, i) => `many/${"long".repeat(50)}-${i}`);
@@ -277,7 +277,7 @@ it("refuses what no save has", async () => {
       assert.include(errors, why, args.join(" "));
     }
   assert.deepStrictEqual(leftovers(), []);
-}, 60_000);
+});
 
 it("saves at once, and says what went wrong", async () => {
   const { code, out } = await run("workspace-save", []);

@@ -75,6 +75,9 @@ podman build -t screens --build-arg T3_VERSION="$(sed -n 's/.*TESTED_T3 = "\(.*\
   put programs of roamspace, and settings that have to change with them, in there.
 - `test/relay.test.ts` and `test/away.test.ts` run in parts at the same time (`test/part.ts`). So a test there uses
   nothing outside its own folder.
+- GitHub's machines can stand still for seconds. So a test waits until something is there (`until`, for five minutes at most), and not
+  for a fixed time. A stand-in holds until the test says so with a file, instead of a `sleep`. A test with a clock of its own beside
+  real files moves it with `test/clock.ts`.
 - roamspace is unofficial. Use the names T3 Code and T3 Connect only to say what it works with, and never
   their logos.
 - When a T3 Code update breaks the check: find what changed in pingdotgg/t3code, support the old and the

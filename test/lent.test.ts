@@ -142,13 +142,13 @@ describe.skipIf(IMAGE === undefined)("a lent container", () => {
 
   it("lends to two workspaces at the same time, which cannot reach each other", { timeout: 600_000 }, async () => {
     const [one, two] = await Promise.all([lend(600, 60), lend(600, 60, SECOND)]);
-    const serve = "nohup node -e 'require(\"net\").createServer((c) => c.end(\"hello\")).listen(8000)' > /dev/null 2>&1 & timeout 300 bash -c 'until : < /dev/tcp/127.0.0.1/8000; do sleep 0.2; done' 2> /dev/null";
+    const serve = "nohup node -e 'require(\"net\").createServer((c) => c.on(\"error\", () => {}).end(\"hello\")).listen(8000)' > /dev/null 2>&1 & timeout 300 bash -c 'until : < /dev/tcp/127.0.0.1/8000; do sleep 0.2; done' 2> /dev/null";
     assert.strictEqual(ssh(one, serve).status, 0);
     const [known] = JSON.parse(docker("inspect", `${MACHINE}-lent`));
     const { IPAddress } = known.NetworkSettings.Networks["roamspace-lent-apart"];
-    const reach = (from: string[], host: string) => ssh(from, `timeout 5 bash -c 'cat < /dev/tcp/${host}/8000'`).stdout;
-    assert.strictEqual(reach(one, IPAddress), "hello");
-    assert.strictEqual(reach(two, IPAddress), "");
+    const reach = (from: string[], host: string, seconds: number) => ssh(from, `timeout ${seconds} bash -c 'cat < /dev/tcp/${host}/8000'`).stdout;
+    assert.strictEqual(reach(one, IPAddress, 300), "hello");
+    assert.strictEqual(reach(two, IPAddress, 5), "");
     // Ending one leaves the other alone.
     await use((containers) => containers.endLent(MACHINE));
     assert.strictEqual(ssh(two, "echo here").stdout, "here\n");

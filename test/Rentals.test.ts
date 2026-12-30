@@ -11,6 +11,7 @@ import { type Cloud, CloudError } from "../src/clouds.ts";
 import type { WorkspaceStatus } from "../src/Host.ts";
 import { makeAsks } from "../src/asks.ts";
 import * as Rentals from "../src/Rentals.ts";
+import { passing } from "./clock.ts";
 
 const HOUR = 3_600_000;
 const READY = "ready ssh-ed25519 AAAA";
@@ -100,11 +101,7 @@ const makeWorld = Effect.gen(function* () {
     const renting = yield* Effect.forkChild(
       Effect.exit(Rentals.rent(ports, rental, request, "KEY", () => Effect.void)),
     );
-    while (renting.pollUnsafe() === undefined) {
-      // It also waits for this disk, which has its own time.
-      yield* Effect.promise(() => new Promise((resolve) => setTimeout(resolve, 5)));
-      yield* TestClock.adjust("2 seconds");
-    }
+    while (renting.pollUnsafe() === undefined) yield* passing("2 seconds");
     return (yield* Fiber.join(renting))._tag;
   });
   /** What `away` would do: here or there. */
@@ -430,10 +427,7 @@ it.effect("stopping waits until new commands stay here", () =>
       const stop = Effect.gen(function* () {
         const stopping = yield* Effect.forkChild(Rentals.stop(ports, (yield* file)!));
         return Effect.gen(function* () {
-          while (stopping.pollUnsafe() === undefined) {
-            yield* Effect.promise(() => new Promise((resolve) => setTimeout(resolve, 5)));
-            yield* TestClock.adjust("2 seconds");
-          }
+          while (stopping.pollUnsafe() === undefined) yield* passing("2 seconds");
           return yield* Fiber.join(stopping);
         });
       });
