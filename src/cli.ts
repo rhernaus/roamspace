@@ -56,7 +56,8 @@ const CONTINUE_FLAG = "continue-from-last-save";
 const dockerFlag = Flag.Boolean("docker");
 const devicesFlag = Flag.Boolean("devices");
 const timeZoneFlag = Flag.String("time-zone").pipe(Flag.withMetavar("zone"));
-const OVERDUE_MS = 15 * 60_000;
+/** Without agents at work, there is one every half hour, and a save itself takes some minutes at most. */
+const OVERDUE_MS = 45 * 60_000;
 const NOTES = "https://github.com/rhernaus/roamspace/blob/main/docs/updates.md";
 
 const usage = (message: string) =>
@@ -764,7 +765,7 @@ const saveCommand = Command.make("save", {
   ...homeFlag,
   name: nameArgument,
 }).pipe(
-  Command.withDescription("Save a workspace now, and wait until that is done. The save has all work from before this command. It is also saved by itself, about every five minutes."),
+  Command.withDescription("Save a workspace now, and wait until that is done. The save has all work from before this command. It is also saved by itself: when its agents are done, about every five minutes while they work, and every half hour while they do not."),
   Command.withHandler((flags) =>
     withMachine(
       flags,

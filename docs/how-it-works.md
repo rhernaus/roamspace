@@ -51,6 +51,10 @@ Each one is a btrfs subvolume of your user, with three folders:
 - **A save reads each changed file completely,** and uploads only what is new in it. While agents work, that is always the case for T3 Code's
   database, which can be larger than 1 GB. btrfs writes each change in a new place, so after some days that file is in more than 100,000
   pieces. Every six hours, after a save, roamspace puts them together again. A save then reads as much, but with far fewer reads.
+- **Without agents at work, a save comes every half hour,** and not every five minutes. T3 Code always writes something, also when nobody uses it, and
+  each save looks at all files of the workspace.
+- **A file counts as changed** if its size, its date or its inode differs. The date of its last change of links and rights (ctime) does not count: pnpm
+  changes that of many files at once.
 - **The time of a save** is that of its snapshot. So work from during the upload, which can take long, is not in it.
 - **A workspace from before 0.18.0** gets such a disk at its first start. roamspace makes it beside the old files, and deletes those
   only when a save has the new disk. So a stop at any moment loses nothing. Restored old saves take the same way.

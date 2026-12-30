@@ -27,7 +27,6 @@ import * as ProcessRunner from "./ProcessRunner.ts";
 import { makeRelay, REVIEWER, startOf } from "./relay.ts";
 import * as WorkspaceContainers from "./Containers.ts";
 import * as WorkspaceContents from "./Contents.ts";
-import type { WorkspaceRuns } from "./Contents.ts";
 import * as WorkspaceHost from "./Host.ts";
 import * as WorkspaceRecords from "./Records.ts";
 import { type Asked, makeRestarts } from "./restarts.ts";
@@ -195,6 +194,8 @@ const SUPERVISE_EVERY = "10 seconds";
 /** Of one workspace at the same time. Each one asks the bucket and the provider. */
 const MOST_QUESTIONS = 10;
 const SAVE_AT_LEAST_EVERY_MS = 5 * 60_000;
+/** While no agent works. T3 Code always writes something, so each save looks at all files again. */
+const SAVE_QUIET_EVERY_MS = 30 * 60_000;
 const SAVE_RETRY_MAX_MS = 5 * 60_000;
 const SLOW_SAVE_MS = 15 * 60_000;
 /** Not at once: a service that starts again and again would do nothing else. */
@@ -430,9 +431,9 @@ export interface SaveProgress {
   savedAt: number;
 }
 
-export const isSaveDue = (saved: SaveProgress, runs: WorkspaceRuns, now: number): boolean =>
+export const isSaveDue = (saved: SaveProgress, runs: WorkspaceHost.WorkspaceWork, now: number): boolean =>
   (runs.busy === 0 && runs.total !== saved.savedRuns) ||
-  now - saved.savedAt >= SAVE_AT_LEAST_EVERY_MS;
+  now - saved.savedAt >= (runs.busy > 0 || runs.awaited > 0 ? SAVE_AT_LEAST_EVERY_MS : SAVE_QUIET_EVERY_MS);
 
 const quoteShell = (value: string) =>
   /^[\w@%+=:,./-]+$/u.test(value) ? value : `'${value.replaceAll("'", "'\\''")}'`;
@@ -1902,7 +1903,7 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
     const save = Effect.fn("WorkspaceMachine.save")(function* (
       name: string,
       state: Progress,
-      runs: WorkspaceRuns,
+      runs: WorkspaceHost.WorkspaceWork,
       note: string | undefined,
     ) {
       const result = yield* Effect.result(workspaces.save(name, note));

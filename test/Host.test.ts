@@ -2302,10 +2302,16 @@ it.effect("a running turn blocks a release and an image change", () =>
 
 it("saves when a turn ends, although a save during that turn already counted it", () => {
   const saved = { savedRuns: 3, savedAt: 1000 };
-  assert.isFalse(isSaveDue(saved, { busy: 1, total: 4 }, 2000));
-  assert.isTrue(isSaveDue(saved, { busy: 0, total: 4 }, 2000));
-  assert.isFalse(isSaveDue(saved, { busy: 0, total: 3 }, 2000));
-  assert.isTrue(isSaveDue(saved, { busy: 1, total: 4 }, 1000 + 5 * 60_000));
+  const [five, thirty] = [1000 + 5 * 60_000, 1000 + 30 * 60_000];
+  assert.isFalse(isSaveDue(saved, { busy: 1, total: 4, awaited: 0 }, 2000));
+  assert.isTrue(isSaveDue(saved, { busy: 0, total: 4, awaited: 0 }, 2000));
+  assert.isFalse(isSaveDue(saved, { busy: 0, total: 3, awaited: 0 }, 2000));
+  assert.isTrue(isSaveDue(saved, { busy: 1, total: 4, awaited: 0 }, five));
+  // Its turn is over, and it waits for what it left running.
+  assert.isTrue(isSaveDue(saved, { busy: 0, total: 3, awaited: 1 }, five));
+  // Nobody works.
+  assert.isFalse(isSaveDue(saved, { busy: 0, total: 3, awaited: 0 }, thirty - 1));
+  assert.isTrue(isSaveDue(saved, { busy: 0, total: 3, awaited: 0 }, thirty));
 });
 
 it.effect("Docker is on unless someone turned it off, which moves along and restarts the workspace once", () =>

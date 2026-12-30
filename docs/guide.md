@@ -233,6 +233,9 @@ tar -c notes | ssh my-server '~/.local/bin/roamspace exec demo -- tar -x -C /sta
 
 ![roamspace saves a workspace when its agents are done, and about every five minutes. When machine A breaks, you continue from the last save on machine B. Work after that save stays on machine A.](images/saves.svg)
 
+**When?** When its agents are done, about every five minutes while they work, and every half hour while they do not. So if you worked
+yourself, such as in a terminal, up to half an hour of that can be missing. `roamspace save demo` saves it at once.
+
 Work goes on during a save: roamspace takes a snapshot of the workspace's disk, and uploads what changed.
 
 `roamspace status` shows until when the last save of each workspace has your work, and any problem. If the storage cannot be reached, work goes

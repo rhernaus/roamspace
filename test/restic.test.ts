@@ -182,6 +182,30 @@ describe.skipIf(RESTIC === undefined)("restic", () => {
     assert.deepStrictEqual((await Effect.runPromise(saves.all("w2"))).map(({ id }) => id), [first]);
   });
 
+  it("a link more or less does not make a file new, and a rewritten one is saved, also with the same size", async () => {
+    const disk = NodePath.join(root, "linked");
+    const file = (name: string) => NodePath.join(disk, name);
+    NodeFS.mkdirSync(file("project"), { recursive: true });
+    NodeFS.writeFileSync(file("project/linked"), "same");
+    NodeFS.linkSync(file("project/linked"), file("project/hard"));
+    NodeFS.writeFileSync(file("project/text"), "old");
+    const one = { ...input, workspace: "w6", whole: true, directory: disk };
+    const first = await Effect.runPromise(saves.backup(one));
+    // As in a store of pnpm, when another project gets or loses this file.
+    NodeFS.linkSync(file("project/linked"), NodePath.join(root, "elsewhere"));
+    NodeFS.writeFileSync(file("project/text"), "new");
+    const second = await Effect.runPromise(saves.backup({ ...one, parent: first }));
+    const env = { ...process.env, RESTIC_REPOSITORY: NodePath.join(root, "saves-w6"), RESTIC_PASSWORD: WorkspaceSaves.workspaceKey("owner", "w6") };
+    const { stdout } = spawnSync(NodePath.join(bin, "restic"), ["snapshots", "--no-cache", "--json", second], { env, encoding: "utf8" });
+    const { files_changed, files_unmodified } = JSON.parse(stdout)[0].summary;
+    assert.deepStrictEqual([files_changed, files_unmodified], [1, 2]);
+    const back = NodePath.join(root, "linked-back");
+    await Effect.runPromise(saves.restore("w6", second, back));
+    assert.strictEqual(NodeFS.readFileSync(NodePath.join(back, "project/text"), "utf8"), "new");
+    const [linked, hard] = ["linked", "hard"].map((name) => NodeFS.statSync(NodePath.join(back, "project", name)));
+    assert.deepStrictEqual([linked!.ino, linked!.nlink], [hard!.ino, 2], "hard links stay hard links");
+  });
+
   it("a save with a note is always a save of its own, whatever is in the note", async () => {
     const one = { ...input, workspace: "w4", whole: true };
     const first = await Effect.runPromise(saves.backup({ ...one, at: 1000 }));
