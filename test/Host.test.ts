@@ -2666,7 +2666,8 @@ it.effect("a file comes back from the newest save that has it, on any machine", 
       assert.strictEqual((yield* b.bring("/state/notes", to, undefined, 3)).at, 3);
       assert.include(yield* refusal(b.bring("/state/notes", to, undefined, 1)), "None of the last 1 saves of demo before that time");
       assert.include(yield* refusal(b.bring("/state/notes", to, undefined, 0)), "demo has no save from before that time");
-      assert.lengthOf(world.weighed, 0, "the search told how large a file is");
+      // Only by `b.weigh` above.
+      assert.lengthOf(world.weighed, 1, "the search told how large a file is");
       world.grow(2 ** 60);
       assert.include(yield* refusal(b.bring("/state/notes", to)), "no room");
       // It goes to one disk, and the agent copies it to that of the workspace. Each needs room once.
