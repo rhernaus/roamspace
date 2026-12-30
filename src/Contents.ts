@@ -97,6 +97,11 @@ export class WorkspaceContents extends Context.Service<
     ) => Effect.Effect<void, WorkspaceContentsError>;
     /** Of a copy from an older save: its turns do not go on by themselves, such as with what broke the workspace. */
     readonly endTurns: (directory: string) => Effect.Effect<void, WorkspaceContentsError>;
+    /**
+     * Puts the pieces of the thread database together. btrfs writes each change in a new place, so after some days it is in more than
+     * 100,000 pieces, and each save reads it one by one. Its contents and dates stay as they are, and T3 Code goes on.
+     */
+    readonly gather: (directory: string) => Effect.Effect<void, WorkspaceContentsError>;
     /** Forces a directory's files to disk. */
     readonly sync: (directory: string) => Effect.Effect<void, WorkspaceContentsError>;
   }
@@ -299,6 +304,12 @@ const make = Effect.gen(function* () {
   const sync = (directory: string) =>
     Effect.asVoid(run("Could not write the workspace to disk.", "sync", ["-f", directory]));
 
+  const gather = Effect.fn("WorkspaceContents.gather")(function* (directory: string) {
+    if (!(yield* hasDatabase(directory)) || !isUsable(directory, database(directory))) return;
+    // Larger pieces stay where they are. Without this, it writes the whole file again each time.
+    yield* run("Could not put the pieces of the thread database together.", "btrfs", ["filesystem", "defragment", "-t", "256K", database(directory)]);
+  });
+
   const forgetAddresses = (directory: string) =>
     Effect.forEach(
       [
@@ -362,6 +373,7 @@ const make = Effect.gen(function* () {
     forgetAddresses,
     separateHistory,
     endTurns,
+    gather,
     sync,
   });
 });
