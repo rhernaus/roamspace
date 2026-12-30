@@ -2228,6 +2228,8 @@ it("sends, brings back and gives variables in the background too, and keeps no v
   assert.notInclude(statusAlone(), id);
   const next = detach("true").id;
   assert.sameMembers(fs.readdirSync(env.AWAY_LOGS!), [`away-${next}.json`, `away-${next}.log`]);
+  // It still writes in the folder of this test.
+  assert.strictEqual(away(["--minutes", "5", "--wait", next]).code, 0);
 });
 
 it("stops a command in the background, there and here", async () => {
