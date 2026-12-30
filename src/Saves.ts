@@ -146,6 +146,8 @@ export const ImagesAccess = Schema.Struct({
 });
 const decodeImagesAccess = Schema.decodeEffect(Schema.fromJsonString(ImagesAccess));
 
+/** Part of the program's name, so that a newer one replaces it. */
+export const RESTIC_VERSION = "0.20.0";
 const RESTIC_IMAGE =
   "docker.io/restic/restic@sha256:93999df80d4ac6cb148e82d2ef1fe6a81996f17ff535e772723538211b31555a";
 /** Marks a save of a whole disk. */

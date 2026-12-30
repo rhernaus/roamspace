@@ -167,7 +167,7 @@ const world = () => {
       ProcessRunner.ProcessRunner,
       Effect.map(ProcessRunner.ProcessRunner, (real) => ({
         run: (input: ProcessRunner.ProcessInput) =>
-          REAL !== undefined && (/\/(?:restic|versitygw-[\d.]+)$/u.test(input.command) || (REAL === "docker" && input.command === "docker"))
+          REAL !== undefined && (/\/(?:restic|versitygw)-[\d.]+$/u.test(input.command) || (REAL === "docker" && input.command === "docker"))
             ? real.run(input)
             : Effect.suspend(() => run(input)),
         show: () => Effect.die("not used"),

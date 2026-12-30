@@ -38,6 +38,7 @@ const { command, version } = await import("../src/cli.ts");
 const { SERVER_VERSION } = await import("../src/ownStorage.ts");
 const { CLOUDS } = await import("../src/providers.ts");
 const { makeSaveNow } = await import("../src/saveNow.ts");
+const { RESTIC_VERSION } = await import("../src/Saves.ts");
 
 const before = { path: process.env.PATH, home: process.env.HOME, execPath: process.execPath, argv: process.argv };
 let root = "";
@@ -354,7 +355,7 @@ it.live("old copies go after a question, and ones with work that no save has onl
     // It moved to another machine.
     const records = { demo: { ...RECORD, claim: "two", machine: "other" } };
     program("bin/podman", `case "$1 $2 $3" in "unshare btrfs filesystem") echo "     Total   Exclusive  Set shared  Filename"; for one in "\${@:6}"; do echo " 3221225472  2147483648  1073741824  $one"; done;; "unshare sh "*) shift; exec "$@";; esac`);
-    put("home/restic", `#!/bin/bash\necho '${JSON.stringify([{ id: save, time: RECORD.savedAt, tags: [RECORD.workspace] }])}'\n`, 0o700);
+    put(`home/restic-${RESTIC_VERSION}`, `#!/bin/bash\necho '${JSON.stringify([{ id: save, time: RECORD.savedAt, tags: [RECORD.workspace] }])}'\n`, 0o700);
     const copy = (name: string) => at("home/workspaces/demo/states", name);
     const make = (name: string) => {
       // On btrfs, deleting one closes that.
@@ -521,7 +522,7 @@ const services = () => {
  */
 const machines = (prefix: string) => {
   put("home/machine.json", JSON.stringify({ name: "home-pc", engine: ["podman"], dns: [] }));
-  put("home/restic", "#!/bin/sh\n", 0o755);
+  put(`home/restic-${RESTIC_VERSION}`, "#!/bin/sh\n", 0o755);
   put("home/machines.json", JSON.stringify(Object.fromEntries(["my-server", "office-pc", "old-pc"].map((name) => [name, { target: name, command: at("roamspace") }]))));
   services();
   program("bin/ssh", `case "$*" in *" old-pc "*) echo "ssh: connect to host old-pc port 22: Connection timed out" >&2; exit 255;; esac\nexec sh -c "\${@: -1}"`);
@@ -871,7 +872,7 @@ it.live("a disk is only made after a question, and never in place of one that is
 it.live("setup makes the disk last, and says it if that fails", () =>
   Effect.gen(function* () {
     services();
-    put("home/restic", "#!/bin/sh\n", 0o755);
+    put(`home/restic-${RESTIC_VERSION}`, "#!/bin/sh\n", 0o755);
     put("home/workspaces/demo/lease.json", JSON.stringify({ phase: "released" }));
     program("bin/podman", `case "$*" in *OCIRuntime*) echo "crun 1 65536 / 1 65536";; esac`);
     program("bin/btrfs", `case "$2" in create) mkdir "$3";; delete) rmdir "$3";; esac`);
@@ -894,7 +895,7 @@ it.live("setup makes the disk last, and says it if that fails", () =>
 /** demo is on `machine`. This one is home, and it added server and office. All that runs is in `ran`, with the machine before it. */
 const threeMachines = (machine: string, state = "active") => {
   services();
-  put("home/restic", "#!/bin/sh\n", 0o755);
+  put(`home/restic-${RESTIC_VERSION}`, "#!/bin/sh\n", 0o755);
   put("home/machines.json", JSON.stringify(Object.fromEntries(["server", "office"].map((name) => [name, { target: name, command: at("roamspace") }]))));
   process.env.FAKE_VERSION = version;
   put("bin/ssh", `#!/bin/bash\necho "$*" >> "${at("ssh")}"\nON=\${@: -2:1} exec sh -c "\${@: -1}"\n`, 0o755);
