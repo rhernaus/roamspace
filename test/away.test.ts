@@ -1519,8 +1519,11 @@ it("gets a machine of the owner that is named, and runs nothing elsewhere if it 
     { state: "refused", text: "The owner has none with that name." },
     { state: "working" },
   ]);
-  setTimeout(() => fs.writeFileSync(path.join(two.door, "ssh_config"), config), 600);
-  const got = await later(["--on", "two", "pwd"], home, (said) => said.includes("It is free.") && service.go());
+  const got = await later(["--on", "two", "pwd"], home, (said) => {
+    if (!said.includes("It is free.")) return;
+    fs.writeFileSync(path.join(two.door, "ssh_config"), config);
+    service.go();
+  });
   assert.deepStrictEqual([got.code, got.out], [0, `${two.disk}${home}`], got.said);
   assert.include(got.said, "two is ready. It is free.");
   // This never rents.

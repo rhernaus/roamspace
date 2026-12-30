@@ -1527,6 +1527,7 @@ describe.skipIf(process.platform !== "linux")("with the other machine", () => {
     // It ends while they pass Full access, and that must not send it. They have a second and a half for that.
     const [go, pid] = [path.join(home, "go"), path.join(home, "pid")];
     const third = away("--why", "x", `echo $$ > ${pid}; echo third; until [ -e ${go} ]; do sleep 0.05; done`);
+    await until(() => fs.existsSync(pid) && fs.readFileSync(pid, "utf8") !== "", () => "it did not begin");
     await see("runs #3");
     type(NEXT);
     await see("● Full access (shift");
