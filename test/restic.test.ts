@@ -327,7 +327,7 @@ describe.skipIf(RESTIC === undefined)("restic", () => {
     const target = NodeFS.mkdtempSync(NodePath.join(root, "again-"));
     await Effect.runPromise(saves.restore("w3", again, target));
     assert.strictEqual(NodeFS.statSync(NodePath.join(target, "big")).size, 3_000_000);
-  }, 60_000);
+  });
 
   it("deletes the old saves that a setting does not need, and keeps the rest whole", async () => {
     const before = await ids();

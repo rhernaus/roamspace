@@ -187,7 +187,10 @@ it.skipIf(!HAS_APT)("does not mark a package as chosen by someone, or `away` wou
 
 it.skipIf(!HAS_APT)("has one limit for a whole round", () => {
   write("hangs", "");
-  run("upkeep.sh", "eval \"$(declare -f system | sed 's/3600/5/')\"; try system 'the system'");
+  // The hour is almost over when it begins to install. Not earlier: what comes before that takes long on a busy machine.
+  const almost = `eval "$(declare -f root | sed '1s/root/as_root/')"
+root() { if [[ "$*" = *" install "* && -z \${begun:-} ]]; then begun=1 end=$((SECONDS + 3)); fi; as_root "$@"; }`;
+  run("upkeep.sh", `${almost}; try system 'the system'`);
   assert.isFalse(isDone());
   // Not once more for each package.
   assert.strictEqual(fs.readFileSync(at("asked"), "utf8").split("\n").filter((one) => / install /u.test(one) && !one.includes(" -s ")).length, 1);
@@ -454,10 +457,12 @@ it("tells two weeks before that Tailscale wants a new sign-in, and the doctor wh
 
 it("deletes old caches only while the disk is almost full, and only whole folders that nobody uses", async () => {
   const cache = (...names: string[]) => at("tmp-cache", ...names);
-  /** A day is two seconds here. Each folder that it deletes makes 4 GB free. */
+  /** In seconds. What did not change since then is old. */
+  let since = 0;
+  /** Each folder that it deletes makes 4 GB free. */
   const tidy = () => {
     program("sync", `echo $(($(cat "${home}/free") + 4)) > "${home}/free"`);
-    const text = scriptOf("upkeep.sh", "tidy").replace("1 day ago", "2 seconds ago");
+    const text = scriptOf("upkeep.sh", "tidy").replace("$(date -d '1 day ago' +%s)", `${since}`);
     return spawnSync("bash", ["-c", text, "upkeep"], { env: settings(), encoding: "utf8" });
   };
   const left = () => fs.readdirSync(cache()).sort();
@@ -480,7 +485,8 @@ it("deletes old caches only while the disk is almost full, and only whole folder
     spawn(cache("runs/engine"), ["-c", "echo here; read -r"], { stdio: ["pipe", "pipe", "ignore"] }),
   ];
   await Promise.all(users.map((one) => new Promise((resolve) => one.stdout!.once("data", resolve))));
-  await pause(3000);
+  await pause(1100);
+  since = Math.floor(Date.now() / 1000);
   write("tmp-cache/fresh/file", "x");
   const all = ["a-link", "fresh", "go-mod", "npm one", "open", "pip", "runs"];
 

@@ -155,15 +155,23 @@ const call = (command, args, { env = {}, raw = false, ok = [0], name, input, std
   new Promise((resolve, reject) => {
     // A pipe that nobody reads would end it.
     const errorsTo = log === undefined ? "pipe" : fs.openSync(log, "w");
+    // What goes on without this program cannot get its input from it either.
+    let inputFrom = input === undefined ? "ignore" : "pipe";
+    if (log !== undefined && input !== undefined) {
+      fs.writeFileSync(`${log}-input`, input);
+      inputFrom = fs.openSync(`${log}-input`, "r");
+      fs.rmSync(`${log}-input`);
+    }
     const child = spawn(command, args, {
       cwd,
       detached: log !== undefined,
-      stdio: stdio ?? [input === undefined ? "ignore" : "pipe", log === undefined ? "pipe" : "ignore", errorsTo],
+      stdio: stdio ?? [inputFrom, log === undefined ? "pipe" : "ignore", errorsTo],
       env: { ...plainEnv, ...env },
     });
     const [out, errors] = [[], []];
     child.stdout?.on("data", (data) => out.push(data));
     child.stderr?.on("data", (data) => (tell ? process.stderr.write(data) : errors.push(data)));
+    if (typeof inputFrom === "number") fs.closeSync(inputFrom);
     child.stdin?.on("error", () => {}).end(input);
     child.on("error", (error) => reject(new Failure(`${command} does not run: ${error.message}`)));
     child.on("close", (status) => {

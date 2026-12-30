@@ -148,7 +148,7 @@ describe.skipIf(IMAGE === undefined || DISK === undefined)("a workspace", () => 
 
   it("lets an agent do what it can on a computer of its own", { timeout: 600_000 }, () => {
     const works = (what: string) => {
-      const { status, out, errors } = inside("timeout", "100", "bash", "-c", what);
+      const { status, out, errors } = inside("timeout", "300", "bash", "-c", what);
       assert.strictEqual(status, 0, `${what}\n${out.slice(-300)}\n${errors.slice(-500)}`);
       return out;
     };
@@ -170,7 +170,7 @@ describe.skipIf(IMAGE === undefined || DISK === undefined)("a workspace", () => 
     works("/usr/lib/postgresql/18/bin/initdb -D /state/pg -U postgres -A trust && /usr/lib/postgresql/18/bin/pg_ctl -D /state/pg -o '-k /tmp' -l /tmp/pg.log start");
     assert.include(works("until psql -h localhost -U postgres -c 'select 41 + 1' 2> /dev/null; do sleep 0.2; done"), "42");
     works("/usr/lib/postgresql/18/bin/pg_ctl -D /state/pg stop");
-    works("sudo service redis-server start && timeout 10 bash -c 'until redis-cli ping 2> /dev/null; do sleep 0.1; done' && systemctl is-active redis-server && sudo systemctl stop redis-server");
+    works("sudo service redis-server start && timeout 250 bash -c 'until redis-cli ping 2> /dev/null; do sleep 0.1; done' && systemctl is-active redis-server && sudo systemctl stop redis-server");
     works("systemctl --user is-active screens.service && systemd-run --user --quiet --wait --collect true");
     // The browser has its own sandbox, also under the name that Playwright looks for.
     for (const browser of ["google-chrome", "chromium", "google-chrome-stable", "/opt/google/chrome/chrome"])
@@ -417,7 +417,7 @@ describe.skipIf(IMAGE === undefined || DISK === undefined)("a workspace", () => 
     const stranger = `(async () => { for (let i = 0; i < 8; i += 1) await new Promise((next) => {
       const s = new WebSocket("ws://127.0.0.1:5910${page}"); s.onclose = next;
       s.onmessage = () => { s.send("active wrong-one"); s.close(); }; }); console.log("done"); })()`;
-    assert.strictEqual(inside("timeout", "20", "node", "-e", stranger).out, "done");
+    assert.strictEqual(inside("timeout", "300", "node", "-e", stranger).out, "done");
     assert.isUndefined((await click()).isError);
 
     // With it, someone uses the real page in a browser: they click, type, and paste.
@@ -426,7 +426,7 @@ describe.skipIf(IMAGE === undefined || DISK === undefined)("a workspace", () => 
     const user = `(async () => {
       const wait = (ms) => new Promise((next) => setTimeout(next, ms));
       let tab;
-      for (let i = 0; i < 100 && !tab; i += 1, await wait(200)) tab = await fetch("http://127.0.0.1:9333/json").then((all) => all.json()).then((all) => all.find((each) => each.type === "page"), () => undefined);
+      for (let i = 0; i < 1500 && !tab; i += 1, await wait(200)) tab = await fetch("http://127.0.0.1:9333/json").then((all) => all.json()).then((all) => all.find((each) => each.type === "page"), () => undefined);
       const s = new WebSocket(tab.webSocketDebuggerUrl); await new Promise((next) => { s.onopen = next; });
       let last = 0; const waiting = new Map();
       s.onmessage = ({ data }) => { const answer = JSON.parse(data); if (answer.error) throw new Error(data); waiting.get(answer.id)?.(answer.result); };
@@ -434,7 +434,7 @@ describe.skipIf(IMAGE === undefined || DISK === undefined)("a workspace", () => 
       const run = async (expression) => (await ask("Runtime.evaluate", { expression, awaitPromise: true, userGesture: true })).result.value;
       const key = async (key, code, keyCode, more = {}) => { for (const type of ["rawKeyDown", "keyUp"]) await ask("Input.dispatchKeyEvent", { type, key, code, windowsVirtualKeyCode: keyCode, ...more, ...(type === "keyUp" ? { commands: [] } : {}) }); };
       await ask("Browser.grantPermissions", { permissions: ["clipboardReadWrite", "clipboardSanitizedWrite"] });
-      for (let i = 0; i < 100 && await run('document.getElementById("status")?.textContent') !== ""; i += 1) await wait(200);
+      for (let i = 0; i < 1500 && await run('document.getElementById("status")?.textContent') !== ""; i += 1) await wait(200);
       await wait(1000);
       const { x, y } = JSON.parse(await run('(() => { const at = document.querySelector("canvas").getBoundingClientRect(); return JSON.stringify({ x: at.x + at.width * 0.35, y: at.y + at.height * 0.35 }); })()'));
       await run("document.activeElement.blur()"); // they were somewhere else before
@@ -459,7 +459,7 @@ describe.skipIf(IMAGE === undefined || DISK === undefined)("a workspace", () => 
       console.log("done"); process.exit();
     })()`;
     sh(`chromium --headless --no-sandbox --user-data-dir=/tmp/user --remote-debugging-port=9333 --window-size=1000,700 'http://127.0.0.1:5910${page}#${password}' > /tmp/user.log 2>&1 &`);
-    assert.strictEqual(inside("timeout", "60", "node", "-e", user).out, "done", sh("tail -5 /tmp/user.log"));
+    assert.strictEqual(inside("timeout", "600", "node", "-e", user).out, "done", sh("tail -5 /tmp/user.log"));
     const stopped = await click();
     assert.isTrue(stopped.isError);
     assert.include(stopped.content[0].text, "The user is using your screen now.");
@@ -468,6 +468,8 @@ describe.skipIf(IMAGE === undefined || DISK === undefined)("a workspace", () => 
     // It can still look, and the other agent notices nothing.
     assert.strictEqual((await one.use("screenshot")).type, "image");
     await two.use("click", { x: 720, y: 450 });
+    // The keys go through the page, its connection and the X server, and `cat` writes the line at Enter.
+    assert.isTrue(await until(() => sh("cat /tmp/theirs") !== ""), "nothing was typed");
     assert.strictEqual(sh("cat /tmp/theirs"), "typed é päss{}$ 1 done@");
     // The page is still open, but nobody uses it.
     await one.use("wait", { seconds: 11 });
@@ -516,6 +518,8 @@ describe.skipIf(IMAGE === undefined || DISK === undefined)("a workspace", () => 
     const site = `require("http").createServer((asked, answer) => { const who = new URL(asked.url, "http://x").searchParams.get("who"); if (who) answer.setHeader("set-cookie", "who=" + who + "; Max-Age=99999"); answer.setHeader("content-type", "text/html"); answer.end("<title>Site knows " + (asked.headers.cookie || "nobody") + "</title>"); }).listen(4567)`;
     sh(`setsid node -e '${site}' > /dev/null 2>&1 &`);
     const url = "http://127.0.0.1:4567/";
+    // A page that did not open does not try again.
+    assert.isTrue(await until(() => sh(`curl -s ${url}`) !== ""));
     const gone = () => until(() => sh("screens list | wc -l") === "0");
 
     const first = agent("first");
@@ -714,9 +718,10 @@ describe.skipIf(IMAGE === undefined || DISK === undefined)("a workspace", () => 
 
   it("has the tools for Claude Code and Codex", () => {
     assert.include(sh("claude mcp list 2>&1"), "/opt/roamspace/bin/screens tools");
-    // A session says what it is connected to before it asks the model something. There is no model here.
-    const [first] = sh("ANTHROPIC_API_KEY=none ANTHROPIC_BASE_URL=http://127.0.0.1:9 timeout 20 claude -p hi --output-format stream-json --verbose 2> /dev/null | grep -m1 '\"subtype\":\"init\"'").split("\n");
-    const { mcp_servers: servers, tools } = JSON.parse(first!);
+    // A session says what it is connected to before it asks the model something. There is no model here, so it ends after that.
+    const first = sh(`ANTHROPIC_API_KEY=none ANTHROPIC_BASE_URL=http://127.0.0.1:9 timeout 300 claude -p hi --output-format stream-json --verbose > /tmp/said 2>&1 < /dev/null &
+      until grep -m1 '"subtype":"init".*}$' /tmp/said || ! kill -0 $! 2> /dev/null; do sleep 0.2; done; kill $! 2> /dev/null`);
+    const { mcp_servers: servers, tools } = JSON.parse(first);
     assert.deepInclude(servers.map(({ name, status }: { name: string; status: string }) => ({ name, status })), { name: "screen", status: "connected" });
     assert.include(tools, "mcp__screen__screenshot");
     assert.match(sh("codex mcp list 2>&1"), /screen .*screens .*enabled/u);

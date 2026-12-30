@@ -1,5 +1,5 @@
 /** With real btrfs disks. Without the ones that `test/snapshot.sh` makes, this does nothing. */
-import { execFileSync, spawn, spawnSync } from "node:child_process";
+import { type ChildProcessWithoutNullStreams, execFileSync, spawn, spawnSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import * as NodeFS from "node:fs";
 import { DatabaseSync } from "node:sqlite";
@@ -165,6 +165,18 @@ onDisk("can be used if snapshots work, and a snapshot fails loudly if not", (con
   }),
 );
 
+/** These programs print one sign for each thing that they made. Gives a wait until there are so many, for five minutes at most. */
+const madeBy = (...writers: ReadonlyArray<ChildProcessWithoutNullStreams>) => {
+  let made = 0;
+  for (const { stdout } of writers) stdout.on("data", ({ length }: Buffer) => void (made += length));
+  return Effect.fnUntraced(function* (least: number) {
+    for (const end = performance.now() + 300_000; made < least; yield* Effect.sleep("50 millis")) {
+      for (const { exitCode, signalCode } of writers) assert.deepStrictEqual([exitCode, signalCode], [null, null], "a program that writes has ended");
+      assert.isBelow(performance.now(), end, `they made only ${made} of ${least}`);
+    }
+  });
+};
+
 onDisk("a snapshot has no file that was written and renamed as an empty one", (contents, state, stage) =>
   Effect.gen(function* () {
     // As Git does it, without a sync. Without `flushoncommit`, nearly each snapshot has some.
@@ -178,15 +190,17 @@ onDisk("a snapshot has no file that was written and renamed as an empty one", (c
            fs.mkdirSync(folder, { recursive: true });
            fs.writeFileSync(folder + "/new", "x".repeat(5000));
            fs.renameSync(folder + "/new", folder + "/" + i);
+           fs.writeSync(1, ".");
            if (i % 4 === 0) Atomics.wait(pause, 0, 0, 1);
          }`,
         `${state}/${i}`,
       ]),
     );
+    const made = madeBy(...writers);
     try {
       let seen = 0;
       for (let round = 0; round < 6; round += 1) {
-        yield* Effect.sleep("1 second");
+        yield* made(seen + 1000);
         yield* contents.snapshot(state, stage);
         const names = execFileSync("find", [stage, "-type", "f", "!", "-name", "new", "-printf", "%s\n"], { encoding: "utf8", maxBuffer: 1 << 28 }).trim().split("\n");
         assert.isAbove(names.length, seen);
@@ -238,9 +252,13 @@ onDisk("a snapshot during writes has an intact database", (contents, state, stag
       `const db = new (require("node:sqlite").DatabaseSync)(process.argv[1]);
        db.exec("PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; CREATE TABLE a (b); CREATE TABLE c (d)");
        const pause = new Int32Array(new SharedArrayBuffer(4));
-       for (;; Atomics.wait(pause, 0, 0, 1)) db.exec("BEGIN; INSERT INTO a VALUES (randomblob(9000)); INSERT INTO c VALUES (randomblob(9000)); COMMIT");`,
+       for (;; Atomics.wait(pause, 0, 0, 1)) {
+         db.exec("BEGIN; INSERT INTO a VALUES (randomblob(9000)); INSERT INTO c VALUES (randomblob(9000)); COMMIT");
+         require("node:fs").writeSync(1, ".");
+       }`,
       file,
     ]);
+    const made = madeBy(writer);
     try {
       const count = (at: string) => {
         const db = new DatabaseSync([at, ...T3.DATABASE].join("/"));
@@ -252,7 +270,7 @@ onDisk("a snapshot during writes has an intact database", (contents, state, stag
       };
       let before = 0;
       for (let round = 0; round < 5; round += 1) {
-        yield* Effect.sleep("400 millis");
+        yield* made(before + 50);
         yield* contents.snapshot(state, stage);
         yield* contents.check(stage);
         const { a, c } = count(stage);
