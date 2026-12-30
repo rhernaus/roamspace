@@ -857,8 +857,9 @@ it.effect("puts the pieces of the thread database together after a save, once ev
     const a = world.machine("a");
     yield* a.start({ create: { image } });
     yield* a.saves(0, "5 minutes", "5 hours", "1 hour");
-    assert.lengthOf(world.gathered, 2);
-    assert.isTrue(world.gathered.every((directory) => directory.startsWith(`${a.disk}/${NAME}/states/`)));
+    // T3 Code's files are in the folder `state` of the disk.
+    const state = `${(yield* a.running)[0]!.directory}/state`;
+    assert.deepStrictEqual(world.gathered, [state, state]);
     world.makeUnable("gather");
     yield* a.save;
     assert.lengthOf(world.gathered, 3);
