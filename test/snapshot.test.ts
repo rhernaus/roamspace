@@ -200,6 +200,35 @@ onDisk("a snapshot has no file that was written and renamed as an empty one", (c
   }),
 );
 
+onDisk("puts the pieces of the thread database together, and changes nothing else", (contents, state) =>
+  Effect.gen(function* () {
+    // A new workspace has none.
+    yield* contents.gather(state);
+    const file = [state, ...T3.DATABASE].join("/");
+    NodeFS.mkdirSync(file.replace(/\/[^/]+$/u, ""), { recursive: true });
+    const pieces = () => {
+      execFileSync("sync", ["-f", state]);
+      return Number(/(\d+) extents? found/u.exec(execFileSync("filefrag", [file], { encoding: "utf8" }))![1]);
+    };
+    NodeFS.writeFileSync(file, randomBytes(4096 * 2000));
+    execFileSync("sync", ["-f", state]);
+    const open = NodeFS.openSync(file, "r+");
+    try {
+      for (let page = 0; page < 2000; page += 2) NodeFS.writeSync(open, randomBytes(4096), 0, 4096, page * 4096);
+      assert.isAbove(pieces(), 1000);
+      const [before, { mtimeMs, ctimeMs }] = [NodeFS.readFileSync(file), NodeFS.statSync(file)];
+      // T3 Code has it open too.
+      yield* contents.gather(state);
+      assert.isBelow(pieces(), 100);
+      assert.isTrue(before.equals(NodeFS.readFileSync(file)));
+      const after = NodeFS.statSync(file);
+      assert.deepStrictEqual([after.mtimeMs, after.ctimeMs], [mtimeMs, ctimeMs]);
+    } finally {
+      NodeFS.closeSync(open);
+    }
+  }),
+);
+
 onDisk("a snapshot during writes has an intact database", (contents, state, stage) =>
   Effect.gen(function* () {
     const file = [state, ...T3.DATABASE].join("/");

@@ -197,6 +197,8 @@ export interface WorkspaceStatus {
 const MOST_SEARCHED = 1000;
 /** Then nobody starts a released workspace just now. */
 const RESTS_MS = 24 * 3_600_000;
+/** Often enough that a save reads few pieces, and seldom enough that this writes much less than the saves read. */
+const GATHER_EVERY_MS = 6 * 3_600_000;
 /** What the last save has, for a message. */
 const untilOf = ({ savedAt }: Pick<WorkspaceRecords.WorkspaceRecord, "savedAt">) => (savedAt === null ? "none" : `work until ${savedAt}`);
 /** For everything else on the disk. */
@@ -1043,15 +1045,17 @@ const make = Effect.fn("WorkspaceHost.make")(function* (options: {
     if (stored.record.state !== "active")
       return yield* refuse("claimed-first", `${name} is already saved and released.`);
     yield* mustHaveFiles(name, lease, stored);
-    return { record: stored.record, whole: lease.current!.disk === true, directory: stateDir(name, lease.current!.state) };
+    return { record: stored.record, whole: lease.current!.disk === true, directory: stateDir(name, lease.current!.state), home: homeDir(name, lease.current!) };
   });
 
+  /** When the pieces of each thread database were last put together. After a restart of the service, it is done again. */
+  const gathered = new Map<string, number>();
   const save = Effect.fn("WorkspaceHost.save")(function* (name: string, note?: string) {
     const stage = stageDir(name);
-    const { record, whole, at } = yield* exclusively(
+    const { record, whole, at, home } = yield* exclusively(
       name,
       Effect.gen(function* () {
-        const { record, whole, directory } = yield* saveable(name);
+        const { record, whole, directory, home } = yield* saveable(name);
         yield* local(discard(stage));
         // Not when the upload is done: what came meanwhile is not in it.
         const at = yield* Clock.currentTimeMillis;
@@ -1063,7 +1067,7 @@ const make = Effect.fn("WorkspaceHost.make")(function* (options: {
             whole ? error : refuse("local-state", `Since the update, it cannot be saved while it runs. Restart it once with \`roamspace restart ${name}\`, or, if that says that it needs something, save it with \`roamspace release ${name}\`. ${error.message}`),
           ),
         );
-        return { record, whole, at };
+        return { record, whole, at, home };
       }),
     );
     // Not under the lock: a slow upload must not delay the ownership check.
@@ -1079,6 +1083,12 @@ const make = Effect.fn("WorkspaceHost.make")(function* (options: {
         yield* Effect.ignore(removeUnused(name, lease));
       }),
     );
+    // Not before the snapshot is gone: until then, the old pieces take room too.
+    const now = yield* Clock.currentTimeMillis;
+    if (now - (gathered.get(name) ?? -Infinity) >= GATHER_EVERY_MS) {
+      gathered.set(name, now);
+      yield* contents.gather(home).pipe(Effect.catch((error) => Effect.logInfo(error.message)));
+    }
     return { id, at };
   });
 

@@ -5,6 +5,7 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Clock from "effect/Clock";
+import type * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
@@ -41,7 +42,7 @@ const makeWorld = Effect.gen(function* () {
   /** The disk of each machine's workspaces, and the one with all other folders. */
   const room = { workspaces: 2 ** 40, other: 2 ** 40, isOne: false };
   /** What this machine cannot do. */
-  let cannot: "run" | "snapshot" | "see a subvolume" | "run Docker" | "save" | "restore" | "restore over a copy" | undefined;
+  let cannot: "run" | "snapshot" | "see a subvolume" | "run Docker" | "save" | "restore" | "restore over a copy" | "gather" | undefined;
   /** For each restore, whether it began with a copy of the disk that was there. */
   const restores: Array<"copy" | "empty"> = [];
   /** With what each save was compared to know how much room it needs. */
@@ -50,6 +51,8 @@ const makeWorld = Effect.gen(function* () {
   const uploads: Array<{ directory: string; whole: boolean; at: number }> = [];
   const open = new Set<string>();
   const subvolumes = new Set<string>();
+  /** Each time that the pieces of a thread database were put together. */
+  const gathered: string[] = [];
   /** The helpers that run. */
   const docker = new Set<string>();
   /** The images and containers of Docker in a workspace, for each container. No save has them. */
@@ -396,6 +399,11 @@ const makeWorld = Effect.gen(function* () {
         separateHistory: (state, epoch) =>
           Effect.orDie(fs.writeFileString(path.join(state, "separated"), String(epoch))),
         endTurns: (state) => Effect.orDie(fs.writeFileString(path.join(state, "ended"), "")),
+        gather: (state) =>
+          Effect.suspend(() => {
+            gathered.push(state);
+            return cannot === "gather" ? Effect.fail(new WorkspaceContents.WorkspaceContentsError({ detail: "No room." })) : Effect.void;
+          }),
         sync: () => Effect.void,
       }),
     );
@@ -434,6 +442,8 @@ const makeWorld = Effect.gen(function* () {
       close: closeStorage(records, "the new place"),
       open: openStorage(records),
       save: use((host) => host.save(NAME)),
+      /** By one service, which stays, with this much time before each. */
+      saves: (...pauses: ReadonlyArray<Duration.Input>) => use((host) => Effect.forEach(pauses, (pause) => Effect.andThen(TestClock.adjust(pause), host.save(NAME)))),
       pick: (which: { save?: string; before?: number }) => use((host) => host.pick(NAME, which)),
       history: (wanted?: string) => use((host) => host.history(NAME, wanted)),
       bring: (wanted: string, to: string, save?: string, before?: number) =>
@@ -516,6 +526,7 @@ const makeWorld = Effect.gen(function* () {
     weighed,
     uploads,
     subvolumes,
+    gathered,
     makeUnable: (what: typeof cannot) => {
       cannot = what;
     },
@@ -837,6 +848,21 @@ it.effect("an old workspace goes on where the new version cannot run it, and can
     world.makeUnable(undefined);
     yield* b.start();
     assert.strictEqual(yield* b.work, "one\n");
+  }).pipe(Effect.scoped, provide),
+);
+
+it.effect("puts the pieces of the thread database together after a save, once every six hours, and a save does not need that", () =>
+  Effect.gen(function* () {
+    const world = yield* makeWorld;
+    const a = world.machine("a");
+    yield* a.start({ create: { image } });
+    yield* a.saves(0, "5 minutes", "5 hours", "1 hour");
+    // T3 Code's files are in the folder `state` of the disk.
+    const state = `${(yield* a.running)[0]!.directory}/state`;
+    assert.deepStrictEqual(world.gathered, [state, state]);
+    world.makeUnable("gather");
+    yield* a.save;
+    assert.lengthOf(world.gathered, 3);
   }).pipe(Effect.scoped, provide),
 );
 

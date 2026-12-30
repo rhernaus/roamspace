@@ -48,6 +48,9 @@ Each one is a btrfs subvolume of your user, with three folders:
 - **A save** is a snapshot, which restic then uploads while the workspace goes on. It is as if the machine had lost power at that
   moment, and databases are made for that. restic runs as the root of your containers, who can read the files of all users in them,
   and has no rights on your machine.
+- **A save reads each changed file completely,** and uploads only what is new in it. While agents work, that is always the case for T3 Code's
+  database, which can be larger than 1 GB. btrfs writes each change in a new place, so after some days that file is in more than 100,000
+  pieces. Every six hours, after a save, roamspace puts them together again. A save then reads as much, but with far fewer reads.
 - **The time of a save** is that of its snapshot. So work from during the upload, which can take long, is not in it.
 - **A workspace from before 0.18.0** gets such a disk at its first start. roamspace makes it beside the old files, and deletes those
   only when a save has the new disk. So a stop at any moment loses nothing. Restored old saves take the same way.
