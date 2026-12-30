@@ -1720,6 +1720,19 @@ describe.skipIf(process.platform !== "linux")("with the other machine", () => {
     assert.isFalse(has(/61 \| token/u));
     type("\t");
     await see(/^ ! {1}61 \| token=abcdef123$/mu);
+    // The next page is the one after what a search found, and after the end.
+    type("/| 30\r");
+    await see(/^ {3}91 \| 30$/mu);
+    const last = () => Number(rows().findLast((row) => /^ +\d+ \| /u.test(row))!.split("|")[0]);
+    const until = last();
+    type(" ");
+    await see(new RegExp(`^ +${until + 1} \\| `, "mu"));
+    type("\x1b[F");
+    await see(/^ {2}121 \| 60$/mu);
+    type("\x1b[5~");
+    await see(/^ {3}90 \| 29$/mu);
+    type(" ");
+    await see(/^ {2}121 \| 60$/mu);
   });
 
   it("the user can look back at what was there, also while a question waits", async () => {

@@ -673,7 +673,7 @@ func (a *app) move(key string) {
 			return // Only a letter runs or sends something.
 		}
 		top += a.height
-		if p.top > p.seen {
+		if a.page == "question" && !p.all && p.top > p.seen { // Back to what the user did not see yet.
 			top = p.seen
 		}
 	case "home":
