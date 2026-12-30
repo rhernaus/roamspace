@@ -1895,6 +1895,8 @@ describe.skipIf(process.platform !== "linux")("with the other machine", () => {
     for (let i = 0; i < 10; i += 1) (type("\x1b[B"), await sleep(50));
     await sleep(500);
     assert.isBelow(raw.length - from, 3000);
+    // Some terminals, such as that of tmux, then erase the last sign of a full row.
+    assert.isFalse(/-{40,}\x1b\[0m\x1b\[K/u.test(raw) || /until \d\d:\d\d\x1b\[0m\x1b\[K/u.test(raw));
     const before = now24();
     type("\x0c");
     await sleep(500);

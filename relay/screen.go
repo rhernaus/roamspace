@@ -121,7 +121,8 @@ func (s *screen) draw(rows []line, top, end int, cursor [2]int) {
 				to--
 			}
 			fmt.Fprintf(&out, "\x1b[%d;%dH%s", i+1, from+1, next[from:to].paint())
-			if len(next) < len(old) || old == nil {
+			// Not after a full row: the cursor is still at its last sign then, and some terminals would erase that.
+			if len(next) < s.cols && (len(next) < len(old) || old == nil) {
 				out.WriteString("\x1b[K")
 			}
 			s.shown[i] = next
