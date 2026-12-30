@@ -38,8 +38,8 @@ RUN get() { curl -fsSLo /tmp/dl "$1" && echo "$2  /tmp/dl" | sha256sum -c -; } \
     && mkdir -p /opt/roamspace/share/novnc && tar xzf /tmp/dl -C /opt/roamspace/share/novnc --strip-components=1 && rm /tmp/dl
 # For projects that ask for no version. What mise installs for a project comes first in PATH. saves.mjs has to work after someone
 # deleted that one, so it has its own: a hard link, so the image does not grow.
-RUN curl -fsSLo /tmp/node https://nodejs.org/dist/v24.20.0/node-v24.20.0-linux-x64.tar.xz \
-    && echo "2f2c0da162318f0de47665410c7c8c2ed3d36c8f3105de4bbc61176c70a7cbf2  /tmp/node" | sha256sum -c - \
+RUN curl -fsSLo /tmp/node https://nodejs.org/dist/v24.24.0/node-v24.24.0-linux-x64.tar.xz \
+    && echo "e18f625c59096773a08eabc889e41a9b44a265478ca3ad36441b66f8216dde17  /tmp/node" | sha256sum -c - \
     && tar xJf /tmp/node -C /usr/local --strip-components=1 --exclude='*.md' --exclude='*/LICENSE' && rm /tmp/node && node --version \
     && mkdir -p /opt/roamspace/lib && ln /usr/local/bin/node /opt/roamspace/lib/node
 # Ubuntu has Chromium only as a snap, which needs more than a container has. Google keeps only its newest versions, so this
@@ -49,13 +49,13 @@ RUN curl -fsSLo /tmp/chrome.deb https://dl.google.com/linux/direct/google-chrome
 COPY --chmod=755 browser.sh /opt/roamspace/bin/google-chrome
 RUN cd /opt/roamspace/bin && for name in google-chrome-stable chromium chromium-browser; do ln -s google-chrome $name; done
 # The relay's reviewer is the same Claude Code, but one that no agent can change. A hard link, so the image does not grow.
-RUN npm install -g --no-audit --no-fund @anthropic-ai/claude-code@2.1.353 @openai/codex@0.179.0 @opencode/cli@2.6.7 \
+RUN npm install -g --no-audit --no-fund @anthropic-ai/claude-code@2.1.357 @openai/codex@0.180.0 @opencode/cli@2.6.7 \
     && cd /usr/local/lib/node_modules/@opencode/cli && mv -f node_modules/@opencode/cli-linux-x64-baseline/bin/opencode bin/opencode.exe \
     && rm -r node_modules && opencode --version \
     && corepack enable && npm cache clean --force \
     && mkdir -p /opt/roamspace/lib && ln /usr/local/lib/node_modules/@anthropic-ai/claude-code/bin/claude.exe /opt/roamspace/lib/claude
-RUN curl -fsSLo /usr/local/bin/cloudflared https://github.com/cloudflare/cloudflared/releases/download/2026.10.4/cloudflared-linux-amd64 \
-    && echo "ae5e8add7884b0531d66bbca4570d1de491ff6da51e4ebe7eb160cdf241d9e42  /usr/local/bin/cloudflared" | sha256sum -c - \
+RUN curl -fsSLo /usr/local/bin/cloudflared https://github.com/cloudflare/cloudflared/releases/download/2026.12.2/cloudflared-linux-amd64 \
+    && echo "758796d8fdea3c095a6899865e50a7a80b99d12d63a6e0e881ac14dcb1da51c2  /usr/local/bin/cloudflared" | sha256sum -c - \
     && chmod 755 /usr/local/bin/cloudflared
 RUN curl -fsSLo /tmp/ts.tgz https://pkgs.tailscale.com/stable/tailscale_1.106.6_amd64.tgz \
     && echo "c5913f5e0ffe507759df6bdc318c6668b808dd798dd48ccdb085403c3b702eb7  /tmp/ts.tgz" | sha256sum -c - \
