@@ -248,9 +248,9 @@ def feature_detach():
 
 def feature_back():
     f = Fig("feature-back", 331, "Go back to an older save",
-            "roamspace makes a save about every five minutes. Then something goes wrong, such as files that an agent deleted. From a save, you or an agent get one file back, or all that is gone. You can also take the whole workspace back to how it was in that save.")
+            "While agents work, roamspace makes a save about every five minutes. Then something goes wrong, such as files that an agent deleted. From a save, you or an agent get one file back, or all that is gone. You can also take the whole workspace back to how it was in that save.")
     y = 76
-    f.text("label", 16.5, 34, "Workspace demo"); f.text("note", 162, 34, "A save about every 5 minutes")
+    f.text("label", 16.5, 34, "Workspace demo"); f.text("note", 162, 34, "A save about every 5 minutes, while agents work")
     f.o.append(f'  <path d="M24 {y} L360 {y}" class="go"/>')
     for x, time in ((60, "10:00"), (160, "10:05"), (260, "10:10"), (360, "10:15")):
         f.o.append(f'  <circle cx="{x}" cy="{y}" r="6.5" class="dot"/>')
@@ -430,9 +430,9 @@ def moving():
 
 def saves():
     f = Fig("saves", 290, "How you continue after a machine breaks",
-            "While agents work on machine A, roamspace saves the workspace in your bucket when they are done, and about every five minutes. Then machine A breaks. You continue from the last save on machine B. Only the work after that save is missing there. If machine A returns, it stops its copy and keeps that work.")
+            "While agents work on machine A, roamspace saves the workspace in your bucket about every five minutes, and when they are done. Then machine A breaks. You continue from the last save on machine B. Only the work after that save is missing there. If machine A returns, it stops its copy and keeps that work.")
     y, z = 96, 206
-    f.text("label", 16.5, 34, "Machine A"); f.text("note", 104, 34, "A save when its agents are done, and about every 5 minutes")
+    f.text("label", 16.5, 34, "Machine A"); f.text("note", 104, 34, "A save about every 5 minutes while agents work, and when they are done")
     f.o.append(f'  <path d="M24 {y} L404 {y}" class="go"/>')
     for i, x in enumerate((60, 146, 232, 318, 404)):
         f.o.append(f'  <circle cx="{x}" cy="{y}" r="6.5" class="dot"/>')

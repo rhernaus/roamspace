@@ -231,7 +231,7 @@ tar -c notes | ssh my-server '~/.local/bin/roamspace exec demo -- tar -x -C /sta
 
 ## Saves
 
-![roamspace saves a workspace when its agents are done, and about every five minutes. When machine A breaks, you continue from the last save on machine B. Work after that save stays on machine A.](images/saves.svg)
+![While agents work, roamspace saves a workspace about every five minutes, and when they are done. When machine A breaks, you continue from the last save on machine B. Work after that save stays on machine A.](images/saves.svg)
 
 **When?** When its agents are done, about every five minutes while they work, and every half hour while they do not. So if you worked
 yourself, such as in a terminal, up to half an hour of that can be missing. `roamspace save demo` saves it at once.
@@ -249,7 +249,7 @@ downloads and builds can take longer after a restart.
 
 ### Get a file or folder back
 
-![A workspace is saved about every five minutes. After something goes wrong, an agent brings back one file or all that is gone, or you take the whole workspace back to that save.](images/feature-back.svg)
+![While agents work, a workspace is saved about every five minutes. After something goes wrong, an agent brings back one file or all that is gone, or you take the whole workspace back to that save.](images/feature-back.svg)
 
 **Ask an agent in the workspace.** Agents have two commands for this, which never replace what is there now:
 

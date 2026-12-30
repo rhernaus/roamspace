@@ -4,7 +4,7 @@ You have this machine for yourself, and you are root with `sudo`. Change, instal
 It can stop between turns and continue on another machine.
 
 - **What stays:** every file, wherever it is. Only `/tmp` is empty after a restart or a move, and running programs stop. Put what you
-  can make again and is large, such as build output, in `/tmp/cache`: all else is saved every few minutes. Projects go in `/state/workspaces`.
+  can make again and is large, such as build output, in `/tmp/cache`: all else is in each save. Projects go in `/state/workspaces`.
 - **Do not break the workspace:** T3 Code itself runs here, on port 3773. Never kill programs by name, such as
   `pkill node`. Stop only what you started. Leave `/state/t3` alone.
 - **Something deleted or broken by accident?** Saves have it: `workspace-restore --help`. Before something risky that Git does not cover, such

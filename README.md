@@ -96,7 +96,7 @@ roamspace connect demo --for you@example.com
 
 ### Go back when something went wrong
 
-![A workspace is saved about every five minutes. After something goes wrong, an agent brings back one file or all that is gone, or you take the whole workspace back to that save.](docs/images/feature-back.svg)
+![While agents work, a workspace is saved about every five minutes. After something goes wrong, an agent brings back one file or all that is gone, or you take the whole workspace back to that save.](docs/images/feature-back.svg)
 
 Ask an agent: "Put back what was deleted by accident." If the whole workspace is broken, take it back yourself. roamspace
 first saves how it is now, so you can return.
