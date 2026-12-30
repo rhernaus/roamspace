@@ -83,7 +83,7 @@ type app struct {
 	user, host, goal, logTo string
 	until                   time.Time
 	limit                   time.Duration
-	mode                    int // Which permissions: 1 Supervised, 2 Auto-accept commands, 3 Auto. See permissions
+	mode                    int // Which permissions: 1 Supervised, 2 Auto, 3 Full access. See permissions
 	n                       int // The number of the next command, or of the one that is not answered yet
 	steps                   []*step
 	phase                   string // waits, asks, runs, looks or sends
@@ -238,14 +238,16 @@ func isOne(text, of string) bool {
 
 func (a *app) take(s *step) {
 	a.steps = append(a.steps, s)
-	s.look = a.mode < 3
-	if a.mode > 1 {
-		s.auto = s.fits == "yes" && !s.isOld(2*time.Minute)
-		if s.fits != "yes" {
-			s.asks = "This needs your approval, because it may not be what you asked for."
-		} else {
-			s.late = !s.auto
-		}
+	s.look = true
+	switch {
+	case a.mode == 3:
+		s.auto = !s.isOld(15 * time.Minute) // By then, the agent may have heard that it did not run.
+		s.late = !s.auto
+	case a.mode == 2 && s.fits == "yes":
+		s.auto = !s.isOld(2 * time.Minute)
+		s.late = !s.auto
+	case a.mode == 2:
+		s.asks = "This needs your approval, because it may not be what you asked for."
 	}
 	if s.auto {
 		a.run(s)
@@ -269,10 +271,12 @@ func (a *app) run(s *step) {
 		a.stop("The time of this session is over, so it did not run.", 1)
 		return
 	}
+	if s.fits != "yes" || !s.auto { // So the agent does not ask the user for something that already runs.
+		a.put(a.pack(a.n, "runs", nil), 5)
+	}
 	if s.auto {
 		a.note(s.about()+" Runs by itself:", s.command)
 	} else {
-		a.put(a.pack(a.n, "runs", nil), 5) // So the agent does not ask the user for what they did.
 		a.note(s.about()+" You allowed it:", s.command)
 	}
 	if a.over != nil {
@@ -298,15 +302,15 @@ func (a *app) ran(got result) {
 			s.marked[n] = true
 		}
 	}
-	if s.auto && a.mode < 3 { // Also if the user chose that while it ran.
-		s.look = true
+	if s.auto { // The user can have changed the permissions while it ran.
+		s.look = a.mode == 1 || a.mode == 2 && (s.fits != "yes" || len(s.marked) > 0)
 	}
 	a.enter("looks")
 	a.note(fmt.Sprintf("#%d ended with exit code %d after %d seconds.", s.n, s.code, int(s.took.Seconds())), "")
 	if byUser {
 		s.look = true
 		if a.mode > 1 {
-			a.permit(1)
+			a.mode = 1
 			a.say("You ended it, so the permissions are Supervised again. Shift+Tab changes that.")
 		}
 	}

@@ -574,8 +574,14 @@ func (a *app) list(height int) []line {
 		if i == a.selected {
 			mark, name, at = "> ", bold, len(list)
 		}
+		number := name // It has the color of the risk, so that an earlier command with a high one is easy to find.
+		if s.isHigh() {
+			number = "31"
+		} else if s.risk == "medium" {
+			number = yellow
+		}
 		tags := s.tags()
-		l := join(words(bold, mark), words(style, sign), words(name, fmt.Sprintf(" #%-3d ", s.n)), words(dim, fmt.Sprintf("%s %5s   ", s.at.Format("15:04"), took)), words(name, s.why))
+		l := join(words(bold, mark), words(style, sign), words(number, fmt.Sprintf(" #%-3d ", s.n)), words(dim, fmt.Sprintf("%s %5s   ", s.at.Format("15:04"), took)), words(name, s.why))
 		l = join(pad(clip(l, a.width()-len(tags)), a.width()-len(tags)), tags)
 		if i == a.selected {
 			l = chosen(l)
@@ -659,7 +665,7 @@ func (a *app) toPermit() (rows []line) {
 		if i+1 == a.mode {
 			name += " (current)"
 		}
-		wide := 34
+		wide := 24
 		if a.width() < 70 {
 			rows, name, wide = append(rows, join(words(bold, mark), words(style, name))), "", 2
 			mark = "  "
@@ -675,9 +681,12 @@ func (a *app) toPermit() (rows []line) {
 	return rows
 }
 
-// asks is why the question is there, if the user chose that some commands run by themselves.
+// asks is why the question is there, if the user chose that some things go by themselves.
 func (a *app) asks() string {
 	s := a.now()
+	if a.phase == "looks" && s.auto && a.mode == 2 && len(s.marked) > 0 {
+		return "This was not sent by itself, because the " + count(len(s.marked), "line") + " with a ! can hold a secret."
+	}
 	if a.phase != "asks" {
 		return ""
 	}
@@ -741,6 +750,9 @@ func (a *app) content() page {
 			return p
 		}
 		p.head = append(p.head, join(words(bold, fmt.Sprintf("#%d", s.n)), words(normal, "  "+ended+". The agent gets what you see here, if you send it.")))
+		if asks := a.asks(); asks != "" {
+			p.head = append(p.head, a.text(yellow, asks)...)
+		}
 		p.head = append(p.head, field("Agent", normal, s.why, a.cols)...)
 		p.head = append(p.head, clip(join(words(dim, "Command  "), command), a.cols))
 		return p
@@ -763,7 +775,7 @@ func (a *app) start() page {
 	add := func(l line, of int) { p.body = append(p.body, row{l, of, false}) }
 	for i, one := range []string{
 		"Commands run as " + a.user + " on " + a.host + ", " + fmt.Sprint(int(a.limit.Seconds())) + " seconds each at most. The log is " + a.logTo + ".", "",
-		"A second AI compares each command with what you asked, here and in the chat. It can be wrong. What you did not ask for always needs your approval.",
+		"A second AI compares each command with what you asked, here and in the chat. It can be wrong. What you did not ask for needs your approval, unless you choose Full access.",
 	} {
 		for _, l := range a.text(normal, one) {
 			add(l, i)
@@ -791,8 +803,8 @@ func (a *app) keys() page {
 		{"Tab", "the next line with a !, which can hold a secret"},
 		{"Esc", "back. At a question, it shows the list, and then the question again"},
 		{"/word", "and Enter: search. Only / goes on"},
-		{"Shift+Tab", "changes the permissions for the next commands"},
-		{"p", "in the list, while it waits: shows all permissions"},
+		{"Shift+Tab", "changes the permissions for the next commands, but never to Full access"},
+		{"p", "in the list, while it waits: all permissions, with Full access"},
 		{"Ctrl-C", "ends the command that runs"},
 		{"Ctrl-L", "draws the screen again"},
 		{},

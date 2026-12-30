@@ -1753,10 +1753,10 @@ const relayCommand = Command.make("relay", {
           if (session === undefined) return yield* Console.log(`There was no session for ${name} on this machine.`);
           const { there } = session;
           yield* Console.log(`You asked: ${session.goal}${there === undefined ? "" : `\nOn ${there.host}, as ${there.user}`}`);
-          for (const { n, at, command, risk, reason, decision, code, isAuto } of session.steps)
+          for (const { n, at, command, risk, fits, reason, decision, code, isAuto } of session.steps)
             yield* Console.log(
               // The mark shows that a line is from the command.
-              `\n#${n}${at === undefined ? "" : `, ${new Date(at * 1000).toTimeString().slice(0, 5)}`}\n${command.replace(/^/gmu, "| ")}\n  Risk: ${risk}. ${reason}\n  ${isAuto ? "By itself, because you asked for it. " : ""}${decision === undefined ? `No answer yet${session.isAway ? ", as far as this machine knows. The storage cannot be reached now" : ""}` : DECISIONS[decision]}${code === undefined ? "" : `, exit code ${code}`}`,
+              `\n#${n}${at === undefined ? "" : `, ${new Date(at * 1000).toTimeString().slice(0, 5)}`}\n${command.replace(/^/gmu, "| ")}\n  Risk: ${risk}. ${reason}\n  ${isAuto ? `By itself, because you ${fits === "yes" ? "asked for it" : "gave Full access"}. ` : ""}${decision === undefined ? `No answer yet${session.isAway ? ", as far as this machine knows. The storage cannot be reached now" : ""}` : DECISIONS[decision]}${code === undefined ? "" : `, exit code ${code}`}`,
             );
           return;
         }

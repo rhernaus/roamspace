@@ -39,6 +39,8 @@ const LOOK_EVERY = "1500 millis";
 const SEND_AGAIN_MS = 15_000;
 /** Whoever looks at the other machine has answered by then, and does not have to hear about it. */
 const TELL_AFTER_MS = 20_000;
+/** The other machine says within a few seconds whether it asks its owner, or already runs the command. That can get lost. */
+const HEAR_MS = 10_000;
 /** What the other machine says while it waits for the owner. It is no answer yet. */
 const ASKS = { "asks-run": "allow the command", "asks-send": "look at the output, because the command ran" };
 const isAsking = (word: string): word is keyof typeof ASKS => Object.hasOwn(ASKS, word);
@@ -443,7 +445,7 @@ export const makeRelay = ({ root, machine, objects, workspace, review, chat, wai
     const { word, code, isAuto, rest } = answer;
     if (isAsking(word)) return word;
     // They allowed it. The answer comes when it ended.
-    if (word === "runs") return "waiting";
+    if (word === "runs") return word;
     decide(
       session,
       last,
@@ -744,7 +746,7 @@ export const makeRelay = ({ root, machine, objects, workspace, review, chat, wai
 
   /**
    * Waits for the answer to a command, or gives the one that was there already. Without `asked`, it is about the
-   * last command. If the user has to hear about it first, this only waits until it is there.
+   * last command. If the user has to hear about it first, this only waits until they are asked there.
    */
   const wait = Effect.fn("relay.wait")(function* (name: string, asked: Target | undefined, end: number) {
     // Whoever only waits can have been stopped before their own command was written down.
@@ -763,12 +765,15 @@ export const makeRelay = ({ root, machine, objects, workspace, review, chat, wai
     /** Only for who asked it just now: after that they know. */
     const isNew = target.fits !== undefined;
     let sentAt: number | undefined;
+    /** Also what the user did not ask for, if they gave Full access. */
+    let isRunning = false;
     let asking: { readonly word: keyof typeof ASKS; readonly at: number } | undefined;
     /** Ends with true if something was written down. */
     const look = Effect.fn("relay.look")(function* (step: Step, now: number) {
       const state = yield* collect(folder);
       asking = !isAsking(state) ? undefined : asking?.word === state ? asking : { word: state, at: now };
-      if (state !== "waiting" && asking === undefined) return state === "done";
+      isRunning = state === "runs";
+      if (state !== "waiting" && !isRunning && asking === undefined) return state === "done";
       const session = loadFrom(folder);
       if (session === undefined) return true;
       if (secretOf(session) === undefined || now / 1000 > session.until) return yield* close(folder);
@@ -791,9 +796,9 @@ export const makeRelay = ({ root, machine, objects, workspace, review, chat, wai
         error.isBusy === true ? Effect.succeed(false) : Effect.fail(error),
       );
       if (isDone) continue;
-      const needsApproval = step.fits !== undefined && step.fits !== "yes";
+      const needsApproval = step.fits !== undefined && step.fits !== "yes" && !isRunning;
       const waits = { step: `${NodePath.basename(folder)}/${n}`, tellUser: isNew && needsApproval };
-      if (waits.tellUser && sentAt !== undefined)
+      if (waits.tellUser && sentAt !== undefined && (asking?.word === "asks-run" || now - sentAt >= HEAR_MS))
         return yield* new RelayError({
           detail: `This ${step.fits === "unknown" ? "could not be compared with what the user asked" : "may not be what the user asked for"}, so it needs their approval${whereOf(folder)}. It waits for them there. Tell the user that now, before you wait: which command, what it does, and why you need it. Then go on with \`away --relay --wait\`. Do not ask for the same in other words.`,
           waits,

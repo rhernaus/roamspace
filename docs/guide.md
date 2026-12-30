@@ -644,14 +644,15 @@ storage and to the provider of your agent.
    | Permissions | What the relay does |
    | --- | --- |
    | **Supervised** | Asks before each command, and before its output is sent |
-   | **Auto-accept commands** | Runs what you asked for. Asks before its output is sent, and before other commands |
-   | **Auto** | Runs what you asked for, and sends its output. Asks before other commands |
+   | **Auto** | Runs what you asked for. Sends its output if no secret is seen in it. Asks otherwise |
+   | **Full access** | Runs every command and sends its output, without asking |
 
-   Shift+Tab changes them for the next commands, at any time.
+   Shift+Tab goes from Supervised to Auto and back, at any time. For Full access, press `p` in the list while it waits.
 
 4. **Tell** an agent in `demo` what you want done there. It knows `away --relay`.
 
-While it waits or runs something, you see one line for each command, and the chosen one below it. A `!` is at output that can hold a secret:
+While it waits or runs something, you see one line for each command, and the chosen one below it. A `!` is at output that can hold a
+secret, and a red or yellow number is a command with a high or medium risk:
 
 ```text
 box01  ● runs #4 0:05                                                Auto, until 19:33
@@ -663,7 +664,7 @@ You asked  Find out why the disk is full. Change nothing yet.
 > ● #4   11:53         count the old logs                                  runs 0:05
 ```
 
-**What you did not ask for always needs your approval**, whatever you chose. The other machine then beeps, and shows this:
+**What you did not ask for needs your approval**, unless you gave Full access. The other machine then beeps, and shows this:
 
 ```text
   box01   #8 needs you  0:24                                          until 19:33
@@ -724,9 +725,11 @@ is about output.
   it, once, and to no more. Your answer on a question card counts too, and the question on it counts as the agent's
   words.
 - **A command that you asked for also runs by itself if its risk is high.** Is that not what you want? Choose **Supervised**.
+- **With Full access, nobody looks before a command runs.** An agent that makes a mistake, or that a text misled, can do all that your account can do there, and
+  what it prints goes to the agent. The second AI still says what it thinks of each command, but stops none.
 - **The second AI can be wrong**, and it never sees output. It is Claude Code in the workspace, with your sign-in.
-  Without a sign-in, everything needs your approval.
-- **If output goes to the agent by itself**, so does a password in it. The `!` stops nothing, and it is a guess: it misses some.
+  Without a sign-in, everything needs your approval, except with Full access.
+- **With Auto, output with a `!` waits for you.** That mark is a guess: it misses some secrets, and those go to the agent. With Full access, all output goes.
 - **A command has no terminal**, so `sudo` works only without a password. It ends after 120 seconds. For more, first run
   `export RELAY_LIMIT=600` there. The first 50,000 bytes of output are kept.
 - **Behind a web proxy**, first run `export https_proxy=http://proxy:3128` there. The

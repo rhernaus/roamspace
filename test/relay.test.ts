@@ -475,8 +475,7 @@ it("the owner's command sees at once that they typed the code, and that they lef
   assert.isUndefined(await Effect.runPromise(relay.about("demo")));
 });
 
-it("what the user did not ask for is told at once, and what they did ask for is waited for", async () => {
-  relay = makeService(1500);
+it("what the user did not ask for is told once they are asked, and what they did ask for is waited for", async () => {
   for (const [answered, expected] of [
     [verdict("low", "no", "Lists users."), /may not be what the user asked for, so it needs their approval on box01\. .* Tell the user that now/u],
     [verdict("high", "unsure", "Restarts."), /may not be what the user asked for/u],
@@ -485,10 +484,17 @@ it("what the user did not ask for is told at once, and what they did ask for is 
     review = () => (answered === undefined ? Effect.fail({ message: "not signed in" }) : Effect.succeed(answered));
     await start();
     const keys = greet();
+    relay = makeService();
+    const told = answer({ command: "id", why: "x" });
+    // The other machine takes a moment. With Full access, it does not ask.
+    assert.strictEqual(await Promise.race([told, sleep(1000)]), undefined);
+    objects.set(`relay/${keys.id}/out`, answerOf(keys, 1, "asks-run\n"));
     const begin = Date.now();
-    const { state, text, waits } = await answer({ command: "id", why: "x" });
-    assert.isBelow(Date.now() - begin, 1000);
+    const { state, text, waits } = await told;
+    assert.isBelow(Date.now() - begin, 5000);
     assert.match(text!, expected);
+    relay = makeService(1500);
+    const since = Date.now();
     // An agent that knows why can look for words that change it.
     assert.isFalse(/Lists users|Restarts|risk/u.test(text!), text);
     assert.deepStrictEqual([state, waits], ["refused", { step: `${keys.id}/1`, tellUser: true }]);
@@ -496,7 +502,7 @@ it("what the user did not ask for is told at once, and what they did ask for is 
     assert.include(open(keys, messageOf(`relay/${keys.id}/in`)!, "in", 1)!, "id");
     // They know now, so from here on it waits.
     const later = await answer({ step: waits!.step });
-    assert.isAbove(Date.now() - begin, 1400);
+    assert.isAbove(Date.now() - since, 1400);
     assert.deepStrictEqual(later.waits, { step: `${keys.id}/1`, tellUser: false });
     assert.match(later.text!, /No answer yet\. .* It needs their approval on box01\. Tell them, if you did not yet\./u);
     objects.set(`relay/${keys.id}/out`, answerOf(keys, 1, "ran 0 you\nyes"));
@@ -933,7 +939,7 @@ describe.skipIf(process.platform !== "linux")("with the other machine", () => {
     await sleep(500);
     type(keys);
   };
-  /** The permissions: 1 is Supervised, 2 runs what they asked for, and with 3 its output goes to the agent too. */
+  /** The permissions: 1 is Supervised, 2 is Auto, and 3 is Full access. */
   const pick = async (mode: string) => {
     await press("enter select", `${mode}\r`);
     await see("waits for the agent");
@@ -1121,7 +1127,7 @@ describe.skipIf(process.platform !== "linux")("with the other machine", () => {
     ];
     for (const [i, lines] of bad.entries()) {
       // Also if what the user asked for runs by itself.
-      if (i > 0) await again("3");
+      if (i > 0) await again("2");
       await forge(lines);
       await see("not from roamspace itself");
       assert.isFalse(raw.includes("Agent"));
@@ -1135,7 +1141,7 @@ describe.skipIf(process.platform !== "linux")("with the other machine", () => {
 
   it("an old command runs only after a typed yes, and so does one from the future", async () => {
     for (const [i, off] of [-1000, 1000].entries()) {
-      if (i > 0) await again("3");
+      if (i > 0) await again("2");
       await forge(["command", now() + off, "low", "yes", "r", "w", "echo old"]);
       await see(`it is from ${i > 0 ? "-" : ""}16 minutes ago, or the clock here`);
       await press("yes run, then", "y\r");
@@ -1217,11 +1223,13 @@ describe.skipIf(process.platform !== "linux")("with the other machine", () => {
       [verdict("low", "unsure", "Lists users."), "Risk medium. It is not clear", RUN],
     ] as const) {
       review = () => (answer === undefined ? Effect.fail({ message: "not signed in" }) : Effect.succeed(answer));
-      const { code, said } = await ask("echo a", [[expected, ""], ...keys]);
+      const { code, said } = await ask("echo a", [[expected, ""]]);
       // Otherwise the user hears about it only when they look at that screen.
       assert.strictEqual(code, 75);
       assert.match(said, /needs their approval on \S+\. .* Tell the user that now/u);
-      assert.strictEqual((await away("--wait")).out, "a\n");
+      const got = away("--wait");
+      for (const [text, key] of keys) await press(text, key);
+      assert.strictEqual((await got).out, "a\n");
     }
   });
 
@@ -1420,7 +1428,7 @@ describe.skipIf(process.platform !== "linux")("with the other machine", () => {
   });
 
   it("what the user asked for runs by itself, and the rest needs their approval", async () => {
-    await again("3");
+    await again("2");
     const { out, code } = await ask("echo one; exit 4", []);
     assert.deepStrictEqual([out, code], ["one\n", 4]);
     // Everything is on the screen all the same.
@@ -1453,7 +1461,7 @@ describe.skipIf(process.platform !== "linux")("with the other machine", () => {
 
   it("the user chooses for commands and for output, and can change that later", async () => {
     await again("2");
-    assert.strictEqual((await ask("echo one", [["s send it", "s\r"]])).out, "one\n");
+    assert.strictEqual((await ask("echo one", [])).out, "one\n");
     await press("waits for the agent", "p");
     await pick("1");
     assert.strictEqual((await ask("echo two", [["y run, then", "s\r"]])).out, "two\n");
@@ -1462,7 +1470,7 @@ describe.skipIf(process.platform !== "linux")("with the other machine", () => {
     const early = away("--why", "x", "echo early");
     await sleep(3500);
     assert.isFalse(log().includes("early"));
-    await pick("3");
+    await pick("2");
     assert.strictEqual((await early).out, "early\n");
     // Who ends a command wants to look at it, and at what comes next.
     const long = away("--why", "x", "echo begin; sleep 50");
@@ -1484,9 +1492,11 @@ describe.skipIf(process.platform !== "linux")("with the other machine", () => {
     await see("Run it, and then I look");
     await sleep(500);
     type(NEXT);
-    await see("● Auto-accept commands (shift");
+    await see("● Auto (shift");
     type(NEXT);
-    await see(/^ {2}● Auto \(shift/mu);
+    await see("● Supervised (shift");
+    type(NEXT);
+    await see("● Auto (shift");
     await sleep(2000);
     assert.isTrue(has("Run it, and then I look") && !has("the clock here") && !log().includes("| echo first"), now24());
     type("y\r");
@@ -1503,6 +1513,34 @@ describe.skipIf(process.platform !== "linux")("with the other machine", () => {
     assert.strictEqual((await ask("echo fourth", [["Run it, and then I look", "y\r"], ["Send it to the agent", "s\r"]])).out, "fourth\n");
     // Not each step on the way.
     assert.deepStrictEqual([...log().matchAll(/Permissions: ([^.]*)\./gu)].map(([, name]) => name).slice(-3), ["Supervised", "Auto", "Supervised"]);
+  });
+
+  it("with Full access, all commands run by themselves, and the agent does not hear that they need approval", async () => {
+    env.RELAY_LIMIT = "20";
+    await again("3", { columns: 118, height: 40 });
+    await see(/^ {2}● Full access \(shift/mu);
+    review = () => Effect.succeed(verdict("high", "no", "Deletes all."));
+    // Longer than the service waits for a sign of the other machine.
+    const { code, out, said } = await away("--why", "x", "sleep 13; echo done");
+    assert.deepStrictEqual([code, out], [0, "done\n"], said);
+    assert.isFalse(/approval|Tell the user/u.test(said), said);
+    review = () => Effect.fail({ message: "not signed in" });
+    assert.strictEqual((await ask("echo password=hunter22", [])).out, "password=hunter22\n");
+    assert.isFalse(raw.includes("Do you want to"));
+    await logs(/Permissions: Full access\. Run every command and send its output, without asking\.\n.*#1 risk=high fits=no .* Runs by itself:/u);
+    assert.deepStrictEqual((await Effect.runPromise(relay.history("demo")))!.steps.map(({ fits, isAuto }) => [fits, isAuto]), [["no", true], ["unknown", true]]);
+    // The number has the color of the risk.
+    assert.deepStrictEqual([colors("#1 ")[0], colors("#2 ")[0]], [RED, RED], now24());
+    // Only the list leads there.
+    for (const next of ["Supervised", "Auto", "Supervised"]) {
+      type("\x1b[Z");
+      await see(`● ${next} (shift`);
+    }
+    assert.match((await away("--why", "x", "echo asked")).said, /needs their approval/u);
+    const last = away("--wait");
+    await press("Run it, and then I look", "yes\r");
+    await press("Send it to the agent", "s\r");
+    assert.strictEqual((await last).out, "asked\n");
   });
 
   it("runs a long command as it is, and shows all of it before the question", async () => {
@@ -1541,7 +1579,7 @@ describe.skipIf(process.platform !== "linux")("with the other machine", () => {
     assert.strictEqual((await got).out, said);
     await logs(/\n {4}\| cat <<'E'\n {4}\| {3}two {2}spaces\n {4}\| \n {4}\| E\n/u);
     assert.match((await ask(script, [["n refuse", "n too much\r"]])).said, /They say: "too much"/u);
-    await again("3");
+    await again("2");
     // Not the same one: they refused that.
     assert.strictEqual((await ask(`${script}\n:`, [])).out, said);
     assert.strictEqual((await ask(`echo ${"z".repeat(15_990)}`, [])).out.length, 15_991);
@@ -1833,7 +1871,17 @@ describe.skipIf(process.platform !== "linux")("with the other machine", () => {
     const silent = await ask("exit 3", [["y run, then", "y\r"]]);
     assert.deepStrictEqual([silent.code, silent.out], [3, ""]);
     await see(/#2 .* exit 3 .* no output/u);
-    // Output that goes by itself does not wait for the mark, and the list has it. Tab finds it in there.
+    // With Auto, output with a mark waits for them, and the rest does not.
+    await again("2");
+    assert.strictEqual((await ask("echo fine", [])).out, "fine\n");
+    const waiting = away("--why", "x", "echo token=abcdef123; echo fine");
+    await see("This was not sent by itself, because the 1 line with a ! can hold a secret.");
+    await sleep(500);
+    type("h\r");
+    await see("1 | [relay: the user hid this line]");
+    type("s\r");
+    assert.strictEqual((await waiting).out, "[relay: the user hid this line]\nfine\n");
+    // With Full access it does not wait, and the list has the mark. Tab finds the line in there.
     await again("3");
     await ask("seq 60; echo token=abcdef123; seq 60", []);
     await see(/✓ #1 .* ! 1 line$/mu);
@@ -1859,7 +1907,7 @@ describe.skipIf(process.platform !== "linux")("with the other machine", () => {
   });
 
   it("the user can look back at what was there, also while a question waits", async () => {
-    await again("3", { columns: 100, height: 30 });
+    await again("2", { columns: 100, height: 30 });
     for (const one of ["one", "two", "three"]) await ask(`echo the ${one}; seq 40`, [], `count ${one}`);
     review = () => Effect.succeed(verdict("low", "no", "Another thing."));
     assert.match((await away("--why", "why not", "echo more")).said, /needs their approval/u);
@@ -1894,7 +1942,7 @@ describe.skipIf(process.platform !== "linux")("with the other machine", () => {
   });
 
   it("a page further in the list skips no command", async () => {
-    await again("3", { columns: 80, height: 24 });
+    await again("2", { columns: 80, height: 24 });
     for (let n = 1; n <= 14; n++) await ask("true", [], `count ${n}.`);
     await sleep(500);
     const shown = () => rows().flatMap((row) => /^[> ] ✓ #(\d+) .* count/u.exec(row)?.[1] ?? []).map(Number);
@@ -1916,7 +1964,7 @@ describe.skipIf(process.platform !== "linux")("with the other machine", () => {
   });
 
   it("sends little to the terminal, and draws it again when its size changes", async () => {
-    await again("3", { columns: 100, height: 30 });
+    await again("2", { columns: 100, height: 30 });
     await ask("seq 400", []);
     await sleep(500);
     type("\r");

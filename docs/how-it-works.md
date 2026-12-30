@@ -257,17 +257,17 @@ machine: the program that you start there looks in the bucket every two seconds.
 - **Someone with only the bucket or the proxy** can hold a message back, but not read, change, add or repeat one. Each
   has a number, and belongs to one session and one direction.
 - **The program takes only messages of the service at home.** They have plain characters, and
-  everything in them is on the screen. It stops at anything else. It only asks whether to run a command once each row of it was there. After 15 minutes, only a typed `yes` still runs one.
+  everything in them is on the screen. It stops at anything else. It only asks whether to run a command once each row of it was there. After 15 minutes, only a typed `yes` still runs one, also with Full access.
 - **The first answer to a command is written down, and counts.** If a session ends without one, the agent hears that
   nobody knows whether the command ran.
 
-**What runs by itself**, if the permissions are Auto-accept commands or Auto:
+**What runs by itself**, if the permissions are Auto:
 
 - **Only what follows from your own words.** The service at home reads the thread from T3 Code's database, and gives the
   reviewer the last messages, also those of the thread that delegated the work to this one. Only what you typed in the
   browser or on your phone counts as yours. What agents write counts as a claim, also if they send it to the thread
   themselves.
-- **Anything else needs your approval**: if it does not fit, if that is not clear, and if the reviewer does not answer.
+- **Anything else needs your approval**, unless you gave Full access: if it does not fit, if that is not clear, and if the reviewer does not answer.
   Also if you refused the same command before, if you wrote something while the reviewer was busy, if the command is older
   than two minutes, and if there is no thread with words of yours, such as for an agent that you started in a terminal.
   The agent hears that at once, so that it can tell you. It does not hear why, because it could look for words that help.

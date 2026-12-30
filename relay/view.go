@@ -43,12 +43,12 @@ type place struct {
 	cols   int
 }
 
-// permissions are what may happen without the user. The names are those of T3 Code, and its log and the texts use them too.
+// permissions are what may happen without the user. The names are those that they know from T3 Code.
 var permissions = []struct{ name, color, does string }{
 	{},
 	{"Supervised", cyan, "Ask before each command, and before its output is sent."},
-	{"Auto-accept commands", magenta, "Run what you asked for. Ask before its output is sent, and before other commands."},
-	{"Auto", yellow, "Run what you asked for, and send its output. Ask before other commands."},
+	{"Auto", yellow, "Run what you asked for. Send its output if no secret is seen in it. Ask otherwise."},
+	{"Full access", red, "Run every command and send its output, without asking."},
 }
 
 func (a *app) say(text string) { a.notice = text }
@@ -131,7 +131,9 @@ func (a *app) press(key string) {
 		return
 	}
 	if key == "shift-tab" && a.mode > 0 && a.page != "choice" {
-		a.permit(a.mode%3 + 1)
+		if a.mode++; a.mode > 2 { // Full access is only in the list, so that nobody gets there by accident.
+			a.mode = 1
+		}
 		a.settled = time.Now().Add(1500 * time.Millisecond)
 		a.say(permissions[a.mode].name + ": " + permissions[a.mode].does)
 		return
@@ -175,7 +177,7 @@ func (a *app) press(key string) {
 		case isOne(key, "1 2 3"):
 			a.picked = int(key[0] - '0')
 		case key == "enter":
-			a.permit(a.picked)
+			a.mode = a.picked
 			a.turn("list")
 			a.selected = max(0, len(a.steps)-1)
 			a.enter("waits")
@@ -200,10 +202,6 @@ func (a *app) press(key string) {
 		a.move(key)
 	}
 }
-
-// permit is for the next commands. A question that is there now stays, but the output of what runs by itself gets one if
-// the user wants to see it from now on.
-func (a *app) permit(mode int) { a.mode = mode }
 
 // settle writes to the log what the user chose, once they are done with that.
 func (a *app) settle() bool {
