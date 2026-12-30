@@ -1360,7 +1360,16 @@ describe.skipIf(process.platform !== "linux")("with the other machine", () => {
     assert.strictEqual(fs.statSync(path.join(home, "relay.log")).mode & 0o077, 0);
     const kept = await ask("printenv; ls -l /proc/self/fd; cat /proc/$PPID/cmdline", [["[y] run", "y\r"], ["[End] all of it", "\x1b[F"], ["[s] send ", "s\r"]]);
     assert.isFalse(kept.out.includes(secretOf()));
-    assert.strictEqual(kept.out.match(/ -> /gu)!.length, 4, kept.out);
+    // What was open before the relay started goes along with every program, such as two pipes of the runner at GitHub.
+    const before = fs.readdirSync("/proc/self/fd").flatMap((fd) => {
+      try {
+        return [fs.readlinkSync(`/proc/self/fd/${fd}`)];
+      } catch {
+        return []; // The one that read this folder
+      }
+    });
+    const open = [...kept.out.matchAll(/ (\d+) -> (.*)$/gmu)].filter(([, fd, to]) => Number(fd) < 3 || !before.includes(to!));
+    assert.deepStrictEqual(open.map(([, fd]) => fd), ["0", "1", "2", "3"], kept.out);
   });
 
   it("connects only to one address, which it shows first", async () => {
