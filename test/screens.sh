@@ -23,7 +23,7 @@ for _ in $(seq 300); do
   sleep 1
 done
 ready || { echo "FAIL  the container for the screens did not start"; podman logs "$name"; exit 1; }
-# What only the test uses: windows that write down their keys, pictures, and another way to open links.
-podman exec "$name" sh -c 'sudo apt-get update && sudo apt-get install -y python3-tk python3-pil libglib2.0-bin' > /dev/null
+# What only the test uses: windows that write down their keys, pictures, another way to open links, and a portal that hangs here.
+podman exec "$name" sh -c 'sudo apt-get update && sudo apt-get install -y python3-tk python3-pil libglib2.0-bin xdg-desktop-portal-gtk' > /dev/null
 tar -c node_modules package.json vitest.config.ts tsconfig.json src test image | podman exec -i "$name" tar -x -C /tmp/code
 podman exec -w /tmp/code "$name" node_modules/.bin/vitest run --project short test/screens.test.ts "$@"

@@ -384,6 +384,13 @@ print("answered" if server.read(4) else "")`;
     await one.end();
   });
 
+  it("does not let programs wait for the portal of a desktop, which cannot start here", () => {
+    assert.include(sh("ls /usr/share/dbus-1/services"), "org.freedesktop.portal.Desktop.service");
+    // Without the answer of session.sh, this ends with a timeout.
+    const said = sh("busctl --user --timeout=20 call org.freedesktop.portal.Desktop /org/freedesktop/portal/desktop org.freedesktop.DBus.Peer Ping 2>&1");
+    assert.include(said, "exited with status 1");
+  });
+
   it("opens links of programs in the browser of its screen", async () => {
     const one = agent("links");
     const n = Number((await one.display()).slice(2));
