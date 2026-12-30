@@ -238,7 +238,7 @@ const createCommand = Command.make("create", {
   ...homeFlag,
   name: nameArgument,
   t3: t3Flag.pipe(
-    Flag.withDescription(`T3 Code release to run. Default: ${TESTED_T3}, the one this version was tested with.`),
+    Flag.withDescription("T3 Code release to run. The default is the one that this version was tested with."),
     Flag.withDefault(TESTED_T3),
   ),
   image: Flag.String("image").pipe(
