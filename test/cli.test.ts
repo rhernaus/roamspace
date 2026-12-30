@@ -293,7 +293,7 @@ it.live("status also says who uses the machines that lend, what agents spent, ho
     assert.strictEqual(busy[2], "  office-pc: nobody uses it. It takes no new work now: it is overloaded itself");
 
     // The machine of one does not save anymore, and the other has a problem here.
-    objects.set("/b/p/workspaces/lab.json", JSON.stringify({ ...RECORD, machine: "office-pc", savedAt: new Date(Date.now() - 20 * 60_000).toISOString() }));
+    objects.set("/b/p/workspaces/lab.json", JSON.stringify({ ...RECORD, machine: "office-pc", savedAt: new Date(Date.now() - 50 * 60_000).toISOString() }));
     put("home/workspaces/demo/problem.json", JSON.stringify({ detail: "No room." }));
     const wrong = yield* status();
     assert.match(wrong, /^lab: on office-pc.*\n.*\n {2}problem: No newer save came from office-pc\. If that machine is on, run `roamspace status` there\.$/mu);

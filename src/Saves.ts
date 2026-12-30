@@ -156,6 +156,12 @@ const WHOLE = "disk";
 const LIVE = "live";
 /** Before what someone called a save. Encoded, because restic takes a comma for the start of another tag. */
 const NOTE = "note:";
+/**
+ * btrfs gives a snapshot another device number now and then. Restic stores that of each file, so all folders would be new, and each
+ * later save would load a larger index. With this, it only stores the number for hard links, which need it. Restic calls this a test,
+ * and will take it away once it is no longer needed: look at it at each update of restic.
+ */
+const FEATURES = "device-id-for-hardlinks=true";
 /** The next save does not need it after this. */
 const LIVE_MS = 24 * 3_600_000;
 /** At a time, so that no save waits for long. The rest goes the next day. */
@@ -462,6 +468,9 @@ const make = Effect.fn("WorkspaceSaves.make")(function* (options: {
           "--json",
           // Otherwise it also looks at every file for an estimate that nobody sees.
           "--no-scan",
+          // pnpm shares files between projects with hard links. One link more or less changes this date of the file, and restic would
+          // read it again in each project. The size, the other date and the inode still show a change.
+          "--ignore-ctime",
           "--host",
           name,
           "--tag",
@@ -474,7 +483,7 @@ const make = Effect.fn("WorkspaceSaves.make")(function* (options: {
           ...(whole ? [] : [`--exclude=${directory}/cache`]),
           ".",
         ],
-        { cwd: directory, asRoot: true, env: { TZ: "UTC" }, step: { text: `Saving ${name}`, total: last?.bytes } },
+        { cwd: directory, asRoot: true, env: { TZ: "UTC", RESTIC_FEATURES: FEATURES }, step: { text: `Saving ${name}`, total: last?.bytes } },
       );
       const summary = yield* parse("save", summaryLine(output.trim().split("\n").at(-1)));
       const saved = summary.snapshot_id || parent;

@@ -375,8 +375,10 @@ it("tells each session what is wrong with the saves and the disk, for as long as
   health("0\nThe storage cannot be reached.\n", 50);
   assert.include(news(), "not since the service started. The storage cannot be reached.");
   // The service does not run anymore, or an upload takes long.
-  health(`${minutesAgo(21)}\n\n`, 50);
-  assert.match(news(), /work until 21 minutes ago\. No newer save is done yet.*`roamspace list`/u);
+  health(`${minutesAgo(35)}\n\n`, 50);
+  assert.notInclude(news(), "No newer save", "nobody worked meanwhile");
+  health(`${minutesAgo(46)}\n\n`, 50);
+  assert.match(news(), /work until 46 minutes ago\. No newer save is done yet.*`roamspace list`/u);
   health(`${minutesAgo(4)}\n\n`, 9);
   assert.match(news(), /disk for \/: 9 GB free\. .*du -xhd2 \/ .*\n.*disk for \/tmp: 9 GB free/u);
   assert.include(doctor(), "WARN  disk for /tmp: 9 GB free");
@@ -388,7 +390,7 @@ it("tells each session what is wrong with the saves and the disk, for as long as
 });
 
 it("tells the relay's reviewer nothing, and keeps the news for an agent", () => {
-  health(`${minutesAgo(40)}\n\n`, 50);
+  health(`${minutesAgo(50)}\n\n`, 50);
   write("state/system-note", "Something is gone.");
   assert.strictEqual(run("news.sh", "").out.match(/Something is/gu)?.length, 2);
   write("state/system-note", "Something is gone.");

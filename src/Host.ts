@@ -179,6 +179,11 @@ export type SupervisedState =
   | "released"
   | "fenced";
 
+/** What its agents do. `awaited` is work in the background that they wait for, after their turn. */
+export interface WorkspaceWork extends WorkspaceContents.WorkspaceRuns {
+  readonly awaited: number;
+}
+
 export interface WorkspaceStatus {
   readonly name: string;
   readonly phase: Lease["phase"];
@@ -292,7 +297,7 @@ export class WorkspaceHost extends Context.Service<
     readonly busy: (name: string) => Effect.Effect<string | null, WorkspaceHostError>;
     readonly runs: (
       name: string,
-    ) => Effect.Effect<WorkspaceContents.WorkspaceRuns, WorkspaceHostError>;
+    ) => Effect.Effect<WorkspaceWork, WorkspaceHostError>;
     /** The last messages of a thread. */
     readonly chat: (
       name: string,
@@ -1453,7 +1458,8 @@ const make = Effect.fn("WorkspaceHost.make")(function* (options: {
   });
   const runs = Effect.fn("WorkspaceHost.runs")(function* (name: string) {
     const lease = yield* requireLocal(name);
-    return yield* contents.runs(homeDir(name, lease.current));
+    const directory = homeDir(name, lease.current);
+    return { ...(yield* contents.runs(directory)), awaited: yield* contents.awaited(directory) };
   });
   const chat = Effect.fn("WorkspaceHost.chat")(function* (name: string, thread: string, most: number) {
     const lease = yield* requireLocal(name);

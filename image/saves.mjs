@@ -33,8 +33,8 @@ user updated it. The restart ends all that runs, such as dev servers, and emptie
   ? `Usage: workspace-save [--note <text>]
 
 Saves this whole workspace now, and waits until that is done. Use it before something that could go wrong and that Git
-does not cover, such as a change to a database. It is also saved by itself: when all agents are done, and about every
-five minutes. The save has every file, wherever it is, except in /tmp.
+does not cover, such as a change to a database. It is also saved by itself: when all agents are done, about every five
+minutes while they work, and every half hour while they do not. The save has every file, wherever it is, except in /tmp.
 
   --note <text>  what this save is, such as "before the upgrade to Postgres 19". It is then easy to find, and stays for as long as
                  the oldest saves that the user keeps. The user can take the whole workspace back to it
@@ -60,7 +60,7 @@ It can be any file, wherever it is. Only what is in /tmp is in no save.
   --apply        with --missing: puts all of that back, and nothing else. Look at the list first, and name a path if you
                  only want a part. What is there stays as it is
 
-It is saved about every five minutes. For a save right now: workspace-save`;
+It is saved about every five minutes while agents work, and else every half hour. For a save right now: workspace-save`;
 
 class Failure extends Error {}
 /** Also for a link that leads nowhere. */

@@ -148,7 +148,8 @@ it.effect(
         assert.deepStrictEqual(old(), [10, 10]);
         // The version before stays, for who goes back to it.
         yield* until(() => commands.some((one) => one.startsWith("docker rmi")));
-        assert.deepStrictEqual(commands.filter((one) => one.startsWith("docker rmi")), ["docker rmi localhost/roamspace:9-1111111111"]);
+        // It looks every hour, and the engine of this test never deletes one.
+        assert.deepStrictEqual([...new Set(commands.filter((one) => one.startsWith("docker rmi")))], ["docker rmi localhost/roamspace:9-1111111111"]);
         assert.include(NodeFS.readFileSync(NodePath.join(home, ".config/systemd/user/roamspace.slice"), "utf8"), "MemoryMax=90%");
         assert.include(commands, "systemctl --user daemon-reload");
 

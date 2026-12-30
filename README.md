@@ -79,8 +79,8 @@ roamspace move demo my-server
 
 ![Machine A saved the workspace demo in your storage, and then died. Machine B restores it from the last save.](docs/images/feature-restore.svg)
 
-roamspace saves a workspace when its agents are done, and about every five minutes. You decide when to continue
-elsewhere: nothing takes over by itself. Work after the last save is missing.
+roamspace saves a workspace when its agents are done, about every five minutes while they work, and every half hour while they do not.
+You decide when to continue elsewhere: nothing takes over by itself. Work after the last save is missing.
 
 The saves are on one of your machines. For when that one dies, [keep a second copy](docs/guide.md#a-second-copy) or use
 an S3 bucket.
@@ -96,7 +96,7 @@ roamspace connect demo --for you@example.com
 
 ### Go back when something went wrong
 
-![A workspace is saved about every five minutes. After something goes wrong, an agent brings back one file or all that is gone, or you take the whole workspace back to that save.](docs/images/feature-back.svg)
+![While agents work, a workspace is saved about every five minutes. After something goes wrong, an agent brings back one file or all that is gone, or you take the whole workspace back to that save.](docs/images/feature-back.svg)
 
 Ask an agent: "Put back what was deleted by accident." If the whole workspace is broken, take it back yourself. roamspace
 first saves how it is now, so you can return.

@@ -8,7 +8,8 @@ if { read -r at && read -r problem; } 2> /dev/null < /run/away/out/save; then
   minutes=$((($(date +%s) - at) / 60))
   if [ "$at" = 0 ]; then about="the last save: not since the service started"; else about="the last save: work until $minutes minutes ago"; fi
   if [ -n "$problem" ]; then say WARN "$about" "$problem More about it, on the user's machine: \`roamspace doctor\`."
-  elif [ $minutes -ge 20 ]; then say WARN "$about" "No newer save is done yet: it takes long, or it fails. More about it, on the user's machine: \`roamspace list\`."
+  # Without agents at work, there is a save every half hour.
+  elif [ $minutes -ge 45 ]; then say WARN "$about" "No newer save is done yet: it takes long, or it fails. More about it, on the user's machine: \`roamspace list\`."
   else say ok "$about" ""; fi
 else say - "When it was last saved is not known yet" ""; fi
 for at in / /tmp; do
