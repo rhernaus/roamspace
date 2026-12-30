@@ -233,6 +233,8 @@ export class WorkspaceHost extends Context.Service<
     ) => Effect.Effect<WorkspaceSaves.Save, WorkspaceHostError>;
     /** How much room its last save needs here, in bytes, beside the old copy if there is one. */
     readonly weigh: (name: string) => Effect.Effect<number, WorkspaceHostError>;
+    /** How much all of its last save needs, without a look at the old copy, which can take minutes. Undefined if the save does not tell. */
+    readonly weighMost: (name: string) => Effect.Effect<number | undefined, WorkspaceHostError>;
     /** What its saves have at `file`, or all of them without one. Also of a workspace on another machine. */
     readonly history: (name: string, file?: string) => Effect.Effect<History, WorkspaceHostError>;
     /**
@@ -1163,6 +1165,11 @@ const make = Effect.fn("WorkspaceHost.make")(function* (options: {
     return yield* saves.weigh(workspace, yield* pick(name, { save: snapshot }), null, over ?? path.join(options.directory, ".none"));
   });
 
+  const weighMost: WorkspaceHost["Service"]["weighMost"] = Effect.fn("WorkspaceHost.weighMost")(function* (name) {
+    const { workspace, snapshot } = (yield* existing(name)).record;
+    return snapshot === null ? 0 : yield* saves.most(workspace, snapshot);
+  });
+
   const names: WorkspaceHost["Service"]["names"] = Effect.fn("WorkspaceHost.names")(function* ({ name, target, ...which }) {
     const { workspace, chosen } = yield* choose(name, which);
     const found = chosen.at(-1)!;
@@ -1185,7 +1192,8 @@ const make = Effect.fn("WorkspaceHost.make")(function* (options: {
         );
       return yield* copying.withPermits(1)(
         Effect.gen(function* () {
-          const bytes = yield* saves.weigh(workspace, found, file, directory);
+          // Of a file, the search told it already, and restic takes seconds to look again.
+          const bytes = found.kind === "file" ? found.size + WorkspaceSaves.ENTRY : yield* saves.weigh(workspace, found, file, directory);
           // The agent then copies it to the disk of the workspace, which can be this one.
           const disks = yield* Effect.forEach(whom === "workspace" ? [directory, options.directory] : [directory], contents.disk);
           for (const { id, at, free } of disks) {
@@ -1543,6 +1551,7 @@ const make = Effect.fn("WorkspaceHost.make")(function* (options: {
     save,
     pick,
     weigh,
+    weighMost,
     history,
     names,
     bring,

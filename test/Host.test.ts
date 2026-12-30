@@ -47,6 +47,8 @@ const makeWorld = Effect.gen(function* () {
   const restores: Array<"copy" | "empty"> = [];
   /** With what each save was compared to know how much room it needs. */
   const weighed: string[] = [];
+  /** What a save says of its size. */
+  let most: number | undefined;
   /** Each upload, and whether it was of a whole disk. */
   const uploads: Array<{ directory: string; whole: boolean; at: number }> = [];
   const open = new Set<string>();
@@ -301,13 +303,14 @@ const makeWorld = Effect.gen(function* () {
                 some.flatMap(({ id }) => {
                   const { work } = snapshots.get(id)!;
                   const has = work.split("\n").includes(path.basename(wanted));
-                  return has ? [[id, { kind: "file" as const, size: work.length, changed: "" }] as const] : [];
+                  return has ? [[id, { kind: "file" as const, size: Math.max(size, work.length), changed: "" }] as const] : [];
                 }),
               );
             }),
           ),
         list: () => Effect.void,
         weigh: (_workspace, _save, _file, target) => Effect.sync(() => (weighed.push(target), size)),
+        most: () => Effect.sync(() => most),
         bring: (_workspace, { id }, _file, target) =>
           external(Effect.orDie(fs.writeFileString(path.join(target, "brought"), snapshots.get(id)!.work))),
         // The most that a setting could ever delete.
@@ -450,6 +453,7 @@ const makeWorld = Effect.gen(function* () {
         use((host) => host.bring({ name: NAME, file: wanted, save, before, directory: to, for: "workspace" })),
       check: use((host) => host.check(NAME, 3)),
       weigh: use((host) => host.weigh(NAME)),
+      weighMost: use((host) => host.weighMost(NAME)),
       weighKeep: use((host) => host.weighKeep(NAME, KEEP)),
       thin: use((host) => host.thin(NAME, KEEP)),
       enter: use((host) => host.enter(NAME, ["true"], false)),
@@ -524,6 +528,9 @@ const makeWorld = Effect.gen(function* () {
     volumes,
     restores,
     weighed,
+    setMost: (bytes: number | undefined) => {
+      most = bytes;
+    },
     uploads,
     subvolumes,
     gathered,
@@ -2458,6 +2465,10 @@ it.effect("a return gets all of the save if there is no old copy of it, or if re
     /** With what the check before a move compares, and then how it comes back to a. */
     const comeBack = Effect.gen(function* () {
       yield* b.save;
+      const compared = world.weighed.length;
+      world.setMost(5);
+      assert.strictEqual(yield* a.weighMost, 5);
+      assert.lengthOf(world.weighed, compared, "without a look at the old copy");
       yield* a.weigh;
       yield* b.release;
       world.restores.length = 0;
@@ -2655,6 +2666,7 @@ it.effect("a file comes back from the newest save that has it, on any machine", 
       assert.strictEqual((yield* b.bring("/state/notes", to, undefined, 3)).at, 3);
       assert.include(yield* refusal(b.bring("/state/notes", to, undefined, 1)), "None of the last 1 saves of demo before that time");
       assert.include(yield* refusal(b.bring("/state/notes", to, undefined, 0)), "demo has no save from before that time");
+      assert.lengthOf(world.weighed, 0, "the search told how large a file is");
       world.grow(2 ** 60);
       assert.include(yield* refusal(b.bring("/state/notes", to)), "no room");
       // It goes to one disk, and the agent copies it to that of the workspace. Each needs room once.

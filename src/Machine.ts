@@ -2338,8 +2338,12 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
       // A start also starts the service.
       judge({ ...now, runs: true, service: undefined, comes }).flatMap(({ state, about, detail }) => (state === "fail" ? [`${about}. ${detail}`] : []));
     const without = fails();
+    if (without.length > 0) return without;
     // Only a machine that can read the save knows how large it is.
-    return without.length > 0 ? without : fails(yield* Effect.flatMap(host, (workspaces) => workspaces.weigh(name)));
+    const workspaces = yield* host;
+    const most = yield* workspaces.weighMost(name);
+    // Mostly there is room for all of it. Else it counts what an old copy has already, for which restic reads all of that.
+    return most !== undefined && fails(most).length === 0 ? [] : fails(yield* workspaces.weigh(name));
   });
 
   const command = ["env", `ROAMSPACE_HOME=${options.home}`, ...program].map(quoteShell).join(" ");

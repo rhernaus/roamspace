@@ -378,12 +378,9 @@ export const tend = Effect.fn("Rentals.tend")(function* (ports: RentalPorts, bef
     if (rental.stop || now > rental.startBy + GRACE_MS) yield* end(ports, rental);
     return;
   }
-  const { record, owned } = yield* workspaces.status(rental.name);
+  const here = yield* isHere(ports, rental);
   // Without an answer from the bucket, it runs on here, and so do its commands there.
-  const moved =
-    record !== undefined &&
-    !(record?.state === "active" && owned && record.workspace === rental.workspace);
-  if (moved) return yield* end(ports, rental);
+  if (here === false) return yield* end(ports, rental);
   const used = yield* door.usedAt(rental);
   if (isOver(rental, now)) {
     yield* door.close(rental);
@@ -393,12 +390,18 @@ export const tend = Effect.fn("Rentals.tend")(function* (ports: RentalPorts, bef
   }
   if (used !== undefined && now - used > rental.idleMs) return yield* end(ports, rental);
   // Without an answer from the bucket, this can be another workspace with the same name.
-  if (record !== undefined)
+  if (here === true)
     yield* files.unlessEnded(rental, door.open(rental, rental.label, rental.access));
   // Also after the clock was set back.
   if (Math.abs(now - rental.seenAt) < LOOK_EVERY_MS) return;
   if ((yield* cloud.find(rental.machine)) === undefined) return yield* end(ports, rental);
   yield* files.change(rental, { seenAt: now, problem: null });
+});
+
+/** Whether its workspace is still here. Undefined without an answer from the bucket. */
+const isHere = Effect.fnUntraced(function* ({ workspaces }: Pick<RentalPorts, "workspaces">, rental: Rental) {
+  const { record, owned } = yield* workspaces.status(rental.name);
+  return record === undefined ? undefined : record?.state === "active" && owned && record.workspace === rental.workspace;
 });
 
 /** Asks the service to end it. True once no new commands go there. */
@@ -505,7 +508,12 @@ export const rent = (
       Effect.map(ports.answers(access), (yes) => (yes ? true : undefined)),
     );
     yield* update({ access, seenAt: yield* Clock.currentTimeMillis });
-    // The service opens the door, if the workspace is still here and nobody ended it meanwhile.
+    // Not only at the next look of the service, which can be ten seconds later. If this does not work, the service does it.
+    yield* Effect.ignore(
+      Effect.flatMap(isHere(ports, rental), (here) =>
+        here === true ? files.unlessEnded(rental, door.open(rental, rental.label, access)) : Effect.void,
+      ),
+    );
     yield* waitFor(
       "take commands",
       Effect.map(door.isOpen(asked), (open) => (open ? true : undefined)),
