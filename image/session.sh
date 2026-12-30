@@ -10,6 +10,11 @@ settings=$XDG_RUNTIME_DIR/systemd/user/screens.service.d
 if ((0x$(sed -n 's/^CapPrm:\t//p' /proc/self/status) >> 19 & 1)); then
   mkdir -p "$settings" && printf '[Service]\nAmbientCapabilities=CAP_SYS_PTRACE\n' > "$settings/rights.conf"
 fi
+# Packages such as libwebkit2gtk-4.1-dev bring a portal for desktops, which needs a display. This systemd has none, because each
+# screen has its own. The portal would hang, and each GTK program on a screen would wait up to 100 seconds for it, as t3os found.
+# D-Bus looks here first. Now it says no at once, and programs do without.
+mkdir -p "$XDG_RUNTIME_DIR/dbus-1/services"
+printf '[D-BUS Service]\nName=org.freedesktop.portal.Desktop\nExec=/bin/false\n' > "$XDG_RUNTIME_DIR/dbus-1/services/org.freedesktop.portal.Desktop.service"
 # If it runs already, this fails, because it has divided this group.
 echo $$ > /sys/fs/cgroup/session/cgroup.procs
 exec /usr/lib/systemd/systemd --user > /tmp/session.log 2>&1
