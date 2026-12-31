@@ -1965,6 +1965,53 @@ describe.skipIf(process.platform !== "linux")("with the other machine", () => {
     await see(/^ {2}121 \| 60$/mu);
   });
 
+  it("marks all lines of a private key, and hides several lines at once", async () => {
+    // The lines with a ! that are on the screen now.
+    const marked = () => rows().flatMap((row) => /^[> ]! +(\d+) \| /u.exec(row)?.[1] ?? []).map(Number);
+    const edge = (what: string) => `-----${what} OPENSSH PRIVATE KEY-----`;
+    const print = (lines: ReadonlyArray<string>) => `printf '%s\\n' ${lines.map((one) => `'${one}'`).join(" ")}`;
+    await again("2", { columns: 100, height: 30 });
+    const lines = ["one", `5:${edge("BEGIN")}`, "6-first", "7-second", `8:${edge("END")}`, "six", `{"key": "${edge("BEGIN")}\\nthird\\n${edge("END")}"}`, "eight"];
+    const got = away("--why", "x", print(lines));
+    await see("because the 5 lines with a ! can hold a secret.");
+    await see("8 | eight");
+    assert.deepStrictEqual(marked(), [2, 3, 4, 5, 7], now24());
+    const hidden = () => rows().flatMap((row) => /^[> ] +(\d+) \| \[relay: the user hid/u.exec(row)?.[1] ?? []).map(Number);
+    await sleep(500);
+    for (const [typed, count, after] of [["h !", 5, [2, 3, 4, 5, 7]], ["h 2-3", 2, [2, 3]], ["h 7-99", 2, [7, 8]], ["h 6", 1, [3]], ["h 5-", 0, []]] as const) {
+      type(`${typed}\r`);
+      await see(`Lines hidden: ${count}.`);
+      assert.deepStrictEqual(hidden(), [...after], `${typed}\n${now24()}`);
+      type("u\r");
+      await until(() => hidden().length === 0 && !has("Lines hidden"), now24);
+    }
+    type("h !\r");
+    await see("Lines hidden: 5.");
+    type("s\r");
+    const HID = "[relay: the user hid this line]";
+    assert.strictEqual((await got).out, `one\n${`${HID}\n`.repeat(4)}six\n${HID}\neight\n`);
+
+    // Only the end of a key is there, or only its start.
+    for (const [part, expected] of [[["first", "second", edge("END"), "four"], [1, 2, 3]], [["one", edge("BEGIN"), "first", "second"], [2, 3, 4]]] as const) {
+      const some = away("--why", "x", print(part));
+      await see("because the 3 lines with a ! can hold a secret.");
+      await see(`4 | ${part[3]}`);
+      assert.deepStrictEqual(marked(), [...expected], now24());
+      await sleep(500);
+      type("x\r");
+      await some;
+    }
+    // Its start was left out, so what came before that is not marked.
+    const long = away("--why", "x", `echo one; seq 20000; ${print(["first", edge("END"), "the end"])}`);
+    await press("Exit code 0", "\x1b[F");
+    await see("| the end");
+    await sleep(500);
+    type("h !\r");
+    await see(/Lines hidden: \d+\./u);
+    type("s\r");
+    assert.match((await long).out, new RegExp(`^one\n(\\d+\n)+\\[relay: \\d+ bytes were left out here\\]\n(${HID.replace(/[[\]]/gu, "\\$&")}\n)+the end\n$`, "u"));
+  });
+
   it("the user can look back at what was there, also while a question waits", async () => {
     await again("2", { columns: 100, height: 30 });
     for (const one of ["one", "two", "three"]) await ask(`echo the ${one}; seq 40`, [], `count ${one}`);

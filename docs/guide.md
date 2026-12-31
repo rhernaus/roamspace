@@ -701,7 +701,7 @@ is about output.
 | `y`, or `yes` if the risk is high or unknown, or if it waited for more than 15 minutes | Runs it, and shows you the output. Only once you have seen all of the command |
 | `s`, at a command | Runs it, and sends the output before you look |
 | `s`, at the output | Sends it. Look for passwords and personal data first |
-| `h`, or `h password` | Hides the chosen line or shows it again, or hides each line with that text. `u` undoes it |
+| `h`, `h password`, `h !` or `h 81-100` | Hides the chosen line or shows it again, or hides each line with that text, with a `!`, or with those numbers. `u` undoes it |
 | `x`, or `x only the last 20 lines please` | Keeps the output. The agent only hears the exit code, and why |
 | `n`, or `n first make a copy` | Refuses it. The agent hears why |
 | `/disk` | Searches in what is there. In the list, it searches all commands and their output |
