@@ -8,26 +8,7 @@ sudo -n /opt/roamspace/lib/as-root start || echo "Agents cannot use sudo in this
 [ ! -e /run/roamspace/divided ] || (setsid /opt/roamspace/lib/session > /dev/null 2>&1 < /dev/null &)
 ulimit -n "$(ulimit -Hn)" || true
 mkdir -p "$HOME/.local/bin" "$XDG_CACHE_HOME" "$T3CODE_HOME" "$CLAUDE_CONFIG_DIR" "$CODEX_SQLITE_HOME" /state/workspaces
-# Codex has one file for rules. Our note in it goes from its heading to its last point, and each start puts the current one there. All
-# else is the user's. No heading? Then they took it out. No last point? Then nobody knows where theirs begins, and
-# workspace-doctor says so. None of this may keep the workspace from starting.
-new=/etc/claude-code/CLAUDE.md note=$CODEX_HOME/AGENTS.md
-# Through a file next to it, so that a full disk or a stop halfway loses nothing. A link stays a link.
-replace() {
-  local real
-  real=$(readlink -f "$1") && cat > "$real.next" && { [ ! -e "$real" ] || chmod --reference="$real" "$real.next"; } && mv "$real.next" "$real"
-}
-if [ ! -e "$note" ]; then
-  replace "$note" < "$new" || true
-elif read -r first last < <(awk '
-  !first { if ($0 == "# This machine is a roamspace workspace") first = NR; next }
-  !last { if (/^- \*\*About roamspace:\*\*/) last = NR; next }
-  !/^ / { exit }
-  { last = NR }
-  END { if (last) print first, last }' "$note"); then
-  { head -n "$((first - 1))" "$note" && cat "$new" && tail -n "+$((last + 1))" "$note"; } | replace "$note" || true
-fi
-rm -f "$CODEX_HOME/.roamspace-agents.md" || true # Up to 0.26.1, it was compared with this.
+/opt/roamspace/lib/upkeep note || true
 # T3 Code updates an agent where it finds it, and only root can write in /usr/local. So a workspace that still uses that
 # agent gets its own copy, which comes first in PATH. If that fails, the other one still works. The link
 # comes last, so half a copy does not count.

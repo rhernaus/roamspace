@@ -24,8 +24,9 @@ const program = (name: string, text: string) => write(`bin/${name}`, `#!/bin/bas
 const scriptOf = (file: string, more = "") => {
   const text = fs
     .readFileSync(`image/${file}`, "utf8")
-    // First of all: upkeep.sh deletes there.
-    .replaceAll("/tmp/cache", `${home}/tmp-cache`)
+    // First of all: upkeep.sh deletes in these two.
+    .replaceAll("/tmp/cache", `${home}/tmp/cache`)
+    .replace("local tmp=/tmp ", `local tmp=${home}/tmp `)
     .replace(/(?<![\w/])\/state\//gu, `${home}/state/`)
     .replaceAll("/dev/dri/", `${home}/dri/`)
     .replaceAll("/dev/nvidiactl", `${home}/nvidiactl`)
@@ -39,6 +40,8 @@ const scriptOf = (file: string, more = "") => {
     .replaceAll("/sys/fs/cgroup/", `${home}/cgroup/`)
     .replaceAll("/sys/block/", `${home}/block/`)
     .replaceAll("/run/", `${home}/run/`);
+  // Never in the real one.
+  if (file === "upkeep.sh") assert.notMatch(text.replace(/^\s*#.*$/gmu, ""), /(?<![\w-])(?<!disk for )\/tmp(?!\/system-)/u);
   return more === "" ? text : `${text.slice(0, text.indexOf('\nmkdir -p "$here"'))}\nmkdir -p "$here"; ${more}`;
 };
 // Bash takes the socket of Node for an SSH session. In a workspace, it then gets the real settings, unless this is there.
@@ -474,16 +477,14 @@ it("keeps the news for a session that the user reads", () => {
   for (const one of ["tell the user in one line, with what to do.", "Something is gone.", "3 packages", "roamspace 99.0.0 is out"]) assert.include(text, one);
 });
 
-it("gives Codex the current note at each start, and leaves what the user wrote around it as it is", () => {
+it("gives Codex the current note at each start and in each round, and leaves what the user wrote around it as it is", () => {
   const current = fs.readFileSync("image/agents.md", "utf8");
   write("note", current);
-  const script = fs.readFileSync("image/start.sh", "utf8");
-  // Only this part of it: the rest starts the workspace.
-  const part = script.slice(script.indexOf("\nnew=/etc/claude-code/CLAUDE.md"), script.indexOf("\n# T3 Code updates an agent")).replace("/etc/claude-code/CLAUDE.md", at("note"));
+  const script = scriptOf("upkeep.sh").replace("/etc/claude-code/CLAUDE.md", at("note"));
   const file = "state/codex/AGENTS.md";
   const start = () => {
-    const { status, stderr } = spawnSync("bash", ["-c", `set -euo pipefail${part}\necho goes on >&2`], { env: { ...process.env, CODEX_HOME: at("state/codex") }, encoding: "utf8" });
-    assert.deepStrictEqual([status, stderr], [0, "goes on\n"]);
+    const { status, stderr } = spawnSync("bash", ["-c", script, "upkeep", "note"], { env: { ...settings(), CODEX_HOME: at("state/codex") }, encoding: "utf8" });
+    assert.deepStrictEqual([status, stderr], [0, ""]);
     return fs.readFileSync(at(file), "utf8");
   };
   const doctor = () => run("doctor.sh").out;
@@ -497,7 +498,9 @@ it("gives Codex the current note at each start, and leaves what the user wrote a
   for (const [above, below] of [["", "\n# My rules\n\n- Be brief\n"], ["", "- Directly below, without a line break at the end"], ["My own first line\n\n", "\n\n  Indented\n"], ["", ""]] as const) {
     write(file, above + old + below);
     assert.strictEqual(start(), above + current + below);
+    const { ino } = fs.statSync(at(file));
     assert.strictEqual(start(), above + current + below, "also at the next start");
+    assert.strictEqual(fs.statSync(at(file)).ino, ino, "and it only writes what is new");
   }
   assert.isFalse(fs.existsSync(at("state/codex/.roamspace-agents.md")));
   assert.notInclude(doctor(), "Codex");
@@ -582,8 +585,8 @@ it("tells two weeks before that Tailscale wants a new sign-in, and the doctor wh
   assert.match(doctor(), /^WARN {2}Chrome opens a page\n {6}Run `google-chrome /mu);
 });
 
-it("deletes old caches only while the disk is almost full, and only whole folders that nobody uses", async () => {
-  const cache = (...names: string[]) => at("tmp-cache", ...names);
+it("deletes what is old in /tmp and its caches only while the disk is almost full, and only as a whole and if nobody uses it", async () => {
+  const cache = (...names: string[]) => at("tmp/cache", ...names);
   /** In seconds. What did not change since then is old. */
   let since = 0;
   /** Each folder that it deletes makes 4 GB free. */
@@ -595,41 +598,71 @@ it("deletes old caches only while the disk is almost full, and only whole folder
   const left = () => fs.readdirSync(cache()).sort();
   const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
   write("outside/work", "mine");
-  write("tmp-cache/go-mod/module/file", "x");
+  write("tmp/cache/go-mod/module/file", "x");
   fs.chmodSync(cache("go-mod/module"), 0o500);
   fs.symlinkSync(at("outside"), cache("go-mod/link"));
   fs.symlinkSync(at("outside"), cache("a-link"));
   await pause(20);
-  for (const name of ["open", "runs"]) write(`tmp-cache/${name}/file`, "x");
+  for (const name of ["open", "runs"]) write(`tmp/cache/${name}/file`, "x");
   fs.copyFileSync("/bin/bash", cache("runs/engine"));
   fs.chmodSync(cache("runs/engine"), 0o755);
   await pause(20);
-  write("tmp-cache/npm one/file", "x");
+  write("tmp/cache/npm one/file", "x");
   await pause(20);
-  write("tmp-cache/pip/file", "x");
+  write("tmp/cache/pip/file", "x");
   const users = [
     spawn("bash", ["-c", `exec 7< "${cache("open/file")}"; echo here; read -r`], { stdio: ["pipe", "pipe", "ignore"] }),
     spawn(cache("runs/engine"), ["-c", "echo here; read -r"], { stdio: ["pipe", "pipe", "ignore"] }),
   ];
   await Promise.all(users.map((one) => new Promise((resolve) => one.stdout!.once("data", resolve))));
+  await pause(20);
+  write("tmp/scratch/file", "x");
+  await pause(20);
+  write("tmp/large.tgz", "x".repeat(3_000_000));
+  // Of programs that run, which do not have them open.
+  for (const name of [".X11-unix", "claude-1000/session"]) fs.mkdirSync(at("tmp", name), { recursive: true });
+  fs.mkdirSync(at("tmp/tmux-1000"));
+  spawnSync("python3", ["-c", `import socket; socket.socket(socket.AF_UNIX).bind("${at("tmp/tmux-1000/default")}")`]);
+  write("tmp/.X101-lock", "123");
   await pause(1100);
   since = Math.floor(Date.now() / 1000);
-  write("tmp-cache/fresh/file", "x");
+  write("tmp/cache/fresh/file", "x");
   const all = ["a-link", "fresh", "go-mod", "npm one", "open", "pip", "runs"];
 
   health(undefined, 50);
   tidy();
   assert.deepStrictEqual(left(), all);
+  const others = [".X101-lock", ".X11-unix", "cache", "claude-1000", "tmux-1000"];
+  const besides = () => fs.readdirSync(at("tmp")).sort();
   // The oldest ones first, until there is room.
   health(undefined, 5);
   const { stdout } = tidy();
   assert.deepStrictEqual(left(), ["a-link", "fresh", "open", "pip", "runs"], stdout);
-  assert.match(stdout, /this old cache goes: .*go-mod\n.*this old cache goes: .*npm one\n$/u);
+  assert.match(stdout, /so it goes: .*go-mod\n.*so it goes: .*npm one\n$/u);
+  assert.deepStrictEqual(besides(), [...others, "large.tgz", "scratch"].sort());
   health(undefined, 0);
   tidy();
   assert.deepStrictEqual(left(), ["a-link", "fresh", "open", "runs"]);
+  assert.deepStrictEqual(besides(), others);
   for (const one of users) one.stdin!.end();
   assert.strictEqual(fs.readFileSync(at("outside/work"), "utf8"), "mine");
+});
+
+it("begins each round of upkeep anew, so that it takes a newer one without a restart", () => {
+  for (const [name, text] of [["note", "# This machine is a roamspace workspace\n\n- **About roamspace:** older\n"], ["state/no-updates", ""]] as const) write(name, text);
+  fs.mkdirSync(at("state/codex"), { recursive: true });
+  health(undefined, 50);
+  write("lib/upkeep", scriptOf("upkeep.sh").replace("/etc/claude-code/CLAUDE.md", at("note")), 0o755);
+  // An update comes during the first long pause with a newer note, and during the second one with a newer script.
+  program("sleep", `echo "$1" >> "${home}/log"
+case $(grep -c 3600 "${home}/log") in
+  1) sed -i s/older/newer/ "${home}/note" ;;
+  2) printf '#!/bin/bash\\necho "$@" >> "${home}/log"\\n' > "${home}/next" && chmod 755 "${home}/next" && mv "${home}/next" "${home}/lib/upkeep" ;;
+esac`);
+  spawnSync(at("lib/upkeep"), ["always"], { env: { ...settings(), CODEX_HOME: at("state/codex") }, timeout: 300_000 });
+  // Only the first round waits for a workspace that just started.
+  assert.strictEqual(fs.readFileSync(at("log"), "utf8"), "300\n3600\n3600\nalways again\n");
+  assert.include(fs.readFileSync(at("state/codex/AGENTS.md"), "utf8"), "newer");
 });
 
 /** Tailscale's own programs, which only write down what they are asked. */
@@ -655,8 +688,8 @@ it("keeps port 443 on Tailscale for T3 Code", () => {
   assert.deepStrictEqual(asked(), fine.map((args) => `tailscale --socket=${at("tailscaled.sock")} ${args.join(" ")}`));
 });
 
-it("starts Tailscale again if it stopped, and leaves it alone while it runs", async () => {
-  const script = tailscale();
+it("starts Tailscale again if it stopped, leaves it alone while it runs, and goes on with a newer script", async () => {
+  write("lib/tailscale", tailscale(), 0o755);
   // It makes its socket, and answers for as long as the socket is there. A minute is short here.
   write("tailscale/tailscaled", `#!/bin/bash\necho "tailscaled $*" >> "${home}/tailscale/asked"\nexec python3 -c 'import socket; socket.socket(socket.AF_UNIX).bind("${home}/tailscaled.sock")'\n`, 0o755);
   program("sleep", 'exec /usr/bin/sleep 0.05');
@@ -668,13 +701,16 @@ it("starts Tailscale again if it stopped, and leaves it alone while it runs", as
       await new Promise((resolve) => setTimeout(resolve, 20));
     }
   };
-  const keeps = spawn("bash", ["-c", script, "tailscale", "workspace-keep"], { env: settings(), stdio: "ignore" });
+  const keeps = spawn(at("lib/tailscale"), ["workspace-keep"], { env: settings(), stdio: "ignore" });
   const ended = new Promise((resolve) => keeps.once("exit", resolve));
   try {
     await until(() => starts() === 1 && looks() >= 5);
     assert.strictEqual(starts(), 1);
     fs.rmSync(at("tailscaled.sock"));
     await until(() => starts() === 2 && fs.existsSync(at("tailscaled.sock")));
+    write("next", `#!/bin/bash\necho "newer $*" >> "${home}/tailscale/asked"\n`, 0o755);
+    fs.renameSync(at("next"), at("lib/tailscale"));
+    await until(() => asked().at(-1) === "newer workspace-keep");
   } finally {
     keeps.kill();
     await ended;
@@ -725,6 +761,6 @@ it("tells an agent after a command that the memory was full or that the machine 
   assert.strictEqual(hears(), "");
   // `away` just said it.
   later();
-  write("tmp-cache/away-hint", "");
+  write("tmp/cache/away-hint", "");
   assert.strictEqual(hears(), "");
 });

@@ -16,6 +16,7 @@ import { afterAll, assert, beforeAll, describe, it } from "@effect/vitest";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import { vi } from "vitest";
 
 import { makeAsks } from "../src/asks.ts";
 import { reviewersFor } from "../src/reviewer.ts";
@@ -33,16 +34,28 @@ const SYSTEM = process.env.WORKSPACE_SYSTEM;
 const NAME = `roamspace-${ID}`;
 const user = `${process.getuid!()}:${process.getgid!()}`;
 
+/** A made-up next version from the same source: these scripts and this page have a line more. */
+const NEWER = ["bin/screens", "lib/upkeep", "bin/away", "lib/session", "docs/updates.md"];
+const nextVersion = async () => {
+  vi.resetModules();
+  vi.doMock("../src/image.ts", async (real) => {
+    const actual = await real<typeof import("../src/image.ts")>();
+    const newer = NEWER.map((name) => [name, { ...actual.SCRIPTS[name]!, text: `${actual.SCRIPTS[name]!.text}${name === "bin/away" ? "//" : "#"} newer\n` }]);
+    return { ...actual, SCRIPTS: { ...actual.SCRIPTS, ...Object.fromEntries(newer) }, NEWEST: "newer" };
+  });
+  return import("../src/Containers.ts");
+};
+
 describe.skipIf(IMAGE === undefined || DISK === undefined)("a workspace", () => {
   const folder = fs.mkdtempSync(path.join(DISK ?? os.tmpdir(), "workspace-"));
   const [disk, tmp] = [path.join(folder, "disk"), path.join(folder, "tmp")];
   const asks = makeAsks(path.join(folder, "asks"));
-  const use = <A, E>(what: (containers: WorkspaceContainers.WorkspaceContainers["Service"]) => Effect.Effect<A, E>) =>
+  const use = <A, E>(what: (containers: WorkspaceContainers.WorkspaceContainers["Service"]) => Effect.Effect<A, E>, { layer, WorkspaceContainers: service } = WorkspaceContainers) =>
     Effect.runPromise(
       Effect.scoped(
         Effect.gen(function* () {
           const built = yield* Layer.build(
-            WorkspaceContainers.layer({
+            layer({
               engine: [engine],
               dns: [],
               loginFile: path.join(folder, "login.env"),
@@ -53,7 +66,7 @@ describe.skipIf(IMAGE === undefined || DISK === undefined)("a workspace", () => 
               user,
             }),
           );
-          return yield* what(Context.get(built, WorkspaceContainers.WorkspaceContainers));
+          return yield* what(Context.get(built, service));
         }),
       ).pipe(Effect.provide(Layer.provideMerge(ProcessRunner.layer, NodeServices.layer))),
     );
@@ -658,6 +671,47 @@ describe.skipIf(IMAGE === undefined || DISK === undefined)("a workspace", () => 
     assert.strictEqual(sh("cat /state/system-note; : > /state/system-note"), "Something else is gone.");
   });
 
+  it("gets a next version while it runs, and only has to restart if that needs another container", { timeout: 600_000 }, async () => {
+    await keepScreens(0);
+    const runs = (unit: string) => sh(`systemctl --user show -p MainPID --value ${unit}`);
+    sh("touch /tmp/mine && systemd-run --user --unit=server -d sleep 9999");
+    const [server, screens, began] = [runs("server"), runs("screens"), sh("awk '{print $22}' /proc/1/stat")];
+    const open = agent("open");
+    const shown = (await open.use("screen_info")).text;
+
+    const next = await nextVersion();
+    await use((containers) => containers.refresh, next);
+    const last = () => sh(`cd /opt/roamspace && tail -qn 1 ${NEWER.join(" ")}`).split("\n");
+    assert.deepStrictEqual(last(), ["# newer", "# newer", "// newer", "# newer", "# newer"]);
+    assert.isFalse(await use((containers) => containers.isOutdated(ID), next));
+    assert.include(sh("away --help"), "Usage");
+    // The service of the screens waits until nobody has one. Then the new one opens them.
+    await new Promise((resolve) => setTimeout(resolve, 15_000));
+    assert.strictEqual(runs("screens"), screens);
+    assert.strictEqual((await open.use("screen_info")).text, shown);
+    open.end();
+    assert.isTrue(await until(() => !["0", "", screens].includes(runs("screens")) && inside("screens", "list").status === 0), sh("cat /tmp/session.log"));
+    const later = agent("later");
+    await later.use("launch", { command: "xterm -T later -e 'sleep 1000'" });
+    await shows(later, "later");
+    later.end();
+    assert.deepStrictEqual([runs("server"), sh("ls /tmp/mine"), sh("awk '{print $22}' /proc/1/stat")], [server, "/tmp/mine", began]);
+    sh("systemctl --user stop server");
+
+    // The same for this version, which was not there meanwhile.
+    assert.isTrue(await use((containers) => containers.isOutdated(ID)));
+    await use((containers) => containers.refresh);
+    assert.isFalse(await use((containers) => containers.isOutdated(ID)));
+    // One of 0.27.0 or older has no number, and a later version can need a higher one.
+    for (const label of [[], ["--label", `roamspace-needs=${WorkspaceContainers.NEEDS - 1}`]]) {
+      const id = randomUUID();
+      const { status, stderr } = spawnSync(engine, [...prefix, "run", "-d", "--name", `roamspace-${id}`, "--label", `roamspace=${id}`, ...label, "--entrypoint", "/usr/bin/tini", IMAGE!, "sleep", "9999"], { encoding: "utf8" });
+      assert.strictEqual(status, 0, stderr);
+      assert.isTrue(await use((containers) => containers.isOutdated(id)));
+      await use((containers) => containers.stop(id));
+    }
+  });
+
   it("goes on with an agent's services after a start, keeps what a job printed, and tells the agent", { timeout: 600_000 }, async () => {
     const news = (id: string, source: string) =>
       sh(`echo '{"session_id":"${id}","source":"${source}"}' | /opt/roamspace/lib/news`);
@@ -676,15 +730,6 @@ describe.skipIf(IMAGE === undefined || DISK === undefined)("a workspace", () => 
     assert.deepStrictEqual(await use((containers) => containers.jobs(ID)), []);
     assert.include(sh("workspace-restart --help"), "Usage: workspace-restart");
     assert.include(sh("roamspace --help"), "Usage: roamspace status");
-    // A new version of `away` reaches it while it runs, and one of `screens` waits for a restart. By its folder, an update knows who needs one.
-    const programs = path.join(folder, "programs", fs.readdirSync(path.join(folder, "programs")).find((one) => /^[0-9a-f]{16}$/u.test(one))!, "bin");
-    const screens = fs.readFileSync(path.join(programs, "screens"), "utf8");
-    for (const script of ["away", "screens"]) fs.writeFileSync(path.join(programs, script), "older");
-    await use((containers) => containers.prepare(IMAGE!));
-    assert.strictEqual(sh("away --help | grep -c ^Usage; cat /opt/roamspace/bin/screens"), "1\nolder");
-    fs.writeFileSync(path.join(programs, "screens"), screens);
-    assert.isFalse(await use((containers) => containers.isOutdated(ID, IMAGE!)));
-    assert.isTrue(await use((containers) => containers.isOutdated(ID, "localhost/another:1")));
     // Its command is cut off, and the job is not.
     const job = inside("bash", "-c", "bash -c 'systemd-run --user --unit=convert -d -E PATH bash -c \"echo one; sleep 3; echo two >&2; exit 4\"; touch /tmp/given; sleep 999' & until [ -e /tmp/given ]; do sleep 0.1; done; pkill -P $!; kill $!");
     assert.include(job.errors, "/state/logs/convert.log");
