@@ -44,6 +44,8 @@ const Said = Schema.Struct({
   problems: Schema.Array(Note),
   /** What it still does by itself. */
   waits: Schema.Array(Note),
+  /** Workspaces that only get all of its version with a restart. */
+  outdated: Schema.optionalKey(Schema.Array(Schema.String)),
   /** The last update of all machines that it saw. An older version of this program can follow it, so it does not go by the sentences. */
   update: Schema.optionalKey(
     Schema.Struct({

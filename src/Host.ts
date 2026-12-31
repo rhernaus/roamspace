@@ -333,8 +333,8 @@ export class WorkspaceHost extends Context.Service<
       most: number,
     ) => Effect.Effect<ReadonlyArray<Said>, WorkspaceHostError>;
     readonly status: (name: string) => Effect.Effect<WorkspaceStatus, WorkspaceHostError>;
-    /** The version of roamspace that started its container here. Empty for one from before 0.27.0, and null if none runs. */
-    readonly startedBy: (name: string) => Effect.Effect<string | null, WorkspaceHostError>;
+    /** Whether it runs here, and only a restart gives it all of this version. */
+    readonly isOutdated: (workspace: Pick<WorkspaceStatus, "name" | "record" | "owned">) => Effect.Effect<boolean, WorkspaceHostError>;
     readonly exec: (
       name: string,
       args: ReadonlyArray<string>,
@@ -1556,9 +1556,9 @@ const make = Effect.fn("WorkspaceHost.make")(function* (options: {
     };
   });
 
-  const startedBy = Effect.fn("WorkspaceHost.startedBy")(function* (name: string) {
-    const lease = yield* readLease(name);
-    return lease === undefined ? null : yield* containers.startedBy(lease.id);
+  const isOutdated: WorkspaceHost["Service"]["isOutdated"] = Effect.fn("WorkspaceHost.isOutdated")(function* ({ name, record, owned }) {
+    const lease = owned && record?.state === "active" ? yield* readLease(name) : undefined;
+    return lease !== undefined && (yield* containers.isOutdated(lease.id, record!.image));
   });
 
   const localNames = Effect.gen(function* () {
@@ -1618,7 +1618,7 @@ const make = Effect.fn("WorkspaceHost.make")(function* (options: {
     runs,
     chat,
     status,
-    startedBy,
+    isOutdated,
     exec,
     enter,
     local: localNames,

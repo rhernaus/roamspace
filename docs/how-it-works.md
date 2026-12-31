@@ -36,7 +36,7 @@ minutes without news, `status` calls a machine silent. For each machine, this co
 **So that one command updates all machines,** `roamspace update --all` writes the wanted version in the storage, once the new version runs on the
 first machine. The service of each other one looks there once a minute, which is 43,000 small reads each month. Is it newer than its own? Then it gets that from the official
 release, checks its checksum, and restarts itself. The storage only says which version and whether workspaces restart, and never where a program comes from. An older
-version does not count. Each container has a label with the version that started it, so only workspaces from an older one restart.
+version does not count. Only the workspaces restart that [need it](#the-disk-of-a-workspace).
 
 **So that you get [a message](guide.md#a-message-on-your-phone) when a workspace is no longer saved,** the service on each machine looks at its own workspaces once a
 minute, which costs no more reads than before. It keeps the address on its own disk too, for when the storage does not answer. About a machine that wrote
@@ -60,9 +60,18 @@ Each one is a btrfs subvolume of your user, with three folders:
 - **`/tmp`** is a folder of the machine. It is empty at each start, and in no save. Most caches are there. If the disk
   has less than 10 GB left, roamspace deletes whole folders in `/tmp/cache` in which nothing was written for a day and that no
   program uses, the oldest first. The store of pnpm is in the home folder, because what `pnpm add -g` installs are links into it.
-- **The programs of roamspace and T3 Code**, and these docs, are in `/opt/roamspace`. Each machine has them once per version, and a workspace can
-  only read them. So a new version arrives with a restart, whatever an agent changed. Older ones go with [their
-  image](guide.md#make-room-on-a-machine), but not while a container uses them.
+- **The programs of roamspace and T3 Code**, and these docs, are in `/opt/roamspace`. That is a folder of the machine, which its workspaces
+  share and can only read. So they work whatever an agent changed.
+- **What an update needs** depends on what changed:
+
+  | Changed | A new image | A restart |
+  | --- | --- | --- |
+  | The docs, and commands that are read anew at each use, such as `away` and `workspace-save` | No | No. The service puts them in the folder of running workspaces |
+  | Scripts that go on running, such as the one for screens, or how a container is made | No | Yes. The machine makes another folder, and a workspace gets that at its next start |
+  | The system, T3 Code and other programs in the image | Yes | Yes |
+
+  The name of the folder comes from all that needs a restart. A workspace that has another one than it would get now has to restart, and until then it
+  keeps all of its older version, also the docs. So old and new scripts never mix. An older folder goes once no container uses it.
 - **A restart that waits** for busy agents, after `roamspace update --restart` or `workspace-restart`, is a small file beside the workspace.
   The service of the machine that has it does the restart. So nobody has to stay connected, and it happens only once. If you take it back, the file says so, and the service does not ask again for the same update.
 - **The numbers of users** mean the same on each machine. The workspace's user is always 1000 inside, and your own user outside.

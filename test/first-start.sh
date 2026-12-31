@@ -21,6 +21,7 @@ FROM ubuntu:24.04
 RUN apt-get update -q && apt-get install -qy tini curl && chmod 666 /etc/passwd
 ENV HOME=/state/home XDG_CACHE_HOME=/tmp/cache
 D
+    mkdir -p ~/.roamspace/programs/scripts/bin && printf '#!/bin/sh\necho newest\n' > ~/.roamspace/programs/scripts/bin/away && chmod -R 755 ~/.roamspace/programs/scripts
     ;;
 esac
 END
@@ -51,6 +52,8 @@ check() { echo "ok    $1"; }
 test "$(there "docker exec -i away sh -c 'echo \"a  b\" \$HOME'")" = "a  b /state/home"
 test "$(echo piped | there docker exec -i away cat)" = piped
 check "a command runs in the container"
+test "$(there docker exec -i away /opt/roamspace/bin/away)" = newest
+check "the container has the scripts of this version"
 for command in 'sudo -n true' 'true' 'docker ps' 'docker exec -i other true' ''; do
   if there "$command" < /dev/null > /dev/null 2>&1; then echo "FAIL  the key can run: $command" >&2; exit 1; fi
 done

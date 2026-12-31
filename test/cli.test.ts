@@ -640,7 +640,7 @@ it.live("--wait does it once no agent is busy, says what it waits for, and Ctrl-
 it.live("an update from 0.26.1 asks the new program on each machine for its restarts", () =>
   Effect.gen(function* () {
     services();
-    stand.host = { ...quietAfter(0, []), local: Effect.succeed(["demo"]), startedBy: () => Effect.succeed("") };
+    stand.host = { ...quietAfter(0, []), local: Effect.succeed(["demo"]), isOutdated: () => Effect.succeed(true) };
     assert.strictEqual(yield* run(["restarts", "--ask"]), '[{"name":"demo","isDone":false}]');
     assert.deepInclude(JSON.parse(NodeFS.readFileSync(at("home/workspaces/demo/restart.json"), "utf8")), { epoch: 1, by: "update" });
   }),

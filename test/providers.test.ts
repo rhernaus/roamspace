@@ -633,6 +633,8 @@ it("the key of a rental runs commands in the container, and nothing else", () =>
     for (const command of ["", "true", "sudo true", "docker ps", "docker exec -i other true"])
       assert.throws(() => run(command), undefined, undefined, command);
     assert.include(boot, 'restrict,command=\\"$HOME/.local/bin/enter-away\\"');
+    // It gets the scripts of this version before it says that it is ready.
+    assert.match(boot, /\ndocker cp "\$HOME\/\.roamspace\/programs\/scripts\/\." away:\/opt\/roamspace\n[^]*\nreport "ready /u);
   } finally {
     NodeFS.rmSync(folder, { recursive: true, force: true });
   }

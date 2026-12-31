@@ -1896,16 +1896,14 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
     } satisfies Said;
   });
 
-  /** If an older version than this one started it. With `at`, once for that update, however it goes. */
+  /** If it only gets all of this version with a restart. With `at`, once for that update, however it goes. */
   const askRestart = Effect.fn("WorkspaceMachine.askRestart")(function* (
-    workspaces: Pick<WorkspaceHost.WorkspaceHost["Service"], "startedBy">,
-    { name, record, owned }: WorkspaceHost.WorkspaceStatus,
-    version: string,
+    workspaces: Pick<WorkspaceHost.WorkspaceHost["Service"], "isOutdated">,
+    status: WorkspaceHost.WorkspaceStatus,
     at?: number,
   ) {
-    if (!owned || record?.state !== "active") return;
-    const by = yield* workspaces.startedBy(name);
-    if (by === null || (by !== "" && !isNewer(version, by))) return;
+    const { name, record } = status;
+    if (!record || !(yield* workspaces.isOutdated(status))) return;
     const asked = yield* restartAsks.read(name);
     if (at !== undefined && asked?.at === at && asked.epoch === record.epoch) return;
     yield* restartAsks.ask(name, record.epoch, "update", at).pipe(Effect.mapError(failed("")));
@@ -1959,7 +1957,7 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
       const { record, owned, silence } = status;
       if (record === undefined) return yield* new WorkspaceSetupError({ detail: silence ?? "The storage does not answer." });
       if (!owned || record?.state !== "active") continue;
-      if (isNew) yield* askRestart(workspaces, status, packageJson.version);
+      if (isNew) yield* askRestart(workspaces, status);
       const restart = yield* restartAsks.read(name);
       if (isNew && !isOpen(restart)) continue;
       const problem = restart?.cancelled === true ? TAKEN_BACK : restart?.problem;
@@ -2257,6 +2255,7 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
       keep: (kept) => Effect.ignore(kept === undefined ? fs.remove(files.notify) : store(files.notify, Kept, kept)),
     });
     let last = { text: "", at: 0 };
+    let unwritten = "";
     let updating: Updating | undefined;
     /** The update whose restarts it asked for, and the one that it tried itself. */
     let [handled, tried] = [0, { at: 0, again: 0 }];
@@ -2269,9 +2268,10 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
         yield* Effect.ignore(fs.remove(files.update));
         failed = undefined;
       }
-      const restartAt = wanted?.restart === true ? (wanted.restartAt ?? wanted.at) : undefined;
-      if (wanted !== null && restartAt !== undefined && !isBehind && handled !== restartAt) {
-        yield* Effect.forEach(found, (one) => askRestart(workspaces, one, wanted.version, restartAt), { discard: true });
+      // Not for a later version than someone asked to restart for.
+      const restartAt = wanted?.restart === true && wanted.version === packageJson.version ? (wanted.restartAt ?? wanted.at) : undefined;
+      if (restartAt !== undefined && handled !== restartAt) {
+        yield* Effect.forEach(found, (one) => askRestart(workspaces, one, restartAt), { discard: true });
         // Without an answer about one of them, the next look asks again. It passes over those that were asked.
         if (found.every(({ record }) => record !== undefined)) handled = restartAt;
       }
@@ -2288,9 +2288,13 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
     yield* Effect.gen(function* () {
       const found = yield* Effect.forEach(yield* workspaces.local, workspaces.status);
       yield* watch(found);
+      // After an update, once. If that fails, such as on a full disk, those workspaces count as outdated until it works.
+      yield* Effect.catch(Context.get(ports, WorkspaceContainers.WorkspaceContainers).refresh, (error) => (error.message === unwritten ? Effect.void : Effect.logWarning((unwritten = error.message))));
       const wanted = yield* Effect.orElseSucceed(lookAtUpdate(found), () => undefined);
       const say = Effect.gen(function* () {
-        const mine = yield* sayOf(found, updating);
+        // Podman does not always answer. Then the next look says it, and nobody hears that all is up to date.
+        const outdated = (yield* Effect.filter(found, workspaces.isOutdated).pipe(Effect.retry({ times: 5, schedule: Schedule.spaced("2 seconds") }))).map(({ name }) => name);
+        const mine = { ...(yield* sayOf(found, updating)), outdated };
         const text = JSON.stringify({ ...mine, at: 0, waits: mine.waits.map(({ about, what }) => [about, kindOf(what)]) });
         if (text === last.text && Math.abs(mine.at - last.at) < SAY_EVERY_MS) return;
         yield* machines.set(here, mine);

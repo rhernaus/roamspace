@@ -1,4 +1,5 @@
-/** What roamspace deletes by itself on a machine, which group its containers are in, and where their logs are. With an engine that only writes down what it is asked. */
+/** What roamspace deletes by itself on a machine, what needs a restart, which group its containers are in, and where their logs are. With an engine that only writes down what it is asked. */
+import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
@@ -11,7 +12,7 @@ import * as Logger from "effect/Logger";
 
 import { makeAsks } from "../src/asks.ts";
 import * as WorkspaceContainers from "../src/Containers.ts";
-import { HELPER_IMAGE, imageForT3, localImage } from "../src/image.ts";
+import { HELPER_IMAGE, imageForT3, localImage, RECIPE } from "../src/image.ts";
 import * as ProcessRunner from "../src/ProcessRunner.ts";
 import { Steps } from "../src/steps.ts";
 import * as T3 from "../src/t3.ts";
@@ -41,7 +42,7 @@ const use = <A>(
       Effect.provide(
         WorkspaceContainers.layer({
           ...{ engine: ["podman"], dns: [], loginFile: "", asks: makeAsks(`${root}/asks`), user: "1000:1000" },
-          ...{ buildDir: root, helperDir: root, programsDir: `${root}/programs` },
+          ...{ buildDir: root, helperDir: root, programsDir: `${root}/programs`, root },
         }).pipe(Layer.provide(Layer.mergeAll(NodeServices.layer, Layer.succeed(ProcessRunner.ProcessRunner, { run, show: () => Effect.succeed(0) })))),
       ),
     );
@@ -78,6 +79,112 @@ it.live("images and programs of older versions go, but not what is needed, the v
   }),
 );
 
+/** An engine that has an image with the scripts of an older version, and one workspace. */
+const withImage = () => {
+  const now = { mounted: "", state: "running", built: 0 };
+  const answer = (args: string) => {
+    if (args.startsWith("build ")) now.built += 1;
+    if (args.startsWith("create ")) return "made";
+    if (args.startsWith("cp made:")) {
+      const to = args.split(" ").at(-1)!;
+      for (const [name, text] of [["bin/away", "old"], ["lib/session", "old"], ["docs/gone.md", "old"], ["t3/t3", "of the image"]] as const) {
+        NodeFS.mkdirSync(NodePath.dirname(`${to}/${name}`), { recursive: true });
+        NodeFS.writeFileSync(`${to}/${name}`, text);
+      }
+    }
+    if (args.startsWith("ps ")) return `roamspace-one\t${now.state}`;
+    if (args.startsWith("inspect ")) return now.mounted;
+    return "";
+  };
+  return { now, answer };
+};
+const read = (file: string) => NodeFS.readFileSync(file, "utf8");
+
+it.live("a new version of a script reaches running workspaces at once, or waits for a restart if a program there goes on with it", () =>
+  Effect.gen(function* () {
+    const { now, answer } = withImage();
+    const image = imageForT3("9.0.0");
+    yield* use(answer, (containers) => containers.prepare(image));
+    const [name, ...others] = NodeFS.readdirSync(`${root}/programs`);
+    assert.deepStrictEqual(others, []);
+    const folder = `${root}/programs/${name}`;
+    const isNew = () => [read(`${folder}/bin/away`) === RECIPE["away.mjs"], read(`${folder}/docs/updates.md`) === RECIPE["docs/updates.md"], !NodeFS.existsSync(`${folder}/docs/gone.md`)];
+    assert.deepStrictEqual(isNew(), [true, true, true]);
+    assert.strictEqual(read(`${folder}/lib/session`), RECIPE["session.sh"]);
+    assert.strictEqual(NodeFS.statSync(`${folder}/bin/away`).mode & 0o777, 0o755);
+    assert.strictEqual(read(`${folder}/t3/t3`), "of the image");
+
+    // The version before wrote this one, and only differs in what a workspace gets at once. A program that runs keeps its file.
+    const older = () => {
+      for (const file of ["bin/away", "docs/updates.md", "docs/gone.md", "lib/session", "newest"]) NodeFS.writeFileSync(`${folder}/${file}`, "older");
+      return NodeFS.openSync(`${folder}/bin/away`, "r");
+    };
+    const another = `${root}/programs/1111111111111111`;
+    NodeFS.cpSync(folder, another, { recursive: true });
+    for (const again of [(containers: WorkspaceContainers.WorkspaceContainers["Service"]) => containers.refresh, (containers: WorkspaceContainers.WorkspaceContainers["Service"]) => containers.prepare(image)]) {
+      const running = older();
+      NodeFS.writeFileSync(`${another}/bin/away`, "its own");
+      yield* use(answer, again);
+      assert.deepStrictEqual(isNew(), [true, true, true]);
+      assert.strictEqual(NodeFS.readFileSync(running, "utf8"), "older");
+      NodeFS.closeSync(running);
+      assert.strictEqual(read(`${folder}/lib/session`), "older");
+      assert.strictEqual(read(`${another}/bin/away`), "its own");
+    }
+
+    const isOutdated = Effect.fnUntraced(function* (mounted: string, state = "running") {
+      Object.assign(now, { mounted, state });
+      let is: boolean | undefined;
+      yield* use(answer, (containers) => Effect.map(containers.isOutdated("one", image), (found) => void (is = found)));
+      return is;
+    });
+    assert.deepStrictEqual([yield* isOutdated(folder), yield* isOutdated(another), yield* isOutdated(another, "exited")], [false, true, false]);
+    // An update could not write them all, such as on a full disk. Then nobody hears that it is done, until it is.
+    NodeFS.writeFileSync(`${folder}/newest`, "older");
+    NodeFS.rmSync(`${folder}/bin/away`);
+    NodeFS.mkdirSync(`${folder}/bin/away/full`, { recursive: true });
+    yield* use(answer, (containers) => Effect.map(Effect.result(containers.refresh), ({ _tag }) => assert.strictEqual(_tag, "Failure")));
+    assert.isTrue(yield* isOutdated(folder));
+    NodeFS.rmSync(`${folder}/bin/away`, { recursive: true });
+    yield* use(answer, (containers) => containers.refresh);
+    assert.isFalse(yield* isOutdated(folder));
+    // What is ready for a restart stays, and so does what a container still has.
+    now.mounted = another;
+    yield* use((args) => (args.startsWith("images ") ? localImage(image).tag : answer(args)), (containers) => containers.tidy([image]));
+    assert.deepStrictEqual(NodeFS.readdirSync(`${root}/programs`).sort(), [another, folder].map((one) => NodePath.basename(one)).sort());
+  }),
+);
+
+it.live("if the options of a container change, workspaces restart for that", () =>
+  Effect.gen(function* () {
+    for (const file of ["dev/kvm", "dev/dri/renderD128"]) {
+      NodeFS.mkdirSync(NodePath.dirname(`${root}/${file}`), { recursive: true });
+      NodeFS.writeFileSync(`${root}/${file}`, "");
+      NodeFS.chmodSync(`${root}/${file}`, 0o666);
+    }
+    const spec = { id: "one", name: "one", image: "own:1", directory: `${root}/disk`, tmp: `${root}/tmp`, docker: true, devices: true, timeZone: "Europe/Amsterdam" };
+    const runtime = NodePath.join(spec.directory, "state", ...T3.RUNTIME);
+    let state = "";
+    const ran = yield* use(
+      (args) => {
+        if (args.startsWith("info ")) return "systemd";
+        if (args === "start roamspace-one") {
+          NodeFS.mkdirSync(NodePath.dirname(runtime), { recursive: true });
+          NodeFS.writeFileSync(runtime, "");
+          state = "roamspace-one\trunning";
+        }
+        return args.startsWith("ps ") ? state : "";
+      },
+      (containers) => Effect.andThen(containers.launch(spec), containers.attachDocker(spec)),
+    );
+    const given = ran.filter((line) => /^(create|run -d) /u.test(line)).map((line) => line.replace(/programs\/[0-9a-f]{16}/gu, "programs").replaceAll(root, ""));
+    assert.lengthOf(given, 2);
+    const files = ["seccomp.json", "passwd", "group", "subuid", "subgid"].map((name) => read(`${root}/${name}`));
+    const hash = NodeCrypto.createHash("sha256").update(JSON.stringify([given, files])).digest("hex").slice(0, 10);
+    assert.strictEqual(WorkspaceContainers.OPTIONS, hash, `The options of the container changed. In src/Containers.ts, put this there: export const OPTIONS = "${hash}"`);
+  }),
+);
+
 it.live("all containers have a log of their own, and are in the group with the limit if systemd makes the groups", () =>
   Effect.gen(function* () {
     for (const manager of ["systemd", "cgroupfs"]) {
@@ -104,6 +211,8 @@ it.live("all containers have a log of their own, and are in the group with the l
       );
       const started = ran.filter((line) => /^(create|run -d) /u.test(line));
       assert.lengthOf(started, 3);
+      // A lent container gets the scripts of this version before it starts.
+      assert.deepStrictEqual(ran.filter((line) => /^(cp|start) .*roamspace-0-lent/u.test(line)), [`cp ${root}/programs/scripts/. roamspace-0-lent:/opt/roamspace`, "start roamspace-0-lent"]);
       for (const line of started) {
         assert.strictEqual(line.includes("--cgroup-parent=roamspace.slice"), manager === "systemd", line);
         assert.include(line, "--log-driver=k8s-file --log-opt=max-size=10m");
@@ -164,7 +273,7 @@ it.live("whoever waits for a new image hears how far it is", () =>
       return says;
     };
     yield* use(answer, (containers) => Effect.provideService(containers.fetch(imageForT3("9.0.0")), Steps, (line) => void heard.push(line)));
-    const text = "Building the workspace image. This takes minutes, once per version…";
+    const text = "Building the workspace image. This takes minutes, once for each new image…";
     assert.deepStrictEqual(heard, [text, `${text} 20%`, `${text} 70%`]);
   }),
 );

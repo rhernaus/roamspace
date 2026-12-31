@@ -1037,8 +1037,9 @@ Push it to a registry that all your machines can reach, and use it for a new wor
 roamspace create demo --image registry.example.com/my-workspace:1
 ```
 
-A workspace that exists has a system of its own. From another image, `roamspace start demo --image` only takes the programs of roamspace
-and T3 Code.
+A workspace that exists has a system of its own. From another image, `roamspace start demo --image` only takes T3 Code and the other programs in
+`/opt/roamspace`. The scripts and docs of roamspace there are always those of the version on the machine. So you only have to build your image again for
+what is new in the image of roamspace itself, such as a newer T3 Code.
 
 ## Tests in a browser
 

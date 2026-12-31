@@ -124,6 +124,26 @@ it.effect("tells how each machine and workspace goes, and does not wait for a ma
   }),
 );
 
+it.effect("says which workspaces still have to restart for the new version, or that none has to", () =>
+  Effect.gen(function* () {
+    const after = Effect.fnUntraced(function* (restart: boolean, outdated: ReadonlyArray<string>) {
+      const { told, work } = command({
+        restart,
+        all: (now, wanted) => {
+          const at = Math.floor(now / MINUTE) * MINUTE;
+          const mine = { ...said(at + 1, NEW, { at: wanted?.at ?? -1 }), outdated };
+          return { here: mine, far: wanted !== undefined && now >= wanted.at + MINUTE ? mine : said(at, OLD) };
+        },
+      });
+      const running = yield* Effect.forkChild(work);
+      yield* TestClock.adjust("5 minutes");
+      return [told.at(-1), (yield* Fiber.join(running)).outdated];
+    });
+    for (const restart of [true, false]) assert.deepStrictEqual(yield* after(restart, []), ["\nNo workspace has to restart for this version.", []]);
+    assert.deepStrictEqual(yield* after(false, ["demo"]), ["✓ far too.", ["demo", "demo on far"]]);
+  }),
+);
+
 let home = "";
 const { HOME } = process.env;
 beforeEach(() => {
@@ -141,7 +161,7 @@ const until = Effect.fnUntraced(function* (isSo: () => boolean) {
   }
 });
 
-/** The service of a machine with two workspaces, of which this version started `fresh`. */
+/** The service of a machine with two workspaces, of which `fresh` needs no restart. */
 const service = (wanted: Wanted | null) => {
   const write = (file: string, text: string) => {
     NodeFS.mkdirSync(NodePath.dirname(NodePath.join(home, file)), { recursive: true });
@@ -151,11 +171,11 @@ const service = (wanted: Wanted | null) => {
   write("storage.json", JSON.stringify({ endpoint: "https://s3.example.com", bucket: "b", prefix: "p", region: "auto", accessKeyId: "id", secretAccessKey: "secret" }));
   for (const name of ["demo", "fresh"]) NodeFS.mkdirSync(NodePath.join(home, "workspaces", name), { recursive: true });
   const [commands, started]: [string[], string[]] = [[], []];
-  const now = { fails: false, busy: null as Busy | null, by: { demo: "", fresh: packageJson.version } as Record<string, string> };
+  const now = { fails: false, answers: true, busy: null as Busy | null, outdated: new Set(["demo"]) };
   stand.host = {
     local: Effect.succeed(["demo", "fresh"]),
     status: (name: string) => Effect.succeed({ name, owned: true, container: "running", kept: [], old: [], record: { workspace: name, state: "active", epoch: 4, image: "own:1", machine: "here", savedAt: new Date(8.64e15).toISOString() } }),
-    startedBy: (name: string) => Effect.sync(() => now.by[name]),
+    isOutdated: ({ name }: { name: string }) => Effect.suspend(() => (now.answers ? Effect.succeed(now.outdated.has(name)) : Effect.fail(new Error("cannot list containers")))),
     supervise: () => Effect.succeed("running"),
     docker: () => Effect.succeed("off"),
     runs: () => Effect.succeed({ busy: 1, total: 1 }),
@@ -166,7 +186,7 @@ const service = (wanted: Wanted | null) => {
     start: ({ name }: { name: string }) =>
       Effect.suspend(() => {
         started.push(name);
-        return now.fails ? Effect.fail(new Error("No room in /home/me.")) : Effect.sync(() => ((now.by[name] = packageJson.version), { continuedFrom: null }));
+        return now.fails ? Effect.fail(new Error("No room in /home/me.")) : Effect.sync(() => (now.outdated.delete(name), { continuedFrom: null }));
       }),
   };
   const objects = new Map([["/b/p/update.json", JSON.stringify(wanted)]]);
@@ -221,7 +241,7 @@ it.effect("a machine that comes back later gets the version that someone asked f
   }),
 );
 
-it.effect("with the wanted version, a machine restarts what an older one started, once for each time that someone asks", () =>
+it.effect("with the wanted version, a machine restarts the workspaces that need it, once for each time that someone asks", () =>
   Effect.gen(function* () {
     const wanted = { version: packageJson.version, restart: true, at: 1 };
     const { objects, mine, during, now, started } = service(wanted);
@@ -235,6 +255,7 @@ it.effect("with the wanted version, a machine restarts what an older one started
       }),
     );
     now.fails = false;
+    assert.deepStrictEqual(mine()!.outdated, ["demo"]);
     // Not again with a new start of the service, but if someone asks again.
     yield* during(
       Effect.gen(function* () {
@@ -245,7 +266,36 @@ it.effect("with the wanted version, a machine restarts what an older one started
         assert.deepStrictEqual(started, ["demo", "demo"]);
       }),
     );
-    assert.deepStrictEqual(release.installed, []);
+    assert.deepStrictEqual([release.installed, mine()!.outdated], [[], []]);
+  }),
+);
+
+it.effect("a restart that someone asked for an earlier version does not count for a later one", () =>
+  Effect.gen(function* () {
+    const { mine, during, started } = service({ version: "0.0.1", restart: true, at: 1 });
+    yield* during(
+      Effect.gen(function* () {
+        yield* until(() => mine() !== undefined);
+        yield* TestClock.adjust("5 minutes");
+        assert.deepStrictEqual([started, mine()!.outdated], [[], ["demo"]]);
+      }),
+    );
+  }),
+);
+
+it.effect("while Podman does not answer, a machine never says that no workspace has to restart", () =>
+  Effect.gen(function* () {
+    const { mine, now, during } = service(null);
+    now.answers = false;
+    yield* during(
+      Effect.gen(function* () {
+        yield* TestClock.adjust("3 minutes");
+        assert.isUndefined(mine());
+        now.answers = true;
+        yield* until(() => mine() !== undefined);
+      }),
+    );
+    assert.deepStrictEqual(mine()!.outdated, ["demo"]);
   }),
 );
 
@@ -339,7 +389,7 @@ it.effect("in a workspace, all machines only get the newest version after the us
     const first = yield* ask();
     assert.strictEqual(first.state, "refused");
     assert.include(first.text, "/releases/tag/v1.1.0\n");
-    const option = /^ {2}(Approve the update of all machines to 1\.1\.0, with a restart of all workspaces \(\w{4}\))$/mu.exec(first.text!)![1]!;
+    const option = /^ {2}(Approve the update of all machines to 1\.1\.0, with a restart of the workspaces that need it \(\w{4}\))$/mu.exec(first.text!)![1]!;
     for (const one of [{ from: "agent", text: option }, { from: "user", text: option, answers: ["No"] }] as const) {
       chat = [{ at: 0, ...one }];
       assert.strictEqual((yield* ask()).text, first.text);

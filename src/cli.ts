@@ -1311,14 +1311,14 @@ const updateCommand = Command.make("update", {
     Flag.withDefault(false),
   ),
   restart: Flag.Boolean("restart").pipe(
-    Flag.withDescription("Then restart each workspace that an older version started, as soon as no agent in it is busy."),
+    Flag.withDescription("Then restart the workspaces that need it for the new version, each as soon as no agent in it is busy."),
     Flag.withDefault(false),
   ),
   yes: Flag.Boolean("yes").pipe(Flag.withDescription("Without asking first."), Flag.withDefault(false)),
   // What the user approved in a chat. Nobody looks at the output then.
   to: Flag.String("to").pipe(Flag.withHidden, Flag.optional),
 }).pipe(
-  Command.withDescription("Update roamspace. Workspaces keep running, and get the new image when you restart them, or with --restart."),
+  Command.withDescription("Update roamspace. Workspaces keep running. For some versions they have to restart once, which --restart does."),
   Command.withHandler((flags) =>
     withMachine(
       flags,
@@ -1356,7 +1356,7 @@ const updateCommand = Command.make("update", {
           if (others.length > 0) yield* Console.log(`\nYour other machines need the same version. For ${others.join(", ")}: roamspace update --all`);
           return;
         }
-        const { failed, off } = yield* keep(
+        const { failed, off, outdated } = yield* keep(
           updateOthers({
             ...{ here, version: now, restart: flags.restart, since, isAlone },
             ...{ said: machine.said, ask: machine.askUpdate, restarts: machine.restarts(false), tell: (text) => Console.log(text) },
@@ -1370,8 +1370,8 @@ const updateCommand = Command.make("update", {
         if (off.length > 0) yield* Console.log(`\nNot done yet: ${off.join(", ")}. Nothing was heard from there, so it can be off. It does the rest by itself when it is back.`);
         if (older.length > 0) yield* Console.log(`\nNot asked: ${older.join(", ")}. An older roamspace cannot do this by itself yet. Run \`roamspace update\` there once.`);
         if (failed.length > 0) return yield* usage(`Not all is done:\n${failed.map((one) => `  ${one}`).join("\n")}`);
-        if (!flags.restart)
-          yield* Console.log("\nThen restart each workspace once: roamspace restart <workspace> --wait\nOr all of them, each as soon as its agents are done: roamspace update --all --restart");
+        if (outdated.length > 0)
+          yield* Console.log(`\nThese workspaces get this version when they restart: ${outdated.join(", ")}\nTo restart one: roamspace restart <workspace> --wait\nOr all that need it, each as soon as its agents are done: roamspace update --all --restart`);
       }),
     ),
   ),

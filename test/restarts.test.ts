@@ -14,7 +14,6 @@ import { HttpClient, HttpClientResponse } from "effect/http";
 import * as TestClock from "effect/testing/TestClock";
 import { vi } from "vitest";
 
-import packageJson from "../package.json" with { type: "json" };
 import { WorkspaceContentsError } from "../src/Contents.ts";
 import * as ProcessRunner from "../src/ProcessRunner.ts";
 import { type Asked, tellNews, whenQuiet } from "../src/restarts.ts";
@@ -73,13 +72,13 @@ const service = Effect.gen(function* () {
   write("machine.json", { name: "here", engine: ["podman"], dns: [] });
   write("storage.json", { endpoint: "https://s3.example.com", bucket: "b", prefix: "p", region: "auto", accessKeyId: "id", secretAccessKey: "secret" });
   for (const folder of ["workspaces/demo", "asks/demo/in", "asks/demo/out"]) NodeFS.mkdirSync(NodePath.join(home, folder), { recursive: true });
-  const now = { busy: null as string | null, brief: "1 thread is at work", record: { workspace: "w", state: "active", epoch: 4, image: "own:1" }, owned: true, fails: false, by: "" };
+  const now = { busy: null as string | null, brief: "1 thread is at work", record: { workspace: "w", state: "active", epoch: 4, image: "own:1" }, owned: true, fails: false, outdated: true };
   const did: string[] = [];
   stand.host = {
     local: Effect.succeed(["demo"]),
     status: () => Effect.sync(() => ({ name: "demo", owned: now.owned, container: "running", record: now.record })),
     supervise: () => Effect.succeed("running"),
-    startedBy: () => Effect.sync(() => now.by),
+    isOutdated: () => Effect.sync(() => now.outdated),
     docker: () => Effect.succeed("off"),
     runs: () => Effect.succeed({ busy: 1, total: 1 }),
     save: () => Effect.succeed({ id: "a".repeat(64), at: 0 }),
@@ -196,8 +195,8 @@ it.effect("an update hears what a restart waits for, and why one failed, which o
         now.fails = false;
         yield* machine.restarts(true);
         assert.deepStrictEqual(yield* look((one) => one?.isDone === true), { name: "demo", isDone: true });
-        // This version started it now, so there is nothing to do.
-        now.by = packageJson.version;
+        // It has all of this version now, so there is nothing to do.
+        now.outdated = false;
         assert.deepStrictEqual(yield* machine.restarts(true), []);
       }),
     );
