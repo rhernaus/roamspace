@@ -1330,9 +1330,35 @@ describe.skipIf(process.platform !== "linux")("with the other machine", () => {
     assert.deepStrictEqual([bored.code, bored.out], [75, ""]);
     // More than can be sent. The command goes on to its end, and everyone hears that something is missing.
     const done = path.join(home, "done");
-    const huge = await ask(`head -c 90000 /dev/zero | tr '\\0' x | fold -w 180; touch ${done}`, [["y run, then", "y\r"], ["end all of it", "\x1b[F"], ["cut off here", "s\r"]]);
-    assert.match(huge.out, /\[relay: cut off here, 4\d{4} more bytes\]/u);
+    const huge = await ask(`head -c 90000 /dev/zero | tr '\\0' x | fold -w 180; touch ${done}`, [["y run, then", "y\r"], ["end all of it", "\x1b[F"], ["s send it", "s\r"]]);
+    assert.match(huge.out, /\[relay: 4\d{4} bytes were left out here\]/u);
     assert.isTrue(fs.existsSync(done));
+  });
+
+  it("of long output, keeps the start and the end, in whole lines", async () => {
+    const END = [["y run, then", "y\r"], ["end all of it", "\x1b[F"], ["s send it", "s\r"]] as const;
+    // Exactly what fits stays as it is.
+    const fits = `${"x".repeat(99)}\n`.repeat(500);
+    assert.strictEqual((await ask("for i in {1..500}; do printf '%099d\\n' 0 | tr 0 x; done", END)).out, fits);
+    const all = Array.from({ length: 20_000 }, (_, i) => `é line ${i + 1}\n`).join("");
+    const go = path.join(home, "go");
+    const got = away("--why", "x", `seq 20000 | sed $'s/^/\\303\\251 line /'; until [ -e ${go} ]; do sleep 0.05; done; echo the error`);
+    await press("y run, then", "y\r");
+    // Also while it runs.
+    await see("| é line 20000");
+    assert.isTrue(has("runs #2"));
+    fs.writeFileSync(go, "");
+    await press("end all of it", "\x1b[F");
+    await see("| the error");
+    await press("s send it", "s\r");
+    const { out } = await got;
+    const [, first, left, last] = /^([^]*\n)\[relay: (\d+) bytes were left out here\]\n([^]*)$/u.exec(out)!;
+    assert.isTrue(all.startsWith(first!) && `${all}the error\n`.endsWith(`\n${last}`), out.slice(19_000, 21_000));
+    const [before, after] = [Buffer.byteLength(first!), Buffer.byteLength(last!)];
+    assert.isTrue(before > 19_900 && before <= 20_000 && after > 29_900 && after <= 30_000, `${before} ${after}`);
+    assert.strictEqual(before + Number(left) + after, Buffer.byteLength(all) + "the error\n".length);
+    // One line without an end is cut where it must be.
+    assert.strictEqual((await ask("head -c 60000 /dev/zero | tr '\\0' x", END)).out, `${"x".repeat(20_000)}\n[relay: 10000 bytes were left out here]\n${"x".repeat(30_000)}`);
   });
 
   it("sends output as it is, and shows what is hidden in it", async () => {
@@ -1937,6 +1963,53 @@ describe.skipIf(process.platform !== "linux")("with the other machine", () => {
     await see(/^ {3}90 \| 29$/mu);
     type(" ");
     await see(/^ {2}121 \| 60$/mu);
+  });
+
+  it("marks all lines of a private key, and hides several lines at once", async () => {
+    // The lines with a ! that are on the screen now.
+    const marked = () => rows().flatMap((row) => /^[> ]! +(\d+) \| /u.exec(row)?.[1] ?? []).map(Number);
+    const edge = (what: string) => `-----${what} OPENSSH PRIVATE KEY-----`;
+    const print = (lines: ReadonlyArray<string>) => `printf '%s\\n' ${lines.map((one) => `'${one}'`).join(" ")}`;
+    await again("2", { columns: 100, height: 30 });
+    const lines = ["one", `5:${edge("BEGIN")}`, "6-first", "7-second", `8:${edge("END")}`, "six", `{"key": "${edge("BEGIN")}\\nthird\\n${edge("END")}"}`, "eight"];
+    const got = away("--why", "x", print(lines));
+    await see("because the 5 lines with a ! can hold a secret.");
+    await see("8 | eight");
+    assert.deepStrictEqual(marked(), [2, 3, 4, 5, 7], now24());
+    const hidden = () => rows().flatMap((row) => /^[> ] +(\d+) \| \[relay: the user hid/u.exec(row)?.[1] ?? []).map(Number);
+    await sleep(500);
+    for (const [typed, count, after] of [["h !", 5, [2, 3, 4, 5, 7]], ["h 2-3", 2, [2, 3]], ["h 7-99", 2, [7, 8]], ["h 6", 1, [3]], ["h 5-", 0, []]] as const) {
+      type(`${typed}\r`);
+      await see(`Lines hidden: ${count}.`);
+      assert.deepStrictEqual(hidden(), [...after], `${typed}\n${now24()}`);
+      type("u\r");
+      await until(() => hidden().length === 0 && !has("Lines hidden"), now24);
+    }
+    type("h !\r");
+    await see("Lines hidden: 5.");
+    type("s\r");
+    const HID = "[relay: the user hid this line]";
+    assert.strictEqual((await got).out, `one\n${`${HID}\n`.repeat(4)}six\n${HID}\neight\n`);
+
+    // Only the end of a key is there, or only its start.
+    for (const [part, expected] of [[["first", "second", edge("END"), "four"], [1, 2, 3]], [["one", edge("BEGIN"), "first", "second"], [2, 3, 4]]] as const) {
+      const some = away("--why", "x", print(part));
+      await see("because the 3 lines with a ! can hold a secret.");
+      await see(`4 | ${part[3]}`);
+      assert.deepStrictEqual(marked(), [...expected], now24());
+      await sleep(500);
+      type("x\r");
+      await some;
+    }
+    // Its start was left out, so what came before that is not marked.
+    const long = away("--why", "x", `echo one; seq 20000; ${print(["first", edge("END"), "the end"])}`);
+    await press("Exit code 0", "\x1b[F");
+    await see("| the end");
+    await sleep(500);
+    type("h !\r");
+    await see(/Lines hidden: \d+\./u);
+    type("s\r");
+    assert.match((await long).out, new RegExp(`^one\n(\\d+\n)+\\[relay: \\d+ bytes were left out here\\]\n(${HID.replace(/[[\]]/gu, "\\$&")}\n)+the end\n$`, "u"));
   });
 
   it("the user can look back at what was there, also while a question waits", async () => {

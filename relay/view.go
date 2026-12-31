@@ -2,7 +2,9 @@ package main
 
 import (
 	"fmt"
+	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 	"unicode"
@@ -480,7 +482,9 @@ func (a *app) typed(all string) {
 	a.say("That is no answer here. ? shows all keys.")
 }
 
-// hide hides the chosen line or shows it again, or hides all lines with a text.
+var fromTo = regexp.MustCompile(`^(\d+)-(\d+)$`)
+
+// hide hides the chosen line or shows it again, or hides all lines with a !, with these numbers, or with a text.
 func (a *app) hide(s *step, chosen int, text string) {
 	next := map[int]bool{}
 	for n := range s.hidden {
@@ -493,8 +497,16 @@ func (a *app) hide(s *step, chosen int, text string) {
 			next[chosen] = true
 		}
 	} else {
+		isOne := func(_ int, l []byte) bool { return strings.Contains(strings.ToLower(string(l)), text) }
+		if text == "!" {
+			isOne = func(n int, _ []byte) bool { return s.marked[n] }
+		} else if numbers := fromTo.FindStringSubmatch(text); numbers != nil {
+			from, _ := strconv.Atoi(numbers[1])
+			to, _ := strconv.Atoi(numbers[2])
+			isOne = func(n int, _ []byte) bool { return n+1 >= from && n+1 <= to }
+		}
 		for n, l := range s.lines() {
-			if strings.Contains(strings.ToLower(string(l)), text) {
+			if isOne(n, l) {
 				next[n] = true
 			}
 		}

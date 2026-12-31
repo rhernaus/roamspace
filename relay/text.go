@@ -149,8 +149,32 @@ func visible(in []byte) line {
 }
 
 // Only a help for who looks: this misses some, and finds some that are none.
-var secrets = regexp.MustCompile(`(?i)-----BEGIN [A-Z ]*PRIVATE KEY|` +
-	`(pass(word|wd|phrase)?|wachtwoord|secret|token|credentials?|(api|access|private|secret)[_-]?key)["']?\s*[:=]\s*["']?[^\s"',;]{4,}|` +
+var secrets = regexp.MustCompile(`(?i)(pass(word|wd|phrase)?|wachtwoord|secret|token|credentials?|(api|access|private|secret)[_-]?key)["']?\s*[:=]\s*["']?[^\s"',;]{4,}|` +
 	`authorization["']?\s*[:=]\s*\S+|bearer\s+[a-z0-9._~+/-]{12,}|://[^\s/:@]+:[^\s/@]+@|` +
 	`\b(AKIA[0-9A-Z]{16}|gh[opsur]_[A-Za-z0-9]{20,}|github_pat_\w{20,}|glpat-[\w-]{16,}|xox[abprs]-[\w-]{10,}|hvs\.[\w-]{16,}|eyJ[\w-]{8,}\.eyJ[\w-]{8,})|` +
 	`https://[^\s"']*(hooks?|webhook\w*)[./][^\s"']*/[\w@-]{8,}`)
+
+var edges = regexp.MustCompile(`(?i)-----(BEGIN|END) [A-Z ]*PRIVATE KEY`)
+
+// marks are the lines that look like a secret. Of a private key, those are all lines, also if its start or its end is not there.
+// Gap is the line where output was left out, or -1.
+func marks(lines [][]byte, gap int) map[int]bool {
+	marked := map[int]bool{}
+	from, isKey := 0, false
+	for n, l := range lines {
+		if n == gap {
+			from = n + 1
+		}
+		if isKey || secrets.Match(l) {
+			marked[n] = true
+		}
+		for _, edge := range edges.FindAllSubmatch(l, -1) { // Both can be on one line, such as in JSON.
+			isEnd := len(edge[1]) == len("END")
+			for i := from; isEnd && !isKey && i < n; i++ {
+				marked[i] = true
+			}
+			marked[n], isKey = true, !isEnd
+		}
+	}
+	return marked
+}

@@ -283,7 +283,7 @@ func (a *app) choices() []hint {
 			all = append(all, hint{"end", "all of it", "Go to the end, if you do not want to read all of it"})
 		}
 		n := p.cursor + 1
-		all = append(all, hint{"h", fmt.Sprintf("hide or show line %d, or h and a word", n), fmt.Sprintf("Hide or show line %d. With a word behind it: each line that has that word", n)})
+		all = append(all, hint{"h", fmt.Sprintf("hide/show line %d, h word, h !, h 2-9", n), fmt.Sprintf("Hide or show line %d. Or more: h word, h ! for each !, h 2-9", n)})
 		if s.hiddenBefore != nil {
 			all = append(all, hint{"u", "undo", "Undo the last h"})
 		}
@@ -822,7 +822,8 @@ func (a *app) keys() page {
 		{"s", "runs it and sends the output, or sends the output that is there"},
 		{"n, n and why", "refuses it"},
 		{"h", "hides the chosen line of the output, or shows it again"},
-		{"h word", "hides each line with that word"},
+		{"h word, h !", "hides each line with that word, or with a !"},
+		{"h 2-9", "hides lines 2 to 9"},
 		{"u", "undoes the last h"},
 		{"x, x and why", "does not send the output"},
 		{"q", "stops, also while it waits"},

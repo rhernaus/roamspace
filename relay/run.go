@@ -1,30 +1,38 @@
 package main
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
 	"os"
 	"os/exec"
+	"slices"
 	"sync"
 	"syscall"
 	"time"
 )
 
-const most = 50_000 // Bytes of output that are kept, shown and sent at most.
+// Bytes of output that are kept, shown and sent at most: from its start, and from its end, because an error is mostly there.
+const (
+	mostFirst = 20_000
+	mostLast  = 30_000
+)
 
 // A command that runs, apart from this terminal.
 type running struct {
 	pid    int
 	done   chan result
 	mutex  sync.Mutex
-	kept   []byte
-	more   int    // Bytes that came after those
+	first  []byte
+	last   []byte
+	out    int    // Bytes between those, which are not kept
 	how    string // Why it was ended, if it was
 	byUser bool
 }
 type result struct {
 	code   int
 	output []byte
+	gap    int // The line that says how much was left out, or -1
 }
 
 func run(command string, limit time.Duration) (*running, error) {
@@ -49,8 +57,11 @@ func run(command string, limit time.Duration) (*running, error) {
 		for {
 			n, err := from.Read(part)
 			r.mutex.Lock()
-			fits := min(n, most-len(r.kept))
-			r.kept, r.more = append(r.kept, part[:fits]...), r.more+n-fits
+			fits := min(n, mostFirst-len(r.first))
+			r.first, r.last = append(r.first, part[:fits]...), append(r.last, part[fits:n]...)
+			if over := len(r.last) - mostLast; over > 0 {
+				r.last, r.out = append(r.last[:0], r.last[over:]...), r.out+over
+			}
 			r.mutex.Unlock()
 			if err != nil {
 				return
@@ -80,10 +91,7 @@ func run(command string, limit time.Duration) (*running, error) {
 				code = 128 + int(status.Signal())
 			}
 		}
-		output := r.kept
-		if r.more > 0 {
-			output = fmt.Appendf(output, "\n[relay: cut off here, %d more bytes]\n", r.more)
-		}
+		output, gap := r.kept()
 		if still {
 			output = append(output, "\n[relay: something that this started still runs. There can be more output]\n"...)
 		}
@@ -93,7 +101,7 @@ func run(command string, limit time.Duration) (*running, error) {
 				code = 124
 			}
 		}
-		r.done <- result{code, output}
+		r.done <- result{code, output, gap}
 	}()
 	return r, nil
 }
@@ -119,5 +127,24 @@ func (r *running) end(how string, byUser bool) {
 func (r *running) soFar() []byte {
 	r.mutex.Lock()
 	defer r.mutex.Unlock()
-	return append([]byte(nil), r.kept...)
+	output, _ := r.kept()
+	return output
+}
+
+// kept is the output, and which line of it says that something was left out there. Lines stay whole if they can, because half
+// of one could be a password without its name.
+func (r *running) kept() ([]byte, int) {
+	first, last, end := r.first, r.last, ""
+	if r.out == 0 {
+		return slices.Concat(first, last), -1
+	}
+	if at := bytes.LastIndexByte(first, '\n'); at >= 0 {
+		first = first[:at+1]
+	} else {
+		end = "\n"
+	}
+	last = last[bytes.IndexByte(last[:len(last)-1], '\n')+1:]
+	out := r.out + len(r.first) - len(first) + len(r.last) - len(last)
+	note := fmt.Sprintf("%s[relay: %d bytes were left out here]\n", end, out)
+	return slices.Concat(first, []byte(note), last), bytes.Count(first, []byte("\n")) + len(end)
 }

@@ -296,12 +296,7 @@ func (a *app) ran(got result) {
 	s := a.now()
 	byUser := s.running.byUser
 	s.running, s.code, s.output, s.took = nil, got.code, got.output, time.Since(s.since)
-	s.hidden, s.marked, s.state = map[int]bool{}, map[int]bool{}, "looks"
-	for n, l := range s.lines() {
-		if secrets.Match(l) {
-			s.marked[n] = true
-		}
-	}
+	s.hidden, s.marked, s.state = map[int]bool{}, marks(s.lines(), got.gap), "looks"
 	if s.auto { // The user can have changed the permissions while it ran.
 		s.look = a.mode == 1 || a.mode == 2 && (s.fits != "yes" || len(s.marked) > 0)
 	}

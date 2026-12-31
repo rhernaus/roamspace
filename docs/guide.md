@@ -701,7 +701,7 @@ is about output.
 | `y`, or `yes` if the risk is high or unknown, or if it waited for more than 15 minutes | Runs it, and shows you the output. Only once you have seen all of the command |
 | `s`, at a command | Runs it, and sends the output before you look |
 | `s`, at the output | Sends it. Look for passwords and personal data first |
-| `h`, or `h password` | Hides the chosen line or shows it again, or hides each line with that text. `u` undoes it |
+| `h`, `h password`, `h !` or `h 81-100` | Hides the chosen line or shows it again, or hides each line with that text, with a `!`, or with those numbers. `u` undoes it |
 | `x`, or `x only the last 20 lines please` | Keeps the output. The agent only hears the exit code, and why |
 | `n`, or `n first make a copy` | Refuses it. The agent hears why |
 | `/disk` | Searches in what is there. In the list, it searches all commands and their output |
@@ -732,7 +732,7 @@ is about output.
   Without a sign-in, everything needs your approval, except with Full access.
 - **With Auto, output with a `!` waits for you.** That mark is a guess: it misses some secrets, and those go to the agent. With Full access, all output goes.
 - **A command has no terminal**, so `sudo` works only without a password. It ends after 120 seconds. For more, first run
-  `export RELAY_LIMIT=600` there. The first 50,000 bytes of output are kept.
+  `export RELAY_LIMIT=600` there. Of more than 50,000 bytes of output, only the first 20,000 and the last 30,000 are kept.
 - **Behind a web proxy**, first run `export https_proxy=http://proxy:3128` there. The
   line gets the program from your storage, so that machine needs to reach nothing else.
 - **"Permission denied"** after you paste the line means that programs may not start in that folder. Go to another one, and paste it again.
