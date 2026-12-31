@@ -32,7 +32,7 @@ containers or disks**, and only count them as skipped. GitHub runs all but D for
 
 | | Command | Needs |
 | --- | --- | --- |
-| **A** | `RESTIC=/tmp/restic test/disk.sh test/compat.sh` | Docker, Podman with `crun`, `sudo` for a btrfs disk, and restic. Without `test/disk.sh`: only Docker, and no real workspaces |
+| **A** | `RESTIC=/tmp/restic test/disk.sh test/compat.sh` | Docker, Podman with `crun`, `sudo` for a btrfs disk, and restic. Without `test/disk.sh`: only Docker, and no real workspaces. A workspace can run it like that, and GitHub does the rest |
 | **B** | `test/snapshot.sh` | `btrfs-progs`, and `sudo` for its disks |
 | **C** | `RESTIC=/tmp/restic pnpm test test/restic.test.ts` | restic |
 | **D** | `node scripts/check-reviewer.ts` | Claude Code, signed in. Only after a change to the reviewer's instructions |

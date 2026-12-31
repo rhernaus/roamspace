@@ -1,13 +1,16 @@
 #!/bin/bash
 # test/compat.sh [version] checks T3 Code, lending and storage with Docker. With test/disk.sh and RESTIC it
-# also checks real workspaces on btrfs. GitHub runs that part on its own, with podman.
+# also checks real workspaces on btrfs. GitHub runs that part on its own, with podman. A workspace can only run the part with Docker.
 # Without a version, it takes the tested one.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 [ -x node_modules/.bin/vitest ] || { echo "FAIL  roamspace's own packages are missing: run pnpm install first"; exit 1; }
 tested=$(sed -n 's/.*TESTED_T3 = "\(.*\)".*/\1/p' src/t3.ts)
 version=${1:-$tested}
-work=$(mktemp -d)
+# The Docker of a workspace only sees /state.
+place=${TMPDIR:-/tmp}
+[ ! -d /opt/roamspace ] || place=/state
+work=$(mktemp -d -p "$place" compat-XXXXXX)
 trap 'rm -rf "$work"' EXIT
 tag=roamspace-compat:$version
 ok() { echo "ok    $1"; }
@@ -64,14 +67,17 @@ storage=$!
 # An agent's provider that accepts a request and never answers, so a turn stays busy.
 printf 'ANTHROPIC_BASE_URL=http://127.0.0.1:9099\nANTHROPIC_AUTH_TOKEN=none\n' > "$work/login.env"
 mkdir "$work/state"
+# In a rootless Docker, such as that of a workspace, this machine's user is root. Claude Code only works as root with IS_SANDBOX.
+user=$(id -u):$(id -g) more=()
+[[ $(docker info -f '{{.SecurityOptions}}') != *rootless* ]] || { user=0:0; more=(--env=IS_SANDBOX=1); }
 # In a workspace, its user always has the number 1000. Here, this machine's user has to read the files.
-printf 'root:x:0:0:root:/root:/bin/bash\nt3:*:%s:%s::/state/home:/bin/bash\n' "$(id -u)" "$(id -g)" > "$work/passwd"
+printf 'root:x:0:0:root:/root:/bin/bash\nt3:*:%s:%s::/state/home:/bin/bash\n' "${user%:*}" "${user#*:}" > "$work/passwd"
 chmod 644 "$work/passwd"
 start() {
   local state=${1:-$work/state}
   docker rm -f "$name" > /dev/null 2>&1 || true
   rm -f "$state/t3/userdata/server-runtime.json"
-  docker run -d --name "$name" --user "$(id -u):$(id -g)" -v "$work/passwd:/etc/passwd:ro" --cap-add=SYS_PTRACE --cap-drop=MKNOD --security-opt=seccomp=unconfined \
+  docker run -d --name "$name" --user "$user" "${more[@]}" -v "$work/passwd:/etc/passwd:ro" --cap-add=SYS_PTRACE --cap-drop=MKNOD --security-opt=seccomp=unconfined \
     --env-file "$work/login.env" -v "$state:/state" "$tag" > /dev/null
   for _ in $(seq 600); do
     [ -e "$state/t3/userdata/server-runtime.json" ] && return
@@ -153,9 +159,10 @@ ok "a device resumes from the server's own position"
 for _ in $(seq 600); do probe delivered && break; sleep 0.5; done
 probe delivered || fail "the agent gets the message"
 # Two older saves: one of a workspace that went on, and one of a workspace that was stopped to go back.
-docker pause "$name" > /dev/null
+# Not with `docker pause`, which a rootless Docker without control groups does not have.
+docker exec "$name" sh -c 'kill -STOP -1'
 cp -a "$work/state" "$work/running"
-docker unpause "$name" > /dev/null
+docker exec "$name" sh -c 'kill -CONT -1'
 docker stop -t 30 "$name" > /dev/null
 cp -a "$work/state" "$work/stopped"
 thread=${variable#*=}
