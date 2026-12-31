@@ -89,7 +89,12 @@ describe.skipIf(IMAGE === undefined)("a lent container", () => {
   const endAll = async () => {
     for (const machine of [MACHINE, SECOND]) await use((containers) => containers.endLent(machine));
   };
-  beforeAll(endAll);
+  beforeAll(async () => {
+    await endAll();
+    await use((containers) => containers.fetch(IMAGE!));
+    // The image can be from an older version.
+    fs.writeFileSync(path.join(folder, "scripts/docs/newer.md"), "of this version");
+  });
   afterAll(async () => {
     await endAll();
     fs.rmSync(folder, { recursive: true, force: true });
@@ -117,6 +122,9 @@ describe.skipIf(IMAGE === undefined)("a lent container", () => {
     assert.isAbove(known.HostConfig.PidsLimit, 0);
     assert.include(["no", ""], known.HostConfig.RestartPolicy.Name);
     assert.deepStrictEqual(Object.keys(known.NetworkSettings.Networks), ["roamspace-lent-apart"]);
+
+    // Both sides of `away` have to be the same version.
+    assert.strictEqual(ssh(to, "cat /opt/roamspace/docs/newer.md; away --help | grep -c ^Usage").stdout, "of this version1\n");
 
     // Nobody else, and no way further.
     const wrong = to.map((one) => one.replace(/ssh_config$/u, "wrong"));

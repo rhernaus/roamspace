@@ -29,8 +29,8 @@ const USAGE = isRoamspace
 
 status   shows if all is well with roamspace: all workspaces of the user, on all their machines, with the last save and any
          problem. \`roamspace list\` does the same
-update   gives all machines of the user the newest roamspace, and with --restart also restarts all their workspaces, each once no
-         agent in it is busy. It needs their yes in this chat, and says how to ask for that
+update   gives all machines of the user the newest roamspace, and with --restart also restarts the workspaces that need it, each once
+         no agent in it is busy. It needs their yes in this chat, and says how to ask for that
 
 All other commands of roamspace run on the user's machine itself, and not in a workspace.`
   : isRestart

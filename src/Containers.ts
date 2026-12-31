@@ -12,7 +12,7 @@ import * as Schema from "effect/Schema";
 import packageJson from "../package.json" with { type: "json" };
 import { ASKS, type Asks, RESTORED } from "./asks.ts";
 import { staysInside } from "./Contents.ts";
-import { HELPER_IMAGE, HELPER_RECIPE, localImage, RECIPE } from "./image.ts";
+import { FOR_AWAY, HELPER_IMAGE, HELPER_RECIPE, localImage, NEWEST, PROGRAMS, programsFor, RECIPE, SCRIPTS } from "./image.ts";
 import * as ProcessRunner from "./ProcessRunner.ts";
 import { stepOrLog } from "./steps.ts";
 import * as T3 from "./t3.ts";
@@ -103,8 +103,8 @@ export class WorkspaceContainers extends Context.Service<
   WorkspaceContainers,
   {
     readonly status: (id: string) => Effect.Effect<ContainerStatus, ContainerError>;
-    /** The version of roamspace that started it. Empty for one from before 0.27.0, and null if it does not run. */
-    readonly startedBy: (id: string) => Effect.Effect<string | null, ContainerError>;
+    /** Whether it runs with other programs or options than a start with this image would give it now. */
+    readonly isOutdated: (id: string, image: string) => Effect.Effect<boolean, ContainerError>;
     /**
      * For an image that is built here, not pulled: its name in the engine, whether this machine has
      * it, and the commands that write and read it as one file. Null for any other image.
@@ -112,10 +112,12 @@ export class WorkspaceContainers extends Context.Service<
     readonly built: (image: string) => Effect.Effect<BuiltImage | null, ContainerError>;
     /** Call this after `load` has read an image. */
     readonly loaded: (tag: string) => Effect.Effect<void, ContainerError>;
-    /** Makes an image available here, building or pulling it if it is missing. */
+    /** Makes an image available here, building or pulling it if it is missing, with the scripts for a container that is lent or rented. */
     readonly fetch: (image: string) => Effect.Effect<void, ContainerError>;
     /** That, and all else that a workspace needs for a start. */
     readonly prepare: (image: string) => Effect.Effect<void, ContainerError>;
+    /** Gives running workspaces the newest of the scripts and docs that need no restart. */
+    readonly refresh: Effect.Effect<void, ContainerError>;
     /** Gets what Docker in a workspace needs, or tells what this machine misses for it. */
     readonly prepareDocker: Effect.Effect<void, ContainerError>;
     /** Fails if this machine's engine cannot run a workspace. It may still lend. */
@@ -211,8 +213,8 @@ export interface ContainerOptions {
 
 const containerName = (id: string) => `roamspace-${id}`;
 const helperName = (id: string) => `${containerName(id)}-docker`;
-/** Where a workspace has the programs of roamspace. It can only read them, so they work whatever an agent changes. */
-const PROGRAMS = "/opt/roamspace";
+/** Of all that `launch` and `attachDocker` give the engine. After a change there, workspaces have to restart. test/tidy.test.ts says what goes here. */
+export const OPTIONS = "e30240cbf8";
 /** In a workspace, its user has this number on each machine. So the numbers in a save mean the same everywhere. */
 const INSIDE = "1000:1000";
 const AS_INSIDE = "--userns=keep-id:uid=1000,gid=1000";
@@ -252,8 +254,6 @@ export const SLICE = "roamspace.slice";
 const LIKE_AGENTS = "--oom-score-adj=300";
 /** What the images are called that are made here. An owner can have others with `roamspace` in their name. */
 const MADE_HERE = [/^localhost\/roamspace:.+-[0-9a-f]{10}$/u, /^localhost\/roamspace-docker:[0-9a-f]{10}$/u];
-/** The label with the version of roamspace that started a workspace. After an update, only those of an older one have to restart. */
-const STARTED_BY = "roamspace-version";
 const LENT = "-lent";
 const LENT_NETWORK = "roamspace-lent-apart";
 
@@ -323,21 +323,25 @@ const make = Effect.fn("WorkspaceContainers.make")(function* (options: Container
     operation: string,
     directory: string,
     files: Readonly<Record<string, string>>,
+    modeOf: (name: string) => number = () => 0o644,
   ) =>
     Effect.gen(function* () {
       yield* fs.makeDirectory(directory, { recursive: true, mode: 0o700 });
       for (const [name, text] of Object.entries(files)) {
         const file = path.join(directory, name);
-        yield* fs.makeDirectory(path.dirname(file), { recursive: true });
+        if (path.dirname(name) !== ".") {
+          yield* fs.makeDirectory(path.dirname(file), { recursive: true });
+          yield* fs.chmod(path.dirname(file), 0o755);
+        }
         // A container that runs can have it as one of its own. So nobody ever sees half of it, and one that is right stays.
         if ((yield* Effect.orElseSucceed(fs.readFileString(file), () => undefined)) !== text) {
           const next = `${file}.${NodeCrypto.randomUUID()}`;
           yield* fs.writeFileString(next, text);
-          yield* fs.chmod(next, 0o644);
+          yield* fs.chmod(next, modeOf(name));
           yield* fs.rename(next, file);
         }
         // The owner's umask can be stricter.
-        yield* fs.chmod(file, 0o644);
+        yield* fs.chmod(file, modeOf(name));
       }
     }).pipe(
       Effect.mapError(
@@ -370,9 +374,13 @@ const make = Effect.fn("WorkspaceContainers.make")(function* (options: Container
     return { workspace, helper };
   });
   const status = (id: string) => Effect.map(both(id), ({ workspace }) => workspace);
-  const startedBy = Effect.fn("WorkspaceContainers.startedBy")(function* (id: string) {
-    if (!["running", "paused"].includes(yield* status(id))) return null;
-    return yield* call("look at the workspace's container", ["inspect", "--format", `{{index .Config.Labels "${STARTED_BY}"}}`, containerName(id)]);
+  const isOutdated = Effect.fn("WorkspaceContainers.isOutdated")(function* (id: string, image: string) {
+    if (!["running", "paused"].includes(yield* status(id))) return false;
+    const format = `{{range .Mounts}}{{if eq .Destination "${PROGRAMS}"}}{{.Source}}{{end}}{{end}}`;
+    const folder = programsOf(image);
+    const mounted = yield* call("look at the workspace's container", ["inspect", "--format", format, containerName(id)]);
+    // On a full disk, `refresh` can have failed.
+    return path.basename(mounted) !== path.basename(folder) || !(yield* hasNewest(folder));
   });
 
   const unpause = Effect.fn("WorkspaceContainers.unpause")(function* (id: string) {
@@ -568,21 +576,44 @@ const make = Effect.fn("WorkspaceContainers.make")(function* (options: Container
     );
   });
 
-  /** The programs of roamspace and T3 Code in an image, and what it sets for all programs. Once for each image. */
-  const programsOf = (image: string) => path.join(options.programsDir, programsFor(localImage(image).tag));
-  const programsFor = (tag: string) => NodeCrypto.createHash("sha256").update(tag).digest("hex").slice(0, 16);
+  /** The programs of roamspace and T3 Code, and what the image sets for all programs. */
+  const programsOf = (image: string) => path.join(options.programsDir, programsFor(localImage(image).tag, OPTIONS));
+  const hasNewest = (folder: string) => fs.readFileString(path.join(folder, "newest")).pipe(Effect.map((text) => text === NEWEST), Effect.orElseSucceed(() => false));
+  /** The image can have older ones: it stays the same for as long as the system does. */
+  const writeScripts = Effect.fn("WorkspaceContainers.writeScripts")(function* (directory: string, which: "all" | "at once") {
+    const operation = "write the scripts of roamspace";
+    const files = Object.entries(SCRIPTS).flatMap(([name, { text, atOnce }]) => (which === "all" || atOnce ? [[name, text]] : []));
+    yield* writeFiles(operation, directory, Object.fromEntries(files), (name) => SCRIPTS[name]!.mode);
+    const docs = path.join(directory, "docs");
+    yield* fs.readDirectory(docs).pipe(
+      Effect.flatMap(Effect.forEach((name) => (name.endsWith(".md") && SCRIPTS[`docs/${name}`] === undefined ? fs.remove(path.join(docs, name)) : Effect.void), { discard: true })),
+      // Last, because this says that all are there.
+      Effect.andThen(fs.writeFileString(path.join(directory, "newest"), NEWEST)),
+      Effect.mapError((cause) => new ContainerError({ operation, detail: cause.message, cause })),
+    );
+  });
+  const refresh = Effect.gen(function* () {
+    for (const entry of yield* Effect.orElseSucceed(fs.readDirectory(options.programsDir), (): Array<string> => [])) {
+      const folder = path.join(options.programsDir, entry);
+      const tag = yield* Effect.orElseSucceed(fs.readFileString(path.join(folder, "image")), () => "");
+      if (programsFor(tag, OPTIONS) === entry && !(yield* hasNewest(folder))) yield* writeScripts(folder, "at once");
+    }
+  });
   const preparePrograms = Effect.fn("WorkspaceContainers.preparePrograms")(function* (image: string) {
     const operation = "prepare the programs of roamspace";
     const target = programsOf(image);
     const failed = Effect.mapError((cause: { readonly message: string }) => new ContainerError({ operation, detail: cause.message, cause }));
-    if (yield* failed(fs.exists(target))) return;
+    if (yield* failed(fs.exists(target))) return yield* writeScripts(target, "at once");
     const { tag } = localImage(image);
     const env = yield* call(operation, ["image", "inspect", "--format", "{{range .Config.Env}}{{println .}}{{end}}", tag]);
     yield* failed(fs.makeDirectory(options.programsDir, { recursive: true, mode: 0o700 }));
     // Two can do this at the same time, and one can be cut off.
     const next = `${target}.${NodeCrypto.randomUUID()}`;
     yield* extract(tag, PROGRAMS, next).pipe(
+      Effect.andThen(writeScripts(next, "all")),
       Effect.andThen(failed(fs.writeFileString(path.join(next, "env"), `${env}\n`))),
+      // For `refresh`.
+      Effect.andThen(failed(fs.writeFileString(path.join(next, "image"), tag))),
       Effect.andThen(Effect.catch(failed(fs.rename(next, target)), (error) => Effect.flatMap(failed(fs.exists(target)), (isThere) => (isThere ? Effect.void : Effect.fail(error))))),
       Effect.ensuring(Effect.ignore(fs.remove(next, { recursive: true, force: true }))),
     );
@@ -709,8 +740,6 @@ const make = Effect.fn("WorkspaceContainers.make")(function* (options: Container
           spec.name,
           "--label",
           `roamspace=${spec.id}`,
-          "--label",
-          `${STARTED_BY}=${packageJson.version}`,
           // Only the workspace host may start it again, after checking who owns it.
           "--restart=no",
           ...ownLog,
@@ -842,6 +871,12 @@ const make = Effect.fn("WorkspaceContainers.make")(function* (options: Container
     yield* preparePrograms(image);
   });
 
+  const scripts = path.join(options.programsDir, FOR_AWAY);
+  const fetch = Effect.fn("WorkspaceContainers.fetch")(function* (image: string) {
+    yield* prepareImage(image);
+    yield* writeScripts(scripts, "all");
+  });
+
   const prepareImage = Effect.fn("WorkspaceContainers.prepareImage")(function* (image: string) {
     const { tag, build } = localImage(image);
     if (yield* isPresent(tag)) return;
@@ -850,7 +885,7 @@ const make = Effect.fn("WorkspaceContainers.make")(function* (options: Container
       yield* call(`get the image ${tag}`, ["pull", tag], "30 minutes");
       return yield* mapUsers(tag);
     }
-    const far = yield* stepOrLog("Building the workspace image. This takes minutes, once per version");
+    const far = yield* stepOrLog("Building the workspace image. This takes minutes, once for each new image");
     yield* writeFiles("build the image", options.buildDir, RECIPE);
     yield* call("build the image", ["build", ...build, "-t", tag, options.buildDir], "30 minutes", (line) => {
       const [, now, all] = /^STEP (\d+)\/(\d+):/u.exec(line) ?? [];
@@ -875,7 +910,7 @@ const make = Effect.fn("WorkspaceContainers.make")(function* (options: Container
     // A workspace that was not restarted since an update still runs the older programs.
     const names = (yield* call("list containers", ["ps", "-a", "--filter", "label=roamspace", "--format", "{{.Names}}"])).split("\n").filter((name) => name !== "");
     const mounts = names.length === 0 ? "" : yield* call("look at its containers", ["inspect", "--format", "{{range .Mounts}}{{println .Source}}{{end}}", ...names]);
-    const used = new Set([...mounts.split("\n").map((source) => path.basename(source)), ...[...stays].map(programsFor)]);
+    const used = new Set([...mounts.split("\n").map((source) => path.basename(source)), ...[...stays].map((tag) => programsFor(tag, OPTIONS))]);
     for (const entry of yield* Effect.orElseSucceed(fs.readDirectory(options.programsDir), (): Array<string> => []))
       // Another name is of one that is being made.
       if (/^[0-9a-f]{16}$/u.test(entry) && !used.has(entry)) yield* erase(path.join(options.programsDir, entry));
@@ -970,8 +1005,7 @@ const make = Effect.fn("WorkspaceContainers.make")(function* (options: Container
       }
       const name = `${machine}${LENT}`;
       yield* call(operation, [
-        "run",
-        "-d",
+        "create",
         "--pull=never",
         "--name",
         name,
@@ -1010,6 +1044,9 @@ const make = Effect.fn("WorkspaceContainers.make")(function* (options: Container
         "--",
         `${PROGRAMS}/bin/start-lent`,
       ]);
+      // Then both sides of `away` have the version of their own service. Not the whole folder of a workspace: it has 1.2 GB.
+      yield* call(operation, ["cp", `${scripts}/.`, `${name}:${PROGRAMS}`]);
+      yield* call(operation, ["start", name]);
       for (let attempt = 0; attempt < UNTIL_READY / 2; attempt += 1) {
         const script = ": < /dev/tcp/127.0.0.1/2222 && cut -d' ' -f1,2 /state/ssh/host.pub";
         const answer = yield* Effect.result(call(operation, ["exec", name, "bash", "-c", script]));
@@ -1038,11 +1075,12 @@ const make = Effect.fn("WorkspaceContainers.make")(function* (options: Container
 
   return WorkspaceContainers.of({
     status,
-    startedBy,
+    isOutdated,
     built: builtImage,
     loaded,
-    fetch: prepareImage,
+    fetch,
     prepare,
+    refresh,
     prepareDocker,
     launch,
     devices,

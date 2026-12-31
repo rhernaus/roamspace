@@ -25,7 +25,7 @@ containers or disks**, and only count them as skipped. GitHub runs all but D for
 | `image/opencode.js` | The plugin that tells OpenCode about its workspace: `test/workspace.test.ts` | A |
 | `image/upkeep.sh`, `image/news.sh`, `image/missing.sh` | Updates, what an agent hears about them, and about a command that is not there: `test/system.test.ts`, `test/upkeep.test.ts` | A |
 | `image/away.mjs`, `src/asks.ts` | `away`, and how a workspace asks the service | A |
-| `src/image.ts` | Which files make the image. A new one in `image/` goes in its list, and so does a new page in `docs/` | A |
+| `src/image.ts` | Which files make the image, and which of them a running workspace gets at once: `test/image.test.ts`. A new one in `image/` goes in its list, and so does a new page in `docs/` | A |
 | `src/steps.ts` | Says which step of a command runs, and how far it is: `test/steps.test.ts` | |
 | `src/doctor.ts`, `image/doctor.sh` | `roamspace doctor`, also before `setup`, which uses the same checks, and `workspace-doctor` | A |
 | `src/disk.ts` | The disk of `roamspace setup --disk`: `test/disk-file.test.ts`. Only `test/setup-disk.sh` really makes one, and only at GitHub | |
@@ -76,8 +76,12 @@ podman build -t screens --build-arg T3_VERSION="$(sed -n 's/.*TESTED_T3 = "\(.*\
 - Never run `test/screens.test.ts` or a changed `image/screens.py` in a workspace, but with `test/screens.sh`: a mistake once deleted
   all projects there. `erase` in `image/screens.py` is the only thing in it that removes files.
 - `protect` in `src/Contents.ts` keeps workspaces from deleting each other's snapshots on btrfs.
-- What is in `/opt/roamspace` in the image reaches each workspace at its next start. All else in the image only reaches new ones, so
-  put programs of roamspace, and settings that have to change with them, in there.
+- What is in `/opt/roamspace` reaches each workspace at its next start, and the docs and the scripts of `AT_ONCE` in `src/image.ts` also while it
+  runs. Only put a script there that is read anew at each use, and on which no program that goes on running depends. All else in the image only
+  reaches new workspaces, so put programs of roamspace, and settings that have to change with them, in `/opt/roamspace`. The `COPY` lines of the
+  Dockerfile say where each file goes, so never move one in a `RUN`.
+- Did you change how a container is made, in `src/Containers.ts`? Then `test/tidy.test.ts` says which new value `OPTIONS` there gets, so that workspaces
+  restart for it.
 - `test/relay.test.ts` and `test/away.test.ts` run in parts at the same time (`test/part.ts`). So a test there uses
   nothing outside its own folder.
 - GitHub's machines can stand still for seconds. So a test waits until something is there (`until`, for five minutes at most), and not

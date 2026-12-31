@@ -1,6 +1,7 @@
 # What a workspace runs. roamspace builds it on each machine, so no registry is needed.
 # `create` copies it to the disk of a workspace, where every file stays. From then on, that is a system of its own. Only what is
-# in /opt/roamspace comes from the newest image at each start, and cannot be changed there.
+# in /opt/roamspace comes from the machine at each start, and cannot be changed there. roamspace writes its own scripts and docs over those
+# that this copies there. It reads in these COPY lines which file goes where, so they are the whole truth: see src/image.ts.
 FROM docker.io/library/ubuntu:26.04@sha256:a8417def3fc37c2d8cf513fe69ef871d415a45a27847779fae461c5047710edd
 # What roamspace, T3 Code and nearly every project need. Agents add what their own project needs, as agents.md tells them, and
 # `away` brings that along to other machines. Claude Code reads a PDF with poppler-utils. The last lines are what browsers and
@@ -124,7 +125,8 @@ COPY --chmod=755 systemctl.sh /opt/roamspace/bin/systemctl
 COPY screen.html main.html /opt/roamspace/share/
 COPY chrome.desktop /opt/roamspace/share/applications/google-chrome.desktop
 COPY mimeapps.list /opt/roamspace/share/applications/
-COPY agents.md hooks opencode.js profile.sh bash-env.sh /opt/roamspace/lib/
+COPY agents.md hooks opencode.js profile.sh /opt/roamspace/lib/
+COPY bash-env.sh /opt/roamspace/lib/bash-env
 COPY --chmod=755 missing.sh /opt/roamspace/lib/missing
 COPY --chmod=755 upkeep.sh /opt/roamspace/lib/upkeep
 COPY --chmod=755 health.sh /opt/roamspace/lib/health
@@ -136,7 +138,7 @@ COPY --chmod=440 sudoers /etc/sudoers.d/roamspace
 # Links, so that a workspace gets the newest ones too. Claude Code reads the note besides the user's own file, and start.sh
 # gives Codex its copy. The commands are also where older versions had them, which some settings in /state name.
 # The list of packages is not a program of roamspace: it belongs to this system, and says to `away` what was installed later.
-RUN cd /opt/roamspace && mv lib/bash-env.sh lib/bash-env && cp /usr/bin/tini bin/tini \
+RUN cd /opt/roamspace && cp /usr/bin/tini bin/tini \
     && ln -s workspace-save bin/workspace-restore && ln -s workspace-save bin/workspace-restart && ln -s workspace-save bin/roamspace && ln -s apt-get bin/apt && ln -s apt-get bin/apt-cache \
     && for name in service systemd-run journalctl; do ln -s systemctl bin/$name; done && ln -s /opt/roamspace/bin/* /usr/local/bin/ \
     && mkdir -p /etc/claude-code && ln -s /opt/roamspace/lib/agents.md /etc/claude-code/CLAUDE.md \

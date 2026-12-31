@@ -29,14 +29,15 @@ What happens then:
 1. **The machine where it runs gets the new version first.** If that does not start there, nothing is asked of the others.
 2. **The others get it by themselves** within some minutes, from the official release and with its checksum. They do not have to reach each other: only
    the version goes through your storage. A machine that is off does this when it is back. If a download fails, it tries again every ten minutes.
-3. **Each workspace restarts** as soon as no agent in it is busy. One that this version started already does not.
+3. **A workspace restarts only if this version needs that,** as soon as no agent in it is busy. It gets all of the version then. If a version needs no
+   restart, running workspaces get its docs and commands such as `away` at once, and the command says so. Most versions need no new image.
 
 The command tells how it goes. With Ctrl-C you only stop looking, and `roamspace status` shows how far it is. A second run does no harm: it
-only tries again what failed. Without `--restart`, the workspaces go on as they are, and you can restart them later with the same command. In a script,
+only tries again what failed. Without `--restart`, it names the workspaces that still have to restart, and you can do that later with the same command. In a script,
 add `--yes`.
 
 **Commands on [a machine that lends](guide.md#lend-your-own-machines)** go on during the update. What a workspace borrowed before it stays in use, also after
-the restart, and keeps the older programs until it ends. For newer ones at once: `roamspace burst demo --stop`.
+a restart, and keeps the older programs until it ends. For newer ones at once: `roamspace burst demo --stop`.
 
 ### From 0.26.1 or older
 
@@ -60,8 +61,8 @@ These cannot hear it through the storage yet. So this is needed once:
 2. Restart each workspace once: `roamspace restart demo --wait`. That gives it the new image, with the newest `away`. It waits
    until no agent is busy. You can also [interrupt them](#restart-while-an-agent-is-busy).
 
-A workspace with [your own image](guide.md#your-own-image) keeps that one. Build it again from the new version's image,
-push it under a new tag, and start the workspace with `--image`.
+A workspace with [your own image](guide.md#your-own-image) gets the scripts and docs of the new version too. Only T3 Code and the other programs in
+that image stay as they are. For newer ones, build it again from the new version's image, push it under a new tag, and start the workspace with `--image`.
 
 ## T3 Code in a workspace
 

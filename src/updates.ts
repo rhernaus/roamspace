@@ -29,7 +29,7 @@ export class UpdateError extends Schema.TaggedError<UpdateError>()("UpdateError"
 const Wanted = Schema.Struct({
   /** From an official release, whoever writes this. */
   version: Schema.String.check(Schema.isPattern(/^\d+\.\d+\.\d+$/u)),
-  /** Then also restart the workspaces that an older version started. */
+  /** Then also restart the workspaces that need it for this version. */
   restart: Schema.Boolean,
   /** When someone asked, which tells one from the next. */
   at: Schema.Finite,
@@ -86,7 +86,7 @@ export interface UpdateInput {
 
 /**
  * After this machine got the new version: lets the others follow, and tells how that goes. They do it by themselves, so it goes on
- * without this. Gives what failed, and the machines that will do it later.
+ * without this. Gives what failed, the machines that will do it later, and without `restart` the workspaces that still need one.
  */
 export const updateOthers = Effect.fn("updates.updateOthers")(function* ({ here, version, restart, since, isAlone, said, ask, restarts, tell }: UpdateInput) {
   // systemd does not say if a service ends right after its start. What the new one writes itself does.
@@ -107,7 +107,8 @@ export const updateOthers = Effect.fn("updates.updateOthers")(function* ({ here,
   const at = yield* Clock.currentTimeMillis;
   yield* ask({ version, restart, at });
   const [failed, off]: [Array<string>, Array<string>] = [[], []];
-  if (isAlone) return { failed, off };
+  const outdated = restart ? [] : [...(before[here]!.outdated ?? [])];
+  if (isAlone) return { failed, off, outdated };
 
   interface Known {
     /** What it wrote last, by its own clock, and since when this knows that. */
@@ -131,7 +132,7 @@ export const updateOthers = Effect.fn("updates.updateOthers")(function* ({ here,
     yield* tell(
       `\n${[
         ...(names.length > 0 ? ["Your other machines get it by themselves within some minutes."] : []),
-        ...(restart ? ["Each workspace restarts as soon as no agent in it is busy. The first one on a machine can take minutes, for the new image."] : []),
+        ...(restart ? ["A workspace that has to restart for this version does that as soon as no agent in it is busy. If there is a new image too, the first one on a machine can take minutes."] : []),
       ].join(" ")}\nCtrl-C ends only this output.`,
     );
   const done: Array<string> = [];
@@ -176,15 +177,17 @@ export const updateOthers = Effect.fn("updates.updateOthers")(function* ({ here,
             yield* tell(`✓ ${workspace} restarted.`);
           }
         }
-        if (known.left.size === 0) open.delete(name);
+        if (known.left.size > 0) continue;
+        if (!restart) outdated.push(...(mine!.outdated ?? []).map((workspace) => `${workspace}${on}`));
+        open.delete(name);
       }
       if (open.size === 0) return;
       yield* Effect.sleep(LOOK_EVERY);
     }
   }).pipe(Effect.onInterrupt(() => tell("\nYour machines go on with this by themselves. `roamspace status` shows how far they are.")));
   if (done.length > 0) yield* tell(`\nRestarted: ${done.join(", ")}.`);
-  else if (restart && failed.length === 0) yield* tell("\nNo workspace had to restart.");
-  return { failed, off };
+  else if (failed.length + off.length + outdated.length === 0) yield* tell("\nNo workspace has to restart for this version.");
+  return { failed, off, outdated };
 });
 
 export interface UpdatePorts {
@@ -223,21 +226,21 @@ export const answerUpdate = Effect.fn("updates.answerUpdate")(
     const approval = ports.approvals.ask(
       {
         ...{ workspace: name, thread },
-        what: `the update of all machines to ${version}${restart ? ", with a restart of all workspaces" : ""}`,
+        what: `the update of all machines to ${version}${restart ? ", with a restart of the workspaces that need it" : ""}`,
         short: `${version}${restart ? " with restart" : ""}`,
       },
       now,
     );
     if (!isApproved(chat, approval))
       return yield* refuse(
-        `This machine has roamspace ${packageJson.version}, and ${version} is the newest. This gives it to all machines of the user${restart ? ", and then restarts their workspaces, each once no agent in it is busy" : ""}. First read what changes, because some versions need a step before the update: ${notesOf(version)}\n\n${howToAsk(approval, "Say what changes for them")}`,
+        `This machine has roamspace ${packageJson.version}, and ${version} is the newest. This gives it to all machines of the user${restart ? ", and then restarts the workspaces that need it, each once no agent in it is busy" : ""}. First read what changes, because some versions need a step before the update: ${notesOf(version)}\n\n${howToAsk(approval, "Say what changes for them")}`,
       );
     yield* ports.start(version, restart);
     ports.approvals.use(approval);
     yield* Effect.logInfo("An agent began an update of all machines, which the user approved", { name, version, restart });
     yield* reply({
       state: "done",
-      text: `The update of all machines to ${version} began. ${restart ? "This workspace restarts too, but only once no agent in it is busy, and your turn counts too. So finish your work and end your turn." : "The workspaces go on. Each gets its part of it when it restarts."} \`roamspace status\` shows how far it is.`,
+      text: `The update of all machines to ${version} began. ${restart ? "If this workspace has to restart for it, that is only once no agent in it is busy, and your turn counts too. So finish your work and end your turn." : "The workspaces go on. If one has to restart for this version, it gets it then."} \`roamspace status\` shows how far it is.`,
     });
   },
   (effect, _ports, name, _question, reply) =>

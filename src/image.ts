@@ -90,10 +90,41 @@ export const RECIPE: Readonly<Record<string, string>> = {
   "docs/what-broke.md": whatBroke,
 };
 
+const hash = (what: object) => NodeCrypto.createHash("sha256").update(JSON.stringify(what)).digest("hex");
+
+/** Where a workspace has the programs of roamspace. It can only read them, so they work whatever an agent changes. */
+export const PROGRAMS = "/opt/roamspace";
+/** Beside those on this machine: the scripts for a container that is lent or rented. */
+export const FOR_AWAY = "scripts";
+/**
+ * With the docs, these are read anew at each use, and no program that goes on running depends on them. So a running workspace gets the
+ * newest ones at once. A change in any other script waits for a restart. Not browser.sh: screens.py goes on running, and reads what that writes.
+ */
+const AT_ONCE = ["agents.md", "apt.sh", "away.mjs", "docker.sh", "doctor.sh", "lent.sh", "missing.sh", "saves.mjs", "systemctl.sh"];
+/** Which file goes where. The Dockerfile says that, so there is no second list. */
+const COPIES = [...dockerfile.matchAll(/^COPY (?:--chmod=(\d+) )?(?!--)(.+) (\S+)$/gmu)].flatMap(([, mode = "644", sources, to]) =>
+  sources!.split(" ").flatMap((source) =>
+    Object.keys(RECIPE)
+      .filter((file) => (source.endsWith("/") ? file.startsWith(source) : file === source))
+      .map((file) => ({ file, to: to!.endsWith("/") ? `${to}${file.slice(file.lastIndexOf("/") + 1)}` : to!, mode: Number.parseInt(mode, 8) })),
+  ),
+);
+/** The scripts and docs of this version, by their name in `PROGRAMS`. */
+export const SCRIPTS: Readonly<Record<string, { readonly text: string; readonly mode: number; readonly atOnce: boolean }>> = Object.fromEntries(
+  COPIES.filter(({ to }) => to.startsWith(`${PROGRAMS}/`)).map(({ file, to, mode }) => [
+    to.slice(PROGRAMS.length + 1),
+    { text: RECIPE[file]!, mode, atOnce: AT_ONCE.includes(file) || file.startsWith("docs/") },
+  ]),
+);
+/** Which version of those that a running workspace gets at once. */
+export const NEWEST = hash(Object.entries(SCRIPTS).filter(([, { atOnce }]) => atOnce)).slice(0, 16);
+/** All else makes the system. Only a change in this needs a new image. */
+export const SYSTEM: Readonly<Record<string, string>> = Object.fromEntries(
+  Object.entries(RECIPE).filter(([name]) => !COPIES.some(({ file, to }) => file === name && to.startsWith(`${PROGRAMS}/`))),
+);
+
 const TESTED_T3_SHA256 = "f0e117ca1fd9319a6161db432f99db7f51ef26d59e1efdb5dd3001eab97f75b2";
 const PREFIX = "t3code:";
-const hash = (recipe: Readonly<Record<string, string>>) =>
-  NodeCrypto.createHash("sha256").update(JSON.stringify(recipe)).digest("hex");
 
 /** How a workspace's record names the image built here for a T3 Code release. */
 export const imageForT3 = (version: string) => `${PREFIX}${version}`;
@@ -123,7 +154,7 @@ export const localImage = (
   if (!image.startsWith(PREFIX)) return { tag: image, build: null };
   const version = image.slice(PREFIX.length);
   return {
-    tag: `localhost/roamspace:${version}-${hash(RECIPE).slice(0, 10)}`,
+    tag: `localhost/roamspace:${version}-${hash(SYSTEM).slice(0, 10)}`,
     build: [
       "--build-arg",
       `T3_VERSION=${version}`,
@@ -131,3 +162,10 @@ export const localImage = (
     ],
   };
 };
+
+/**
+ * The folder on this machine with what a workspace has in `PROGRAMS`: another one if something changed that only a restart brings. That is
+ * the image, a script that is not in `AT_ONCE`, or `options`. So nothing changes below a program that runs.
+ */
+export const programsFor = (tag: string, options: string) =>
+  hash([tag, options, Object.entries(SCRIPTS).filter(([, { atOnce }]) => !atOnce)]).slice(0, 16);

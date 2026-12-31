@@ -20,7 +20,6 @@ import * as Layer from "effect/Layer";
 import { makeAsks } from "../src/asks.ts";
 import { reviewersFor } from "../src/reviewer.ts";
 import { answerSaved } from "../src/saved.ts";
-import packageJson from "../package.json" with { type: "json" };
 import * as WorkspaceContainers from "../src/Containers.ts";
 import * as ProcessRunner from "../src/ProcessRunner.ts";
 
@@ -677,8 +676,15 @@ describe.skipIf(IMAGE === undefined || DISK === undefined)("a workspace", () => 
     assert.deepStrictEqual(await use((containers) => containers.jobs(ID)), []);
     assert.include(sh("workspace-restart --help"), "Usage: workspace-restart");
     assert.include(sh("roamspace --help"), "Usage: roamspace status");
-    // By this, an update knows which workspaces still have to restart.
-    assert.strictEqual(await use((containers) => containers.startedBy(ID)), packageJson.version);
+    // A new version of `away` reaches it while it runs, and one of `screens` waits for a restart. By its folder, an update knows who needs one.
+    const programs = path.join(folder, "programs", fs.readdirSync(path.join(folder, "programs")).find((one) => /^[0-9a-f]{16}$/u.test(one))!, "bin");
+    const screens = fs.readFileSync(path.join(programs, "screens"), "utf8");
+    for (const script of ["away", "screens"]) fs.writeFileSync(path.join(programs, script), "older");
+    await use((containers) => containers.prepare(IMAGE!));
+    assert.strictEqual(sh("away --help | grep -c ^Usage; cat /opt/roamspace/bin/screens"), "1\nolder");
+    fs.writeFileSync(path.join(programs, "screens"), screens);
+    assert.isFalse(await use((containers) => containers.isOutdated(ID, IMAGE!)));
+    assert.isTrue(await use((containers) => containers.isOutdated(ID, "localhost/another:1")));
     // Its command is cut off, and the job is not.
     const job = inside("bash", "-c", "bash -c 'systemd-run --user --unit=convert -d -E PATH bash -c \"echo one; sleep 3; echo two >&2; exit 4\"; touch /tmp/given; sleep 999' & until [ -e /tmp/given ]; do sleep 0.1; done; pkill -P $!; kill $!");
     assert.include(job.errors, "/state/logs/convert.log");
