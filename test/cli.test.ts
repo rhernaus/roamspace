@@ -816,10 +816,10 @@ it.live("list shows a problem of Docker beside one of the saves", () =>
 );
 
 /** The home of someone who did not run `setup` yet. Podman is there with crun, and btrfs is not. */
-const newMachine = (sizes = "1 65536 / 1 65536") => {
+const newMachine = (sizes = "1 65536 / 1 65536", version = "4.9.3") => {
   NodeFS.rmSync(at("home"), { recursive: true });
   services();
-  program("bin/podman", `case "$*" in *OCIRuntime*) echo "crun ${sizes}";; esac`);
+  program("bin/podman", `case "$*" in *OCIRuntime*) echo "crun ${sizes} v${version}";; esac`);
   program("bin/mkfs.btrfs", "");
 };
 const BTRFS = 0x9123683e;
@@ -851,6 +851,41 @@ it.live("the doctor says what a new machine needs, and setup refuses for the sam
     const session = /^FAIL {2}no systemd.*\n +(.*)$/mu.exec(yield* run(["doctor"]))![1]!;
     assert.include(yield* run(["setup"]), session);
     assert.isFalse(NodeFS.existsSync(at("home")), "all of this changes nothing");
+    process.exitCode = 0;
+  }).pipe(Effect.scoped),
+);
+
+it.live("an old Podman stops setup before anything changes", () =>
+  Effect.gen(function* () {
+    newMachine(undefined, "3.4.4");
+    yield* onDisk({});
+    const shown = yield* run(["doctor"]);
+    const update = /^FAIL {2}Podman 3\.4\.4 is too old\n +(.*)$/mu.exec(shown)![1]!;
+    assert.notInclude(shown, "ok    Podman");
+    // `setup` shows only this line.
+    assert.include(update, "needs Podman 4.3 or newer");
+    for (const more of [[], ["--disk", "100G", "--yes"]]) assert.include(yield* run(["setup", ...more]), update);
+    assert.isFalse(NodeFS.existsSync(at("home")));
+    process.exitCode = 0;
+  }).pipe(Effect.scoped),
+);
+
+it.live("programs that end at log-out are only a problem if setup cannot change that", () =>
+  Effect.gen(function* () {
+    newMachine();
+    yield* onDisk({ free: 60 });
+    program("bin/loginctl", '[ "$1" = show-user ] && echo no');
+    program("bin/pkcheck", "exit 2");
+    const shown = yield* run(["doctor"]);
+    const turnOn = /^FAIL {2}this user's programs end at log-out\n +(.*)$/mu.exec(shown)![1]!;
+    assert.include(turnOn, "when this user logs out");
+    assert.include(shown, "add `--disk 45G` to it");
+    for (const more of [[], ["--disk", "45G", "--yes"]]) assert.include(yield* run(["setup", ...more]), turnOn);
+    program("bin/pkcheck", "");
+    assert.match(yield* run(["doctor"]), /^WARN {2}this user's programs end at log-out$/mu);
+    // It goes on to the question.
+    assert.include(yield* run(["setup", "--disk", "45G"]), "Confirm with --yes.");
+    assert.isFalse(NodeFS.existsSync(at("home")));
     process.exitCode = 0;
   }).pipe(Effect.scoped),
 );

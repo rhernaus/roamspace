@@ -545,12 +545,14 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
 
   const sessionNow = Effect.gen(function* () {
     if (!(yield* succeeds(["systemctl", "--user", "show-environment"])))
-      return { session: NodeFS.existsSync("/run/systemd/system") ? "none" : "no systemd", lingers: false } as const;
+      return { session: NodeFS.existsSync("/run/systemd/system") ? "none" : "no systemd", lingers: false, canLinger: false } as const;
     const lingers = yield* runner.run({ command: "loginctl", args: ["show-user", String(process.getuid?.()), "-P", "Linger"] }).pipe(
       Effect.map(({ stdout }) => stdout.trim() === "yes"),
       Effect.orElseSucceed(() => false),
     );
-    return { session: "works", lingers } as const;
+    // What `loginctl enable-linger` asks for. This only looks.
+    const canLinger = lingers || process.getuid?.() === 0 || (yield* succeeds(["pkcheck", "--action-id", "org.freedesktop.login1.set-self-linger", "--process", String(process.pid)]));
+    return { session: "works", lingers, canLinger } as const;
   });
   const mustHaveSession = Effect.gen(function* () {
     const now = yield* sessionNow;
@@ -564,12 +566,12 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
     const engine = given ?? (yield* Effect.orElseSucceed(detectEngine, () => ["podman"] as const));
     const isDocker = engine.at(-1) === "docker";
     const [command, ...prefix] = engine;
-    const FORMAT = "{{.Host.OCIRuntime.Name}}{{with .Host.IDMappings}}{{range .UIDMap}} {{.Size}}{{end}} /{{range .GIDMap}} {{.Size}}{{end}}{{end}}";
+    const FORMAT = "{{.Host.OCIRuntime.Name}}{{with .Host.IDMappings}}{{range .UIDMap}} {{.Size}}{{end}} /{{range .GIDMap}} {{.Size}}{{end}}{{end}} v{{.Version.Version}}";
     const said = yield* runner.run({ command: command!, args: [...prefix, "info", ...(isDocker ? [] : ["--format", FORMAT])], timeout: "20 seconds" }).pipe(
       Effect.map(({ code, stdout }) => (code === 0 ? stdout.trim() : undefined)),
       Effect.orElseSucceed(() => undefined),
     );
-    const [, runtime = "", users, groups] = (isDocker ? null : /^(\S+)(?:((?: \d+)*) \/((?: \d+)*))?$/u.exec(said ?? "")) ?? [];
+    const [, runtime = "", users, groups, version = ""] = (isDocker ? null : /^(\S+)(?:((?: \d+)*) \/((?: \d+)*))?(?: v(\d+\.\d+\.\d+)\S*)?$/u.exec(said ?? "")) ?? [];
     const isRoot = process.getuid?.() === 0;
     const total = (sizes: string) => sizes.split(" ").reduce((sum, size) => sum + Number(size), 0);
     const hasTools = has("mkfs.btrfs");
@@ -581,6 +583,7 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
       answers: said !== undefined,
       isRoot,
       runtime,
+      version,
       hasIds: isRoot || users === undefined || groups === undefined || [users, groups].every((one) => total(one) >= 65_536),
       freeId: freeIdIn(`${textIn("/etc/subuid")}\n${textIn("/etc/subgid")}`),
       ...(yield* sessionNow),

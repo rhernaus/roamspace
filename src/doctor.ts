@@ -3,6 +3,7 @@ import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 
 import { TURN_ON_DIRECT } from "./disk.ts";
+import { isNewer } from "./update.ts";
 
 export interface Finding {
   readonly state: "ok" | "warn" | "fail";
@@ -19,12 +20,16 @@ export interface Needs {
   readonly isRoot: boolean;
   /** Of Podman. Empty if it does not say. */
   readonly runtime: string;
+  /** Of Podman, such as 4.9.3. Empty if it does not say. */
+  readonly version: string;
   /** Whether Podman has numbers of this user for the other users in a container. */
   readonly hasIds: boolean;
   /** The first of those that nobody has yet. */
   readonly freeId: number;
   readonly session: Session;
   readonly lingers: boolean;
+  /** Whether this user may turn that on without `sudo`. Then `setup` does it. */
+  readonly canLinger: boolean;
   /** Whether `btrfs-progs` is there. */
   readonly hasTools: boolean;
   /** Why a start could not make the disk of a workspace here, in the words of that start. */
@@ -62,19 +67,24 @@ const gb = (bytes: number) => `${Math.floor(bytes / GB)} GB`;
 const ok = (about: string): Finding => ({ state: "ok", about, detail: "" });
 const bad = (state: "warn" | "fail", about: string, detail: string): Finding => ({ state, about, detail });
 
-export const judgeSession = ({ session, lingers }: Pick<Needs, "session" | "lingers">): Finding =>
+export const judgeSession = ({ session, lingers, canLinger }: Pick<Needs, "session" | "lingers" | "canLinger">): Finding =>
   session === "no systemd"
     ? bad("fail", "no systemd", "It keeps workspaces running and saved. In WSL, put `systemd=true` below `[boot]` in `/etc/wsl.conf`, and run `wsl --shutdown` in Windows. Elsewhere, use a Linux that runs systemd.")
     : session === "none"
       ? bad("fail", "no systemd session of this user", "It keeps workspaces running and saved. Log in as this user itself, with SSH or on the screen of this machine, and not with `su` or `sudo`. Is it the same there? Then run `sudo apt-get install -y dbus-user-session`, and log in again.")
       : lingers
         ? ok("a systemd session of this user")
-        : bad("warn", "this user's programs end at log-out", "Workspaces would stop then too. Run `sudo loginctl enable-linger \"$(id -un)\"`.");
+        : bad(canLinger ? "warn" : "fail", "this user's programs end at log-out", "Workspaces would stop when this user logs out. Run `sudo loginctl enable-linger \"$(id -un)\"`.");
+
+/** Containers get the numbers of their users with `--userns=keep-id:uid=…`, also the one for what a machine lends. */
+const isTooOld = ({ version }: Needs) => version !== "" && isNewer("4.3.0", version);
 
 /** Without these, `setup` cannot do its work. */
 export const judgeBase = (needs: Needs): ReadonlyArray<Finding> => [
   needs.answers
-    ? ok(needs.engine)
+    ? isTooOld(needs)
+      ? bad("fail", `Podman ${needs.version} is too old`, "roamspace needs Podman 4.3 or newer. That comes with a newer version of your Linux. On Ubuntu 22.04, update Ubuntu to 24.04 with `sudo do-release-upgrade`.")
+      : ok(needs.engine)
     : needs.isInstalled
       ? bad("fail", `${needs.engine} does not answer`, `No workspace can start. See what \`${needs.engine.toLowerCase()} info\` says.`)
       : bad("fail", `no ${needs.engine}`, "Run `sudo apt-get install -y podman crun`."),
@@ -88,7 +98,7 @@ export const judgeBase = (needs: Needs): ReadonlyArray<Finding> => [
 export const judgeWorkspaces = (needs: Needs): ReadonlyArray<Finding> => [
   needs.isRoot
     ? bad("fail", "root", "Workspaces cannot run as root. Log in as an ordinary user. As root, this machine can only lend.")
-    : !needs.answers
+    : !needs.answers || isTooOld(needs)
       ? undefined
       : needs.engine === "Podman"
         ? ok("Podman, for workspaces")
