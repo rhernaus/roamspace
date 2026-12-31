@@ -2045,6 +2045,11 @@ it("keeps all output of a failed command whose output goes into a pipe, and name
   assert.match(failed.out, /^wrong\naway: ran on one for \d+ s, exit code 3\. That is from the command itself\. All its output is in \S+\.\ncode 3\n$/u);
   assert.include(failed.out, `All its output is in ${file}.\n`);
   assert.include(fs.readFileSync(file!, "utf8"), `${numbers}wrong\n`);
+  // `workspace-secret` hides a key in what comes out here, and that file would have it.
+  const secret = spawnSync("bash", ["-c", '"$0" "$1" "exit 3" 2>&1 | cat', process.execPath, AWAY], { cwd: home, env: { ...env, WORKSPACE_SECRET: "1" }, encoding: "utf8" });
+  assert.include(secret.stdout, "exit code 3");
+  assert.notInclude(secret.stdout, "All its output");
+  assert.deepStrictEqual(kept(), [file]);
   // Not if it worked. What is a day old goes too.
   fs.utimesSync(file!, 0, 0);
   const worked = piped("head -c 5000000 /dev/zero; echo fine >&2", "| cat");

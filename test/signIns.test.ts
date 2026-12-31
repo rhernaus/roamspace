@@ -172,7 +172,7 @@ it.live("gives a key to one command, and hides it in what that prints", () =>
     const { ask, secrets } = make();
     const run = yield* workspace(ask, "workspace-secret");
     const key = "sk_test_51MadeUpKey/+x";
-    const json = JSON.stringify({ type: "service_account", private_key: "-----BEGIN MADE UP-----\nQUJDREVGR0hJSktMTU5PUFFS\n-----END MADE UP-----" }, null, 2);
+    const json = JSON.stringify({ type: "service_account", client_email: "deploy-bot@my-project-1234.iam.gserviceaccount.com", token_uri: "https://oauth2.googleapis.com/token", private_key: "-----BEGIN MADE UP-----\nQUJDREVGR0hJSktMTU5PUFFSU1RVVldYWVo\nMDEyMzQ1Njc4OWFiY2RlZmdoaWprbG1ub3A\n-----END MADE UP-----" }, null, 2);
     fs.writeFileSync(path.join(root, "card"), `${key}\n`);
     assert.strictEqual(yield* run("--save", "stripe", "--env", "STRIPE_API_KEY", "--value", path.join(root, "card")), "0 Saved. A command gets it in STRIPE_API_KEY with: workspace-secret stripe -- <command>");
     assert.isFalse(fs.existsSync(path.join(root, "card")));
@@ -187,7 +187,11 @@ it.live("gives a key to one command, and hides it in what that prints", () =>
     // Two at once, and one is a file, which is gone afterwards.
     const both = yield* run("stripe,cloud", "--", "bash", "-c", 'stat -c %a "$CLOUD_FILE"; wc -c < "$CLOUD_FILE"; cat "$CLOUD_FILE"; echo; echo "at $CLOUD_FILE"; echo ${#STRIPE_API_KEY}');
     assert.include(both, `0 600\n${json.length}\n`);
-    assert.notInclude(both, "QUJD");
+    for (const part of ["QUJD", "MDEy"]) assert.notInclude(both, part);
+    // It is still JSON, and says which account this is.
+    const { private_key: _, ...rest } = JSON.parse(json);
+    assert.deepInclude(JSON.parse(both.slice(both.indexOf("{"), both.indexOf("}") + 1)), rest);
+    assert.notMatch(yield* run("cloud", "--", "node", "-p", "JSON.parse(require('fs').readFileSync(process.env.CLOUD_FILE)).private_key"), /QUJD|MDEy/u);
     assert.include(both, "\n22");
     assert.isFalse(fs.existsSync(/^at (.*)$/mu.exec(both)![1]!));
     // The answer stays in that folder for some minutes.

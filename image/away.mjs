@@ -1509,7 +1509,7 @@ const runCommand = async (args) => {
   };
   note({ at: `on ${place}` });
   // For a filter behind this one, such as `| tail`. When it is old, `tidy` removes it.
-  let output = fs.fstatSync(1).isFIFO() ? path.join(WORK, `output-${id.slice(0, 8)}.log`) : undefined;
+  let output = fs.fstatSync(1).isFIFO() && process.env.WORKSPACE_SECRET === undefined ? path.join(WORK, `output-${id.slice(0, 8)}.log`) : undefined;
   let { code, stopped, whole } = await runThere(input, output);
   if (stopped) return conclude("unknown", { code });
   if (code !== 0) {

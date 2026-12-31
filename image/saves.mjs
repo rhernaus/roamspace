@@ -322,13 +322,14 @@ const secret = async (args) => {
   if (names === undefined || more !== undefined || command === undefined) throw new Failure(USAGE);
   const key = randomBytes(32).toString("hex");
   const { sealed } = await ask({ ask: "secret-use", names: names.split(","), key }, "Still busy.");
-  const env = { ...process.env };
+  // With that, `away` keeps no output of its own, which would not go through the filter.
+  const env = { ...process.env, WORKSPACE_SECRET: "1" };
   const words = new Set();
   let folder;
   for (const { env: name, value, file } of opened(key, sealed)) {
     env[name] = value;
-    // Of a file, programs print lines, such as those of a key.
-    for (const one of file ? value.split(/\r?\n/u).flatMap((line) => [line.trim(), ...line.matchAll(/"([^"]{20,})"/gu).map(([, text]) => text)]).filter((line) => line.length >= 20) : [value])
+    // In a file, what can be a key: its lines, also those in JSON. The rest, such as the name of an account, has to stay readable.
+    for (const one of file ? value.replaceAll("\\n", "\n").match(/[A-Za-z0-9+/_-]{26,}/gu) ?? [] : [value])
       if (one.length >= LEAST) for (const form of [one, Buffer.from(one).toString("base64").replace(/=+$/u, ""), encodeURIComponent(one)]) words.add(form);
     if (!file) continue;
     folder ??= fs.mkdtempSync("/dev/shm/workspace-secret-");
