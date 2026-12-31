@@ -903,7 +903,11 @@ const make = Effect.fn("WorkspaceHost.make")(function* (options: {
             if (container === "paused") yield* containers.unpause(lease.id);
             let ready: string | undefined;
             if (container === "paused" || container === "running") {
-              const image = record.image === stored.record.image ? undefined : record.image;
+              // Also if the record names it already, but the switch to it was cut off, such as by a lost connection.
+              const isOther =
+                record.image !== stored.record.image ||
+                (input.image !== undefined && (yield* containers.canRestartT3(lease.id)) && !(yield* containers.hasT3Of({ id: lease.id, name }, record.image)));
+              const image = isOther ? record.image : undefined;
               const isWhole =
                 input.restart === true ||
                 record.docker !== (stored.record.docker !== false) ||

@@ -95,7 +95,7 @@ const withImage = () => {
       }
     }
     if (args.startsWith("ps ")) return `roamspace-one\t${now.state}`;
-    if (args.startsWith("inspect ")) return args.includes("Labels") ? `${now.needs}\t${now.mounted}` : now.mounted;
+    if (args.startsWith("inspect ")) return args.includes("Labels") ? `needs\t${now.needs}\t${now.mounted}` : now.mounted;
     return "";
   };
   return { now, answer };
@@ -206,7 +206,7 @@ it.live("only T3 Code restarts, from another folder if it is another one, and th
       if (args.startsWith("image inspect --format")) return now.env;
       if (args.startsWith("create ")) return "made";
       if (args.startsWith("cp made:")) return (NodeFS.mkdirSync(args.split(" ").at(-1)!), "");
-      if (args.startsWith("inspect ")) return `${now.made} ${mounted}`.trim();
+      if (args.startsWith("inspect ")) return `needs\t${now.made}\t${mounted}`;
       if (args.startsWith("ps ")) return `roamspace-one\t${now.state}`;
       if (args.startsWith("logs ")) return "a newer database";
       if (args.startsWith("kill ")) {
@@ -234,11 +234,18 @@ it.live("only T3 Code restarts, from another folder if it is another one, and th
     assert.deepStrictEqual([yield* can("own:2"), yield* can("own:3")], [true, false], "a container keeps its variables");
 
     NodeFS.writeFileSync(runtime, "old");
+    const has = Effect.fnUntraced(function* (image: string) {
+      let is: boolean | undefined;
+      yield* use(answer, (containers) => Effect.map(containers.hasT3Of(spec, image), (found) => void (is = found)));
+      return is;
+    });
+    assert.isFalse(yield* has("own:2"));
     const ran = yield* use(answer, (containers) => containers.restartT3(spec));
     assert.deepStrictEqual([ran, NodeFS.existsSync(told)], [["kill --signal=HUP roamspace-one"], false]);
     yield* use(answer, (containers) => containers.restartT3(spec, "own:2"));
     const folder = read(told).trim();
     assert.strictEqual(read(`${root}/programs/${folder}/image`), "own:2");
+    assert.deepStrictEqual([yield* has("own:2"), yield* has("own:3")], [true, false]);
     now.starts = false;
     yield* use(answer, (containers) =>
       Effect.map(Effect.flip(containers.restartT3(spec)), ({ message }) => assert.include(message, "could not restart T3 Code: it stopped during startup. a newer database")).pipe(Effect.orDie),

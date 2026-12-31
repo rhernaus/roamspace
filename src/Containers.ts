@@ -138,7 +138,9 @@ export class WorkspaceContainers extends Context.Service<
      * container of 0.27.0 or older, which ends with T3 Code, and not if that image has other variables.
      */
     readonly canRestartT3: (id: string, image?: string) => Effect.Effect<boolean, ContainerError>;
-    /** Does that, and returns once it serves requests. */
+    /** Whether T3 Code in it comes from `image`. Not yet if something cut off the switch to it. */
+    readonly hasT3Of: (spec: Pick<ContainerSpec, "id" | "name">, image: string) => Effect.Effect<boolean, ContainerError>;
+    /** Restarts it, and returns once it serves requests. */
     readonly restartT3: (spec: Pick<ContainerSpec, "id" | "name" | "directory">, image?: string) => Effect.Effect<void, ContainerError>;
     /** What a workspace with `devices` gets on this machine. */
     readonly devices: Effect.Effect<Devices, ContainerError>;
@@ -389,12 +391,18 @@ const make = Effect.fn("WorkspaceContainers.make")(function* (options: Container
     return { workspace, helper };
   });
   const status = (id: string) => Effect.map(both(id), ({ workspace }) => workspace);
+  /** The number that it was made for, empty for one of 0.27.0 or older, and its folder with programs. */
+  const madeWith = Effect.fn("WorkspaceContainers.madeWith")(function* (id: string) {
+    // The first word is there because an answer that begins with nothing loses that.
+    const format = `needs\t{{index .Config.Labels "${NEEDS_LABEL}"}}\t{{range .Mounts}}{{if eq .Destination "${PROGRAMS}"}}{{.Source}}{{end}}{{end}}`;
+    const [, needs = "", programs = ""] = (yield* call("look at the workspace's container", ["inspect", "--format", format, containerName(id)])).split("\t");
+    return { needs, programs };
+  });
   const isOutdated = Effect.fn("WorkspaceContainers.isOutdated")(function* (id: string) {
     if (!["running", "paused"].includes(yield* status(id))) return false;
-    const format = `{{index .Config.Labels "${NEEDS_LABEL}"}}\t{{range .Mounts}}{{if eq .Destination "${PROGRAMS}"}}{{.Source}}{{end}}{{end}}`;
-    const [needs, folder] = (yield* call("look at the workspace's container", ["inspect", "--format", format, containerName(id)])).split("\t");
+    const { needs, programs } = yield* madeWith(id);
     // On a full disk, `refresh` can have failed.
-    return needs !== `${NEEDS}` || !(yield* hasNewest(folder!));
+    return needs !== `${NEEDS}` || !(yield* hasNewest(programs));
   });
 
   const unpause = Effect.fn("WorkspaceContainers.unpause")(function* (id: string) {
@@ -735,12 +743,15 @@ const make = Effect.fn("WorkspaceContainers.make")(function* (options: Container
   });
 
   const canRestartT3 = Effect.fn("WorkspaceContainers.canRestartT3")(function* (id: string, image?: string) {
-    const format = `{{index .Config.Labels "${NEEDS_LABEL}"}} {{range .Mounts}}{{if eq .Destination "${PROGRAMS}"}}{{.Source}}{{end}}{{end}}`;
-    const [, needs, mounted] = /^(\d+) (.*)$/u.exec(yield* call("look at the workspace's container", ["inspect", "--format", format, containerName(id)])) ?? [];
-    if (needs === undefined || image === undefined) return needs !== undefined;
+    const { needs, programs } = yield* madeWith(id);
+    if (needs === "" || image === undefined) return needs !== "";
     const env = (folder: string) => Effect.option(fs.readFileString(path.join(folder, "env")));
-    const [now, next] = [yield* env(mounted!), yield* env(programsOf(image))];
+    const [now, next] = [yield* env(programs), yield* env(programsOf(image))];
     return now._tag === "Some" && next._tag === "Some" && now.value === next.value;
+  });
+  const hasT3Of = Effect.fn("WorkspaceContainers.hasT3Of")(function* ({ id, name }: Pick<ContainerSpec, "id" | "name">, image: string) {
+    const told = yield* Effect.orElseSucceed(fs.readFileString(path.join(options.asks.folders(name).out, "t3")), () => "");
+    return (told.trim() || path.basename((yield* madeWith(id)).programs)) === path.basename(programsOf(image));
   });
   const restartT3: WorkspaceContainers["Service"]["restartT3"] = Effect.fn("WorkspaceContainers.restartT3")(function* ({ id, name, directory }, image) {
     const operation = "restart T3 Code";
@@ -1119,6 +1130,7 @@ const make = Effect.fn("WorkspaceContainers.make")(function* (options: Container
     prepareDocker,
     launch,
     canRestartT3,
+    hasT3Of,
     restartT3,
     devices,
     attachDocker,

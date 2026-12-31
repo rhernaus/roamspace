@@ -33,7 +33,7 @@ const makeWorld = Effect.gen(function* () {
   const directory = yield* fs.makeTempDirectoryScoped();
   const objects = new Map<string, WorkspaceRecords.StoredRecord>();
   const snapshots = new Map<string, { workspace: string; work: string; whole?: boolean; note?: string | undefined }>();
-  const containers = new Map<string, { directory: string; status: "running" | "paused"; devices?: boolean | undefined; timeZone?: string | undefined }>();
+  const containers = new Map<string, { directory: string; status: "running" | "paused"; devices?: boolean | undefined; timeZone?: string | undefined; t3?: string }>();
   let backups = 0;
   let messageDuringStop = false;
   let size = 1;
@@ -207,15 +207,16 @@ const makeWorld = Effect.gen(function* () {
               if ((yield* readWork(spec.directory)).includes("broken"))
                 return yield* Effect.fail(new WorkspaceContainers.ContainerError({ operation: "start the workspace", detail: "it is broken" }));
               yield* Effect.orDie(fs.makeDirectory(path.join(spec.directory, "state/t3"), { recursive: true }));
-              containers.set(spec.id, { directory: spec.directory, status: "running", devices: spec.devices, timeZone: spec.timeZone });
+              containers.set(spec.id, { directory: spec.directory, status: "running", devices: spec.devices, timeZone: spec.timeZone, t3: spec.image });
             }),
           ),
+        hasT3Of: ({ id }, image) => engine(Effect.sync(() => containers.get(id)?.t3 === image)),
         canRestartT3: (_id, image) => engine(Effect.sync(() => !isOld && image !== "with:variables")),
         restartT3: (spec, image) =>
           engine(
             Effect.suspend(() => {
               restartedT3.push(image);
-              if (image !== "broken:1") return Effect.void;
+              if (image !== "broken:1") return Effect.sync(() => void Object.assign(containers.get(spec.id)!, image === undefined ? {} : { t3: image }));
               // It ends with the container.
               containers.delete(spec.id);
               return Effect.fail(new WorkspaceContainers.ContainerError({ operation: "restart T3 Code", detail: "it stopped during startup" }));
@@ -1390,6 +1391,12 @@ it.effect("only T3 Code restarts, also with another one, and all else goes on, w
         yield* goesOn("another one");
         assert.include([image, "image:2"], world.objects.get(NAME)!.record.image);
         if (!crashed) assert.deepStrictEqual([world.restartedT3, world.objects.get(NAME)!.record.image], [["image:2"], "image:2"]);
+        // Asking again ends with the new one, wherever it was cut off, and does nothing if it is there already.
+        yield* a.start({ image: "image:2" });
+        assert.deepStrictEqual([container!.t3, world.objects.get(NAME)!.record.image], ["image:2", "image:2"]);
+        const times = world.restartedT3.length;
+        assert.deepStrictEqual(yield* a.start({ image: "image:2" }), { continuedFrom: null });
+        assert.lengthOf(world.restartedT3, times);
         assert.deepStrictEqual(yield* a.start({ onlyT3: true }), { continuedFrom: null, onlyT3: true });
         assert.isUndefined(world.restartedT3.at(-1), "the one that it has");
         yield* a.save;

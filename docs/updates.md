@@ -33,7 +33,7 @@ What happens then:
 4. **A workspace restarts only if this version needs that,** which is rare, as soon as no agent in it is busy. Until then, it keeps all of its older
    version. If none has to, the command says so.
 
-**Is there a new image too?** Each machine makes it in the background, which can take minutes. A workspace gets the newer programs in it, such as
+**Is there a new image too?** Each machine makes it in the background for the workspaces that run there, which can take minutes. A workspace gets the newer programs in it, such as
 Tailscale, at its next start, whenever that is. It works with the older ones until then.
 
 The command tells how it goes. With Ctrl-C you only stop looking, and `roamspace status` shows how far it is. A second run does no harm: it
