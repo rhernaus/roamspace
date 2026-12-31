@@ -910,7 +910,7 @@ const make = Effect.fn("WorkspaceHost.make")(function* (options: {
                 record.devices !== (stored.record.devices === true) ||
                 record.timeZone !== stored.record.timeZone;
               if (!isWhole && image === undefined && input.onlyT3 !== true) return { continuedFrom: null };
-              if (isWhole || image !== undefined) yield* prepare(record.image);
+              if (image !== undefined) yield* prepare(image);
               if (!isWhole && (yield* containers.canRestartT3(lease.id, image))) {
                 yield* input.interrupt === true ? mustNotAsk(name, lease) : Effect.asVoid(mustBeIdle(name, lease, CONTINUES, true));
                 // The claim and its number stay, because it is the same start for all else, such as a relay.
@@ -919,6 +919,7 @@ const make = Effect.fn("WorkspaceHost.make")(function* (options: {
                 yield* containers.restartT3(specOf(name, lease, record), image);
                 return { continuedFrom: null, onlyT3: true };
               }
+              yield* prepare(record.image);
               // Most of the work, while the workspace still runs.
               if (lease.current!.disk !== true) ready = yield* furnish(name, lease, record.image);
               yield* (
