@@ -19,6 +19,7 @@ import { makeApprovals } from "../src/approvals.ts";
 import type { Answer } from "../src/asks.ts";
 import { type AllSaid, FAILS, type Said } from "../src/machines.ts";
 import * as ProcessRunner from "../src/ProcessRunner.ts";
+import type { Busy } from "../src/Host.ts";
 import type { Asked } from "../src/restarts.ts";
 import type { Said as Message } from "../src/t3.ts";
 import { answerUpdate, makeWanted, updateOthers, type UpdatePorts, type Wanted } from "../src/updates.ts";
@@ -144,7 +145,7 @@ const service = (wanted: Wanted | null) => {
   write("storage.json", JSON.stringify({ endpoint: "https://s3.example.com", bucket: "b", prefix: "p", region: "auto", accessKeyId: "id", secretAccessKey: "secret" }));
   for (const name of ["demo", "fresh"]) NodeFS.mkdirSync(NodePath.join(home, "workspaces", name), { recursive: true });
   const [commands, started]: [string[], string[]] = [[], []];
-  const now = { fails: false, by: { demo: "", fresh: packageJson.version } as Record<string, string> };
+  const now = { fails: false, busy: null as Busy | null, by: { demo: "", fresh: packageJson.version } as Record<string, string> };
   stand.host = {
     local: Effect.succeed(["demo", "fresh"]),
     status: (name: string) => Effect.succeed({ name, owned: true, container: "running", kept: [], old: [], record: { workspace: name, state: "active", epoch: 4, image: "own:1", machine: "here", savedAt: new Date(8.64e15).toISOString() } }),
@@ -155,7 +156,7 @@ const service = (wanted: Wanted | null) => {
     save: () => Effect.succeed({ id: "a".repeat(64), at: 0 }),
     shareImage: () => Effect.succeed("nothing to do"),
     prepare: () => Effect.void,
-    busy: () => Effect.succeed(null),
+    busy: () => Effect.sync(() => now.busy),
     start: ({ name }: { name: string }) =>
       Effect.suspend(() => {
         started.push(name);
@@ -233,6 +234,53 @@ it.effect("with the wanted version, a machine restarts what an older one started
       }),
     );
     assert.deepStrictEqual(release.installed, []);
+  }),
+);
+
+it.effect("the other machines hear in numbers what a restart waits for, and not each time that an agent starts or ends", () =>
+  Effect.gen(function* () {
+    const { objects, mine, during, now, started } = service({ version: packageJson.version, restart: true, at: 1 });
+    const says = () => mine()?.waits[0]?.what;
+    const isBusy = (brief: string) => void (now.busy = { text: `${brief} ("Fix the login").`, brief });
+    isBusy("1 thread is at work");
+    yield* during(
+      Effect.gen(function* () {
+        yield* until(() => says() === "It restarts once no agent is busy. Now 1 thread is at work");
+        const { at } = mine()!;
+        isBusy("2 threads are at work");
+        yield* TestClock.adjust("3 minutes");
+        assert.strictEqual(mine()!.at, at);
+        isBusy("1 thread waits for your answer, and 1 is at work");
+        yield* until(() => says() === "It restarts once no agent is busy. Now 1 thread waits for your answer, and 1 is at work");
+        assert.isBelow(mine()!.at - at, 9 * MINUTE);
+        assert.notInclude([...objects.values()].join(""), "Fix the login");
+        // Whoever looks at the update hears that this one did not restart.
+        NodeFS.writeFileSync(NodePath.join(home, "workspaces/demo/restart.json"), JSON.stringify({ epoch: 4, by: "update", at: 1, cancelled: true }));
+        yield* until(() => mine()!.update!.left.length === 0);
+        assert.deepStrictEqual([mine()!.update!.failed, mine()!.waits, started], [["demo"], [], []]);
+      }),
+    );
+  }),
+);
+
+it.effect("in a workspace, status names the threads of that workspace, and only counts those of others", () =>
+  Effect.gen(function* () {
+    const { during, now } = service(null);
+    const host = stand.host as Record<string, unknown>;
+    host.all = Effect.map(Effect.all(["demo", "fresh"].map(host.status as (name: string) => Effect.Effect<object>)), (workspaces) => ({ workspaces, missing: null }));
+    now.busy = { text: '1 thread is at work ("Fix the login").', brief: "1 thread is at work" };
+    for (const name of ["demo", "fresh"]) NodeFS.writeFileSync(NodePath.join(home, "workspaces", name, "restart.json"), JSON.stringify({ epoch: 4, by: "agent", waits: now.busy.text, brief: now.busy.brief }));
+    for (const side of ["in", "out"]) NodeFS.mkdirSync(NodePath.join(home, "asks/demo", side), { recursive: true });
+    const id = "00000000-0000-4000-8000-000000000001";
+    const reply = NodePath.join(home, `asks/demo/out/${id}.json`);
+    const answer = () => (NodeFS.existsSync(reply) ? JSON.parse(NodeFS.readFileSync(reply, "utf8")) : undefined);
+    yield* during(
+      Effect.gen(function* () {
+        NodeFS.writeFileSync(NodePath.join(home, `asks/demo/in/${id}.json`), JSON.stringify({ at: yield* Clock.currentTimeMillis, ask: "overview" }));
+        yield* until(() => answer()?.text !== undefined);
+      }),
+    );
+    assert.match(answer().text, /^demo: .*\n {2}last save: .*\n {2}It restarts once no agent is busy\. Now: 1 thread is at work \("Fix the login"\)\.\nfresh: .*\n {2}last save: .*\n {2}It restarts once no agent is busy\. Now 1 thread is at work\.\n/u);
   }),
 );
 

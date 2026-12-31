@@ -356,6 +356,11 @@ const makeWorld = Effect.gen(function* () {
           }),
         asking: () => Effect.sync(() => asking),
         awaited: () => Effect.sync(() => awaited),
+        work: () =>
+          Effect.sync(() => {
+            const [asks, works, awaits] = [Math.min(asking, busy), Math.max(busy - asking, 0), awaited].map((count) => Array.from({ length: count }, (_, i) => `Title ${i + 1}`)) as [string[], string[], string[]];
+            return { asks, works, awaits };
+          }),
         chat: () => Effect.succeed([]),
         check: () => Effect.void,
         protect: (parent, how) => Effect.sync(() => void (how === "open" ? open.add(parent) : open.delete(parent))),
@@ -1091,7 +1096,7 @@ it.effect.each(["old", "new"])("an %s workspace that died during a turn can be r
     if (kind === "old") yield* a.age;
     world.setBusy(1);
     // While it runs, that turn counts.
-    assert.include((yield* Effect.flip(a.release)).message, "A turn in demo");
+    assert.include((yield* Effect.flip(a.release)).message, "demo is busy. 1 thread is at work");
     world.containers.clear();
     world.makeUnable("run");
     assert.include((yield* Effect.flip(a.supervise)).message, "Podman");
@@ -1317,7 +1322,7 @@ it.effect("a busy workspace restarts only if the user says so, and never if an a
         const claim = () => world.objects.get(NAME)!.record.claim;
         const first = claim();
         world.setBusy(1);
-        assert.include((yield* Effect.flip(a.start({ restart: true }))).message, "--interrupt");
+        assert.include((yield* Effect.flip(a.start({ restart: true }))).message, 'demo is busy. 1 thread is at work ("Title 1"). Finish or stop that first. Or add --wait: this then happens as soon as no agent is busy. Or add --interrupt');
         // Nowhere else, because there it could not go on.
         assert.notInclude((yield* Effect.flip(a.release)).message, "--interrupt");
         world.setAsking(1);
@@ -1358,7 +1363,8 @@ it.effect("a job counts as work, and after it a restart or release that breaks o
           assert.strictEqual(refused._tag === "WorkspaceRefusedError" && refused.reason, "busy");
           assert.include(refused.message, "The job convert in demo is running. Let it finish, or stop it first: `roamspace exec demo -- systemctl --user stop convert`. Or add --wait");
           assert.strictEqual(refused.message.includes("--interrupt"), what === "restart");
-          assert.isTrue(refused.message.startsWith((yield* a.busy)!));
+          assert.isTrue(refused.message.startsWith(`demo is busy. ${(yield* a.busy)!.text}`));
+          assert.strictEqual((yield* a.busy)!.brief, "1 job runs");
           assert.lengthOf(yield* a.running, 1, label);
           // The user can still cut it off.
           if (what === "restart") yield* a.start({ restart: true, interrupt: true });
@@ -1367,7 +1373,7 @@ it.effect("a job counts as work, and after it a restart or release that breaks o
           // T3 Code would wake that agent, but not after a restart.
           world.setAwaited(1);
           const waits = yield* Effect.flip(act);
-          assert.include(waits.message, "An agent in demo waits for something that it runs in the background, such as a test. Let that finish, or stop it in its thread first. Or add --wait");
+          assert.include(waits.message, 'demo is busy. 1 thread waits for its work in the background ("Title 1"). Finish or stop that first. Or add --wait');
           world.setAwaited(0);
           const crashed = yield* world.crashing(at, when, act);
           yield* a.supervise;
@@ -1381,6 +1387,15 @@ it.effect("a job counts as work, and after it a restart or release that breaks o
     ),
   ).pipe(Effect.asVoid, provide),
 );
+
+it("names what holds up a restart, those that wait for the user first, and in numbers only for the storage", () => {
+  const work = { asks: ["Fix the login"], works: ["Update the docs", "Run the tests"], awaits: [] };
+  assert.strictEqual(WorkspaceHost.describeWork(work, true), '1 thread waits for your answer ("Fix the login"), and 2 are at work ("Update the docs", "Run the tests")');
+  assert.strictEqual(WorkspaceHost.describeWork(work, false), "1 thread waits for your answer, and 2 are at work");
+  const many = { asks: ["a", "b"], works: ["c", "", "d", "e", "f", "g", "h"], awaits: ["i"] };
+  assert.strictEqual(WorkspaceHost.describeWork(many, true), '2 threads wait for your answer ("a", "b"), 7 are at work ("c", "d", "e", and 4 more), and 1 waits for its work in the background ("i")');
+  assert.strictEqual(WorkspaceHost.describeWork({ asks: [], works: [""], awaits: [] }, true), "1 thread is at work");
+});
 
 type World = Effect.Success<typeof makeWorld>;
 /** The last save with exactly this work. */

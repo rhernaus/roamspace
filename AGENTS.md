@@ -7,7 +7,7 @@ containers or disks**, and only count them as skipped. GitHub runs all but D for
 | --- | --- | --- |
 | `src/cli.ts` | The commands: `test/cli.test.ts`. `test/docs.test.ts` compares them with the docs | |
 | `src/Machine.ts` | Setup, and the service: `test/service.test.ts` | A |
-| `src/machines.ts` | What each machine tells the others, and `roamspace status` in a workspace: `test/machines.test.ts`. The storage does not encrypt it, so only names and the sentences in `SAYS` go in it | A |
+| `src/machines.ts` | What each machine tells the others, and `roamspace status` in a workspace: `test/machines.test.ts`. The storage does not encrypt it, so only names, numbers and the sentences in `SAYS` go in it | A |
 | `src/update.ts`, `src/updates.ts` | One update of all machines, also from the chat: `test/updates.test.ts`. The object `update` has to stay readable for every older and newer version, so only add to it | A |
 | `src/restarts.ts` | What waits until no agent is busy, and the restarts that the service does by itself: `test/restarts.test.ts` | A |
 | `src/Host.ts` | Who owns a workspace. Start, save, move, delete: `test/Host.test.ts` | A |

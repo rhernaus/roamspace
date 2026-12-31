@@ -17,7 +17,7 @@ import { movedTo, sayMoved } from "./copying.ts";
 import * as WorkspaceRecords from "./Records.ts";
 import * as WorkspaceSaves from "./Saves.ts";
 import { stepOrLog } from "./steps.ts";
-import type { Said } from "./t3.ts";
+import type { Said, Work } from "./t3.ts";
 import type { Keep } from "./thinning.ts";
 
 const Claim = Schema.Struct({
@@ -184,6 +184,32 @@ export interface WorkspaceWork extends WorkspaceContents.WorkspaceRuns {
   readonly awaited: number;
 }
 
+/** What holds up a stop. */
+export interface Busy {
+  /** With the titles of the threads, or with how to stop a job. */
+  readonly text: string;
+  /** Only how many, for the storage. */
+  readonly brief: string;
+}
+const MOST_TITLES = 3;
+/** Those that wait for the user come first: they can wait forever. */
+export const describeWork = (work: Work, hasTitles: boolean): string =>
+  (
+    [
+      [work.asks, "waits for your answer", "wait for your answer"],
+      [work.works, "is at work", "are at work"],
+      [work.awaits, "waits for its work in the background", "wait for their work in the background"],
+    ] as const
+  )
+    .filter(([titles]) => titles.length > 0)
+    .map(([titles, one, more], i, all) => {
+      const shown = hasTitles ? titles.filter((title) => title !== "").slice(0, MOST_TITLES) : [];
+      const names = [...shown.map((title) => `"${title}"`), ...(shown.length < titles.length ? [`and ${titles.length - shown.length} more`] : [])];
+      const what = i > 0 ? "" : titles.length === 1 ? "thread " : "threads ";
+      return `${i > 0 && i === all.length - 1 ? "and " : ""}${titles.length} ${what}${titles.length === 1 ? one : more}${shown.length === 0 ? "" : ` (${names.join(", ")})`}`;
+    })
+    .join(", ");
+
 export interface WorkspaceStatus {
   readonly name: string;
   readonly phase: Lease["phase"];
@@ -295,8 +321,8 @@ export class WorkspaceHost extends Context.Service<
     readonly removeCopies: (name: string, planned: ReadonlyArray<OldCopy>) => Effect.Effect<void, WorkspaceHostError>;
     /** One supervision step. Safe to repeat after any interruption. */
     readonly supervise: (name: string) => Effect.Effect<SupervisedState, WorkspaceHostError>;
-    /** What an agent does here that a stop would cut short, and how to end it. Null if there is nothing. */
-    readonly busy: (name: string) => Effect.Effect<string | null, WorkspaceHostError>;
+    /** What agents do here that a stop would cut short. Null if there is nothing. Without the turn that runs in the thread `but`. */
+    readonly busy: (name: string, but?: string) => Effect.Effect<Busy | null, WorkspaceHostError>;
     readonly runs: (
       name: string,
     ) => Effect.Effect<WorkspaceWork, WorkspaceHostError>;
@@ -677,21 +703,32 @@ const make = Effect.fn("WorkspaceHost.make")(function* (options: {
     yield* containers.erase(directory);
   });
 
-  const workIn = Effect.fn("WorkspaceHost.workIn")(function* (name: string, lease: Lease) {
-    const runs = yield* contents.runs(homeDir(name, lease.current!));
-    if (runs.busy > 0) return { runs, busy: { with: "turn" as const, text: `A turn in ${name} is running or waiting for you. Finish or stop it first.` } };
-    if ((yield* contents.awaited(homeDir(name, lease.current!))) > 0)
-      return { runs, busy: { with: "job" as const, text: `An agent in ${name} waits for something that it runs in the background, such as a test. Let that finish, or stop it in its thread first.` } };
+  const workIn = Effect.fn("WorkspaceHost.workIn")(function* (name: string, lease: Lease, but?: string) {
+    const directory = homeDir(name, lease.current!);
+    const runs = yield* contents.runs(directory);
+    const work = yield* contents.work(directory, but);
+    if (work.asks.length + work.works.length + work.awaits.length > 0)
+      return {
+        runs,
+        busy: {
+          with: work.asks.length + work.works.length > 0 ? ("turn" as const) : ("job" as const),
+          text: `${describeWork(work, true)}.`,
+          brief: describeWork(work, false),
+          how: " Finish or stop that first.",
+        },
+      };
     const jobs = yield* containers.jobs(lease.id);
     if (jobs.length === 0) return { runs, busy: null };
-    const [what, it] = jobs.length === 1 ? ["job", "is running. Let it finish, or stop it"] : ["jobs", "are running. Let them finish, or stop them"];
-    return { runs, busy: { with: "job" as const, text: `The ${what} ${jobs.join(", ")} in ${name} ${it} first: \`roamspace exec ${name} -- systemctl --user stop ${jobs.join(" ")}\`.` } };
+    const [what, it, brief] = jobs.length === 1 ? ["job", "is running. Let it finish, or stop it", "1 job runs"] : ["jobs", "are running. Let them finish, or stop them", `${jobs.length} jobs run`];
+    const text = `The ${what} ${jobs.join(", ")} in ${name} ${it} first: \`roamspace exec ${name} -- systemctl --user stop ${jobs.join(" ")}\`.`;
+    return { runs, busy: { with: "job" as const, text, brief, how: "" } };
   });
-  const busy: WorkspaceHost["Service"]["busy"] = Effect.fn("WorkspaceHost.busy")(function* (name) {
+  const busy: WorkspaceHost["Service"]["busy"] = Effect.fn("WorkspaceHost.busy")(function* (name, but) {
     const lease = yield* readLease(name);
     // What a dead container left behind never ends by itself.
     if (lease?.phase !== "running" || lease.current === null || (yield* containers.status(lease.id)) !== "running") return null;
-    return (yield* workIn(name, lease)).busy?.text ?? null;
+    const { busy } = yield* workIn(name, lease, but);
+    return busy === null ? null : { text: busy.text, brief: busy.brief };
   });
 
   /** What else someone can do, about a turn and about a job. */
@@ -699,7 +736,7 @@ const make = Effect.fn("WorkspaceHost.make")(function* (options: {
   const stopIdle = Effect.fn("WorkspaceHost.stopIdle")(function* (name: string, lease: Lease, hints: Hints = { turn: "", job: "" }) {
     const directory = homeDir(name, lease.current!);
     const { runs: before, busy } = yield* workIn(name, lease);
-    if (busy !== null) return yield* refuse("busy", `${busy.text}${hints[busy.with]}`);
+    if (busy !== null) return yield* refuse("busy", `${name} is busy. ${busy.text}${busy.how}${hints[busy.with]}`);
     yield* containers.stop(lease.id);
     const after = yield* contents.runs(directory);
     if (after.busy > 0 || after.total !== before.total)

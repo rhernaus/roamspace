@@ -1,7 +1,7 @@
 /**
  * What each of the owner's machines says of itself, in one object in the storage. So `roamspace status` on one of them knows about all.
- * The storage can be with a provider, and this is not encrypted. So it only has names, versions, times and the sentences in `SAYS`:
- * never a path or the message of an error.
+ * The storage can be with a provider, and this is not encrypted. So it only has names, versions, times, numbers and the sentences in `SAYS`:
+ * never a path, the message of an error or the title of a thread.
  */
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
@@ -26,6 +26,11 @@ export const SAYS = {
   extra: "Something is wrong with this extra machine",
   waits: "It restarts once no agent is busy",
 } as const;
+
+/** With how many threads hold it up, if that is known. */
+export const waitsNow = (brief: string | undefined) => `${SAYS.waits}${brief === undefined ? "" : `. Now ${brief}`}`;
+/** What of that is news for the other machines. Agents start and end all day, so how many they are is none. */
+export const newsIn = (what: string) => /your answer|at work|background|job/u.exec(what)?.[0];
 
 const Note = Schema.Struct({
   /** A workspace, or an extra machine. */

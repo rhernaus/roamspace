@@ -361,9 +361,21 @@ it.live("status here shows what waits and what is wrong as the others hear it, w
   Effect.gen(function* () {
     program("bin/podman", `case "$*" in ps*) printf 'roamspace-c\\trunning\\n' ;; esac`);
     const bucket = bucketOf(new Map([["/b/p/workspaces/demo.json", JSON.stringify(RECORD)]]));
-    put("home/workspaces/demo/restart.json", JSON.stringify({ epoch: 1, by: "update", waits: "An agent is busy." }));
+    const restart = (more: object) => put("home/workspaces/demo/restart.json", JSON.stringify({ epoch: 1, by: "update", at: 5, ...more }));
+    const text = '1 thread waits for your answer ("Fix the login").';
+    restart({ waits: text, brief: "1 thread waits for your answer" });
     const waits = yield* run(["status"], { bucket });
-    assert.include(waits, "\n  It restarts once no agent is busy.\n✓ All is well.");
+    assert.include(waits, `\n  It restarts once no agent is busy. Now: ${text}\n✓ All is well.`);
+    assert.strictEqual(yield* run(["restart", "demo", "--cancel"], { bucket }), "✓ demo does not restart by itself anymore.");
+    const back = yield* run(["status"], { bucket });
+    assert.include(back, "\n  Its restart was taken back, so it still runs what an older roamspace started. To restart it: roamspace restart demo --wait\n✓ All is well.");
+    assert.strictEqual(yield* run(["restart", "demo", "--cancel"], { bucket }), "No restart of demo waits.");
+    restart({ begun: true });
+    assert.strictEqual(yield* run(["restart", "demo", "--cancel"], { bucket }), "refused: The restart of demo has begun, so nobody can take it back.");
+    // Someone restarted it meanwhile, and the service did not look yet.
+    restart({ epoch: 0, waits: text });
+    assert.notInclude(yield* run(["status"], { bucket }), "It restarts once");
+    assert.include(yield* run(["restart", "demo", "--cancel", "--wait"], { bucket }), "refused: Use --cancel without");
     put("home/workspaces/demo/restart.json", JSON.stringify({ epoch: 1, by: "update", problem: "No room." }));
     const failed = yield* run(["status"], { bucket });
     assert.include(failed, "\n  problem: It did not restart by itself. No room. Solve that, and run: roamspace restart demo --wait\n✗ Not all is well. Look above at: demo.");
@@ -556,7 +568,7 @@ const quietAfter = (looks: number, acts: string[]) => {
   return {
     status: () => Effect.succeed({ name: "demo", owned: true, container: "running", record: RECORD }),
     prepare: () => Effect.sync(() => void acts.push("prepare")),
-    busy: () => Effect.sync(() => ((count += 1) > looks ? null : "A turn in demo is running.")),
+    busy: () => Effect.sync(() => ((count += 1) > looks ? null : { text: "A turn in demo is running.", brief: "" })),
     start: () => Effect.sync(() => (acts.push(`start after ${count}`), { continuedFrom: null })),
     release: () => Effect.sync(() => void acts.push(`release after ${count}`)),
     docker: () => Effect.succeed("ready"),

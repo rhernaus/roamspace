@@ -15,7 +15,7 @@ You run `roamspace` on a machine itself. Only `roamspace status` and `roamspace 
 | `roamspace create demo` | [Makes a workspace](guide.md#set-up-the-first-machine) | The one that will run it |
 | `roamspace connect demo` | [Gives it an address](guide.md#reach-a-workspace) for your devices | The one that has it |
 | `roamspace start demo` | Starts it, [changes its settings](guide.md#docker-in-a-workspace), or [takes it back to an older save](guide.md#go-back-to-an-older-save) | The one that has it, or will run it |
-| `roamspace restart demo` | [Stops it and starts it again](updates.md#restart-while-an-agent-is-busy) | Any that reaches the one that has it |
+| `roamspace restart demo` | [Stops it and starts it again](updates.md#restart-while-an-agent-is-busy), or takes back a restart that waits, with `--cancel` | Any that reaches the one that has it |
 | `roamspace move demo my-server` | [Moves it](guide.md#add-a-machine-move-a-workspace) | Any that reaches both |
 | `roamspace release demo` | [Saves and stops it](guide.md#add-a-machine-move-a-workspace), so that any machine can start it | The one that has it |
 | `roamspace save demo` | [Saves it now](guide.md#saves) | Any that reaches the one that has it |
@@ -45,5 +45,5 @@ Agents use these by themselves. You can too, in a T3 Code terminal of the worksp
 | `away pnpm test` | [Runs a command on another machine](guide.md#run-commands-on-other-machines) |
 | `workspace-restore notes.md` | [Puts a file or folder back](guide.md#get-a-file-or-folder-back) from a save |
 | `workspace-save` | [Makes a save now](guide.md#get-a-file-or-folder-back) |
-| `workspace-restart` | [Restarts the workspace](guide.md#automatic-updates) once no agent is busy |
+| `workspace-restart` | [Restarts the workspace](guide.md#automatic-updates) once no agent is busy. With `--cancel`, it [takes that back](updates.md#restart-while-an-agent-is-busy) |
 | `workspace-doctor` | [Checks the workspace](guide.md#check-your-machines) |

@@ -28,8 +28,8 @@ const Command = Schema.String.check(Schema.isPattern(/^(?=\s*\S)[\n\x20-\x7e]{1,
 
 const Ask = Schema.Struct({
   at: Schema.Finite,
-  /** `borrow` is for a free machine of the owner. It never rents. `overview` is what `roamspace status` says in a workspace, and `update` is its `roamspace update --all`. */
-  ask: Schema.Literals(["status", "rent", "borrow", "stop", "relay", "save", "saves", "missing", "restore", "restored", "restart", "overview", "update"]),
+  /** `borrow` is for a free machine of the owner. It never rents. `overview` is what `roamspace status` says in a workspace, and `update` is its `roamspace update --all`. `restart` names the thread that asks, whose turn ends. */
+  ask: Schema.Literals(["status", "rent", "borrow", "stop", "relay", "save", "saves", "missing", "restore", "restored", "restart", "cancel-restart", "overview", "update"]),
   /** For `update`: then also restart all workspaces. */
   restart: Schema.optionalKey(Schema.Boolean),
   /** For `status`: without sizes and prices, so that nobody waits for a provider. An older `away` does not ask for this. */

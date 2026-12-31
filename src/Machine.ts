@@ -30,7 +30,7 @@ import * as WorkspaceContainers from "./Containers.ts";
 import * as WorkspaceContents from "./Contents.ts";
 import * as WorkspaceHost from "./Host.ts";
 import * as WorkspaceRecords from "./Records.ts";
-import { type Asked, makeRestarts } from "./restarts.ts";
+import { type Asked, type Cancelled, isOpen, makeRestarts, TAKEN_BACK } from "./restarts.ts";
 import * as Rentals from "./Rentals.ts";
 import { PREPARED_WITHIN_MS, problemOfRental, type Rental } from "./Rentals.ts";
 import { type AgentPorts, answerAsk, endUnready, forbid, FREE, makeBudgetPort } from "./agents.ts";
@@ -62,7 +62,7 @@ import {
   wrongWithCopy,
 } from "./copying.ts";
 import { type Lending, makeLender } from "./lending.ts";
-import { type AllSaid, FAILS, makeMachines, overview, type Said, SAY_EVERY_MS, SAYS, type Wrong, wrongWith } from "./machines.ts";
+import { type AllSaid, FAILS, makeMachines, newsIn, overview, type Said, SAY_EVERY_MS, SAYS, waitsNow, type Wrong, wrongWith } from "./machines.ts";
 import { acquireLock } from "./lock.ts";
 import {
   isOnInternet,
@@ -192,7 +192,7 @@ const STORAGE_SERVICE = "roamspace-storage.service";
 const SLICE_UNIT = "[Unit]\nDescription=roamspace: the workspaces\n\n[Slice]\nMemoryMax=90%\n";
 const TIDY_EVERY = "1 hour";
 /** The questions that src/saved.ts answers. */
-const SAVED: ReadonlySet<string> = new Set(["save", "saves", "missing", "restore", "restored", "restart"]);
+const SAVED: ReadonlySet<string> = new Set(["save", "saves", "missing", "restore", "restored", "restart", "cancel-restart"]);
 const SHARE_IMAGES_EVERY_MS = 60_000;
 const SHARE_IMAGES_RETRY_MS = 2 * 60 * 60_000;
 const SUPERVISE_EVERY = "10 seconds";
@@ -211,6 +211,14 @@ const THIN_FIRST = "10 minutes";
 const THIN_LOOK_EVERY = "5 minutes";
 const COPY_LOOK_EVERY = "5 minutes";
 const COPY_RETRY_MS = 60 * 60_000;
+
+interface Looked {
+  readonly wrong: ReadonlyArray<Wrong>;
+  /** The restart that waits: what `status` says here, with the titles of threads, and what the other machines hear. */
+  readonly waits: { readonly here: string; readonly there: string } | undefined;
+  /** Someone took back the one of an update. */
+  readonly isTakenBack: boolean;
+}
 
 /** This machine's part in the owner's pool: its settings, its service, and the other machines. */
 export class WorkspaceMachine extends Context.Service<
@@ -310,8 +318,8 @@ export class WorkspaceMachine extends Context.Service<
     /** Keeps this machine's workspaces running and saved. Never returns. */
     readonly run: Effect.Effect<never, WorkspaceSetupError>;
     readonly problem: (name: string) => Effect.Effect<{ readonly saves?: string; readonly docker?: string }>;
-    /** What is wrong with what this machine has of a workspace, and whether the service here still has to restart it. */
-    readonly look: (workspace: WorkspaceHost.WorkspaceStatus) => Effect.Effect<{ readonly wrong: ReadonlyArray<Wrong>; readonly waits: boolean }>;
+    /** What is wrong with what this machine has of a workspace, and how a restart goes that the service here has to do. */
+    readonly look: (workspace: WorkspaceHost.WorkspaceStatus) => Effect.Effect<Looked>;
     /** What all machines say of themselves. */
     readonly said: Effect.Effect<AllSaid, WorkspaceSetupError | WorkspaceRecords.StorageUnavailableError>;
     /** Asks the service for a save that begins after this. `hear` has the answer once it is over. */
@@ -327,6 +335,8 @@ export class WorkspaceMachine extends Context.Service<
      * version started, each once it is quiet, and only tells of those that wait.
      */
     readonly restarts: (isNew: boolean) => Effect.Effect<ReadonlyArray<Asked>, WorkspaceSetupError | WorkspaceHost.WorkspaceHostError>;
+    /** Takes back a restart that waits, of a workspace here with this start number. */
+    readonly cancelRestart: (name: string, epoch: number | undefined) => Effect.Effect<Cancelled, WorkspaceSetupError>;
     /** Checks a provider's key and keeps it on this machine. */
     readonly addCloud: (
       cloud: string,
@@ -1846,13 +1856,16 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
 
   const look = Effect.fn("WorkspaceMachine.look")(function* (workspace: WorkspaceHost.WorkspaceStatus) {
     const { name, record, owned } = workspace;
-    const restart = owned && record ? yield* restartAsks.problem(name, record.epoch) : undefined;
-    const wrong = wrongWith(workspace, { ...(yield* problem(name)), restart }, yield* Clock.currentTimeMillis);
-    return { wrong, waits: owned && (yield* restartAsks.waits(name)) };
+    const asked = owned && record ? yield* restartAsks.read(name) : undefined;
+    // Someone can have restarted it meanwhile.
+    const restart = asked?.epoch === record?.epoch ? asked : undefined;
+    const wrong = wrongWith(workspace, { ...(yield* problem(name)), restart: restart?.problem }, yield* Clock.currentTimeMillis);
+    const waits = restart !== undefined && isOpen(restart) ? { here: `${SAYS.waits}.${restart.waits === undefined ? "" : ` Now: ${restart.waits}`}`, there: waitsNow(restart.brief) } : undefined;
+    return { wrong, waits, isTakenBack: restart?.cancelled === true && restart.at !== undefined };
   });
   type Updating = Omit<NonNullable<Said["update"]>, "left" | "failed">;
-  /** What this machine says to the others. */
-  const sayOf = Effect.fn("WorkspaceMachine.sayOf")(function* (workspaces: ReadonlyArray<WorkspaceHost.WorkspaceStatus>, update: Updating | undefined) {
+  /** What this machine says to the others. With the titles of its threads for the workspace `reader`, which never go in the storage. */
+  const sayOf = Effect.fn("WorkspaceMachine.sayOf")(function* (workspaces: ReadonlyArray<WorkspaceHost.WorkspaceStatus>, update: Updating | undefined, reader?: string) {
     const now = yield* Clock.currentTimeMillis;
     const looked = yield* Effect.forEach(workspaces, (one) => Effect.map(look(one), (found) => ({ about: one.name, ...found })));
     return {
@@ -1862,14 +1875,14 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
         ...looked.flatMap(({ about, wrong }) => wrong.map(({ what }) => ({ about, what }))),
         ...(yield* rentalFiles.all).flatMap((one) => (problemOfRental(one, now) === null ? [] : [{ about: one.label, what: SAYS.extra }])),
       ],
-      waits: looked.flatMap(({ about, waits }) => (waits ? [{ about, what: SAYS.waits }] : [])),
+      waits: looked.flatMap(({ about, waits }) => (waits === undefined ? [] : [{ about, what: about === reader ? waits.here.replace(/\.$/u, "") : waits.there }])),
       ...(update === undefined
         ? {}
         : {
             update: {
               ...update,
-              left: looked.flatMap(({ about, waits }) => (waits ? [about] : [])),
-              failed: looked.flatMap(({ about, wrong }) => (wrong.some(({ what }) => what === SAYS.restart) ? [about] : [])),
+              left: looked.flatMap(({ about, waits }) => (waits === undefined ? [] : [about])),
+              failed: looked.flatMap(({ about, wrong, isTakenBack }) => (isTakenBack || wrong.some(({ what }) => what === SAYS.restart) ? [about] : [])),
             },
           }),
     } satisfies Said;
@@ -1920,12 +1933,16 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
       if (!owned || record?.state !== "active") continue;
       if (isNew) yield* askRestart(workspaces, status, packageJson.version);
       const restart = yield* restartAsks.read(name);
-      if (isNew && restart === undefined) continue;
-      found.push({ name, isDone: restart === undefined, ...(restart?.waits === undefined ? {} : { waits: restart.waits }), ...(restart?.problem === undefined ? {} : { problem: restart.problem }) });
+      if (isNew && !isOpen(restart)) continue;
+      const problem = restart?.cancelled === true ? TAKEN_BACK : restart?.problem;
+      found.push({ name, isDone: restart === undefined, ...(restart?.waits === undefined ? {} : { waits: restart.waits }), ...(problem === undefined ? {} : { problem }) });
     }
     if (isNew && found.length > 0) yield* ensureService;
     return found;
   });
+
+  const cancelRestart: WorkspaceMachine["Service"]["cancelRestart"] = (name, epoch) =>
+    restartAsks.cancel(name, epoch).pipe(Effect.mapError(({ message }) => new WorkspaceSetupError({ detail: message })));
 
   /** Containers that are in it already get the limit at once. */
   const limitMemory = Effect.gen(function* () {
@@ -2079,7 +2096,7 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
         state.tendingDocker = true;
         yield* Effect.forkDetach(tendDocker(name, state));
       }
-      if (!state.restarting && (yield* restartAsks.waits(name))) {
+      if (!state.restarting && isOpen(yield* restartAsks.read(name))) {
         state.restarting = true;
         yield* Effect.forkDetach(
           Effect.ensuring(
@@ -2232,7 +2249,7 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
       const wanted = yield* Effect.orElseSucceed(lookAtUpdate(found), () => undefined);
       const say = Effect.gen(function* () {
         const mine = yield* sayOf(found, updating);
-        const text = JSON.stringify({ ...mine, at: 0 });
+        const text = JSON.stringify({ ...mine, at: 0, waits: mine.waits.map(({ about, what }) => [about, newsIn(what)]) });
         if (text === last.text && Math.abs(mine.at - last.at) < SAY_EVERY_MS) return;
         yield* machines.set(here, mine);
         last = { text, at: mine.at };
@@ -2261,7 +2278,7 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
       Effect.forkDetach,
     );
     /** For `roamspace status` in a workspace. */
-    const answerOverview = (reply: (answer: Answer) => Effect.Effect<void>) =>
+    const answerOverview = (name: string, reply: (answer: Answer) => Effect.Effect<void>) =>
       Effect.gen(function* () {
         const [all, { workspaces: found, missing }, copies, lending, keeps] = yield* Effect.all(
           [machines.read, workspaces.all, makeCopies(Context.get(ports, WorkspaceRecords.WorkspaceRecords)).read, lenders, keeper],
@@ -2269,7 +2286,7 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
         );
         if (missing !== null) return yield* new WorkspaceSetupError({ detail: missing });
         const local = new Set(yield* workspaces.local);
-        const mine = yield* sayOf(found.filter(({ name }) => local.has(name)), updating);
+        const mine = yield* sayOf(found.filter((one) => local.has(one.name)), updating, name);
         return overview({ all: { ...all, [here]: mine }, workspaces: found, copies, lenders: lending, keeper: keeps, now: mine.at });
       }).pipe(
         patient(reply),
@@ -2378,6 +2395,7 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
         }).pipe(Effect.ensuring(saveAsks.forget(name, id)));
       }),
       restart: (name, epoch) => restartAsks.ask(name, epoch, "agent"),
+      cancel: restartAsks.cancel,
       out: (name) => asks.folders(name).out,
     };
     yield* Effect.gen(function* () {
@@ -2415,7 +2433,7 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
               ask?.ask === "relay"
                 ? relay.answer(name, ask, reply)
                 : ask?.ask === "overview"
-                  ? answerOverview(reply)
+                  ? answerOverview(name, reply)
                   : ask?.ask === "update"
                     ? answerUpdate(updatePorts, name, ask, reply)
                   : ask !== null && SAVED.has(ask.ask)
@@ -2593,6 +2611,7 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
     problem,
     saveNow,
     restarts,
+    cancelRestart,
     look,
     said: Effect.flatMap(built, (ports) => makeMachines(Context.get(ports, WorkspaceRecords.WorkspaceRecords)).read),
     addCloud,

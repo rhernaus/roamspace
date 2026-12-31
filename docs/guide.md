@@ -931,7 +931,7 @@ To turn this off for a workspace, run `touch /state/no-updates` in it.
 
 **An agent can restart its workspace** with `workspace-restart`, such as after you updated roamspace, or after a change that needs a new
 start. That happens once all turns and long jobs are done, its own turn too. The [log of the service](#check-your-machines) says that an
-agent asked for it.
+agent asked for it. You can [see what it waits for, and take it back](updates.md#restart-while-an-agent-is-busy).
 
 ## Check your machines
 
