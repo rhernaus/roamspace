@@ -620,8 +620,8 @@ describe.skipIf(!able)("the pages for a person", { timeout: 300_000 }, () => {
     await one.sees("Empty");
     assert.include(await two.use("open_url", { url: `file://${file("heard.html")}` }), "you have a copy");
     const [keeps, copies] = await Promise.all([one, two].map(async (each) => person(await addressOf(each), false)));
-    await copies!.shows(`!document.getElementById("temporary").hidden && document.getElementById("temporary").offsetHeight > 0`);
-    await keeps!.shows(`document.getElementById("status").textContent === ""`);
+    await copies!.shows(`document.getElementById("temporary")?.offsetHeight > 0`);
+    await keeps!.shows(`document.getElementById("status")?.textContent === ""`);
     assert.isTrue(await keeps!.run(`document.getElementById("temporary").hidden`));
     assert.isFalse(await keeps!.run(`[...document.querySelectorAll("#bar button")].some((each) => each.offsetParent !== null)`));
     assert.strictEqual(await keeps!.run(`document.getElementById("view").clientHeight`), 760);
