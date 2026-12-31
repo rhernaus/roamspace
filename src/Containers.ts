@@ -103,6 +103,8 @@ export class WorkspaceContainers extends Context.Service<
   WorkspaceContainers,
   {
     readonly status: (id: string) => Effect.Effect<ContainerStatus, ContainerError>;
+    /** The version of roamspace that started it. Empty for one from before 0.27.0, and null if it does not run. */
+    readonly startedBy: (id: string) => Effect.Effect<string | null, ContainerError>;
     /**
      * For an image that is built here, not pulled: its name in the engine, whether this machine has
      * it, and the commands that write and read it as one file. Null for any other image.
@@ -250,6 +252,8 @@ export const SLICE = "roamspace.slice";
 const LIKE_AGENTS = "--oom-score-adj=300";
 /** What the images are called that are made here. An owner can have others with `roamspace` in their name. */
 const MADE_HERE = [/^localhost\/roamspace:.+-[0-9a-f]{10}$/u, /^localhost\/roamspace-docker:[0-9a-f]{10}$/u];
+/** The label with the version of roamspace that started a workspace. After an update, only those of an older one have to restart. */
+const STARTED_BY = "roamspace-version";
 const LENT = "-lent";
 const LENT_NETWORK = "roamspace-lent-apart";
 
@@ -366,6 +370,10 @@ const make = Effect.fn("WorkspaceContainers.make")(function* (options: Container
     return { workspace, helper };
   });
   const status = (id: string) => Effect.map(both(id), ({ workspace }) => workspace);
+  const startedBy = Effect.fn("WorkspaceContainers.startedBy")(function* (id: string) {
+    if (!["running", "paused"].includes(yield* status(id))) return null;
+    return yield* call("look at the workspace's container", ["inspect", "--format", `{{index .Config.Labels "${STARTED_BY}"}}`, containerName(id)]);
+  });
 
   const unpause = Effect.fn("WorkspaceContainers.unpause")(function* (id: string) {
     const { helper } = yield* both(id);
@@ -701,6 +709,8 @@ const make = Effect.fn("WorkspaceContainers.make")(function* (options: Container
           spec.name,
           "--label",
           `roamspace=${spec.id}`,
+          "--label",
+          `${STARTED_BY}=${packageJson.version}`,
           // Only the workspace host may start it again, after checking who owns it.
           "--restart=no",
           ...ownLog,
@@ -1028,6 +1038,7 @@ const make = Effect.fn("WorkspaceContainers.make")(function* (options: Container
 
   return WorkspaceContainers.of({
     status,
+    startedBy,
     built: builtImage,
     loaded,
     fetch: prepareImage,

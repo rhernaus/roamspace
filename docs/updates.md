@@ -2,7 +2,7 @@
 
 ## roamspace itself
 
-Do this on all machines at the same time. They all need the same version.
+All your machines need the same version. One command updates them all.
 
 **From before 0.14.0, first update to 0.21.0,** on all machines. Newer versions cannot read all that such an old one wrote.
 
@@ -13,22 +13,40 @@ Do this on all machines at the same time. They all need the same version.
 3. May agents rent? Set each budget again, with `roamspace cloud budget`.
 4. Go on below.
 
-**From 0.21.0 on,** read the notes, do step 2 below, and run this on the machine where you added the others. It does steps 3 and 4 below on
-all of them:
+**First read [the notes](#notes-for-each-version)** between your version and the new one, also [the older ones](older-versions.md) if you come from before
+0.25.0. Some need a step before the update. Then run this on any of your machines:
 
 ```sh
 roamspace update --all --restart
 ```
 
-Each workspace restarts as soon as no agent in it is busy. At the end, it says which ones restarted, and what to do about the others. The
-machines restart them by themselves, so you can stop looking with Ctrl-C. In a script, add `--yes`.
+**Or tell an agent:** "update roamspace". It runs the same command in its workspace, tells you what changes, and shows a card in the chat. Only your own
+yes there starts it.
 
-From 0.17.0 to 0.20.0, `roamspace update --all` does step 3 below on all of them.
+What happens then:
 
-1. Read [the notes](#notes-for-each-version) between your version and the new one, also [the older ones](older-versions.md) if you come from before 0.25.0.
-   Some need a step before the update.
-2. End what is in use on other machines: `roamspace burst demo --stop`. Wait until `roamspace list` shows none.
-3. Install the new version. Your workspaces keep running.
+1. **The machine where it runs gets the new version first.** If that does not start there, nothing is asked of the others.
+2. **The others get it by themselves** within some minutes, from the official release and with its checksum. They do not have to reach each other: only
+   the version goes through your storage. A machine that is off does this when it is back. If a download fails, it tries again every ten minutes.
+3. **Each workspace restarts** as soon as no agent in it is busy. One that this version started already does not.
+
+The command tells how it goes. With Ctrl-C you only stop looking, and `roamspace status` shows how far it is. A second run does no harm: it
+only tries again what failed. Without `--restart`, the workspaces go on as they are, and you can restart them later with the same command. In a script,
+add `--yes`.
+
+**Commands on [a machine that lends](guide.md#lend-your-own-machines)** go on during the update. What a workspace borrowed before it stays in use, also after
+the restart, and keeps the older programs until it ends. For newer ones at once: `roamspace burst demo --stop`.
+
+### From 0.26.1 or older
+
+These cannot hear it through the storage yet. So this is needed once:
+
+- **From 0.21.0 on:** run `roamspace update --all --restart` on the machine where you added the others. It reaches them over SSH. **Is one missing there?** Run
+  `roamspace update` on that machine, and then the command above on one of them.
+- **From 0.17.0 to 0.20.0:** `roamspace update --all` there does step 1 below on all of them.
+- **Older:** do both steps on each machine.
+
+1. Install the new version. Your workspaces keep running.
 
    ```sh
    base=https://github.com/rhernaus/roamspace/releases/latest/download
@@ -38,7 +56,7 @@ From 0.17.0 to 0.20.0, `roamspace update --all` does step 3 below on all of them
      ~/.local/bin/roamspace refresh
    ```
 
-4. Restart each workspace once: `roamspace restart demo --wait`. That gives it the new image, with the newest `away`. It waits
+2. Restart each workspace once: `roamspace restart demo --wait`. That gives it the new image, with the newest `away`. It waits
    until no agent is busy. You can also [interrupt them](#restart-while-an-agent-is-busy).
 
 A workspace with [your own image](guide.md#your-own-image) keeps that one. Build it again from the new version's image,

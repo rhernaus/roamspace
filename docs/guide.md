@@ -920,7 +920,7 @@ A workspace updates itself while it runs, so that you do not have to:
 | --- | --- |
 | **Security fixes of Ubuntu**, and Google Chrome while it is not open | Each day |
 | **Claude Code, Codex and OpenCode** | Each hour, but not while that agent runs |
-| **roamspace** | Never by itself. An agent tells you about a new version, and you run `roamspace update` on the machine |
+| **roamspace** | Never by itself. An agent tells you about a new version. If you say yes in the chat, [all your machines get it](updates.md) |
 | **All other packages and tools** | Never by themselves. Once a day, an agent hears which updates wait for Node and for what someone installed. It can install them or tell you. `workspace-doctor` shows all that wait |
 | **T3 Code** | [When you choose](updates.md#t3-code-in-a-workspace) |
 
@@ -950,7 +950,8 @@ workspace, and names the machine where `roamspace status` has the details. It do
 - **all saves are only on one of your machines**, without [a second copy](#a-second-copy).
 
 **Or ask an agent:** "is all well with roamspace?" In a workspace, `roamspace status` shows the same of all workspaces and machines, without folders and
-costs. So you can look from your phone. All other commands of `roamspace` only work on the machine itself.
+costs. So you can look from your phone. `roamspace update --all` works there too, [with your yes](updates.md). All other commands of `roamspace` only work on the machine
+itself.
 
 `doctor` checks this machine, each disk that roamspace uses, and the workspaces on it. Before `setup`, it says what the machine still needs. It changes nothing, and says what to do
 about each problem. Agents can run `workspace-doctor`. If saves or the second copy fail, the last save is more than 45 minutes old, or the disk has less than

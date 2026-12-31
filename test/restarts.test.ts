@@ -1,4 +1,4 @@
-/** Restarts that wait until no agent is busy: what the service does by itself, and what `roamspace update --restart` tells of it. */
+/** Restarts that wait until no agent is busy, which the service does by itself. */
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
@@ -14,9 +14,10 @@ import { HttpClient, HttpClientResponse } from "effect/http";
 import * as TestClock from "effect/testing/TestClock";
 import { vi } from "vitest";
 
+import packageJson from "../package.json" with { type: "json" };
 import { WorkspaceContentsError } from "../src/Contents.ts";
 import * as ProcessRunner from "../src/ProcessRunner.ts";
-import { type Asked, type Place, restartAll, whenQuiet } from "../src/restarts.ts";
+import { type Asked, whenQuiet } from "../src/restarts.ts";
 import { passing } from "./clock.ts";
 
 /** Takes the place of all that runs workspaces. */
@@ -72,12 +73,13 @@ const service = Effect.gen(function* () {
   write("machine.json", { name: "here", engine: ["podman"], dns: [] });
   write("storage.json", { endpoint: "https://s3.example.com", bucket: "b", prefix: "p", region: "auto", accessKeyId: "id", secretAccessKey: "secret" });
   for (const folder of ["workspaces/demo", "asks/demo/in", "asks/demo/out"]) NodeFS.mkdirSync(NodePath.join(home, folder), { recursive: true });
-  const now = { busy: null as string | null, record: { workspace: "w", state: "active", epoch: 4, image: "own:1" }, owned: true, fails: false };
+  const now = { busy: null as string | null, record: { workspace: "w", state: "active", epoch: 4, image: "own:1" }, owned: true, fails: false, by: "" };
   const did: string[] = [];
   stand.host = {
     local: Effect.succeed(["demo"]),
     status: () => Effect.sync(() => ({ name: "demo", owned: now.owned, container: "running", record: now.record })),
     supervise: () => Effect.succeed("running"),
+    startedBy: () => Effect.sync(() => now.by),
     docker: () => Effect.succeed("off"),
     runs: () => Effect.succeed({ busy: 1, total: 1 }),
     save: () => Effect.succeed({ id: "a".repeat(64), at: 0 }),
@@ -194,64 +196,10 @@ it.effect("an update hears what a restart waits for, and why one failed, which o
         now.fails = false;
         yield* machine.restarts(true);
         assert.deepStrictEqual(yield* look((one) => one?.isDone === true), { name: "demo", isDone: true });
+        // This version started it now, so there is nothing to do.
+        now.by = packageJson.version;
+        assert.deepStrictEqual(yield* machine.restarts(true), []);
       }),
     );
   }).pipe(Effect.scoped),
-);
-
-/** A machine that answers with the next of these each time, and then goes on with the last. */
-const place = (machine: string | undefined, ...answers: Array<ReadonlyArray<Asked> | string>): Place & { readonly asked: boolean[] } => {
-  const asked: boolean[] = [];
-  return {
-    machine,
-    asked,
-    look: (isNew) =>
-      Effect.suspend(() => {
-        asked.push(isNew);
-        const answer = answers.length > 1 ? answers.shift()! : answers[0]!;
-        return typeof answer === "string" ? Effect.fail({ message: answer }) : Effect.succeed(answer);
-      }),
-  };
-};
-const follow = (places: ReadonlyArray<Place>) => {
-  const told: string[] = [];
-  return { told, all: restartAll(places, (text) => Effect.sync(() => void told.push(text))) };
-};
-
-it.effect("an update tells of each workspace how it went, also if a machine is away for a moment or for good", () =>
-  Effect.gen(function* () {
-    const waits = { name: "demo", isDone: false, waits: "A turn in demo is running." };
-    const here = place(undefined, [{ name: "demo", isDone: false }, { name: "site", isDone: false }], [waits, { name: "site", isDone: false, problem: "No room." }], [waits], [{ ...waits, isDone: true }]);
-    const { told, all } = follow([
-      here,
-      place("a", [{ name: "lab", isDone: false }], "gone", [{ name: "lab", isDone: true }]),
-      place("b", [{ name: "far", isDone: false }], "It does not answer."),
-      place("c", "It is off."),
-      place("d", []),
-    ]);
-    const running = yield* Effect.forkChild(all);
-    yield* TestClock.adjust("10 minutes");
-    assert.deepStrictEqual(yield* Fiber.join(running), [
-      "The workspaces on c: It is off.\n    Then run on c: roamspace restart <workspace> --wait",
-      "site: No room.\n    Solve that. Then run: roamspace restart site --wait",
-      "far on b: It does not answer.\n    Then run on b: roamspace restart far --wait",
-    ]);
-    assert.include(told[0], "Restarting demo, site, lab, far, each as soon as no agent in it is busy.");
-    assert.deepStrictEqual(told.slice(1), ["  demo waits. A turn in demo is running.", "✓ lab restarted.", "✓ demo restarted.", "\nRestarted: lab, demo."]);
-    assert.deepStrictEqual(here.asked, [true, false, false, false]);
-  }),
-);
-
-it.effect("whoever stops looking hears what still has to restart, and a terminal that closes ends nothing before all are asked", () =>
-  Effect.gen(function* () {
-    const deaf: number[] = [];
-    const before = process.listenerCount("SIGHUP");
-    const one = place("a", [{ name: "lab", isDone: false }]);
-    const { told, all } = follow([{ ...one, look: (isNew) => Effect.andThen(Effect.sync(() => void deaf.push(process.listenerCount("SIGHUP") - before)), one.look(isNew)) }]);
-    const running = yield* Effect.forkChild(all);
-    yield* TestClock.adjust("7 seconds");
-    yield* Fiber.interrupt(running);
-    assert.deepStrictEqual(deaf, [1, 0]);
-    assert.strictEqual(told.at(-1), "\nNot restarted yet. Their machines still do that:\n  lab on a. To cut off what runs in it: roamspace restart lab --interrupt");
-  }),
 );

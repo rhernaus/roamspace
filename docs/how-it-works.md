@@ -24,11 +24,17 @@ roamspace itself runs [on your first machine](guide.md#your-own-storage), or one
 | **Which old saves to keep** | No |
 | **Machines that lend**, how busy they are and who uses them | No |
 | **What each machine says of itself**: its version, which workspaces or extra machines have a problem, and what restarts soon | No |
+| **Which version all machines have to get**, once you asked for an update | No |
 
 **So that `roamspace status` knows all machines,** the service on each one writes that last part when it changes, and else every ten minutes. It only
 has names and fixed sentences, such as "Something is wrong with its saves". Folders and messages of errors stay on the machine itself. After 25
 minutes without news, `status` calls a machine silent. For each machine, this costs about 4,500 small reads and 4,500 small writes in your bucket each month, and
 43,000 small reads for each workspace that it has.
+
+**So that one command updates all machines,** `roamspace update --all` writes the wanted version in the storage, once the new version runs on the
+first machine. The service of each other one looks there once a minute, which is 43,000 small reads each month. Is it newer than its own? Then it gets that from the official
+release, checks its checksum, and restarts itself. The storage only says which version and whether workspaces restart, and never where a program comes from. An older
+version does not count. Each container has a label with the version that started it, so only workspaces from an older one restart.
 
 ## The disk of a workspace
 

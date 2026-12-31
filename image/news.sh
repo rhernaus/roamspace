@@ -56,4 +56,4 @@ mine=$(cat /run/away/out/version 2> /dev/null) || exit 0
 [ -n "$version" ] && [ "$version" != "$mine" ] && [ "$(printf '%s\n' "$mine" "$version" | sort -V | tail -1)" = "$version" ] || exit 0
 [ ! -e "$said/skip-$version" ] && [ -z "$(find "$said/told-$version" -mmin -1440 2> /dev/null)" ] || exit 0
 touch "$said/told-$version"
-echo "roamspace $version is out. This workspace runs on $mine. At the end of your next reply, tell the user in one line, with https://github.com/rhernaus/roamspace/releases/tag/v$version. They update with \`roamspace update\` on the machine, not in here. If they do not want it: touch $said/skip-$version"
+echo "roamspace $version is out. This workspace runs on $mine. At the end of your next reply, tell the user in one line, with https://github.com/rhernaus/roamspace/releases/tag/v$version. If they want it on all their machines, run \`roamspace update --all --restart\` in here, which says how to get their yes. If they do not want it: touch $said/skip-$version"

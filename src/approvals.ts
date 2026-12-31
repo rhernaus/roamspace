@@ -1,6 +1,6 @@
 /**
- * When a rental goes over a budget, the user can approve that one. The service gives out a text, an agent
- * shows it on a question card, and the service looks in the chat for the answer. So it does not matter
+ * What an agent may only do after the user approved it: a rental that goes over a budget, and an update of all machines. The service
+ * gives out a text, an agent shows it on a question card, and the service looks in the chat for the answer. So it does not matter
  * what the agent says about it.
  */
 import * as NodeCrypto from "node:crypto";
@@ -10,13 +10,12 @@ import type { Said } from "./t3.ts";
 export interface Wanted {
   readonly workspace: string;
   readonly thread: string;
-  readonly cloud: string;
-  readonly size: string;
-  readonly hours: number;
-  /** Also if the workspace has one of that size already. */
-  readonly another: boolean;
-  /** The most it can cost, as the user sees it. */
-  readonly cost: string;
+  /** All that matters about it, as the user sees it, such as "$0.41 for large at aws, 2 h". */
+  readonly what: string;
+  /** What someone types who has no card, such as "$0.41". An agent could tell something else, so it has what matters most. */
+  readonly short: string;
+  /** For a rental: also if the workspace has one of that size already. */
+  readonly another?: boolean;
 }
 export interface Approval extends Wanted {
   readonly code: string;
@@ -31,11 +30,14 @@ const MOST = 50;
 const LETTERS = "ACDEFHJKLMNPQRTUVWXY34679";
 
 /** What the user agrees to. Everything that matters is in it, because an agent writes the rest of the card. */
-export const labelFor = ({ cost, size, cloud, hours, code }: Approval) =>
-  `Approve ${cost} for ${size} at ${cloud}, ${hours} h (${code})`;
+export const labelFor = ({ what, code }: Approval) => `Approve ${what} (${code})`;
 
-/** Without a card. It has the price, because an agent could tell another one. */
-export const typedFor = ({ cost, code }: Approval) => `approve ${cost} ${code}`;
+/** Without a card. */
+export const typedFor = ({ short, code }: Approval) => `approve ${short} ${code}`;
+
+/** For the agent. */
+export const howToAsk = (approval: Approval, say: string) =>
+  `So ask the user, in this thread. Use your tool for questions, with only this question. ${say}, and give two options: "No", and exactly this one:\n\n  ${labelFor(approval)}\n\nIf they choose that, run the same command once more. If they do not, do not ask again. Without such a tool, they can type: ${typedFor(approval)}\n\nDid another thread delegate this to you? Then they can also answer there. Only their own answer counts, and not that of an agent.`;
 
 /** The question on a card can hold anything, because an agent wrote it. So only the answer counts. */
 export const isApproved = (chat: ReadonlyArray<Said>, approval: Approval) =>
@@ -54,7 +56,7 @@ export const isApproved = (chat: ReadonlyArray<Said>, approval: Approval) =>
 export const makeApprovals = () => {
   let open: ReadonlyArray<Approval> = [];
   const isSame = (one: Wanted, other: Wanted) =>
-    (["workspace", "thread", "cloud", "size", "hours", "another", "cost"] as const).every((key) => one[key] === other[key]);
+    (["workspace", "thread", "what", "short", "another"] as const).every((key) => one[key] === other[key]);
   return {
     /** Whether the chat of this thread can have an answer. */
     waits: (workspace: string, thread: string) =>
@@ -73,7 +75,7 @@ export const makeApprovals = () => {
       open = [...open.filter((one) => one !== old), approval];
       return approval;
     },
-    /** Whoever rents this uses up the approval for it, also if there turned out to be enough money. */
+    /** Whoever does this uses up the approval for it, also if a rental turned out to need none. */
     use: (wanted: Wanted) => {
       open = open.filter((one) => !isSame(one, wanted));
     },

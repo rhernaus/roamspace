@@ -1,8 +1,9 @@
-/** `roamspace update`: replaces this program by the newest release, if it has the hash that the release names. */
+/** Replaces this program by a release, if it has the hash that the release names. For all machines at once, see src/updates.ts. */
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 
 export const RELEASES = "https://github.com/rhernaus/roamspace/releases";
+export const NOTES = "https://github.com/rhernaus/roamspace/blob/main/docs/updates.md";
 const FILE = "roamspace-linux-x64";
 
 /** Such as 0.15.0, from the address that `latest` leads to. */

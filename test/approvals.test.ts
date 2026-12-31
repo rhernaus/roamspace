@@ -3,7 +3,7 @@ import { assert, it } from "@effect/vitest";
 import { type Approval, isApproved, labelFor, makeApprovals } from "../src/approvals.ts";
 
 const NOW = Date.UTC(2026, 11, 26, 12);
-const WANTED = { workspace: "w1", thread: "t1", cloud: "aws", size: "c7i.xlarge", hours: 2, another: false, cost: "$0.41" };
+const WANTED = { workspace: "w1", thread: "t1", what: "$0.41 for c7i.xlarge at aws, 2 h", short: "$0.41", another: false };
 const user = (text: string) => ({ at: NOW, from: "user" as const, text });
 const agent = (text: string) => ({ at: NOW, from: "agent" as const, text });
 
@@ -43,7 +43,7 @@ it("each approval is for exactly one thing, once", () => {
   assert.isFalse(approvals.waits("w2", "t1") || approvals.waits("w1", "t2"));
   // Asking again shows the same text, so that an answer to the first card still counts.
   assert.strictEqual(approvals.ask(WANTED, NOW + 60_000), first);
-  for (const other of [{ hours: 3 }, { size: "c7i.2xlarge" }, { cost: "$0.42" }, { thread: "t2" }, { workspace: "w2" }, { cloud: "google" }, { another: true }])
+  for (const other of [{ what: "$0.41 for c7i.xlarge at aws, 3 h" }, { short: "$0.42" }, { thread: "t2" }, { workspace: "w2" }, { another: true }])
     assert.notStrictEqual(approvals.ask({ ...WANTED, ...other }, NOW).code, first.code);
   approvals.use(WANTED);
   const second = approvals.ask(WANTED, NOW);
@@ -56,6 +56,6 @@ it("each approval is for exactly one thing, once", () => {
 it("an agent that asks for everything does not fill the memory", () => {
   const approvals = makeApprovals();
   const first = approvals.ask(WANTED, NOW);
-  for (let hours = 3; hours < 63; hours += 1) approvals.ask({ ...WANTED, hours }, NOW);
+  for (let hours = 3; hours < 63; hours += 1) approvals.ask({ ...WANTED, what: `${hours} h` }, NOW);
   assert.notStrictEqual(approvals.ask(WANTED, NOW).code, first.code);
 });

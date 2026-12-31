@@ -1,6 +1,6 @@
 #!/opt/roamspace/lib/node
 // `workspace-save`, `workspace-restore` and `workspace-restart`: an agent makes a save, gets a file or folder back from one, or
-// restarts its workspace. And `roamspace status`, for if the user asks whether all is well.
+// restarts its workspace. And `roamspace`, for if the user asks whether all is well, or wants the newest version.
 //
 // Only the service on the owner's machine can read and make saves. It puts what this asks for in a folder that the
 // workspace can only read, and this copies it from there. So nothing in a workspace decides where the service writes.
@@ -25,9 +25,14 @@ const called = path.basename(process.argv[1]);
 const [isSave, isRestart, isRoamspace] = ["workspace-save", "workspace-restart", "roamspace"].map((name) => called.startsWith(name));
 const USAGE = isRoamspace
   ? `Usage: roamspace status
+       roamspace update --all [--restart]
 
-Shows if all is well with roamspace: all workspaces of the user, on all their machines, with the last save and any problem. \`roamspace
-list\` does the same. All other commands of roamspace run on the user's machine itself, and not in a workspace.`
+status   shows if all is well with roamspace: all workspaces of the user, on all their machines, with the last save and any
+         problem. \`roamspace list\` does the same
+update   gives all machines of the user the newest roamspace, and with --restart also restarts all their workspaces, each once no
+         agent in it is busy. It needs their yes in this chat, and says how to ask for that
+
+All other commands of roamspace run on the user's machine itself, and not in a workspace.`
   : isRestart
   ? `Usage: workspace-restart
 
@@ -186,6 +191,11 @@ const restart = async (args) => {
 
 const roamspace = async (args) => {
   if (args.length === 0) throw new Failure(USAGE);
+  if (args[0] === "update") {
+    if (!args.includes("--all") || args.slice(1).some((one) => one !== "--all" && one !== "--restart")) throw new Failure(USAGE);
+    const thread = process.env.T3CODE_THREAD_ID;
+    return console.log((await ask({ ask: "update", restart: args.includes("--restart"), ...(thread && { thread }) }, "Still looking.")).text);
+  }
   if (args[0] !== "status" && args[0] !== "list") throw new Failure(`This runs on the user's machine itself, and not in a workspace. Type there: roamspace ${args.join(" ")}`);
   console.log((await ask({ ask: "overview" }, "Still looking.")).text);
 };

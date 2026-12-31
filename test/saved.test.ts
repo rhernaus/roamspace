@@ -105,7 +105,7 @@ beforeEach(async () => {
 const run = async (command: "workspace-save" | "workspace-restore" | "workspace-restart" | "roamspace", args: string[], { cwd = state, serves = true, silentMs = 300_000, first = "", zone = "UTC" } = {}) => {
   const child = spawn(process.execPath, [path.join(bin, `${command}.mjs`), ...args], {
     cwd,
-    env: { ...process.env, PATH: `${first}:${process.env.PATH}`, TZ: zone, AWAY_ASKS: path.join(root, "asks/demo"), SAVES_STATE: state, SAVES_SILENT_MS: String(silentMs), SAVES_ROOT: "0" },
+    env: { ...process.env, PATH: `${first}:${process.env.PATH}`, TZ: zone, AWAY_ASKS: path.join(root, "asks/demo"), T3CODE_THREAD_ID: "t1", SAVES_STATE: state, SAVES_SILENT_MS: String(silentMs), SAVES_ROOT: "0" },
   });
   let [out, errors] = ["", ""];
   child.stdout.on("data", (chunk) => (out += chunk));
@@ -114,7 +114,7 @@ const run = async (command: "workspace-save" | "workspace-restore" | "workspace-
   const over = new Promise<number | null>((resolve) => child.on("close", (code) => resolve(((isOver = true), code))));
   while (!isOver && serves) {
     for (const { id, ask } of Effect.runSync(asks.take("demo", Date.now())))
-      await Effect.runPromise(ask?.ask === "overview" ? asks.answer("demo", id, { state: "done", text: "demo: on my-server\n✓ All is well." }) : answerSaved(ports, "demo", id, ask!, (answer) => asks.answer("demo", id, answer)));
+      await Effect.runPromise(ask?.ask === "overview" ? asks.answer("demo", id, { state: "done", text: "demo: on my-server\n✓ All is well." }) : ask?.ask === "update" ? asks.answer("demo", id, { state: "refused", text: JSON.stringify([ask.restart, ask.thread]) }) : answerSaved(ports, "demo", id, ask!, (answer) => asks.answer("demo", id, answer)));
     await new Promise((resolve) => setTimeout(resolve, 20));
   }
   return { code: await over, out, errors };
@@ -139,6 +139,9 @@ it("an agent can tell if all is well, and hears where all else of roamspace runs
   assert.deepInclude(refused, { code: 75, out: "", errors: "This runs on the user's machine itself, and not in a workspace. Type there: roamspace restart demo --wait\n" });
   const help = await run("roamspace", ["--help"]);
   assert.strictEqual(help.code, 0);
+  // The service answers with how to ask the user, whose yes is in this thread.
+  assert.deepInclude(await run("roamspace", ["update", "--all", "--restart"]), { code: 75, out: "", errors: '[true,"t1"]\n' });
+  assert.strictEqual((await run("roamspace", ["update"])).code, 64);
   assert.match(help.out, /^Usage: roamspace status\n[^]*run on the user's machine itself, and not in a workspace\.\n$/u);
   assert.strictEqual((await run("roamspace", [])).code, 64);
 });

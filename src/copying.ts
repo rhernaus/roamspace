@@ -110,8 +110,8 @@ const isRestic = (folder: string) => folder === IMAGES || folder === "saves/" ||
 const APART = new Set(["workspaces/", "relay/", "reports/", "probe/"]);
 /** In a storage that is not used anymore, because all of it is at another place. */
 const MOVED = "moved";
-/** `copies.json` is about the copies of the storage, and not of this one. In `machines.json`, each machine says how it is now. */
-const OWN = new Set([PLACES, "copies.json", "machines.json", `${MOVED}.json`]);
+/** `copies.json` is about the copies of the storage, and not of this one. The next two are about what the machines do now. */
+const OWN = new Set([PLACES, "copies.json", "machines.json", "update.json", `${MOVED}.json`]);
 const AT_ONCE = { concurrency: 8 } as const;
 /** A deletion of old saves can get in between. The next round only copies what is new, so it is short. */
 const MOST_ROUNDS = 5;

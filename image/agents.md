@@ -31,5 +31,5 @@ without asking. It can stop between turns and continue on another machine.
   saved and move along, so give each one with data **a name**, and keep the commands that make a container in a file. After a move, no container
   uses the volumes: look at them before `docker volume prune`, which deletes them.
 - **Something wrong, or no GPU or KVM?** `workspace-doctor` says what to do. A report about roamspace is public: show the user the text, and send it only after their yes.
-- **About roamspace:** is all well everywhere? `roamspace status`. The user runs all else on the machine itself. Docs:
+- **About roamspace:** all well? `roamspace status`. A newer version? `roamspace update --help`. The user runs the rest. Docs:
   `/opt/roamspace/docs/guide.md`.

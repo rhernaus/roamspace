@@ -503,18 +503,49 @@ it.live("an update never waits for an answer that nobody can give", () =>
   }),
 );
 
-it.live("an update lets the new program restart what runs, here and on the others", () =>
+/** A bucket where the new service of this machine says how it is, as soon as the new program did its `refresh`. */
+const updating = (objects: Map<string, string>, others: Record<string, object> = {}) => {
+  const real = bucketOf(objects);
+  return HttpClient.make((request) =>
+    Effect.suspend(() => {
+      const isUpdated = ran().includes("roamspace refresh");
+      const asked = JSON.parse(objects.get("/b/p/update.json") ?? "null") as { at: number } | null;
+      const update = asked === null ? {} : { update: { at: asked.at, to: "99.0.0", left: [], failed: [] } };
+      const entry = { at: Date.now(), version: isUpdated ? "99.0.0" : version, problems: [], waits: [], ...update };
+      objects.set("/b/p/machines.json", JSON.stringify({ home: entry, ...others }));
+      return real.execute(request);
+    }),
+  );
+};
+
+it.live("an update runs the new program, and then tells the others through the storage", () =>
   Effect.gen(function* () {
-    put("home/machines.json", JSON.stringify({ server: { target: "server", command: '"$HOME/.local/bin/roamspace"' } }));
-    NodeFS.mkdirSync(at("there/.local/bin"), { recursive: true });
-    NodeFS.copyFileSync(at("roamspace"), at("there/.local/bin/roamspace"));
-    const refreshes = () => ran().filter((line) => line === "roamspace refresh").length;
-    assert.include(yield* run(["update", "--yes"]), "✓ This machine has 99.0.0.");
-    assert.deepStrictEqual([release.installed, refreshes()], [["99.0.0"], 1]);
-    assert.include(yield* run(["update", "--yes", "--all"]), "✓ server too.");
-    assert.strictEqual(refreshes(), 3);
+    const objects = new Map([["/b/p/workspaces/far.json", JSON.stringify({ ...RECORD, machine: "attic" })]]);
+    const wanted = () => JSON.parse(objects.get("/b/p/update.json") ?? "null");
+    const off = { at: Date.now() - 3 * 3_600_000, version, problems: [], waits: [] };
+    const bucket = updating(objects, { server: off });
+    const alone = yield* run(["update", "--yes"], { bucket });
+    assert.include(alone, "✓ This machine has 99.0.0.\n\nYour other machines need the same version. For server: roamspace update --all");
+    assert.include(yield* run(["update", "--yes", "--restart"], { bucket }), "refused: All your machines need the same version before a restart.");
+    assert.deepStrictEqual([release.installed, wanted()], [["99.0.0"], null]);
+
+    const all = yield* run(["update", "--yes", "--all", "--restart"], { bucket });
+    assert.deepInclude(wanted(), { version: "99.0.0", restart: true });
+    assert.include(all, "\nNot done yet: server. Nothing was heard from there, so it can be off. It does the rest by itself when it is back.");
+    assert.match(all, /\nNot asked: attic\. An older roamspace cannot do this by itself yet\. Run `roamspace update` there once\.$/u);
+    assert.notInclude(all, "refused");
+    assert.isFalse(ran().some((line) => line.startsWith("ssh ")));
+
+    // Before anything changes, it looks if the others can hear it.
+    release.installed.length = 0;
+    assert.match(yield* run(["update", "--yes", "--all"], { bucket: bucketOf(new Map([["/b/p/machines.json", "?"]])) }), /^refused: Nothing changed\. /u);
+    assert.deepStrictEqual(release.installed, []);
     process.env.FAKE_CODE = "1";
-    assert.include(yield* run(["update", "--yes"]), "refused: This machine has 99.0.0, but the update is not finished.");
+    assert.include(yield* run(["update", "--yes"], { bucket }), "refused: This machine has 99.0.0, but the update is not finished.");
+    // What the user approved in a chat. Only `status` can still say that it failed.
+    assert.notInclude(yield* run(["status"], { bucket }), "did not work");
+    yield* run(["update", "--all", "--yes", "--to", "99.0.0"], { bucket });
+    assert.match(yield* run(["status"], { bucket }), /\nThe update of this machine to 99\.0\.0 did not work\. This machine has 99\.0\.0, but the update is not finished\. .*\nSolve that, and run: roamspace update --all\n/u);
   }),
 );
 
@@ -557,29 +588,12 @@ it.live("--wait does it once no agent is busy, says what it waits for, and Ctrl-
   }),
 );
 
-it.live("an update with --restart asks each machine for its restarts, and says how they went", () =>
+it.live("an update from 0.26.1 asks the new program on each machine for its restarts", () =>
   Effect.gen(function* () {
-    const update = () => run(["update", "--yes", "--all", "--restart"]);
-    const answers = (first: string, then: string) => `restarts*--ask*) echo '${first}';; restarts*) echo '${then}';;`;
-    const program_ = (name: string, cases: string) => program(name, `case "$*" in *--version) echo "roamspace v99.0.0";; ${cases} esac`);
-    put("home/machines.json", JSON.stringify({ server: { target: "server", command: '"$HOME/.local/bin/roamspace"' } }));
-    // Copying the program there would replace it by the one from here.
-    program("bin/ssh", `case "$*" in *restarts*) exec sh -c "HOME=${at("there")}; \${@: -1}";; *--version) echo "roamspace v99.0.0";; *uname*) echo Linux x86_64;; *) cat > /dev/null;; esac`);
-    program_("roamspace", answers('[{"name":"demo","isDone":false}]', '[{"name":"demo","isDone":true}]'));
-    program_("there/.local/bin/roamspace", answers('[{"name":"lab","isDone":false}]', '[{"name":"lab","isDone":false,"problem":"No room."}]'));
-    const shown = yield* update();
-    assert.include(shown, "Restarting demo, lab, each as soon as no agent in it is busy.");
-    assert.include(shown, "✓ demo restarted.");
-    assert.include(shown, "\nRestarted: demo.\nrefused: Not restarted:\n  lab on server: No room.\n    Solve that. Then run on server: roamspace restart lab --wait");
-    assert.notInclude(shown, "Not included");
-    // On a machine that did not add the one with a workspace, nothing else would tell that it stays behind.
-    const left = yield* run(["update", "--all", "--restart"], { bucket: bucketOf(new Map([["/b/p/workspaces/far.json", JSON.stringify({ ...RECORD, machine: "attic" })]])) });
-    assert.include(left, "Not included, because they were not added from here: attic. If you still have them, run this on the machine that added the others instead.\nrefused: Not a terminal");
-    // What the program on each machine answers.
-    stand.host = { ...quietAfter(0, []), local: Effect.succeed(["demo"]) };
+    services();
+    stand.host = { ...quietAfter(0, []), local: Effect.succeed(["demo"]), startedBy: () => Effect.succeed("") };
     assert.strictEqual(yield* run(["restarts", "--ask"]), '[{"name":"demo","isDone":false}]');
     assert.deepInclude(JSON.parse(NodeFS.readFileSync(at("home/workspaces/demo/restart.json"), "utf8")), { epoch: 1, by: "update" });
-    assert.include(yield* run(["update", "--yes", "--restart"]), "refused: All your machines need the same version before a restart.");
   }),
 );
 

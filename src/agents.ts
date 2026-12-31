@@ -4,7 +4,7 @@ import type * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 
 import type { Answer, Ask } from "./asks.ts";
-import { type Approvals, isApproved, labelFor, typedFor, type Wanted } from "./approvals.ts";
+import { type Approvals, howToAsk, isApproved, type Wanted } from "./approvals.ts";
 import { type Bill, type Budgets, BudgetError, CAP_CURRENCY, costOf, spentIn, whyNever, whyNot, whyNotTotal } from "./budget.ts";
 import type { CloudError, Offer, Offers } from "./clouds.ts";
 import type { WorkspaceHost } from "./Host.ts";
@@ -401,16 +401,14 @@ export const answerAsk = Effect.fn("agents.answerAsk")(function* (
     if (total !== undefined && market.currency !== CAP_CURRENCY)
       return yield* refuse(`This workspace has a maximum in ${CAP_CURRENCY}, and ${cloud} has other prices.`);
     const cost = money(costOf(offer.price, hours * HOUR_MS), market.currency);
-    if (thread !== undefined) wanted = { workspace, thread, cloud, size, hours, another, cost };
+    if (thread !== undefined) wanted = { workspace, thread, what: `${cost} for ${size} at ${cloud}, ${hours} h`, short: cost, another };
     const over = whyNot(budget, wish) ?? whyNotTotal(total, wish);
     if (over !== undefined) {
       if (thread === undefined)
         return yield* refuse(`${over} The user can approve more, but only for an agent in a thread of T3 Code, and this did not come from one: ${THREAD} is not set. Is it set? Then this workspace has an older \`away\`, and the user has to restart it once.`);
       const approval = ports.approvals.ask(wanted!, decidedAt);
       if (!isApproved(chat, approval))
-        return yield* refuse(
-          `${over} So ask the user, in this thread. Use your tool for questions, with only this question. Say why you need it, and give two options: "No", and exactly this one:\n\n  ${labelFor(approval)}\n\nIf they choose that, run the same command once more. If they do not, do not ask again. Without such a tool, they can type: ${typedFor(approval)}\n\nDid another thread delegate this to you? Then they can also answer there. Only their own answer counts, and not that of an agent.`,
-        );
+        return yield* refuse(`${over} ${howToAsk(approval, "Say why you need it")}`);
       approved = true;
     }
     price = offer.price;
