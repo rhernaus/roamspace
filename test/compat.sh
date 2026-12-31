@@ -168,8 +168,8 @@ done
 ok "no turn goes on by itself after going back to a save, and a new message works"
 probe continue
 mkdir -p "$work/state/home/.local/share/opencode"
-printf 'An older note\n' > "$work/state/codex/.roamspace-agents.md"
-printf 'An older note\nMy own rule\n' > "$work/state/codex/AGENTS.md"
+printf 'Another older note\n' > "$work/state/codex/.roamspace-agents.md"
+printf '# This machine is a roamspace workspace\n\nAn older note\n- **About roamspace:** its\n  end\nMy own rule\n' > "$work/state/codex/AGENTS.md"
 start
 { cat image/agents.md; echo "My own rule"; } | cmp -s - "$work/state/codex/AGENTS.md" || fail "Codex gets the new note, above the user's own rules"
 ok "Codex gets the new note, above the user's own rules"
