@@ -2,7 +2,8 @@
 """A private screen for each agent session, with its own mouse, keyboard, window manager and browser.
 
   screens serve   the service that makes and removes screens, and shows them on web pages: one for each (screen.html), and the
-                  main screen, with all of them (main.html). The user's own systemd runs it, see session.sh
+                  main screen, with all of them (main.html). The user's own systemd runs it, see session.sh. After an update, it
+                  ends as soon as there is no screen, and systemd starts the new one
   screens tools   the MCP server that gives one agent session, or each session of OpenCode, the tools for its screen
   screens list    the open screens
   screens main    the addresses of the main screen and of all others, with their passwords
@@ -633,15 +634,13 @@ class Page(http.server.BaseHTTPRequestHandler):
         if page and page[2]:
             about = self.server.screens.about(int(page[1]), self.headers.get("Authorization", ""))  # type: ignore[attr-defined]
             return self.send_error(403) if about is None else self.give("application/json", json.dumps(about).encode())
-        file = f"{SHARE}/{'main' if int(page[1]) == MAIN else 'screen'}.html" if page else None
+        body = self.server.html[int(page[1]) == MAIN] if page else None  # type: ignore[attr-defined]
         if path.startswith("/novnc/") and path.endswith(".js"):
             file = os.path.realpath(NOVNC + path.removeprefix("/novnc"))
-            if not file.startswith(os.path.realpath(NOVNC) + "/"):
-                file = None
-        try:
-            with open(file or "", "rb") as opened:
-                body = opened.read()
-        except OSError:
+            if file.startswith(os.path.realpath(NOVNC) + "/"):
+                with contextlib.suppress(OSError), open(file, "rb") as opened:
+                    body = opened.read()
+        if body is None:
             return self.send_error(404)
         self.give("text/html; charset=utf-8" if page else "text/javascript", body)
 
@@ -740,7 +739,24 @@ class Pages(http.server.ThreadingHTTPServer):
         pass  # a browser that went away
 
 
+# What the service reads only once. An update puts newer ones in their place.
+OWN = [f"{SHARE}/screen.html", f"{SHARE}/main.html", __file__]
+
+
+def versions() -> list[tuple[int, int]]:
+    return [(one.st_ino, one.st_mtime_ns) for one in map(os.stat, OWN)]
+
+
+def end_if_older(screens: Screens, mine: list[tuple[int, int]]) -> None:
+    while True:
+        time.sleep(10)
+        with screens.lock:  # so no screen can begin meanwhile
+            if not screens.live and versions() != mine:
+                os._exit(0)
+
+
 def serve() -> None:
+    mine = versions()
     os.makedirs(DIR, mode=0o700, exist_ok=True)
     # Two X servers that start at the same moment would both make it, and then one of them fails.
     os.makedirs("/tmp/.X11-unix", exist_ok=True)
@@ -758,10 +774,12 @@ def serve() -> None:
         try:
             pages = Pages(("127.0.0.1", PAGES), Page)
             pages.screens = screens  # type: ignore[attr-defined]
+            pages.html = [open(page, "rb").read() for page in OWN[:2]]  # type: ignore[attr-defined]
             screens.has_page = True
             threading.Thread(target=pages.serve_forever, daemon=True).start()
         except OSError as error:
             print(f"Nobody can watch the screens: {error}", file=sys.stderr)
+        threading.Thread(target=end_if_older, args=(screens, mine), daemon=True).start()
         server.serve_forever()
 
 

@@ -139,7 +139,7 @@ it.effect("says which workspaces still have to restart for the new version, or t
       yield* TestClock.adjust("5 minutes");
       return [told.at(-1), (yield* Fiber.join(running)).outdated];
     });
-    for (const restart of [true, false]) assert.deepStrictEqual(yield* after(restart, []), ["\nNo workspace has to restart for this version.", []]);
+    for (const restart of [true, false]) assert.deepStrictEqual(yield* after(restart, []), ["\nNo workspace has to restart: those that run have this version already.", []]);
     assert.deepStrictEqual(yield* after(false, ["demo"]), ["✓ far too.", ["demo", "demo on far"]]);
   }),
 );
@@ -238,6 +238,34 @@ it.effect("a machine that comes back later gets the version that someone asked f
         assert.deepStrictEqual(started, []);
       }),
     );
+  }),
+);
+
+it.effect("after an update, a machine prepares the next start of each workspace, one at a time, also if nobody asked for a restart", () =>
+  Effect.gen(function* () {
+    const { during, started } = service(null);
+    const did: string[] = [];
+    let offline = true;
+    Object.assign(stand.host, {
+      prepare: () =>
+        Effect.gen(function* () {
+          did.push("begins");
+          yield* Effect.sleep("3 minutes");
+          if (offline) return yield* Effect.fail(new Error("The internet is gone."));
+          did.push("done");
+        }),
+    });
+    yield* during(
+      Effect.gen(function* () {
+        yield* until(() => did.length === 2);
+        yield* TestClock.adjust("10 minutes");
+        assert.deepStrictEqual(did, ["begins", "begins"]);
+        offline = false;
+        yield* until(() => did.length === 6);
+        yield* TestClock.adjust("3 hours");
+      }),
+    );
+    assert.deepStrictEqual([did.slice(2), started], [["begins", "done", "begins", "done"], []]);
   }),
 );
 

@@ -3,8 +3,9 @@
 This machine is the user's, and other agents work in it too. You are root with `sudo`: change, install and run what you need,
 without asking. It can stop between turns and continue on another machine.
 
-- **What stays:** every file, wherever it is. Only `/tmp` is empty after a restart or a move, and running programs stop. Put what you
-  can make again and is large, such as build output, in `/tmp/cache`: all else is in each save. Projects go in `/state/workspaces`.
+- **What stays:** every file, wherever it is. Only `/tmp` is empty after a restart or a move, and running programs stop. If the disk is
+  almost full, what is old in `/tmp` goes too. Put what you can make again and is large, such as build output, in `/tmp/cache`: all else is in each
+  save. Projects go in `/state/workspaces`.
 - **Do not break the workspace:** T3 Code itself runs here, on port 3773. Stop only what you started, never what another
   agent did, and never by name, such as `pkill node`. Port or Compose project name in use? Take another. Leave `/state/t3` alone.
 - **Deleted or broken by accident?** Saves have it: `workspace-restore --help`. Before a risk that Git does not cover, such

@@ -96,11 +96,6 @@ const hash = (what: object) => NodeCrypto.createHash("sha256").update(JSON.strin
 export const PROGRAMS = "/opt/roamspace";
 /** Beside those on this machine: the scripts for a container that is lent or rented. */
 export const FOR_AWAY = "scripts";
-/**
- * With the docs, these are read anew at each use, and no program that goes on running depends on them. So a running workspace gets the
- * newest ones at once. A change in any other script waits for a restart. Not browser.sh: screens.py goes on running, and reads what that writes.
- */
-const AT_ONCE = ["agents.md", "apt.sh", "away.mjs", "docker.sh", "doctor.sh", "lent.sh", "missing.sh", "saves.mjs", "systemctl.sh"];
 /** Which file goes where. The Dockerfile says that, so there is no second list. */
 const COPIES = [...dockerfile.matchAll(/^COPY (?:--chmod=(\d+) )?(?!--)(.+) (\S+)$/gmu)].flatMap(([, mode = "644", sources, to]) =>
   sources!.split(" ").flatMap((source) =>
@@ -109,15 +104,12 @@ const COPIES = [...dockerfile.matchAll(/^COPY (?:--chmod=(\d+) )?(?!--)(.+) (\S+
       .map((file) => ({ file, to: to!.endsWith("/") ? `${to}${file.slice(file.lastIndexOf("/") + 1)}` : to!, mode: Number.parseInt(mode, 8) })),
   ),
 );
-/** The scripts and docs of this version, by their name in `PROGRAMS`. */
-export const SCRIPTS: Readonly<Record<string, { readonly text: string; readonly mode: number; readonly atOnce: boolean }>> = Object.fromEntries(
-  COPIES.filter(({ to }) => to.startsWith(`${PROGRAMS}/`)).map(({ file, to, mode }) => [
-    to.slice(PROGRAMS.length + 1),
-    { text: RECIPE[file]!, mode, atOnce: AT_ONCE.includes(file) || file.startsWith("docs/") },
-  ]),
+/** The scripts and docs of this version, by their name in `PROGRAMS`. An update brings all of them to the workspaces that run. */
+export const SCRIPTS: Readonly<Record<string, { readonly text: string; readonly mode: number }>> = Object.fromEntries(
+  COPIES.filter(({ to }) => to.startsWith(`${PROGRAMS}/`)).map(({ file, to, mode }) => [to.slice(PROGRAMS.length + 1), { text: RECIPE[file]!, mode }]),
 );
-/** Which version of those that a running workspace gets at once. */
-export const NEWEST = hash(Object.entries(SCRIPTS).filter(([, { atOnce }]) => atOnce)).slice(0, 16);
+/** Which version of those. */
+export const NEWEST = hash(SCRIPTS).slice(0, 16);
 /** All else makes the system. Only a change in this needs a new image. */
 export const SYSTEM: Readonly<Record<string, string>> = Object.fromEntries(
   Object.entries(RECIPE).filter(([name]) => !COPIES.some(({ file, to }) => file === name && to.startsWith(`${PROGRAMS}/`))),
@@ -164,8 +156,7 @@ export const localImage = (
 };
 
 /**
- * The folder on this machine with what a workspace has in `PROGRAMS`: another one if something changed that only a restart brings. That is
- * the image, a script that is not in `AT_ONCE`, or `options`. So nothing changes below a program that runs.
+ * The folder on this machine with what a workspace has in `PROGRAMS`. All that is not in `SCRIPTS` comes from the image, and never changes there.
+ * A container that was made for other `needs` has another folder, so it keeps the scripts that it can work with until it restarts.
  */
-export const programsFor = (tag: string, options: string) =>
-  hash([tag, options, Object.entries(SCRIPTS).filter(([, { atOnce }]) => !atOnce)]).slice(0, 16);
+export const programsFor = (tag: string, needs: number) => hash([tag, needs]).slice(0, 16);

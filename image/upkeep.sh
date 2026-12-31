@@ -1,7 +1,7 @@
 #!/bin/bash
 # While the workspace runs: security updates of Ubuntu, Google Chrome, and the newest Claude Code, Codex and OpenCode. For all
 # other updates it only looks, and news.sh tells the agent. /state/no-updates turns that off. It also makes room if the disk is
-# almost full. start.sh starts it, and not the systemd that runs the screens, because not every machine has that.
+# almost full, and gives Codex our note. start.sh starts it, and not the systemd that runs the screens, because not every machine has that.
 set -uo pipefail
 here=$HOME/.local/state/roamspace
 
@@ -13,25 +13,50 @@ full() { [[ $(/opt/roamspace/lib/health) =~ (WARN|FAIL)$'\t'"disk for /tmp:" ]];
 in_use() {
   [ "$({ readlink /proc/[0-9]*/{cwd,exe} /proc/[0-9]*/fd/*; cat /proc/[0-9]*/{maps,cmdline} | tr '\0' '\n'; } 2> /dev/null | grep -cFf <(echo "$1"))" != 0 ]
 }
-# Old caches, only while the disk is almost full. A tool makes its folder again if all of it is gone, as after a restart, but half
-# of one can confuse it. So a whole folder goes at once, if nothing was written in it for a day and no program uses it. Which
-# files were only read is not known here. The one that waits longest goes first, and never one behind a link.
+# What is old in /tmp and its caches, only while the disk is almost full. A tool makes its folder again if all of it is gone, as after a
+# restart, but half of one can confuse it. So a whole folder goes at once, if nothing was written in it for a day and no program uses
+# it. With a socket in it, one does. Which files were only read is not known here. The one that waits longest goes first, and never
+# one behind a link. A small file makes no room, and can be the lock of a program.
 tidy() {
-  local cache=/tmp/cache since written dir gone
+  local tmp=/tmp cache=/tmp/cache since written old gone
   full && [ -d $cache ] || return 0
   since=$(date -d '1 day ago' +%s)
-  find $cache -mindepth 1 -maxdepth 1 -type d | while read -r dir; do
-    written=$(find "$dir" -printf '%C@\n' | sort -n | tail -n 1)
-    [ "${written%.*}" -ge "$since" ] || echo "$written $dir"
-  done | sort -n | while read -r _ dir; do
+  find $tmp $cache -mindepth 1 -maxdepth 1 -writable \( -type d ! -path $cache ! -name 'claude-*' ! -name .X11-unix -o -type f -size +1M \) | while read -r old; do
+    written=$(find "$old" -printf '%C@\n' | sort -n | tail -n 1)
+    [ "${written%.*}" -ge "$since" ] || [ -n "$(find "$old" -type s -print -quit)" ] || echo "$written $old"
+  done | sort -n | while read -r _ old; do
     full || break
-    ! in_use "$dir" && gone=$(mktemp -d $cache/.gone-XXXXXX) && mv "$dir" "$gone" || continue
-    echo "The disk is almost full, so this old cache goes: $dir"
+    ! in_use "$old" && gone=$(mktemp -d $cache/.gone-XXXXXX) && mv "$old" "$gone" || continue
+    echo "The disk is almost full, and nothing was written here for a day, so it goes: $old"
     # Go makes its folders read-only.
     find "$gone" -type d -exec chmod u+rwx {} +
     rm -rf --one-file-system "$gone"
     sync -f $cache
   done
+}
+
+# Codex has one file for rules. Our note in it goes from its heading to its last point, and each start and each round puts the current one
+# there. All else is the user's. No heading? Then they took it out. No last point? Then nobody knows where theirs begins, and
+# workspace-doctor says so.
+note() {
+  local new=/etc/claude-code/CLAUDE.md note=$CODEX_HOME/AGENTS.md first last
+  # Through a file next to it, so that a full disk or a stop halfway loses nothing. A link stays a link.
+  replace() {
+    local real
+    real=$(readlink -f "$note") && cat > "$real.next" || return
+    if cmp -s "$real.next" "$real"; then rm "$real.next"; else { [ ! -e "$real" ] || chmod --reference="$real" "$real.next"; } && mv "$real.next" "$real"; fi
+  }
+  if [ ! -e "$note" ]; then
+    replace < "$new"
+  elif read -r first last < <(awk '
+    !first { if ($0 == "# This machine is a roamspace workspace") first = NR; next }
+    !last { if (/^- \*\*About roamspace:\*\*/) last = NR; next }
+    !/^ / { exit }
+    { last = NR }
+    END { if (last) print first, last }' "$note"); then
+    { head -n "$((first - 1))" "$note" && cat "$new" && tail -n "+$((last + 1))" "$note"; } | replace
+  fi
+  rm -f "$CODEX_HOME/.roamspace-agents.md" # Up to 0.26.1, it was compared with this.
 }
 
 # As root, and at most until the end of this round. The rest is for the next one.
@@ -168,9 +193,14 @@ once() {
 }
 
 mkdir -p "$here"
-if [ "${1:-}" = always ]; then
-  renice -n 15 $$ > /dev/null
-  sleep 300
-  while true; do { tidy; once; } > "$here/upkeep.log" 2>&1; sleep 3600; done
-fi
-once
+case ${1:-} in
+  note) note ;;
+  always)
+    # The first time, the workspace has just started. After each round, this begins anew, because an update can have brought a newer one.
+    [ "${2:-}" = again ] || { renice -n 15 $$ > /dev/null; sleep 300; }
+    { note; tidy; once; } > "$here/upkeep.log" 2>&1
+    sleep 3600
+    exec "$0" always again
+    ;;
+  *) once ;;
+esac

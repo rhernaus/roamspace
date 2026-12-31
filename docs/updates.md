@@ -29,8 +29,12 @@ What happens then:
 1. **The machine where it runs gets the new version first.** If that does not start there, nothing is asked of the others.
 2. **The others get it by themselves** within some minutes, from the official release and with its checksum. They do not have to reach each other: only
    the version goes through your storage. A machine that is off does this when it is back. If a download fails, it tries again every ten minutes.
-3. **A workspace restarts only if this version needs that,** as soon as no agent in it is busy. It gets all of the version then. If a version needs no
-   restart, running workspaces get its docs and commands such as `away` at once, and the command says so. Most versions need no new image.
+3. **Workspaces that run get it within a minute,** and go on with their work: `away`, the screens of agents, the docs and all else of roamspace.
+4. **A workspace restarts only if this version needs that,** which is rare, as soon as no agent in it is busy. Until then, it keeps all of its older
+   version. If none has to, the command says so.
+
+**Is there a new image too?** Each machine makes it in the background, which can take minutes. A workspace gets the newer programs in it, such as
+Tailscale, at its next start, whenever that is. It works with the older ones until then.
 
 The command tells how it goes. With Ctrl-C you only stop looking, and `roamspace status` shows how far it is. A second run does no harm: it
 only tries again what failed. Without `--restart`, it names the workspaces that still have to restart, and you can do that later with the same command. In a script,

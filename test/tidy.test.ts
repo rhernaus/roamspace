@@ -1,4 +1,4 @@
-/** What roamspace deletes by itself on a machine, what needs a restart, which group its containers are in, and where their logs are. With an engine that only writes down what it is asked. */
+/** What roamspace deletes by itself on a machine, what reaches a workspace that runs and what needs a restart, which group its containers are in, and where their logs are. With an engine that only writes down what it is asked. */
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
@@ -79,11 +79,10 @@ it.live("images and programs of older versions go, but not what is needed, the v
   }),
 );
 
-/** An engine that has an image with the scripts of an older version, and one workspace. */
+/** An engine that has images with the scripts of an older version, and one workspace. */
 const withImage = () => {
-  const now = { mounted: "", state: "running", built: 0 };
+  const now = { needs: "", mounted: "", state: "running" };
   const answer = (args: string) => {
-    if (args.startsWith("build ")) now.built += 1;
     if (args.startsWith("create ")) return "made";
     if (args.startsWith("cp made:")) {
       const to = args.split(" ").at(-1)!;
@@ -93,69 +92,76 @@ const withImage = () => {
       }
     }
     if (args.startsWith("ps ")) return `roamspace-one\t${now.state}`;
-    if (args.startsWith("inspect ")) return now.mounted;
+    if (args.startsWith("inspect ")) return args.includes("Labels") ? `${now.needs}\t${now.mounted}` : now.mounted;
     return "";
   };
   return { now, answer };
 };
 const read = (file: string) => NodeFS.readFileSync(file, "utf8");
 
-it.live("a new version of a script reaches running workspaces at once, or waits for a restart if a program there goes on with it", () =>
+it.live("the scripts of a new version reach the workspaces that run, but not one that was made for other needs", () =>
   Effect.gen(function* () {
     const { now, answer } = withImage();
-    const image = imageForT3("9.0.0");
-    yield* use(answer, (containers) => containers.prepare(image));
-    const [name, ...others] = NodeFS.readdirSync(`${root}/programs`);
-    assert.deepStrictEqual(others, []);
-    const folder = `${root}/programs/${name}`;
-    const isNew = () => [read(`${folder}/bin/away`) === RECIPE["away.mjs"], read(`${folder}/docs/updates.md`) === RECIPE["docs/updates.md"], !NodeFS.existsSync(`${folder}/docs/gone.md`)];
-    assert.deepStrictEqual(isNew(), [true, true, true]);
-    assert.strictEqual(read(`${folder}/lib/session`), RECIPE["session.sh"]);
+    // One workspace has an older T3 Code.
+    const images = [imageForT3("9.0.0"), imageForT3("8.0.0")];
+    const folders: string[] = [];
+    for (const image of images) {
+      yield* use(answer, (containers) => containers.prepare(image));
+      folders.push(...NodeFS.readdirSync(`${root}/programs`).map((name) => `${root}/programs/${name}`).filter((one) => !folders.includes(one)));
+    }
+    assert.lengthOf(folders, 2);
+    const scripts = [["bin/away", "away.mjs"], ["bin/screens", "screens.py"], ["lib/session", "session.sh"], ["docs/updates.md", "docs/updates.md"]] as const;
+    const isNew = (folder: string) => scripts.every(([name, file]) => read(`${folder}/${name}`) === RECIPE[file]) && !NodeFS.existsSync(`${folder}/docs/gone.md`);
+    assert.deepStrictEqual(folders.map(isNew), [true, true]);
+    const [folder] = folders as [string, string];
     assert.strictEqual(NodeFS.statSync(`${folder}/bin/away`).mode & 0o777, 0o755);
     assert.strictEqual(read(`${folder}/t3/t3`), "of the image");
 
-    // The version before wrote this one, and only differs in what a workspace gets at once. A program that runs keeps its file.
-    const older = () => {
-      for (const file of ["bin/away", "docs/updates.md", "docs/gone.md", "lib/session", "newest"]) NodeFS.writeFileSync(`${folder}/${file}`, "older");
-      return NodeFS.openSync(`${folder}/bin/away`, "r");
+    // What the version before wrote. A program that runs keeps its file.
+    const age = (one: string) => {
+      for (const file of [...scripts.map(([name]) => name), "docs/gone.md", "newest"]) NodeFS.writeFileSync(`${one}/${file}`, "older");
     };
+    // Its name has other needs in it, as all of 0.27.0 and older do.
     const another = `${root}/programs/1111111111111111`;
     NodeFS.cpSync(folder, another, { recursive: true });
-    for (const again of [(containers: WorkspaceContainers.WorkspaceContainers["Service"]) => containers.refresh, (containers: WorkspaceContainers.WorkspaceContainers["Service"]) => containers.prepare(image)]) {
-      const running = older();
-      NodeFS.writeFileSync(`${another}/bin/away`, "its own");
-      yield* use(answer, again);
-      assert.deepStrictEqual(isNew(), [true, true, true]);
-      assert.strictEqual(NodeFS.readFileSync(running, "utf8"), "older");
-      NodeFS.closeSync(running);
-      assert.strictEqual(read(`${folder}/lib/session`), "older");
-      assert.strictEqual(read(`${another}/bin/away`), "its own");
-    }
+    age(another);
+    folders.forEach(age);
+    const running = NodeFS.openSync(`${folder}/bin/away`, "r");
+    yield* use(answer, (containers) => containers.refresh);
+    assert.deepStrictEqual([...folders, another].map(isNew), [true, true, false]);
+    assert.strictEqual(NodeFS.readFileSync(running, "utf8"), "older");
+    NodeFS.closeSync(running);
+    assert.strictEqual(read(`${another}/docs/gone.md`), "older");
+    age(folder);
+    yield* use(answer, (containers) => containers.prepare(images[0]!));
+    assert.isTrue(isNew(folder));
 
-    const isOutdated = Effect.fnUntraced(function* (mounted: string, state = "running") {
-      Object.assign(now, { mounted, state });
+    const isOutdated = Effect.fnUntraced(function* (needs: string, mounted: string, state = "running") {
+      Object.assign(now, { needs, mounted, state });
       let is: boolean | undefined;
-      yield* use(answer, (containers) => Effect.map(containers.isOutdated("one", image), (found) => void (is = found)));
+      yield* use(answer, (containers) => Effect.map(containers.isOutdated("one"), (found) => void (is = found)));
       return is;
     });
-    assert.deepStrictEqual([yield* isOutdated(folder), yield* isOutdated(another), yield* isOutdated(another, "exited")], [false, true, false]);
+    const mine = `${WorkspaceContainers.NEEDS}`;
+    for (const one of folders) assert.isFalse(yield* isOutdated(mine, one));
+    for (const needs of ["", "0"]) assert.deepStrictEqual([yield* isOutdated(needs, another), yield* isOutdated(needs, another, "exited")], [true, false]);
     // An update could not write them all, such as on a full disk. Then nobody hears that it is done, until it is.
     NodeFS.writeFileSync(`${folder}/newest`, "older");
     NodeFS.rmSync(`${folder}/bin/away`);
     NodeFS.mkdirSync(`${folder}/bin/away/full`, { recursive: true });
     yield* use(answer, (containers) => Effect.map(Effect.result(containers.refresh), ({ _tag }) => assert.strictEqual(_tag, "Failure")));
-    assert.isTrue(yield* isOutdated(folder));
+    assert.isTrue(yield* isOutdated(mine, folder));
     NodeFS.rmSync(`${folder}/bin/away`, { recursive: true });
     yield* use(answer, (containers) => containers.refresh);
-    assert.isFalse(yield* isOutdated(folder));
+    assert.isFalse(yield* isOutdated(mine, folder));
     // What is ready for a restart stays, and so does what a container still has.
     now.mounted = another;
-    yield* use((args) => (args.startsWith("images ") ? localImage(image).tag : answer(args)), (containers) => containers.tidy([image]));
-    assert.deepStrictEqual(NodeFS.readdirSync(`${root}/programs`).sort(), [another, folder].map((one) => NodePath.basename(one)).sort());
+    const ran = yield* use((args) => (args.startsWith("images ") ? localImage(images[0]!).tag : answer(args)), (containers) => containers.tidy([images[0]!]));
+    assert.deepStrictEqual(ran.filter((line) => line.includes("rm -rf")).map((line) => line.split(" ").at(-1)), [folders[1]]);
   }),
 );
 
-it.live("if the options of a container change, workspaces restart for that", () =>
+it.live("if the options of a container change, someone decides whether workspaces restart for that", () =>
   Effect.gen(function* () {
     for (const file of ["dev/kvm", "dev/dri/renderD128"]) {
       NodeFS.mkdirSync(NodePath.dirname(`${root}/${file}`), { recursive: true });
@@ -181,7 +187,7 @@ it.live("if the options of a container change, workspaces restart for that", () 
     assert.lengthOf(given, 2);
     const files = ["seccomp.json", "passwd", "group", "subuid", "subgid"].map((name) => read(`${root}/${name}`));
     const hash = NodeCrypto.createHash("sha256").update(JSON.stringify([given, files])).digest("hex").slice(0, 10);
-    assert.strictEqual(WorkspaceContainers.OPTIONS, hash, `The options of the container changed. In src/Containers.ts, put this there: export const OPTIONS = "${hash}"`);
+    assert.strictEqual(WorkspaceContainers.OPTIONS, hash, `The options of the container changed. Does a workspace that runs need this now? Then raise NEEDS in src/Containers.ts. If not, it comes with its next start. After that, put this there: export const OPTIONS = "${hash}"`);
   }),
 );
 
