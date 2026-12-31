@@ -75,7 +75,8 @@ roamspace storage copy --to /mnt/disk/roamspace --nightly
 
 - **It gets everything from the storage,** wherever that is, and then every night at 3:00 only what is new. Work and saves go on
   meanwhile.
-- **`roamspace status` shows on each machine** until when the copy has your work, and why there is no newer one.
+- **`roamspace status` shows on each machine** until when the copy has the work of each workspace, and why there is no newer one. If it is
+  late or fails, your agents tell you too.
 - **In a bucket instead?** Use `--storage bucket.json` with [an empty one](#an-s3-bucket-instead).
 - **The disk needs ext4 or btrfs.** Most USB sticks have exFAT or FAT, which cannot keep it.
 - **It is no history.** It follows the storage: a workspace that you delete also goes from the copy at the next run.
@@ -930,10 +931,10 @@ roamspace doctor
 
 `status` shows where each workspace runs, its last save and any problem. If you have them, it also shows which machines lend and who uses them, and
 what agents may rent and spent this month. Then it says whether all is well with the workspaces, and how large the storage is. That last line can take some seconds
-with a lot of saves. Of a workspace on another machine, it only knows the last save: some problems, such as damaged saves, only show there. For one workspace only, use `roamspace status demo`.
+with a lot of saves. If all saves are only on one of your machines, without [a second copy](#a-second-copy), it does not say that all is well. Of a workspace on another machine, it only knows the last save: some problems, such as damaged saves, only show there. For one workspace only, use `roamspace status demo`.
 
 `doctor` checks this machine, each disk that roamspace uses, and the workspaces on it. Before `setup`, it says what the machine still needs. It changes nothing, and says what to do
-about each problem. Agents can run `workspace-doctor`. If saves fail, the last one is more than 45 minutes old, or the disk has less than
+about each problem. Agents can run `workspace-doctor`. If saves or the second copy fail, the last save is more than 45 minutes old, or the disk has less than
 10 GB left, each agent hears that at the start of a session, and tells you. So does it in the last two weeks before Tailscale wants
 a new sign-in. If the memory was full or the machine is overloaded, an agent hears that after its next command, and that heavy work
 can go [to another machine](#run-commands-on-other-machines). See also the [known problems](known-problems.md).

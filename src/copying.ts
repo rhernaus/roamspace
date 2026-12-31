@@ -48,6 +48,8 @@ const State = Schema.Struct({
   until: Schema.NullOr(Schema.Finite),
   /** Why there is no newer one. */
   problem: Schema.NullOr(Schema.String),
+  /** Until when it has the work of each workspace. Missing in one from before 0.27.0. */
+  saved: Schema.optionalKey(Schema.Record(Schema.String, Schema.Finite)),
 });
 export type CopyState = typeof State.Type;
 export const Copy = Schema.Struct({ to: To, state: State });
@@ -85,6 +87,15 @@ export const isDue = ({ nightly, until }: CopyState, now: number) => {
   return nightly && (until ?? 0) < three.getTime();
 };
 
+const DAY_MS = 24 * 3_600_000;
+/** What is wrong with the copy that this machine makes, for the owner and for agents. */
+export const wrongWithCopy = (machine: string, { nightly, until, problem }: CopyState, now: number) => {
+  const days = until === null ? 0 : Math.floor((now - until) / DAY_MS);
+  if (problem === null && until !== null && (!nightly || days < 2)) return undefined;
+  const age = until === null ? "not complete yet" : days === 0 ? "less than a day old" : `${days} ${days === 1 ? "day" : "days"} old`;
+  return `Second copy: ${age}. ${machine}: ${problem ?? "It made no newer one. Is that machine on?"}`;
+};
+
 type Records = Pick<WorkspaceRecords["Service"], "files" | "read" | "names">;
 
 /** In a folder of restic, those whose name is the hash of what they have. `locks` name who works there now. */
@@ -120,6 +131,8 @@ export interface Copied {
   readonly added: number;
   /** How many workspaces there are. */
   readonly workspaces: number;
+  /** Until when it has the work of each workspace. */
+  readonly saved: Readonly<Record<string, number>>;
   /** Of these workspaces, an earlier copy is still there, if there was one. */
   readonly problems: ReadonlyArray<string>;
 }
@@ -138,7 +151,7 @@ export const writePlaces = ({ write }: Pick<Records["files"], "write">, places: 
  */
 export const copyStorage = Effect.fn("copying.copyStorage")(function* (input: {
   readonly from: Records;
-  readonly to: Pick<Records, "files">;
+  readonly to: Pick<Records, "files" | "read">;
   /** See `idOf`. */
   readonly source: string;
   /** What is there may go: someone copied it from this storage, or it is a storage that moved. */
@@ -263,7 +276,10 @@ export const copyStorage = Effect.fn("copying.copyStorage")(function* (input: {
   yield* mark(until);
   const records = yield* Effect.forEach(names, (name) => here(from.read(name)), AT_ONCE);
   const workspaces = records.filter((stored) => stored !== undefined && stored.record.state !== "deleted" && stored.record.state !== "deleting").length;
-  return { until, size, added, workspaces, problems } satisfies Copied;
+  // From the copy itself, because one that failed is there as it was.
+  const copied = yield* Effect.forEach(names, (name) => Effect.map(there(input.to.read(name)), (stored) => ({ name, record: stored?.record })), AT_ONCE);
+  const saved = Object.fromEntries(copied.flatMap(({ name, record }) => (record?.savedAt && record.state !== "deleted" ? [[name, Date.parse(record.savedAt)]] : [])));
+  return { until, size, added, workspaces, saved, problems } satisfies Copied;
 });
 
 const Moved = Schema.fromJsonString(Schema.Struct({ to: Schema.String }));

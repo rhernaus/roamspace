@@ -388,7 +388,12 @@ it("tells each session what is wrong with the saves and the disk, for as long as
   health(`${minutesAgo(4)}\n\n`, 1);
   assert.include(doctor(), "FAIL  disk for /: 1 GB free");
   assert.strictEqual(run("doctor.sh").status, 1);
+  // The copy of the storage, which another machine can make.
   health(`${minutesAgo(4)}\n\n`, 50);
+  write("run/away/out/copy", "Second copy: 5 days old. home-pc: /mnt/disk is not there.\n");
+  assert.match(news(), /^Something is wrong with this workspace\. .*Second copy: 5 days old\. home-pc: \/mnt\/disk is not there\. .*`roamspace status`.* tell the user in one line/u);
+  assert.match(doctor(), /^WARN {2}the second copy of all saves\n {6}Second copy: 5 days old\./mu);
+  write("run/away/out/copy", "\n");
   assert.strictEqual(news(), "");
 });
 

@@ -281,6 +281,10 @@ it.effect(
       write(at("save.key"), "key");
       write(at(`restic-${RESTIC_VERSION}`), "");
       NodeFS.mkdirSync(at("workspaces"));
+      // A workspace that runs here hears how the copy is.
+      write(at("workspaces/demo/lease.json"), { id: "c", phase: "running", current: { claim: "one", workspace: "w", state: "s", from: null }, pending: [], saved: [], kept: [], deleting: null });
+      NodeFS.mkdirSync(at("asks/demo/out"), { recursive: true });
+      const heard = () => (NodeFS.existsSync(at("asks/demo/out/copy")) ? NodeFS.readFileSync(at("asks/demo/out/copy"), "utf8") : undefined);
       const state = { place: folder, nightly: true, until: start - HOUR, problem: null };
       write(at("copy.json"), { to: { folder }, state });
       const keys = { bucket: "roamspace-0123456789abcdef", port: 7171, accessKeyId: "roamspace", secretAccessKey: "ab" };
@@ -325,6 +329,7 @@ it.effect(
         assert.include(known().problem ?? "", `${folder} is not there. Is its disk connected?`);
         yield* until(() => textIn(objects, "p/copies.json")?.includes("is not there") === true);
         assert.isFalse(NodeFS.existsSync(folder));
+        yield* until(() => heard()?.startsWith(`Second copy: less than a day old. here: ${folder} is not there.`) === true);
         // It is back, and the next hour has the copy.
         write(NodePath.join(folder, "keys.json"), keys);
         yield* TestClock.adjust("50 minutes");
@@ -332,6 +337,7 @@ it.effect(
         yield* until(() => known().until > start);
         assert.isAtLeast((yield* now) - tried, HOUR);
         assert.isNull(known().problem);
+        yield* until(() => heard() === "\n");
         const target = inFolder(NodePath.join(folder, "data", keys.bucket));
         assert.strictEqual(textIn(target, "home/keep.json"), "one");
         // Once each night.

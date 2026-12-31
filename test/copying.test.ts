@@ -33,12 +33,12 @@ const saves = (objects: Objects, name: string, workspace: string) => {
       put(objects, `${folder}keys/`, {});
       record({});
     },
-    save: () => {
+    save: (savedAt: string | null = null) => {
       const data = put(objects, `${folder}data/`, {});
       const index = put(objects, `${folder}index/`, { needs: [data] });
       const id = put(objects, `${folder}snapshots/`, { needs: [data] }).split("/").at(-1)!;
       made.push({ data, index, id });
-      record({ snapshot: id });
+      record({ snapshot: id, savedAt });
     },
     /** The oldest goes. What the others need of it is in new files, and the last file goes last. */
     thin: () => {
@@ -118,6 +118,25 @@ it.effect("a copy has all, a second one only what is new, and messages of the mo
     const third: Objects = new Map<string, Uint8Array>();
     yield* copy(to, third, { source: "second" });
     assert.deepStrictEqual(JSON.parse(textIn(third, PLACES)!).from, [SOURCE, "second"]);
+  }),
+);
+
+it.effect("a copy says until when it has the work of each workspace", () =>
+  Effect.gen(function* () {
+    const { from, to, demo, site } = begun();
+    const [first, second] = ["2026-12-30T02:00:00.000Z", "2026-12-31T02:00:00.000Z"];
+    demo.save(first);
+    assert.deepStrictEqual((yield* copy(from, to)).saved, { demo: Date.parse(first) });
+    demo.save(second);
+    site.save(second);
+    // What the copy cannot get stays as it was there.
+    const damaged = [...from.keys()].find((key) => key.startsWith(`saves-${DEMO}/data/`) && to.get(key) === undefined)!;
+    from.get(damaged)![3]! ^= 1;
+    const { problems, saved } = yield* copy(from, to);
+    assert.lengthOf(problems, 1);
+    assert.deepStrictEqual(saved, { demo: Date.parse(first), site: Date.parse(second) });
+    site.delete();
+    assert.deepStrictEqual((yield* copy(from, to)).saved, { demo: Date.parse(first) });
   }),
 );
 

@@ -1,6 +1,6 @@
 #!/bin/bash
-# How the saves, the disk and Tailscale of this workspace are. A line for each, with tabs between: ok, WARN, FAIL or -, what it is
-# about, and what to do. doctor.sh shows them all, news.sh tells an agent what is wrong, and upkeep.sh makes room by it.
+# How the saves, their second copy, the disk and Tailscale of this workspace are. A line for each, with tabs between: ok, WARN, FAIL
+# or -, what it is about, and what to do. doctor.sh shows them all, news.sh tells an agent what is wrong, and upkeep.sh makes room by it.
 say() { printf '%s\t%s\t%s\n' "$@"; }
 
 # The service writes this file, and it is gone after a restart.
@@ -12,6 +12,9 @@ if { read -r at && read -r problem; } 2> /dev/null < /run/away/out/save; then
   elif [ $minutes -ge 45 ]; then say WARN "$about" "No newer save is done yet: it takes long, or it fails. More about it, on the user's machine: \`roamspace list\`."
   else say ok "$about" ""; fi
 else say - "When it was last saved is not known yet" ""; fi
+# Empty if it is well, or if there is none.
+copy=$(cat /run/away/out/copy 2> /dev/null)
+[ -z "$copy" ] || say WARN "the second copy of all saves" "$copy More about it, on the user's machine: \`roamspace status\`."
 for at in / /tmp; do
   gb=$(df --output=avail -BG $at | tail -1 | tr -dc 0-9)
   if [ "$gb" -ge 10 ]; then state=ok; elif [ "$gb" -ge 2 ]; then state=WARN; else state=FAIL; fi

@@ -327,6 +327,29 @@ it.live("status is short for whoever lends and rents nothing, and never says tha
   }),
 );
 
+it.live("status says that all saves are only on one machine, as long as its storage has no second copy", () =>
+  Effect.gen(function* () {
+    program("bin/podman", `case "$*" in ps*) printf 'roamspace-c\\trunning\\n' ;; esac`);
+    put("home/storage.json", JSON.stringify({ ...JSON.parse(NodeFS.readFileSync(at("home/storage.json"), "utf8")), endpoint: "https://my-server.example.ts.net:8443", own: true }));
+    const objects = new Map([["/b/p/workspaces/demo.json", JSON.stringify(RECORD)]]);
+    const status = () => run(["status"], { bucket: bucketOf(objects) });
+    const only = "Second copy: none, so all saves are only on my-server. If its disk breaks, they are gone. Make a copy on another disk, or better on another machine:\n  roamspace storage copy --to <folder> --nightly\n";
+    const alone = yield* status();
+    assert.include(alone, `\n${only}✗ Not all is well. Look above at: the second copy.\n`);
+    assert.notInclude(alone, "All is well");
+    put("home/workspaces/demo/problem.json", JSON.stringify({ detail: "No room." }));
+    assert.include(yield* status(), `\n${only}✗ Not all is well. Look above at: demo, the second copy.\n`);
+    NodeFS.rmSync(at("home/workspaces/demo/problem.json"));
+    objects.set("/b/p/copies.json", JSON.stringify({ "home-pc": { place: "/mnt/disk", nightly: true, until: Date.now(), problem: null } }));
+    assert.match(yield* status(), /^Second copy: until .*\n✓ All is well/mu);
+    // Nothing is saved yet, so nothing can be lost.
+    objects.delete("/b/p/copies.json");
+    objects.set("/b/p/workspaces/demo.json", JSON.stringify({ ...RECORD, snapshot: null, savedAt: null }));
+    assert.notInclude(yield* status(), "Second copy");
+    assert.notInclude(yield* run(["status"]), "Second copy");
+  }),
+);
+
 it.live("save makes a save now", () =>
   Effect.gen(function* () {
     services();
@@ -1110,6 +1133,15 @@ it.live("a second copy says what it has and how to use it, and status says how i
     assert.match(yield* status(), /^Second copy: until \d.*, on home-pc in second at s3\.example\.com\n✓ All is well/mu);
 
     const known = JSON.parse(objects.get("/b/p/copies.json")!);
+    // Each workspace says until when the newest copy has its work. An older roamspace does not write that down.
+    const withSaved = (...all: ReadonlyArray<object | undefined>) => {
+      objects.set("/b/p/copies.json", JSON.stringify(Object.fromEntries(all.map((saved, index) => [`pc-${index}`, { ...known["home-pc"], saved }]))));
+      return status();
+    };
+    const [early, late] = ["2026-12-30T02:56:00Z", "2026-12-31T02:56:00Z"].map((one) => Date.parse(one));
+    assert.match(yield* withSaved({ demo: early }, { demo: late }, undefined), /^demo: here .*\n {2}last save: .*\n {2}second copy: work until 31 Dec 2026, /mu);
+    assert.match(yield* withSaved({ lab: late }), /^ {2}second copy: not in it yet$/mu);
+    assert.notInclude(yield* withSaved(undefined), "  second copy:");
     const day = 24 * 3_600_000;
     const shows = (more: object) => {
       objects.set("/b/p/copies.json", JSON.stringify({ "home-pc": { ...known["home-pc"], ...more } }));

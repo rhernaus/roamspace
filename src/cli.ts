@@ -32,7 +32,7 @@ import { OWN, SILENT_MS, whyNot } from "./pool.ts";
 import { CLOUDS } from "./providers.ts";
 import type { Rental } from "./Rentals.ts";
 import { notThere, placeOf, someOf } from "./saved.ts";
-import type { CopyState } from "./copying.ts";
+import { wrongWithCopy } from "./copying.ts";
 import { type Save, shortId, sizeOf } from "./Saves.ts";
 import * as ProcessRunner from "./ProcessRunner.ts";
 import * as WorkspaceMachine from "./Machine.ts";
@@ -1013,6 +1013,13 @@ const listCommand = Command.make("list", {
           return yield* usage(`There is no workspace named ${only}${missing === null ? "." : `, as far as this machine knows. ${missing}`} See all with \`roamspace list\`.`);
         if (missing !== null) yield* Console.log(only === undefined ? `Workspaces of your other machines are not in this list. ${missing}` : missing);
         else if (workspaces.length === 0 && rentals.length === 0) yield* Console.log("No workspaces yet.");
+        const copies = rest && (yield* Fiber.join(rest.copies));
+        // Those from an older roamspace do not say it.
+        const inCopies = copies?._tag === "Success" ? Object.values(copies.success).flatMap(({ saved }) => (saved === undefined ? [] : [saved])) : [];
+        const inCopy = (name: string) => {
+          const newest = Math.max(...inCopies.map((saved) => saved[name] ?? 0));
+          return newest === 0 ? "not in it yet" : `work until ${clockTime(newest)}`;
+        };
         /** What the owner has to look at. */
         const unwell = new Set<string>();
         for (const workspace of workspaces) {
@@ -1048,7 +1055,7 @@ const listCommand = Command.make("list", {
               record?.state === "deleting" ||
               record?.state === "deleted"
                 ? []
-                : [`  last save: ${lastSave(record)}`]),
+                : [`  last save: ${lastSave(record)}`, ...(inCopies.length === 0 ? [] : [`  second copy: ${inCopy(name)}`])]),
               ...problems.map((problem) => `  problem: ${problem}`),
               ...kept.map((directory) => `  unsaved work: ${directory}`),
               ...old.map((directory) => `  old copy, with all its work in the saves: ${directory}`),
@@ -1079,14 +1086,21 @@ const listCommand = Command.make("list", {
         const spending = yield* Fiber.join(rest.spending);
         if (spending._tag === "Failure") yield* Console.log(`It is not known what agents may rent. ${spending.failure.message}`);
         else if (spending.success[0].length > 0) yield* Console.log(`Agents may rent. Spent this month:\n${linesOfSpending(...spending.success)}`);
-        const copies = yield* Fiber.join(rest.copies);
-        if (copies._tag === "Failure") yield* Console.log(`It is not known how the second copy is. ${copies.failure.message}`);
-        else
+        if (copies?._tag === "Failure") yield* Console.log(`It is not known how the second copy is. ${copies.failure.message}`);
+        else if (copies?._tag === "Success") {
           for (const [name, state] of Object.entries(copies.success)) {
-            const { line, isWell } = lineOfCopy(name, state, now);
-            yield* Console.log(line);
-            if (!isWell) unwell.add("the second copy");
+            const wrong = wrongWithCopy(name, state, now);
+            yield* Console.log(wrong ?? `Second copy: until ${clockTime(state.until!)}, on ${name} in ${state.place}`);
+            if (wrong !== undefined) unwell.add("the second copy");
           }
+          const keeper = yield* machine.keeper;
+          if (keeper !== null && Object.keys(copies.success).length === 0 && workspaces.some(({ record }) => record?.savedAt && !isGone(record))) {
+            yield* Console.log(
+              `Second copy: none, so all saves are only on ${keeper}. If its disk breaks, they are gone. Make a copy on another disk, or better on another machine:\n  roamspace storage copy --to <folder> --nightly`,
+            );
+            unwell.add("the second copy");
+          }
+        }
         if (workspaces.length === 0) return;
         // The storage only has their saves. Damaged ones, Docker and a failed restart are known where a workspace runs.
         const elsewhere = [...new Set(workspaces.flatMap(({ owned, record }) => (!owned && record?.state === "active" ? [record.machine] : [])))].join(", ");
@@ -1114,13 +1128,6 @@ const lineOfLender = ([name, lender]: Known<"lenders">[number], now: number) => 
     `  ${name}: ${users.length === 0 ? "nobody uses it" : `used by ${users.join(", and by ")}`}${why === undefined ? "" : `. It takes no new work now: ${why}`}`,
     ...lender.loans.flatMap(({ problem }) => (problem === null ? [] : [`    problem: ${problem}`])),
   ].join("\n");
-};
-const DAY_MS = 24 * 3_600_000;
-const lineOfCopy = (name: string, { place, nightly, until, problem }: CopyState, now: number) => {
-  const days = until === null ? 0 : Math.floor((now - until) / DAY_MS);
-  if (problem === null && until !== null && (!nightly || days < 2)) return { isWell: true, line: `Second copy: until ${clockTime(until)}, on ${name} in ${place}` };
-  const age = until === null ? "not complete yet" : days === 0 ? "less than a day old" : `${days} ${days === 1 ? "day" : "days"} old`;
-  return { isWell: false, line: `Second copy: ${age}. ${name}: ${problem ?? "It made no newer one. Is that machine on?"}` };
 };
 /** One line for each workspace. Agents only rent from providers with their prices in this currency. */
 const linesOfSpending = (budgets: Known<"mayRent">, totals: Known<"totals">) =>
