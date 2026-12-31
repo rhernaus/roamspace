@@ -48,8 +48,11 @@ export const makeWanted = (records: SharedRecords) => {
   });
   return {
     read: shared.read,
-    /** Never an older one than someone asked for already. */
-    ask: (wanted: Wanted) => shared.change((before) => Effect.succeed(before !== null && isNewer(before.version, wanted.version) ? before : wanted)),
+    /** Never an older one than someone asked for already. A machine that was off can still have to restart its workspaces for an earlier question. */
+    ask: (wanted: Wanted) =>
+      shared.change((before) =>
+        Effect.succeed(before === null || isNewer(wanted.version, before.version) ? wanted : isNewer(before.version, wanted.version) ? before : { ...wanted, restart: wanted.restart || before.restart }),
+      ),
   };
 };
 

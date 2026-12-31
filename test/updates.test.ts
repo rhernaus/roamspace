@@ -21,8 +21,9 @@ import { type AllSaid, FAILS, type Said } from "../src/machines.ts";
 import * as ProcessRunner from "../src/ProcessRunner.ts";
 import type { Asked } from "../src/restarts.ts";
 import type { Said as Message } from "../src/t3.ts";
-import { answerUpdate, updateOthers, type UpdatePorts, type Wanted } from "../src/updates.ts";
+import { answerUpdate, makeWanted, updateOthers, type UpdatePorts, type Wanted } from "../src/updates.ts";
 import { passing } from "./clock.ts";
+import { type Objects, recordsOn } from "./storage.ts";
 
 /** What GitHub does. */
 const release = { problem: undefined as (Error & { code?: string }) | undefined, installed: [] as number[], now: () => 0 };
@@ -300,5 +301,19 @@ it.effect("the service begins what the user approved apart from itself, because 
     );
     const line = commands.find((one) => one.startsWith("systemd-run "))!;
     assert.match(line, /^systemd-run --user --collect --quiet --unit=roamspace-update sh -c .*ROAMSPACE_HOME=.* update --all --restart --yes --to 99\.0\.0$/u);
+  }),
+);
+
+it.effect("a second question for the same version never takes back that workspaces restart, and an older version changes nothing", () =>
+  Effect.gen(function* () {
+    const wanted = makeWanted(recordsOn(new Map<string, Uint8Array>() as Objects));
+    yield* wanted.ask({ version: "2.0.0", restart: true, at: 1 });
+    // One machine is off meanwhile. It still has to restart its workspaces when it is back.
+    yield* wanted.ask({ version: "2.0.0", restart: false, at: 2 });
+    assert.deepStrictEqual(yield* wanted.read, { version: "2.0.0", restart: true, at: 2 });
+    yield* wanted.ask({ version: "1.9.0", restart: false, at: 3 });
+    assert.deepStrictEqual(yield* wanted.read, { version: "2.0.0", restart: true, at: 2 });
+    yield* wanted.ask({ version: "2.1.0", restart: false, at: 4 });
+    assert.deepStrictEqual(yield* wanted.read, { version: "2.1.0", restart: false, at: 4 });
   }),
 );
