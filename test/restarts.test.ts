@@ -72,7 +72,7 @@ const service = Effect.gen(function* () {
   write("machine.json", { name: "here", engine: ["podman"], dns: [] });
   write("storage.json", { endpoint: "https://s3.example.com", bucket: "b", prefix: "p", region: "auto", accessKeyId: "id", secretAccessKey: "secret" });
   for (const folder of ["workspaces/demo", "asks/demo/in", "asks/demo/out"]) NodeFS.mkdirSync(NodePath.join(home, folder), { recursive: true });
-  const now = { busy: null as string | null, brief: "1 thread is at work", record: { workspace: "w", state: "active", epoch: 4, image: "own:1" }, owned: true, fails: false, outdated: true };
+  const now = { busy: null as string | null, brief: "1 thread is at work", record: { workspace: "w", state: "active", epoch: 4, image: "own:1" }, owned: true, fails: false, outdated: true, isNew: false, hows: [] as Array<object | undefined> };
   const did: string[] = [];
   stand.host = {
     local: Effect.succeed(["demo"]),
@@ -84,12 +84,13 @@ const service = Effect.gen(function* () {
     save: () => Effect.succeed({ id: "a".repeat(64), at: 0 }),
     shareImage: () => Effect.succeed("nothing to do"),
     prepare: () => Effect.sync(() => void did.push("prepare")),
-    busy: () => Effect.sync(() => (now.busy === null ? null : { text: now.busy, brief: now.brief })),
+    canRestartT3: () => Effect.sync(() => now.isNew),
+    busy: (_name: string, how?: object) => Effect.sync(() => (now.hows.push(how), now.busy === null ? null : { text: now.busy, brief: now.brief })),
     start: (input: object) =>
       Effect.suspend(() => {
         did.push(JSON.stringify(input));
         if (now.fails) return Effect.fail(new WorkspaceRefusedError({ reason: "image", detail: "No such image." }));
-        now.record = { ...now.record, epoch: now.record.epoch + 1 };
+        if (!("onlyT3" in input)) now.record = { ...now.record, epoch: now.record.epoch + 1 };
         return Effect.succeed({ continuedFrom: null });
       }),
   };
@@ -110,6 +111,7 @@ const service = Effect.gen(function* () {
 const START = '{"name":"demo","restart":true}';
 /** The service prepares the next start when it begins, and a restart does it again, because that can be of a later moment. */
 const READY = ["prepare", "prepare"];
+const START_T3 = '{"name":"demo","onlyT3":true}';
 
 it.effect("an agent asks for a restart, which comes once it is done, and only once", () =>
   Effect.gen(function* () {
@@ -129,6 +131,47 @@ it.effect("an agent asks for a restart, which comes once it is done, and only on
       }),
     );
     assert.deepStrictEqual(did, [...READY, START]);
+  }),
+);
+
+it.effect("an agent asks for a restart of only T3 Code, and gets one of all if someone asks for that too", () =>
+  Effect.gen(function* () {
+    const { write, now, did, read, during } = yield* service;
+    Object.assign(now, { isNew: true, outdated: false, busy: "A turn in demo is running." });
+    let count = 0;
+    const ask = Effect.fnUntraced(function* (more: object = {}) {
+      const id = `00000000-0000-4000-8000-00000000000${(count += 1)}`;
+      write(`asks/demo/in/${id}.json`, { at: yield* Clock.currentTimeMillis, ask: "restart", ...more });
+      const reply = NodePath.join(home, `asks/demo/out/${id}.json`);
+      yield* until(() => NodeFS.existsSync(reply) && JSON.parse(NodeFS.readFileSync(reply, "utf8")).state === "done");
+      return JSON.parse(NodeFS.readFileSync(reply, "utf8")).whole;
+    });
+    yield* during((machine) =>
+      Effect.gen(function* () {
+        assert.isFalse(yield* ask());
+        yield* until(() => read()?.waits === now.busy);
+        assert.deepStrictEqual(read(), { epoch: 4, by: "agent", onlyT3: true, waits: now.busy, brief: now.brief });
+        assert.isTrue(now.hows.every((how) => (how as { onlyT3?: boolean }).onlyT3 === true));
+        const { waits } = yield* machine.look({ name: "demo", owned: true, container: "running", record: now.record, kept: [] } as never);
+        assert.deepStrictEqual(waits, { here: "T3 Code in it restarts once no agent is busy. Now: A turn in demo is running.", there: "T3 Code in it restarts once no agent is busy. Now 1 thread is at work", onlyT3: true });
+        // An update does not wait for it.
+        assert.deepStrictEqual(yield* machine.restarts(false), [{ name: "demo", isDone: true }]);
+        now.busy = null;
+        yield* until(() => read() === undefined);
+        // Nothing new is needed for it, and it happens once. The service itself prepared the next start when it began.
+        yield* TestClock.adjust("2 minutes");
+        assert.deepStrictEqual(did.splice(0), ["prepare", START_T3]);
+
+        now.busy = "A turn in demo is running.";
+        assert.isFalse(yield* ask());
+        yield* until(() => read()?.waits === now.busy);
+        assert.isTrue(yield* ask({ all: true }));
+        assert.isTrue(yield* ask(), "all of it still waits");
+        now.busy = null;
+        yield* until(() => read() === undefined);
+        assert.deepStrictEqual(did, ["prepare", START]);
+      }),
+    );
   }),
 );
 

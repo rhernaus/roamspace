@@ -4,8 +4,10 @@ set -euo pipefail
 chmod 700 /state
 umask 022
 mkdir -p "$XDG_CACHE_HOME/roamspace"
-sudo -n /opt/roamspace/lib/as-root start || echo "Agents cannot use sudo in this workspace." >&2
-[ ! -e /run/roamspace/divided ] || (setsid /opt/roamspace/lib/session > /dev/null 2>&1 < /dev/null &)
+# With a word, only T3 Code starts again. What goes on beside it is there already.
+again=${1:-}
+[ -n "$again" ] || sudo -n /opt/roamspace/lib/as-root start || echo "Agents cannot use sudo in this workspace." >&2
+[ -n "$again" ] || [ ! -e /run/roamspace/divided ] || (setsid /opt/roamspace/lib/session > /dev/null 2>&1 < /dev/null &)
 ulimit -n "$(ulimit -Hn)" || true
 mkdir -p "$HOME/.local/bin" "$XDG_CACHE_HOME" "$T3CODE_HOME" "$CLAUDE_CONFIG_DIR" "$CODEX_SQLITE_HOME" /state/workspaces
 /opt/roamspace/lib/upkeep note || true
@@ -32,10 +34,21 @@ fi
 if [ -e /state/tailscale/tailscaled.state ]; then
   tailscale workspace-daemon || echo "Tailscale did not start." >&2
 fi
-(setsid tailscale workspace-keep > /dev/null 2>&1 < /dev/null &)
+[ -n "$again" ] || (setsid tailscale workspace-keep > /dev/null 2>&1 < /dev/null &)
 (umask 077 && export -p | grep -vE '^declare -x (HOSTNAME|PWD|OLDPWD|SHLVL|_)=' > "/run/user/$(id -u)/roamspace") || true
-(setsid /opt/roamspace/lib/upkeep always > /dev/null 2>&1 < /dev/null &)
+[ -n "$again" ] || (setsid /opt/roamspace/lib/upkeep always > /dev/null 2>&1 < /dev/null &)
 # The browser of T3 Code's preview has a sandbox of its own, like Chromium.
 unshare -Ur chroot / true 2> /dev/null || export T3CODE_SERVER_BROWSER_SANDBOX=0
 cd /state/workspaces
-exec t3 serve --host 127.0.0.1 --port 3773
+# The container ends with this script. So T3 Code can start again, and all else goes on: after SIGHUP, or if it ended by itself. Not if
+# that was within a minute: then the service on the machine starts all of it again, and says what is wrong. An own copy in ~/.local/bin
+# comes first. Bash would let a program in the background, and all that it starts, ignore two signals.
+why='' SECONDS=0
+env --default-signal=INT,QUIT t3 serve --host 127.0.0.1 --port 3773 &
+t3=$!
+trap 'why=stop; kill "$t3" 2> /dev/null || true' TERM INT
+trap 'why=${why:-again}; kill "$t3" 2> /dev/null || true' HUP
+# A signal ends the first `wait`, and not T3 Code.
+while wait "$t3" && code=0 || code=$?; kill -0 "$t3" 2> /dev/null; do :; done
+[ "$why" = again ] || { [ -z "$why" ] && [ "$SECONDS" -ge 60 ]; } || exit "$code"
+exec /opt/roamspace/bin/start-workspace again

@@ -57,14 +57,17 @@ it.live("images and programs of older versions go, but not what is needed, the v
     const helper = (hash: string) => `localhost/roamspace-docker:${hash.repeat(10)}`;
     // The newest first. Another machine uses the one with b.
     const images = [current, made("a"), theirs[0]!, made("b"), made("c"), older, ...theirs.slice(1), helper("d"), helper("e"), HELPER_IMAGE, helper("f")];
-    const programs = ["1111111111111111", "2222222222222222", "2222222222222222.half", "notes"];
+    const programs = ["1111111111111111", "2222222222222222", "2222222222222222.half", "3333333333333333", "notes"];
     for (const name of programs) NodeFS.mkdirSync(`${root}/programs/${name}`, { recursive: true });
+    // T3 Code in that workspace restarted from this one.
+    NodeFS.mkdirSync(`${root}/asks/one/out`, { recursive: true });
+    NodeFS.writeFileSync(`${root}/asks/one/out/t3`, "3333333333333333\n");
     const ran = yield* use(
       (args) => {
         if (args.startsWith("images ")) return images.join("\n");
         if (args === `rmi ${made("b")}`) return undefined;
         if (args.startsWith("ps ")) return "roamspace-one\nroamspace-one-docker\n";
-        if (args.startsWith("inspect ")) return `/x/states/1/state\n${root}/programs/1111111111111111\n\n`;
+        if (args.startsWith("inspect ")) return `/state /x/states/1/state\n/opt/roamspace ${root}/programs/1111111111111111\n/run/away/out ${root}/asks/one/out\n\n`;
         return "";
       },
       (containers) =>
@@ -92,7 +95,7 @@ const withImage = () => {
       }
     }
     if (args.startsWith("ps ")) return `roamspace-one\t${now.state}`;
-    if (args.startsWith("inspect ")) return args.includes("Labels") ? `${now.needs}\t${now.mounted}` : now.mounted;
+    if (args.startsWith("inspect ")) return args.includes("Labels") ? `needs\t${now.needs}\t${now.mounted}` : now.mounted;
     return "";
   };
   return { now, answer };
@@ -155,7 +158,7 @@ it.live("the scripts of a new version reach the workspaces that run, but not one
     yield* use(answer, (containers) => containers.refresh);
     assert.isFalse(yield* isOutdated(mine, folder));
     // What is ready for a restart stays, and so does what a container still has.
-    now.mounted = another;
+    now.mounted = `/opt/roamspace ${another}`;
     const ran = yield* use((args) => (args.startsWith("images ") ? localImage(images[0]!).tag : answer(args)), (containers) => containers.tidy([images[0]!]));
     assert.deepStrictEqual(ran.filter((line) => line.includes("rm -rf")).map((line) => line.split(" ").at(-1)), [folders[1]]);
   }),
@@ -188,6 +191,65 @@ it.live("if the options of a container change, someone decides whether workspace
     const files = ["seccomp.json", "passwd", "group", "subuid", "subgid"].map((name) => read(`${root}/${name}`));
     const hash = NodeCrypto.createHash("sha256").update(JSON.stringify([given, files])).digest("hex").slice(0, 10);
     assert.strictEqual(WorkspaceContainers.OPTIONS, hash, `The options of the container changed. Does a workspace that runs need this now? Then raise NEEDS in src/Containers.ts. If not, it comes with its next start. After that, put this there: export const OPTIONS = "${hash}"`);
+  }),
+);
+
+it.live("only T3 Code restarts, from another folder if it is another one, and that ends when it is ready or the container ended", () =>
+  Effect.gen(function* () {
+    const spec = { id: "one", name: "one", image: "own:2", directory: `${root}/disk`, tmp: `${root}/tmp`, docker: true };
+    const runtime = NodePath.join(spec.directory, "state", ...T3.RUNTIME);
+    const told = `${root}/asks/one/out/t3`;
+    for (const file of [runtime, told]) NodeFS.mkdirSync(NodePath.dirname(file), { recursive: true });
+    const now = { made: "", state: "running", starts: true, env: "A=1" };
+    const mounted = `${root}/programs/1111111111111111`;
+    const answer = (args: string) => {
+      if (args.startsWith("image inspect --format")) return now.env;
+      if (args.startsWith("create ")) return "made";
+      if (args.startsWith("cp made:")) return (NodeFS.mkdirSync(args.split(" ").at(-1)!), "");
+      if (args.startsWith("inspect ")) return `needs\t${now.made}\t${mounted}`;
+      if (args.startsWith("ps ")) return `roamspace-one\t${now.state}`;
+      if (args.startsWith("logs ")) return "a newer database";
+      if (args.startsWith("kill ")) {
+        // The older one would pass for the new one.
+        assert.isFalse(NodeFS.existsSync(runtime));
+        if (now.starts) NodeFS.writeFileSync(runtime, "new");
+        else now.state = "exited";
+      }
+      return "";
+    };
+    NodeFS.mkdirSync(mounted, { recursive: true });
+    NodeFS.writeFileSync(`${mounted}/env`, "A=1\n");
+    const can = Effect.fnUntraced(function* (image?: string) {
+      let is: boolean | undefined;
+      yield* use(answer, (containers) => Effect.map(containers.canRestartT3("one", image), (found) => void (is = found)));
+      return is;
+    });
+    // One of 0.27.0 has no label, and would end.
+    assert.deepStrictEqual([yield* can(), yield* can("own:2")], [false, false]);
+    now.made = "1";
+    assert.deepStrictEqual([yield* can(), yield* can("own:2")], [true, false], "that image is not ready here");
+    yield* use(answer, (containers) => containers.prepare("own:2"));
+    now.env = "A=2";
+    yield* use(answer, (containers) => containers.prepare("own:3"));
+    assert.deepStrictEqual([yield* can("own:2"), yield* can("own:3")], [true, false], "a container keeps its variables");
+
+    NodeFS.writeFileSync(runtime, "old");
+    const has = Effect.fnUntraced(function* (image: string) {
+      let is: boolean | undefined;
+      yield* use(answer, (containers) => Effect.map(containers.hasT3Of(spec, image), (found) => void (is = found)));
+      return is;
+    });
+    assert.isFalse(yield* has("own:2"));
+    const ran = yield* use(answer, (containers) => containers.restartT3(spec));
+    assert.deepStrictEqual([ran, NodeFS.existsSync(told)], [["kill --signal=HUP roamspace-one"], false]);
+    yield* use(answer, (containers) => containers.restartT3(spec, "own:2"));
+    const folder = read(told).trim();
+    assert.strictEqual(read(`${root}/programs/${folder}/image`), "own:2");
+    assert.deepStrictEqual([yield* has("own:2"), yield* has("own:3")], [true, false]);
+    now.starts = false;
+    yield* use(answer, (containers) =>
+      Effect.map(Effect.flip(containers.restartT3(spec)), ({ message }) => assert.include(message, "could not restart T3 Code: it stopped during startup. a newer database")).pipe(Effect.orDie),
+    );
   }),
 );
 

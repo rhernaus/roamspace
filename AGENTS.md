@@ -13,6 +13,7 @@ containers or disks**, and only count them as skipped. GitHub runs all but D for
 | `src/restarts.ts` | What waits until no agent is busy, and the restarts that the service does by itself: `test/restarts.test.ts` | A |
 | `src/Host.ts` | Who owns a workspace. Start, save, move, delete: `test/Host.test.ts` | A |
 | `src/Containers.ts`, `image/` | Containers, and what is in them: `test/workspace.test.ts` | A |
+| `image/start.sh`, `image/t3.sh`, and `restartT3` in `src/Containers.ts` | T3 Code restarts while all else goes on: `test/system.test.ts`, `test/tidy.test.ts`, `test/workspace.test.ts` | A |
 | `attachDocker`, `prepareDocker` and `takeAlong` in `src/Containers.ts`, `image/docker.sh` | Docker beside a workspace: `test/helper.test.ts` | A |
 | `image/screens.py`, `screen.html`, `main.html`, `browser.sh`, `session.sh` | The screens of agents: `test/screens.test.ts`, in a container of its own | A |
 | `src/Contents.ts` | Files, snapshots on btrfs, the threads: `test/Contents.test.ts`, `test/snapshot.test.ts` | A, B |

@@ -125,6 +125,20 @@ describe.skipIf(IMAGE === undefined || DISK === undefined)("a workspace", () => 
     assert.isTrue(await until(() => sh("[ -e /run/roamspace/installed ] && echo yes") === "yes"), sh("cat /var/log/roamspace.log"));
   };
 
+  const startDocker = async () => {
+    await use((containers) => containers.prepareDocker);
+    // One runner for all, as in the service.
+    assert.isTrue(
+      await use((containers) =>
+        Effect.gen(function* () {
+          for (const end = Date.now() + 300_000; Date.now() < end; yield* Effect.sleep("250 millis"))
+            if ((yield* containers.attachDocker({ id: ID, directory: disk, tmp })) === "ready") return true;
+          return false;
+        }),
+      ),
+    );
+  };
+
   beforeAll(async () => {
     fs.mkdirSync(path.join(disk, "state"), { recursive: true });
     fs.writeFileSync(path.join(folder, "login.env"), "");
@@ -228,6 +242,7 @@ describe.skipIf(IMAGE === undefined || DISK === undefined)("a workspace", () => 
           }),
         erase: (directory) => Effect.promise(() => use((containers) => containers.erase(directory))),
         busy: () => Effect.succeed(null),
+        canRestartT3: () => Effect.die("not asked for"),
       },
       save: () => Effect.succeed({ until: Date.now(), problem: null, save: save.id }),
       restart: () => Effect.die("not asked for"),
@@ -329,17 +344,7 @@ describe.skipIf(IMAGE === undefined || DISK === undefined)("a workspace", () => 
   });
 
   it("gives the Docker beside it no more of the machine than it needs, also if an agent uses that", { timeout: 600_000 }, async () => {
-    await use((containers) => containers.prepareDocker);
-    // One runner for all, as in the service.
-    assert.isTrue(
-      await use((containers) =>
-        Effect.gen(function* () {
-          for (const end = Date.now() + 300_000; Date.now() < end; yield* Effect.sleep("250 millis"))
-            if ((yield* containers.attachDocker({ id: ID, directory: disk, tmp })) === "ready") return true;
-          return false;
-        }),
-      ),
-    );
+    await startDocker();
     const [known] = JSON.parse(execFileSync("podman", ["inspect", `${NAME}-docker`], { encoding: "utf8" }));
     assert.isFalse(known.HostConfig.Privileged);
     assert.strictEqual(known.HostConfig.LogConfig.Type, "k8s-file");
@@ -751,6 +756,56 @@ describe.skipIf(IMAGE === undefined || DISK === undefined)("a workspace", () => 
     assert.strictEqual(news(here, "resume"), "", "once is enough");
     assert.strictEqual(news(later, "startup"), "", "it was not here before");
     sh("systemctl --user disable --now mine");
+  });
+
+  it("goes on with all else while T3 Code restarts, also as another one, and still ends well", { timeout: 600_000 }, async () => {
+    const spec = { id: ID, name: "demo", directory: disk };
+    const news = (source: string) => sh(`echo '{"session_id":"00000000-0000-4000-8000-000000000003","source":"${source}"}' | /opt/roamspace/lib/news`);
+    const t3 = () => {
+      const [from, pid, answer] = sh("t3=$(pgrep -of 't3 serve'); readlink /proc/$t3/exe; echo $t3; curl -fsS http://127.0.0.1:3773/.well-known/t3/environment > /dev/null && echo answers").split("\n");
+      assert.strictEqual(answer, "answers");
+      return { from, pid };
+    };
+    await startDocker();
+    const started = inside("docker", "run", "-d", "--name", "beside", "docker.io/library/busybox:stable", "sleep", "9999");
+    assert.strictEqual(started.status, 0, started.errors);
+    sh("echo mine > /tmp/mine; systemd-run --user --unit=beside -d sleep 9999");
+    news("startup");
+    /** With the number of each process, and when it began. */
+    const beside = () => sh("cat /tmp/mine; systemctl --user show beside -p ActiveState -p MainPID; docker inspect -f '{{.State.StartedAt}} {{.State.Pid}}' beside; stat -c %Y /proc/1; pgrep -ox upkeep; pgrep -ox tailscale; pgrep -ox systemd");
+    const [before, first] = [beside(), t3()];
+    assert.match(before, /^mine\n(?:.*\n)*ActiveState=active\n/u);
+    assert.strictEqual(first.from, "/opt/roamspace/t3/t3");
+
+    assert.isTrue(await use((containers) => containers.canRestartT3(ID)));
+    await use((containers) => containers.restartT3(spec));
+    const second = t3();
+    assert.strictEqual(second.from, first.from);
+    assert.notStrictEqual(second.pid, first.pid);
+    assert.strictEqual(beside(), before);
+
+    // Another image with the same variables, as of another T3 Code.
+    const another = "localhost/roamspace-another-t3-test:1";
+    const built = spawnSync(engine, [...prefix, "build", "-t", another, "-"], { input: `FROM ${IMAGE}\nLABEL another=1\n`, encoding: "utf8" });
+    assert.strictEqual(built.status, 0, built.stderr.slice(-500));
+    await use((containers) => containers.prepare(another));
+    assert.isTrue(await use((containers) => containers.canRestartT3(ID, another)));
+    await use((containers) => containers.restartT3(spec, another));
+    const third = t3();
+    assert.match(third.from!, /^\/run\/roamspace-programs\/[0-9a-f]{16}\/t3\/t3$/u);
+    assert.strictEqual(beside(), before);
+    assert.strictEqual(news("resume"), "", "nothing of this agent is gone");
+    // The command of all users in the workspace is of the same one, and nobody there can change it.
+    assert.match(sh("sudo -u nobody /opt/roamspace/bin/t3 --version"), /\d+\.\d+\.\d+/u);
+    assert.notStrictEqual(inside("sudo", "touch", third.from!).status, 0);
+
+    // It ends by itself, and not because the engine has waited long enough.
+    execFileSync(engine, [...prefix, "stop", "-t", "120", NAME]);
+    assert.strictEqual(execFileSync(engine, [...prefix, "inspect", "--format", "{{.State.ExitCode}}", NAME], { encoding: "utf8" }).trim(), "0");
+    await use((containers) => Effect.andThen(containers.stop(ID), containers.forgetDocker(ID)));
+    spawnSync(engine, [...prefix, "rmi", another]);
+    await launch();
+    assert.strictEqual(t3().from, first.from, "a start of the whole workspace has all from one folder");
   });
 
   it("knows how its last save went", () => {
