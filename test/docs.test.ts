@@ -210,6 +210,13 @@ it("a link to the notes of a version still works after they moved", () => {
   assert.include(moved, "to-0180");
 });
 
+it("the version in package.json has notes for the page of its release, and so has each other one that is still here", () => {
+  const versions = [...read(UPDATES).matchAll(/^### (\d+\.\d+\.\d+)$/gmu)].map(([, version]) => version!);
+  assert.include(versions, JSON.parse(read("package.json")).version);
+  // It fails if one does not have both lists.
+  for (const version of versions) assert.notMatch(execFileSync(process.execPath, ["scripts/notes.mjs", version], { encoding: "utf8" }), /\]\((?!https:)/u);
+});
+
 it("the headings that messages of released versions name are still in the guide", () => {
   const anchors = anchorsIn(read(GUIDE));
   assert.deepStrictEqual(["when-a-machine-is-lost", "use-the-second-copy", "a-second-copy", "damaged-saves", "a-disk-with-btrfs"].filter((one) => !anchors.has(one)), []);

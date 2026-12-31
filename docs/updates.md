@@ -13,8 +13,9 @@ All your machines need the same version. One command updates them all.
 3. May agents rent? Set each budget again, with `roamspace cloud budget`.
 4. Go on below.
 
-**First read [the notes](#notes-for-each-version)** between your version and the new one, also [the older ones](older-versions.md) if you come from before
-0.25.0. Some need a step before the update. Then run this on any of your machines:
+**First read the notes of each version after yours,** because some need a step before the update. They are on
+[the page of each release](https://github.com/rhernaus/roamspace/releases), and those of the newest versions also [below](#notes-for-each-version). Do you
+come from before 0.25.0? Then read [the older ones](older-versions.md) too. After that, run this on any of your machines:
 
 ```sh
 roamspace update --all --restart
@@ -100,9 +101,41 @@ started in its thread and does not wait for, or that it enabled as a service, do
 
 ## Notes for each version
 
-| From | What changes |
-| --- | --- |
-| **0.26.1** | **[Relay](guide.md#run-commands-where-only-you-can-log-in) hides several lines at once.** At the question about output, `h !` hides all lines with a `!`, and `h 81-100` the lines with those numbers. A private key now has a `!` on all its lines. **Long output keeps its end,** where an error mostly is: of more than 50,000 bytes, the first 20,000 and the last 30,000 are kept. For this, no workspace has to restart: a session that you start after the update has it. **[`away`](guide.md#run-commands-on-other-machines) goes on sending all files that you named with `--send`,** also when an agent stops waiting. A workspace gets that at its next restart |
-| **0.26.0** | **[Relay](guide.md#run-commands-where-only-you-can-log-in) has a program of its own, with a much clearer screen.** The request of the agent, the risk, the command and its output each have a box, and a list shows all commands. **You choose the permissions there, with the names of T3 Code.** Supervised asks before each command, and before its output is sent. Auto runs what you asked for, and sends its output if no secret is seen in it. Full access is new: it runs every command and sends its output, without asking. Shift+Tab goes to the next one. **Did you choose `2`?** It ran what you asked for, and always showed you the output. It is gone: use Supervised or Auto. Output with a `!` can hold a secret, and `h` hides that line. **Does a session run during the update? Start it again after it,** with a new line from `roamspace relay`. That line now gets a program of 1.3 MB from your storage instead of `relay.sh`. It needs no root and no installation. Does it say "Permission denied"? Then programs may not start in that folder, so go to another one. The plain view and `RELAY_PLAIN` are gone. **To build roamspace yourself, you now also need Go** |
+Only the newest versions are here. [The page of each release](https://github.com/rhernaus/roamspace/releases) has its own notes.
 
 <a id="to-0210"></a><a id="to-0200"></a><a id="to-0190"></a><a id="to-0180"></a>**From before 0.25.0?** Read [the notes for older versions](older-versions.md) too.
+
+### 0.26.1
+
+**You have to do**
+
+- Nothing.
+
+**New**
+
+- **[Relay](guide.md#run-commands-where-only-you-can-log-in) hides several lines at once.** At the question about output, `h !` hides all lines with a `!`,
+  and `h 81-100` the lines with those numbers. A private key now has a `!` on all its lines.
+- **Relay keeps the end of long output,** where an error mostly is: of more than 50,000 bytes, the first 20,000 and the last 30,000. A session that you
+  start after the update has all this, without a restart of a workspace.
+- **[`away`](guide.md#run-commands-on-other-machines) goes on sending all files that you named with `--send`,** also when an agent stops waiting. A
+  workspace gets that at its next restart.
+
+### 0.26.0
+
+**You have to do**
+
+- **Does a relay session run during the update?** Start it again after it, with a new line from `roamspace relay`.
+- **Did you choose `2` in the relay?** It ran what you asked for, and always showed you the output. It is gone: use Supervised or Auto.
+- **Do you build roamspace yourself?** You now also need Go.
+
+**New**
+
+- **[Relay](guide.md#run-commands-where-only-you-can-log-in) has a program of its own, with a much clearer screen.** The request of the agent, the risk, the
+  command and its output each have a box, and a list shows all commands. The plain view and `RELAY_PLAIN` are gone.
+- **You choose the permissions there, with the names of T3 Code.** Shift+Tab goes to the next one:
+  - Supervised asks before each command, and before its output is sent.
+  - Auto runs what you asked for, and sends its output if no secret is seen in it.
+  - Full access is new: it runs every command and sends its output, without asking.
+- **Output with a `!` can hold a secret,** and `h` hides that line.
+- **The line from `roamspace relay` gets a program of 1.3 MB** from your storage instead of `relay.sh`. It needs no root and no installation. Does it say
+  "Permission denied"? Then programs may not start in that folder, so go to another one.

@@ -25,7 +25,7 @@ import { CAP_CURRENCY, spentIn } from "./budget.ts";
 import type { Offer } from "./clouds.ts";
 import { sizeIn } from "./disk.ts";
 import { judge, show } from "./doctor.ts";
-import { isNewer, newest, NOTES } from "./update.ts";
+import { isNewer, newest, notesOf } from "./update.ts";
 import { UpdateError, updateOthers } from "./updates.ts";
 import type { WorkspaceHost, WorkspaceStatus } from "./Host.ts";
 import { describeImage, imageForT3 } from "./image.ts";
@@ -1289,7 +1289,7 @@ const updateCommand = Command.make("update", {
           ? flags.to.value
           : yield* Effect.tryPromise({ try: () => newest(), catch: (cause) => cause as Error }).pipe(Effect.catch((error) => usage(`Not updated. ${error.message}`)));
         const isOut = isNewer(wanted, version);
-        if (isOut) yield* Console.log(`roamspace ${wanted} is out. Here is ${version}.\nWhat changes, and what to do first: ${NOTES}`);
+        if (isOut) yield* Console.log(`roamspace ${wanted} is out. Here is ${version}.\nWhat changes, and what to do first: ${notesOf(wanted)}`);
         if (!flags.yes && !isTerminal()) return yield* usage("Not a terminal, so nothing changed. Confirm with --yes.");
         if ((isOut || flags.all) && !(yield* confirm(isOut ? "Update now?" : `This machine has ${version}, the newest. Give it to all your machines?`, flags.yes))) return;
         // Also if it is the newest already: an earlier attempt can have stopped here.

@@ -254,7 +254,7 @@ it.effect("in a workspace, all machines only get the newest version after the us
     assert.include((yield* ask({ restart: true })).text, "T3CODE_THREAD_ID is not set");
     const first = yield* ask();
     assert.strictEqual(first.state, "refused");
-    assert.include(first.text, "docs/updates.md");
+    assert.include(first.text, "/releases/tag/v1.1.0\n");
     const option = /^ {2}(Approve the update of all machines to 1\.1\.0, with a restart of all workspaces \(\w{4}\))$/mu.exec(first.text!)![1]!;
     for (const one of [{ from: "agent", text: option }, { from: "user", text: option, answers: ["No"] }] as const) {
       chat = [{ at: 0, ...one }];

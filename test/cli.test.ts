@@ -487,7 +487,7 @@ it.live("an update never waits for an answer that nobody can give", () =>
     // It looks where the workspaces run.
     const changed = () => ran().filter((line) => !line.startsWith("podman ps "));
     const refusal = "refused: Not a terminal, so nothing changed. Confirm with --yes.";
-    assert.include(yield* run(["update"]), `roamspace 99.0.0 is out. Here is ${version}.`);
+    assert.include(yield* run(["update"]), `roamspace 99.0.0 is out. Here is ${version}.\nWhat changes, and what to do first: https://github.com/rhernaus/roamspace/releases/tag/v99.0.0\n`);
     // Also with the newest one, and for the other machines.
     for (const newest of ["99.0.0", version])
       for (const all of [[], ["--all"]]) {

@@ -15,7 +15,7 @@ import { StorageUnavailableError } from "./Records.ts";
 import type { Asked } from "./restarts.ts";
 import { makeShared, type SharedRecords } from "./shared.ts";
 import { type Said, THREAD } from "./t3.ts";
-import { isNewer, NOTES } from "./update.ts";
+import { isNewer, notesOf } from "./update.ts";
 
 const What = Schema.Literals(Object.keys(FAILS) as [Fails, ...Array<Fails>]);
 /** `what` is for all machines, and the message only for this one. */
@@ -221,7 +221,7 @@ export const answerUpdate = Effect.fn("updates.answerUpdate")(
     );
     if (!isApproved(chat, approval))
       return yield* refuse(
-        `This machine has roamspace ${packageJson.version}, and ${version} is the newest. This gives it to all machines of the user${restart ? ", and then restarts their workspaces, each once no agent in it is busy" : ""}. First read what changes, because some versions need a step before the update: ${NOTES}\n\n${howToAsk(approval, "Say what changes for them")}`,
+        `This machine has roamspace ${packageJson.version}, and ${version} is the newest. This gives it to all machines of the user${restart ? ", and then restarts their workspaces, each once no agent in it is busy" : ""}. First read what changes, because some versions need a step before the update: ${notesOf(version)}\n\n${howToAsk(approval, "Say what changes for them")}`,
       );
     yield* ports.start(version, restart);
     ports.approvals.use(approval);

@@ -3,7 +3,8 @@ import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 
 export const RELEASES = "https://github.com/rhernaus/roamspace/releases";
-export const NOTES = "https://github.com/rhernaus/roamspace/blob/main/docs/updates.md";
+/** What a version changes, and first what to do for it. Only of that one: each has its own. */
+export const notesOf = (version: string) => `${RELEASES}/tag/v${version}\nDoes this skip versions? Then read theirs too: ${RELEASES}`;
 const FILE = "roamspace-linux-x64";
 
 /** Such as 0.15.0, from the address that `latest` leads to. */
