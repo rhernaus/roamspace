@@ -29,8 +29,8 @@ export const SAYS = {
 
 /** With how many threads hold it up, if that is known. */
 export const waitsNow = (brief: string | undefined) => `${SAYS.waits}${brief === undefined ? "" : `. Now ${brief}`}`;
-/** What of that is news for the other machines. Agents start and end all day, so how many they are is none. */
-export const newsIn = (what: string) => /your answer|at work|background|job/u.exec(what)?.[0];
+/** What of that is news, in the storage and in a terminal. Agents start and end all day, so how many they are is none. */
+export const kindOf = (what: string) => /your answer|at work|background|job/u.exec(what)?.[0] ?? what;
 
 const Note = Schema.Struct({
   /** A workspace, or an extra machine. */

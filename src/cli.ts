@@ -39,7 +39,7 @@ import { type Save, shortId, sizeOf } from "./Saves.ts";
 import * as ProcessRunner from "./ProcessRunner.ts";
 import * as WorkspaceMachine from "./Machine.ts";
 import { WorkspaceStorage } from "./Records.ts";
-import { CANCEL, TAKEN_BACK, whenQuiet } from "./restarts.ts";
+import { CANCEL, TAKEN_BACK, tellNews, whenQuiet } from "./restarts.ts";
 import { isStep, makeShow, step, Steps } from "./steps.ts";
 import { TESTED_T3 } from "./t3.ts";
 import { type Keep, KEEP } from "./thinning.ts";
@@ -302,11 +302,9 @@ const waitFlag = Flag.Boolean("wait").pipe(
   Flag.withDescription("If an agent is busy, wait until none is, and then do it at once. Ctrl-C ends the waiting, and changes nothing."),
   Flag.withDefault(false),
 );
-/** With `--wait`, does it as soon as no agent is busy, and says what it waits for. */
-const orWait = <A, E>(wait: boolean, host: WorkspaceHost["Service"], name: string, act: Effect.Effect<A, E>) =>
-  wait
-    ? whenQuiet(host, name, act, (what) => Console.log(`Waiting until no agent in ${name} is busy. Ctrl-C ends that, and changes nothing.\n  ${what.text}`))
-    : act;
+/** With `--wait`, does it as soon as no agent is busy, and says what it waits for. Not each time that one of many agents starts or ends. */
+const orWait = <A, E>(wait: boolean, host: Pick<WorkspaceHost["Service"], "busy">, name: string, act: Effect.Effect<A, E>) =>
+  wait ? whenQuiet(host, name, act, tellNews((text, isFirst) => Console.log(`${isFirst ? `Waiting until no agent in ${name} is busy. Ctrl-C ends that, and changes nothing.\n` : ""}  ${text}`))) : act;
 
 /** Says what going back changes, and asks. */
 const agreesToGoBack = Effect.fn("cli.agreesToGoBack")(function* (name: string, to: Save, { record }: WorkspaceStatus, yes: boolean) {
@@ -474,6 +472,7 @@ const restartCommand = Command.make("restart", {
         if (yield* doneThere(machine, status)) return;
         if (cancel) {
           const { record, owned } = status;
+          if (isGone(record)) return yield* usage(`There is no workspace named ${name}. See all with \`roamspace list\`.`);
           if (record?.state === "active" && !owned) return yield* usage(`${name} is on ${record.machine}. Run this there.`);
           const how = yield* machine.cancelRestart(name, record?.epoch);
           return yield* how === "begun" ? usage(CANCEL.begun(name)) : Console.log(CANCEL[how](name));

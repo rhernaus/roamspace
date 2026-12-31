@@ -17,7 +17,7 @@ import { vi } from "vitest";
 import packageJson from "../package.json" with { type: "json" };
 import { makeApprovals } from "../src/approvals.ts";
 import type { Answer } from "../src/asks.ts";
-import { type AllSaid, FAILS, type Said } from "../src/machines.ts";
+import { type AllSaid, FAILS, type Said, SAYS } from "../src/machines.ts";
 import * as ProcessRunner from "../src/ProcessRunner.ts";
 import type { Busy } from "../src/Host.ts";
 import type { Asked } from "../src/restarts.ts";
@@ -79,9 +79,11 @@ it.effect("if the new version does not run on the first machine, nothing is aske
 
 it.effect("tells how each machine and workspace goes, and does not wait for a machine that is off", () =>
   Effect.gen(function* () {
+    let threads = 1;
     const { told, asked, work } = command({
       restart: true,
-      restarts: () => [{ name: "demo", isDone: false, waits: "A turn in demo is running." }],
+      // Agents start and end all the time, and that is no news.
+      restarts: () => [{ name: "demo", isDone: false, waits: `${(threads += 1)} threads are at work ("Fix the login", and more).` }],
       all: (now, wanted) => {
         const at = Math.floor(now / MINUTE) * MINUTE;
         const update = { at: wanted?.at ?? 0 };
@@ -90,7 +92,9 @@ it.effect("tells how each machine and workspace goes, and does not wait for a ma
         if (wanted === undefined) return { here: said(at + 1, NEW), a: said(0, OLD), b: said(0, OLD), ...isOff };
         return {
           here: said(at, NEW, { ...update, left: isLater(8) ? [] : ["demo"] }),
-          a: isLater(2) ? said(at, NEW, { ...update, left: isLater(4) ? [] : ["lab", "site"], failed: isLater(4) ? ["site"] : [] }) : said(at, OLD, update),
+          a: isLater(2)
+            ? { ...said(at, NEW, { ...update, left: isLater(4) ? [] : ["lab", "site"], failed: isLater(4) ? ["site"] : [] }), waits: [{ about: "lab", what: `${SAYS.waits}. Now ${isLater(3) ? "1 thread waits for your answer" : "2 threads are at work"}` }] }
+            : said(at, OLD, update),
           b: said(at, OLD, { ...update, ...(isLater(2) ? { problem: FAILS.download } : {}) }),
           ...isOff,
         };
@@ -102,10 +106,11 @@ it.effect("tells how each machine and workspace goes, and does not wait for a ma
     assert.deepStrictEqual(asked, [{ version: NEW, restart: true, at: 0 }]);
     assert.include(told.shift(), "Ctrl-C ends only this output.");
     assert.deepStrictEqual(told, [
-      "  demo waits. A turn in demo is running.",
+      '  demo waits. 2 threads are at work ("Fix the login", and more).',
       "✓ a too.",
-      "  lab waits. It restarts once no agent is busy.",
+      "  lab waits. It restarts once no agent is busy. Now 2 threads are at work.",
       "  site waits. It restarts once no agent is busy.",
+      "  lab waits. It restarts once no agent is busy. Now 1 thread waits for your answer.",
       "✓ lab restarted.",
       "✓ demo restarted.",
       "\nRestarted: lab, demo.",
@@ -358,10 +363,14 @@ it.effect("a second question for the same version never takes back that workspac
     yield* wanted.ask({ version: "2.0.0", restart: true, at: 1 });
     // One machine is off meanwhile. It still has to restart its workspaces when it is back.
     yield* wanted.ask({ version: "2.0.0", restart: false, at: 2 });
-    assert.deepStrictEqual(yield* wanted.read, { version: "2.0.0", restart: true, at: 2 });
+    // And one that was taken back does not come again: nobody asked for that since.
+    assert.deepStrictEqual(yield* wanted.read, { version: "2.0.0", restart: true, at: 2, restartAt: 1 });
     yield* wanted.ask({ version: "1.9.0", restart: false, at: 3 });
-    assert.deepStrictEqual(yield* wanted.read, { version: "2.0.0", restart: true, at: 2 });
-    yield* wanted.ask({ version: "2.1.0", restart: false, at: 4 });
-    assert.deepStrictEqual(yield* wanted.read, { version: "2.1.0", restart: false, at: 4 });
+    yield* wanted.ask({ version: "2.0.0", restart: false, at: 3 });
+    assert.deepStrictEqual(yield* wanted.read, { version: "2.0.0", restart: true, at: 3, restartAt: 1 });
+    yield* wanted.ask({ version: "2.0.0", restart: true, at: 4 });
+    assert.deepStrictEqual(yield* wanted.read, { version: "2.0.0", restart: true, at: 4 });
+    yield* wanted.ask({ version: "2.1.0", restart: false, at: 5 });
+    assert.deepStrictEqual(yield* wanted.read, { version: "2.1.0", restart: false, at: 5 });
   }),
 );

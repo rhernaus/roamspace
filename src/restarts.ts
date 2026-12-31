@@ -7,6 +7,7 @@ import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 
 import { type Busy, type WorkspaceHost, type WorkspaceHostError, WorkspaceRefusedError } from "./Host.ts";
+import { kindOf } from "./machines.ts";
 import { StorageUnavailableError } from "./Records.ts";
 
 type Host = WorkspaceHost["Service"];
@@ -37,6 +38,17 @@ export const whenQuiet = Effect.fn("restarts.whenQuiet")(function* <A, E, R>(
     yield* Effect.sleep(LOOK_EVERY);
   }
 });
+
+/** For who looks in a terminal: only if it begins to wait for something else. */
+export const tellNews = (tell: (text: string, isFirst: boolean) => Effect.Effect<void>) => {
+  let told: string | undefined;
+  return ({ text }: Busy) =>
+    Effect.suspend(() => {
+      const [kind, before] = [kindOf(text), told];
+      told = kind;
+      return kind === before ? Effect.void : tell(text, before === undefined);
+    });
+};
 
 const Restart = Schema.Struct({
   /** The number of its start when someone asked. With another one, it has restarted. */

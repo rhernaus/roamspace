@@ -62,7 +62,7 @@ import {
   wrongWithCopy,
 } from "./copying.ts";
 import { type Lending, makeLender } from "./lending.ts";
-import { type AllSaid, FAILS, makeMachines, newsIn, overview, type Said, SAY_EVERY_MS, SAYS, waitsNow, type Wrong, wrongWith } from "./machines.ts";
+import { type AllSaid, FAILS, kindOf, makeMachines, overview, type Said, SAY_EVERY_MS, SAYS, waitsNow, type Wrong, wrongWith } from "./machines.ts";
 import { acquireLock } from "./lock.ts";
 import {
   isOnInternet,
@@ -2229,10 +2229,11 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
         yield* Effect.ignore(fs.remove(files.update));
         failed = undefined;
       }
-      if (wanted?.restart === true && !isBehind && handled !== wanted.at) {
-        yield* Effect.forEach(found, (one) => askRestart(workspaces, one, wanted.version, wanted.at), { discard: true });
+      const restartAt = wanted?.restart === true ? (wanted.restartAt ?? wanted.at) : undefined;
+      if (wanted !== null && restartAt !== undefined && !isBehind && handled !== restartAt) {
+        yield* Effect.forEach(found, (one) => askRestart(workspaces, one, wanted.version, restartAt), { discard: true });
         // Without an answer about one of them, the next look asks again. It passes over those that were asked.
-        if (found.every(({ record }) => record !== undefined)) handled = wanted.at;
+        if (found.every(({ record }) => record !== undefined)) handled = restartAt;
       }
       // One that failed earlier says nothing about this one.
       const isOld = isBehind && failed?.at !== wanted.at;
@@ -2249,7 +2250,7 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
       const wanted = yield* Effect.orElseSucceed(lookAtUpdate(found), () => undefined);
       const say = Effect.gen(function* () {
         const mine = yield* sayOf(found, updating);
-        const text = JSON.stringify({ ...mine, at: 0, waits: mine.waits.map(({ about, what }) => [about, newsIn(what)]) });
+        const text = JSON.stringify({ ...mine, at: 0, waits: mine.waits.map(({ about, what }) => [about, kindOf(what)]) });
         if (text === last.text && Math.abs(mine.at - last.at) < SAY_EVERY_MS) return;
         yield* machines.set(here, mine);
         last = { text, at: mine.at };

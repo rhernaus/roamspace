@@ -17,7 +17,7 @@ import { vi } from "vitest";
 import packageJson from "../package.json" with { type: "json" };
 import { WorkspaceContentsError } from "../src/Contents.ts";
 import * as ProcessRunner from "../src/ProcessRunner.ts";
-import { type Asked, whenQuiet } from "../src/restarts.ts";
+import { type Asked, tellNews, whenQuiet } from "../src/restarts.ts";
 import { passing } from "./clock.ts";
 
 /** Takes the place of all that runs workspaces. */
@@ -230,5 +230,15 @@ it.effect("one that someone takes back does not come once it is quiet, or with t
       }),
     );
     assert.deepStrictEqual(did, ["prepare", "prepare", START]);
+  }),
+);
+
+it.effect("whoever looks in a terminal only hears when it begins to wait for something else, and not of each agent", () =>
+  Effect.gen(function* () {
+    const told: Array<readonly [string, boolean]> = [];
+    const tell = tellNews((text, isFirst) => Effect.sync(() => void told.push([text, isFirst])));
+    const texts = ['1 thread is at work ("A job").', '2 threads are at work ("A", "B").', '1 thread waits for your answer ("A"), and 1 is at work ("B").', '1 thread waits for your answer ("A").', "The job a in demo is running."];
+    for (const text of texts) yield* tell({ text, brief: "" });
+    assert.deepStrictEqual(told, [[texts[0]!, true], [texts[2]!, false], [texts[4]!, false]]);
   }),
 );

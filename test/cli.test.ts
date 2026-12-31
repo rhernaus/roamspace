@@ -376,6 +376,7 @@ it.live("status here shows what waits and what is wrong as the others hear it, w
     restart({ epoch: 0, waits: text });
     assert.notInclude(yield* run(["status"], { bucket }), "It restarts once");
     assert.include(yield* run(["restart", "demo", "--cancel", "--wait"], { bucket }), "refused: Use --cancel without");
+    assert.include(yield* run(["restart", "dmeo", "--cancel"], { bucket }), "refused: There is no workspace named dmeo.");
     put("home/workspaces/demo/restart.json", JSON.stringify({ epoch: 1, by: "update", problem: "No room." }));
     const failed = yield* run(["status"], { bucket });
     assert.include(failed, "\n  problem: It did not restart by itself. No room. Solve that, and run: roamspace restart demo --wait\n✗ Not all is well. Look above at: demo.");
