@@ -234,6 +234,14 @@ describe.skipIf(IMAGE === undefined || DISK === undefined)("a workspace", () => 
     assert.deepStrictEqual(fs.readdirSync(path.join(asks.folders("demo").out, "restored")), []);
   });
 
+  it("has a log of its own, and not in the journal of the service", async () => {
+    const type = execFileSync(engine, ["inspect", "--format", "{{.HostConfig.LogConfig.Type}}", NAME], { encoding: "utf8" });
+    assert.strictEqual(type.trim(), "k8s-file");
+    // As T3 Code prints it.
+    assert.strictEqual(inside("sudo", "sh", "-c", "echo printed by the workspace > /proc/1/fd/1").status, 0);
+    assert.isTrue(await until(() => spawnSync(engine, ["logs", NAME], { encoding: "utf8" }).stdout.includes("printed by the workspace")));
+  }, 600_000);
+
   it("gives an agent that is root nothing of the machine", () => {
     // T3 Code manages its agents in another way if it knows about systemd.
     const known = sh("tr '\\0' '\\n' < /proc/$(pgrep -f '^t3 serve' | head -1)/environ | cut -d= -f1").split("\n");
@@ -313,6 +321,7 @@ describe.skipIf(IMAGE === undefined || DISK === undefined)("a workspace", () => 
     );
     const [known] = JSON.parse(execFileSync("podman", ["inspect", `${NAME}-docker`], { encoding: "utf8" }));
     assert.isFalse(known.HostConfig.Privileged);
+    assert.strictEqual(known.HostConfig.LogConfig.Type, "k8s-file");
     assert.sameMembers(known.BoundingCaps, ["CAP_SETUID", "CAP_SETGID"]);
     const mounts = known.Mounts.filter(({ Type }: { Type: string }) => Type === "bind").map(({ Source, Destination }: { Source: string; Destination: string }) => `${Destination} ${Source}`);
     assert.sameMembers(mounts, [`/volumes ${disk}/volumes`, `/state ${disk}/state`, `/shared ${tmp}`, ...["passwd", "group", "subuid", "subgid"].map((name) => `/etc/${name} ${folder}/${name}`)]);
