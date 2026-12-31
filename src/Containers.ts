@@ -214,7 +214,14 @@ export interface ContainerOptions {
 const containerName = (id: string) => `roamspace-${id}`;
 const helperName = (id: string) => `${containerName(id)}-docker`;
 /** Of all that `launch` and `attachDocker` give the engine. After a change there, workspaces have to restart. test/tidy.test.ts says what goes here. */
-export const OPTIONS = "e30240cbf8";
+export const OPTIONS = "2ab879043d";
+/**
+ * What a container has to be made with for this version to work in it. Each has the number that it was made with as a label. One without
+ * the label is of 0.27.0 or older.
+ * 1: `start-workspace` keeps T3 Code as its child, and the folder with all programs is there.
+ */
+export const NEEDS = 1;
+const NEEDS_LABEL = "roamspace-needs";
 /** In a workspace, its user has this number on each machine. So the numbers in a save mean the same everywhere. */
 const INSIDE = "1000:1000";
 const AS_INSIDE = "--userns=keep-id:uid=1000,gid=1000";
@@ -740,6 +747,8 @@ const make = Effect.fn("WorkspaceContainers.make")(function* (options: Container
           spec.name,
           "--label",
           `roamspace=${spec.id}`,
+          "--label",
+          `${NEEDS_LABEL}=${NEEDS}`,
           // Only the workspace host may start it again, after checking who owns it.
           "--restart=no",
           ...ownLog,
