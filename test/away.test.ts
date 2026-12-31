@@ -2016,6 +2016,64 @@ it("says in its last line what came of it, and whether to run it again", async (
   assert.strictEqual(away(["true"]).said.split("\n").length, 1);
 });
 
+it("fails if a program in a pipe fails, there and here, and says when one was only cut off", () => {
+  const last = ({ said }: { said: string }) => said.split("\n").at(-1)!;
+  // T3 Code runs a Setup action without this.
+  write("t3.json", JSON.stringify({ scripts: [{ runOnWorktreeCreate: true, command: "false | true" }] }));
+  assert.notInclude(away(["true"]).said, "failed with exit code");
+  for (const where of ["on one for \\d+ s", "here"]) {
+    const failed = away(["(echo wrong; exit 3) | tail -1"]);
+    assert.deepInclude(failed, { code: 3, out: "wrong" });
+    assert.match(last(failed), new RegExp(`^away: ran ${where}, exit code 3\\. That is from the command itself\\.$`, "u"));
+    const cut = away(["yes | head -1"]);
+    assert.deepInclude(cut, { code: 141, out: "y" });
+    assert.match(last(cut), new RegExp(`^away: ran ${where}, exit code 141\\. A program was cut off because the next one in the pipe had enough, such as \`head\`\\.$`, "u"));
+    // The next ones run here.
+    fs.rmSync(path.join(dir, "ssh_config"), { force: true });
+  }
+});
+
+it("keeps all output of a failed command whose output goes into a pipe, and names the file", async () => {
+  const piped = (command: string, rest: string) => {
+    const { stdout, stderr } = spawnSync("bash", ["-c", `"$0" "$1" "$2" ${rest}; echo "code \${PIPESTATUS[0]}"`, process.execPath, AWAY, command], { cwd: home, env, maxBuffer: 2 ** 28 });
+    return { out: stdout.toString(), bytes: stdout, said: stderr.toString() };
+  };
+  const kept = () => fs.readdirSync(env.AWAY_DIR!).filter((name) => name.startsWith("output-")).map((name) => path.join(env.AWAY_DIR!, name));
+  const failed = piped("seq 1000; echo wrong >&2; exit 3", "2>&1 | tail -2");
+  const [file] = kept();
+  const numbers = Array.from({ length: 1000 }, (_, i) => `${i + 1}\n`).join("");
+  assert.match(failed.out, /^wrong\naway: ran on one for \d+ s, exit code 3\. That is from the command itself\. All its output is in \S+\.\ncode 3\n$/u);
+  assert.include(failed.out, `All its output is in ${file}.\n`);
+  assert.include(fs.readFileSync(file!, "utf8"), `${numbers}wrong\n`);
+  // Not if it worked. What is a day old goes too.
+  fs.utimesSync(file!, 0, 0);
+  const worked = piped("head -c 5000000 /dev/zero; echo fine >&2", "| cat");
+  assert.strictEqual(worked.bytes.length, 5_000_000 + "code 0\n".length);
+  assert.include(worked.said, "fine\n");
+  assert.deepStrictEqual(kept(), []);
+  // Both in the file, and apart for who reads them.
+  const apart = piped("echo out; echo wrong >&2; exit 3", "| cat");
+  assert.strictEqual(apart.out, "out\ncode 3\n");
+  assert.include(apart.said, "wrong\n");
+  const both = fs.readFileSync(kept()[0]!, "utf8");
+  for (const text of ["out\n", "wrong\n"]) assert.include(both, text);
+  fs.rmSync(kept()[0]!);
+  // A reader that has enough ends the command, as without the file. Then that is not all of its output.
+  const cut = piped("yes", "| head -1");
+  // The stand-in for SSH gives `yes` a socket, which can also end it with an error of its own.
+  assert.match(cut.out, /^y\ncode (1|141)\n$/u);
+  assert.notInclude(cut.said, "All its output");
+  assert.deepStrictEqual(kept(), []);
+  // Each line comes at once.
+  const child = spawn("bash", ["-c", '"$0" "$1" "$2" | cat', process.execPath, AWAY, `echo first; ${waits(copy("go"))}`], { cwd: home, env });
+  await new Promise((resolve) => child.stdout.once("data", resolve));
+  fs.writeFileSync(copy("go"), "");
+  await new Promise((resolve) => child.on("close", resolve));
+  // Without a pipe, nothing changes.
+  assert.notInclude(away(["exit 3"]).said, "All its output");
+  assert.deepStrictEqual(kept(), []);
+});
+
 it("puts a file beside the one that changed here, and writes nothing else", () => {
   write("dist/report.pdf", "old\n");
   fs.chmodSync(path.join(home, "dist/report.pdf"), 0o600);

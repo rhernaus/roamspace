@@ -39,10 +39,13 @@ In a folder without Git, only what you name with --send goes along, such as: awa
                  project is sent. The command goes on, until it ends or this workspace restarts
 
 Use quotes for more than one command: away 'pnpm build && pnpm test'
+In quotes, a pipe fails if one of its programs fails: away 'pnpm test | tail -20'
 Variables that anyone may see go behind it: away CI=1 pnpm test
 
 The last line says what came of it, and whether to run it again. If it worked, the exit code is 0. It is 75 if nothing
 ran, if nobody knows whether it ran, or if it worked and not all files came back as asked.
+If it failed on another machine, and you put a filter behind away, such as: away pnpm test 2>&1 | tail -20
+then that line also names a file here with all its output. Look there, and do not run it again for that.
 
 The machine gets what you installed here with: apt-get install, and: mise use -g. A copy also gets the tools that the
 project asks for, and a new one runs the project's Setup action from t3.json first.
@@ -285,10 +288,15 @@ const parse = (args) => {
   return wanted;
 };
 
+/** For Bash. A filter such as `| tail` must not hide that the command before it failed. */
+const asShell = (command) => ["-o", "pipefail", "-c", command];
+/** What a program ends with when the next one in the pipe reads no more. */
+const CUT_OFF = 128 + os.constants.signals.SIGPIPE;
+
 /** Runs it on this machine, in place of this program as far as anyone can tell. */
 const runHere = (command) =>
   new Promise((resolve) => {
-    const child = spawn("bash", ["-c", command], { stdio: "inherit" });
+    const child = spawn("bash", asShell(command), { stdio: "inherit" });
     for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"]) process.on(signal, () => child.kill(signal));
     child.on("exit", (code, signal) => resolve(code ?? 128 + os.constants.signals[signal]));
   });
@@ -932,31 +940,55 @@ const send = async (project, snapshot) => {
 };
 
 /**
- * Streams the command's output. The code is undefined if the connection broke. The values of `--env` go over the
- * connection itself: both sides show the arguments of a program to everyone.
+ * Two streams that also go into this file, for all that the reader of a pipe leaves out. `tee` passes everything on at once, and
+ * waits for a slow reader. Whether the file has all of it is known when both have ended.
  */
-const runThere = (input) =>
+const keepIn = (file) => {
+  const [out, errors] = [1, 2].map((fd) => fs.fstatSync(fd));
+  // With `2>&1` it is one pipe. One `tee` then keeps the order.
+  const isOne = out.dev === errors.dev && out.ino === errors.ino;
+  const tees = (isOne ? [1] : [1, 2]).map((fd) => spawn("tee", ["-ia", file], { stdio: ["pipe", fd, "ignore"] }));
+  return {
+    streams: [tees[0].stdin, tees.at(-1).stdin],
+    // Only the program that writes keeps them open.
+    release: () => tees.forEach((tee) => tee.stdin.destroy()),
+    stop: () => tees.forEach((tee) => tee.kill()),
+    ended: Promise.all(tees.map((tee) => new Promise((resolve) => tee.on("exit", (code) => resolve(code === 0))))).then((all) => all.every(Boolean)),
+  };
+};
+
+/**
+ * Streams the command's output. The code is undefined if the connection broke. The values of `--env` go over the
+ * connection itself: both sides show the arguments of a program to everyone. With a file, `whole` says if all output is in it.
+ */
+const runThere = (input, file) =>
   new Promise((resolve) => {
     // The other end stops the command when its input ends, so also when this program is killed.
-    const child = spawn("ssh", [...sshArgs(), thereCommand("run", input)], { stdio: ["pipe", "inherit", "inherit"] });
+    const kept = file && keepIn(file);
+    const child = spawn("ssh", [...sshArgs(), thereCommand("run", input)], { stdio: ["pipe", ...(kept?.streams ?? ["inherit", "inherit"])] });
+    kept?.release();
     child.stdin.on("error", () => {});
     if (input.env.length > 0) child.stdin.write(`${JSON.stringify(Object.fromEntries(input.env.map((name) => [name, process.env[name]])))}\n`);
     let stopped = null;
     const stop = (signal) => {
       stopped = signal;
       child.stdin.end();
-      setTimeout(() => child.kill("SIGKILL"), 8000).unref();
+      setTimeout(() => {
+        child.kill("SIGKILL");
+        kept?.stop();
+      }, 8000).unref();
     };
     const signals = ["SIGINT", "SIGTERM", "SIGHUP"];
     for (const signal of signals) process.on(signal, stop);
     child.on("error", () => resolve({}));
-    child.on("close", (code) => {
+    child.on("close", async (code) => {
+      const whole = await kept?.ended;
       // From here on they end this program as usual.
       for (const signal of signals) process.off(signal, stop);
       resolve(
         stopped !== null
           ? { stopped: true, code: 128 + os.constants.signals[stopped] }
-          : { code: code === LOST || code === null ? undefined : code },
+          : { code: code === LOST || code === null ? undefined : code, whole },
       );
     });
   });
@@ -1213,14 +1245,15 @@ const bringBack = async (project, snapshot, wanted, extra, states, id) => {
  * The last line about a command: what came of it, and whether to run it again. The exit code alone does not say that,
  * because 75 can mean three things, and a command can end with it too.
  */
-const conclude = (what, { at, code, stayed = 0, beside = 0 } = {}) => {
+const conclude = (what, { at, code, stayed = 0, beside = 0, output } = {}) => {
   const count = (n, text) => (n > 0 ? [`${n} ${n === 1 ? "file" : "files"} ${text}`] : []);
   // Null if nothing came back at all.
   const left = stayed === null ? "none of its files came back" : [...count(stayed, "stayed there"), ...count(beside, "came beside yours")].join(", and ");
+  const why = { 0: "", [CUT_OFF]: "A program was cut off because the next one in the pipe had enough, such as `head`." }[code] ?? "That is from the command itself.";
   const [text, exit] = {
     nothing: ["nothing ran, and nothing here changed. Solve that and run it again, or run it without `away`.", NOT_RUN],
     unknown: [`nobody knows how far the command got.${at === "here" ? "" : " Nothing here changed."} Run it again only if doing it twice does no harm.`, code ?? NOT_RUN],
-    ended: [`ran ${at}, exit code ${code}. ${code === 0 ? "" : "That is from the command itself."}${left && ` Also, ${left}: see above.`}`, code],
+    ended: [`ran ${at}, exit code ${code}. ${why}${left && ` Also, ${left}: see above.`}${output ? ` All its output is in ${output}.` : ""}`, code],
     worked: [`ran ${at}, exit code 0. The command worked and need not run again${stayed === null ? ", unless you need its files" : ""}, but ${left}: see above.`, NOT_RUN],
   }[what];
   say(text.trim());
@@ -1471,7 +1504,9 @@ const runCommand = async (args) => {
     alone: back.length > 0 || known.length > 0,
   };
   note({ at: `on ${place}` });
-  let { code, stopped } = await runThere(input);
+  // For a filter behind this one, such as `| tail`. When it is old, `tidy` removes it.
+  let output = fs.fstatSync(1).isFIFO() ? path.join(WORK, `output-${id.slice(0, 8)}.log`) : undefined;
+  let { code, stopped, whole } = await runThere(input, output);
   if (stopped) return conclude("unknown", { code });
   if (code !== 0) {
     // This can also be the code of ssh, Docker or the other end. That one knows, and stops what nobody sees.
@@ -1481,7 +1516,14 @@ const runCommand = async (args) => {
     if (answer === "") return conclude("nothing");
     if (!/^\d+$/u.test(answer)) return conclude("unknown");
     code = Number(answer);
-    if (lost) say("the command had ended. Part of its output may be missing.");
+    if (lost) {
+      whole = false;
+      say("the command had ended. Part of its output may be missing.");
+    }
+  }
+  if (output && (code === 0 || !whole)) {
+    fs.rmSync(output, { force: true });
+    output = undefined;
   }
   let left = { stayed: 0, beside: 0 };
   if (back.length > 0)
@@ -1499,7 +1541,7 @@ const runCommand = async (args) => {
     );
   if (code === 137) say(`the command was killed, which mostly means that the memory of ${place} was full. Try again, or on another machine.`);
   const at = `on ${place} for ${Math.round((Date.now() - started) / 1000)} s`;
-  return conclude(code === 0 && (left.stayed !== 0 || left.beside > 0) ? "worked" : "ended", { at, code, ...left });
+  return conclude(code === 0 && (left.stayed !== 0 || left.beside > 0) ? "worked" : "ended", { at, code, ...left, output });
 };
 
 // ---------------------------------------------------------------- there
@@ -1638,7 +1680,7 @@ const tellLacking = ({ packages, older }, code, again = "away") => {
 };
 /** Runs it in a group of its own, so that all of it can be stopped. */
 const startGroup = (command, options) => {
-  const child = spawn("bash", ["-c", command], { ...options, detached: true });
+  const child = spawn("bash", asShell(command), { ...options, detached: true });
   /** False if there is nothing left to get the signal. */
   const signalAll = (signal) => {
     try {
@@ -1668,7 +1710,8 @@ const startGroup = (command, options) => {
 const setUp = async (root, log, steps, isNew) => {
   say(`${isNew ? "this copy is new" : "tools are missing in this copy"}, so this runs there first: ${steps.join(", then ")}. If you stop waiting, it goes on.`);
   const output = fs.openSync(log, "w");
-  // Each of them, also if the one before it failed: that can be a tool that this project does not need.
+  // Each of them, also if the one before it failed: that can be a tool that this project does not need. In a Bash of its own,
+  // where a pipe ends as its last program does: T3 Code runs a Setup action like that too.
   const setup = startGroup(`${steps.map((step) => `bash -c ${quote(step)} || failed=$?`).join("; ")}; exit \${failed:-0}`, {
     cwd: root,
     env: { ...process.env, T3CODE_PROJECT_ROOT: root, T3CODE_WORKTREE_PATH: root },

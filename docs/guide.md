@@ -451,6 +451,11 @@ unless you [interrupt it](updates.md#restart-while-an-agent-is-busy).
 
 ![Six steps: away makes a Git commit of your files as they are now, sends only what is not there yet over SSH, sets a new copy up once, runs the command, streams its output back, and brings back the files that you named.](images/command.svg)
 
+- **A pipe fails if one of its programs fails,** there and at home. So `away 'pnpm test | tail -20'` fails when the tests fail.
+  With `| head`, the exit code can be 141: `head` had enough, and the program before it was cut off. The last line says that.
+- **With a filter behind `away`,** such as `away pnpm test 2>&1 | tail -20`, nothing is lost if the command fails on another
+  machine: the last line names a file at home with all its output. It stays for a day.
+
 ### What goes along
 
 ![Tracked files, new files and the Git history go along by themselves. What Git ignores, and new files with names such as .env, go only if you name them with --send. Nothing outside the project goes. The output comes back, and files that you name with --back.](images/files.svg)
