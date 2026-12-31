@@ -30,6 +30,8 @@ const Ask = Schema.Struct({
   at: Schema.Finite,
   /** `borrow` is for a free machine of the owner. It never rents. */
   ask: Schema.Literals(["status", "rent", "borrow", "stop", "relay", "save", "saves", "missing", "restore", "restored", "restart"]),
+  /** For `status`: without sizes and prices, so that nobody waits for a provider. An older `away` does not ask for this. */
+  brief: Schema.optionalKey(Schema.Boolean),
   /** A size of a provider, or the name of a machine. */
   size: Schema.optionalKey(Schema.String.check(Schema.isPattern(/^[\w.-]{1,40}$/u))),
   /** Also if this workspace has one of that size already. */
@@ -106,7 +108,7 @@ export interface Answer {
     /** All where agents can rent. Those without `month` have no budget for this workspace. */
     readonly providers: ReadonlyArray<{
       readonly cloud: string;
-      /** Without this, it does not answer now. */
+      /** Without this, it does not answer now. A brief answer always has it, because it asks no provider. */
       readonly currency?: string;
       /** Why it does not. */
       readonly problem?: string;
@@ -114,6 +116,7 @@ export interface Answer {
       readonly left?: number;
       readonly month?: number;
       readonly hours?: number;
+      /** Empty in a brief answer. */
       readonly offers: ReadonlyArray<Offer>;
       /** Sizes that the budget does not allow. */
       readonly others?: ReadonlyArray<string>;

@@ -1246,6 +1246,40 @@ it.effect("tells what there is, and only offers what the owner allows", () =>
   }),
 );
 
+it.effect("a brief look at the machines and the budget waits for no provider", () =>
+  Effect.gen(function* () {
+    yield* TestClock.setTime(START);
+    const world = makeWorld();
+    addSecond(world);
+    world.caps = [{ name: "demo", workspace: "w1", month: 1_000_000 }];
+    const service = world.start();
+    yield* Effect.forkDetach(service.ask(RENT));
+    yield* pass(world, service, MINUTE, true);
+    const full = Effect.map(service.ask({ at: 0, ask: "status" }), () => last(world).status!);
+    const brief = Effect.map(service.ask({ at: 0, ask: "status", brief: true }), () => last(world).status!);
+    const known = yield* full;
+    // From here on, no price list ever comes.
+    world.slow = "Infinity";
+    world.others = {};
+    // The clock stands still, so any wait would be forever.
+    const { providers, ...rest } = yield* brief;
+    const { providers: all, ...others } = known;
+    assert.deepStrictEqual(rest, others);
+    assert.include(rest.used[0]!.text, "It cost $");
+    assert.deepStrictEqual(rest.total, { left: 1_000_000 - PRICE, month: 1_000_000, currency: "$" });
+    assert.deepStrictEqual(
+      providers.map(({ cloud, currency, left, month, offers }) => ({ cloud, currency, left, month, offers })),
+      all.map(({ cloud, currency, left, month }) => ({ cloud, currency, left, month, offers: [] })),
+    );
+    // Without a budget, it says how the user can give one.
+    world.budget = { policies: [], rentals: [] };
+    world.second = { policies: [], rentals: [] };
+    const closed = yield* brief;
+    assert.include(closed.closed, "`roamspace cloud budget c`");
+    assert.deepStrictEqual(closed.providers.map(({ cloud }) => cloud), ["c", "d"]);
+  }),
+);
+
 it("shows small amounts", () => {
   assert.deepStrictEqual([0, 600, 18_000, 72_000, 4_100_000, 5_000_000].map((one) => money(one, "$")), [
     "$0.00", "$0.001", "$0.018", "$0.072", "$4.10", "$5.00",

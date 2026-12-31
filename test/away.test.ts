@@ -1266,7 +1266,7 @@ it("shows how busy this machine is, and what can be rented", async () => {
   assert.notInclude(none.out, "away --rent");
   // This only shows them.
   assert.deepStrictEqual(quiet.asked.map(({ ask }) => ask), ["status", "status"]);
-  const again = serve([{ state: "done", status: { ...MAY, closed: "Not allowed." } }, { state: "done", status: { ...MAY, used: [{ label: "one", isOwn: false, text: "is getting ready." }] } }, { state: "refused", text: "The owner's storage does not answer now." }, { state: "done", status: MAY }]);
+  const again = serve([{ state: "done", status: { ...MAY, closed: "Not allowed.", providers: [{ cloud: "boat", currency: "$", offers: [] }] } }, { state: "done", status: { ...MAY, used: [{ label: "one", isOwn: false, text: "is getting ready." }] } }, { state: "refused", text: "The owner's storage does not answer now." }, { state: "done", status: MAY }]);
   overload();
   const busy = await later(["--status"]);
   // A rented one says itself how busy it is, if it can.
@@ -1298,7 +1298,9 @@ it("shows how busy this machine is, and what can be rented", async () => {
   assert.include(busy.out, `CPU ${cpus} of ${cpus} busy`);
   assert.include(busy.out, `this machine, overloaded. Work here gets about ${Math.max(Math.round(cpus / 4), 1)} CPUs`);
   assert.include(busy.out, "Not allowed. Sizes and prices: away --rent");
-  assert.deepInclude(service.asked[0], { ask: "status" });
+  // Only the prices are worth waiting for a provider.
+  assert.deepInclude(service.asked[0], { ask: "status", brief: true });
+  assert.notProperty(service.asked[1], "brief");
   // Without a service, the load is still there.
   fs.rmSync(env.AWAY_ASKS!, { recursive: true });
   const alone = away(["--status"]);
@@ -1315,9 +1317,11 @@ it("shows each provider with its own budget and sizes, and what all may cost tog
     { cloud: "new", currency: "$", offers: [OFFERS[0], OFFERS[1]], note: "not for agents" },
   ];
   const total = { left: 1_500_000, month: 6_000_000, currency: "$" };
+  // For --status, no provider is asked.
+  const brief = providers.map(({ cloud, left, month, hours }) => ({ cloud, currency: "$", left, month, hours, offers: [] }));
   const service = serve([
-    { state: "done", status: { ...MAY, providers, total } },
-    { state: "done", status: { ...MAY, providers } },
+    { state: "done", status: { ...MAY, providers: brief, total } },
+    { state: "done", status: { ...MAY, providers: brief } },
     { state: "done", status: { ...MAY, providers, total } },
     { state: "done", status: { ...MAY, providers: providers.map(({ left, month, hours, ...one }) => one), closed: "Not allowed." } },
   ]);
@@ -1326,10 +1330,10 @@ it("shows each provider with its own budget and sizes, and what all may cost tog
   const { out } = await later(["--rent"]);
   const closed = await later(["--rent"]);
   service.stop();
-  assert.match(short.out, /\nYou can rent one\. Left this month: \$1\.50 of \$6\.00\. google cannot be used now: Google answered: no such project\. Sizes and prices: away --rent$/u);
+  assert.match(short.out, /\nYou can rent one\. Left this month: \$1\.50 of \$6\.00\. Sizes and prices: away --rent$/u);
   assert.notMatch(short.out, /small|boat/u);
   // Without a maximum for all, each has its own.
-  assert.include(each.out, "You can rent one. Left this month: boat $4.928 of $5.00, aws $0.00 of $3.00. google cannot");
+  assert.include(each.out, "You can rent one. Left this month: boat $4.928 of $5.00, aws $0.00 of $3.00, google $0.001 of $0.001. Sizes and prices: away --rent");
   assert.include(out, "You may rent for this workspace. For all providers together, $1.50 of $6.00 is left this month.");
   assert.match(out, /^boat: \$4\.928 of \$5\.00 is left this month, 2 h at a time at most\.\n {2}small +2 CPUs .*\n {2}Not allowed for this workspace: large, xlarge\.\n {2}5 hours are left\.$/mu);
   assert.match(out, /^aws: \$0\.00 of \$3\.00 is left this month, 4 h at a time at most\.\n {2}c7i\.xlarge +4 CPUs .*\(not now: over the budget, so the user has to approve it\)$/mu);
