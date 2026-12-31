@@ -79,8 +79,11 @@ start() {
   rm -f "$state/t3/userdata/server-runtime.json"
   docker run -d --name "$name" --user "$user" "${more[@]}" -v "$work/passwd:/etc/passwd:ro" --cap-add=SYS_PTRACE --cap-drop=MKNOD --security-opt=seccomp=unconfined \
     --env-file "$work/login.env" -v "$state:/state" "$tag" > /dev/null
+  ready "$state"
+}
+ready() {
   for _ in $(seq 600); do
-    [ -e "$state/t3/userdata/server-runtime.json" ] && return
+    [ -e "$1/t3/userdata/server-runtime.json" ] && return
     [ "$(docker inspect -f '{{.State.Running}}' "$name")" = true ] || break
     sleep 0.5
   done
@@ -188,11 +191,24 @@ mkdir -p "$work/state/home/.local/share/opencode"
 printf 'Another older note\n' > "$work/state/codex/.roamspace-agents.md"
 printf '# This machine is a roamspace workspace\n\nAn older note\n- **About roamspace:** its\n  end\nMy own rule\n' > "$work/state/codex/AGENTS.md"
 start
+silent
 { cat image/agents.md; echo "My own rule"; } | cmp -s - "$work/state/codex/AGENTS.md" || fail "Codex gets the new note, above the user's own rules"
 ok "Codex gets the new note, above the user's own rules"
 for _ in $(seq 600); do probe resumed && break; sleep 0.5; done
 probe resumed || fail "T3 Code continues a turn that a stop cut short"
 ok "T3 Code continues a turn that a stop cut short"
+# As `restartT3` in src/Containers.ts does it. The stand-in for the provider is beside T3 Code, and has to go on.
+for _ in $(seq 600); do probe delivered && break; sleep 0.5; done
+probe delivered || fail "the turn that goes on is with the agent"
+inside sh -c 'echo mine > /tmp/mine'
+serving=$(inside pgrep -of 't3 serve')
+rm "$work/state/t3/userdata/server-runtime.json"
+docker kill --signal=HUP "$name" > /dev/null
+ready "$work/state"
+[ "$(inside pgrep -of 't3 serve')" != "$serving" ] && inside grep -q mine /tmp/mine && inside pgrep -f 'listen.9099' > /dev/null || fail "only T3 Code restarts"
+for _ in $(seq 600); do probe resumed 2 && break; sleep 0.5; done
+probe resumed 2 || fail "T3 Code continues a turn after a restart of only T3 Code"
+ok "only T3 Code restarts, and continues its turn"
 for agent in "claude @anthropic-ai/claude-code" "codex @openai/codex" "opencode @opencode/cli"; do
   read -r command package <<< "$agent"
   # What T3 Code runs: npm, in the folder where it finds the agent.

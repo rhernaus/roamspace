@@ -15,7 +15,7 @@ without asking. It can stop between turns and continue on another machine.
 - **What has to run again after a restart:** a unit in `~/.config/systemd/user`, with `systemctl --user enable --now <name>`, or a line in
   `/state/startup.sh`, which runs as root. Use a unit for each server: a job of `systemd-run` holds up a restart.
 - **Long jobs:** `systemd-run --user --unit=<name> -d -E PATH <command>` goes on when your own command is cut off.
-- **Restarting the workspace:** only with `workspace-restart`. It waits until all turns are done, yours too.
+- **Restarting T3 Code:** only with `workspace-restart`, or the whole workspace with `--all`. It waits until all turns are done, yours too.
 - **Links to a dev server:** give the user `http://<name>:<port>`, never `localhost`. That works for every port, on their own devices. The name:
   `tailscale status --json | jq -r '.Self.DNSName | rtrimstr(".")'`. Vite needs `".ts.net"` in `server.allowedHosts`. No name, or HTTPS needed, as for
   the camera or a sign-in? See "Reach a workspace" in the guide below. `tailscale funnel` gives a link for the whole internet: **ask the user first**, each time.

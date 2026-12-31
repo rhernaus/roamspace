@@ -77,10 +77,22 @@ to update an existing workspace:
 roamspace start demo --t3 0.1.18
 ```
 
-Run it on the machine that has the workspace, when no agent is busy, or [with
-`--interrupt`](#restart-while-an-agent-is-busy). It restarts the workspace, and afterwards you cannot
-go back to an older release. T3 Code's own **Update** skips a workspace, and says "needs a manual update". This is that
-update.
+Run it on the machine that has the workspace. [Only T3 Code restarts](#what-restarts), so it is away for some seconds and all else goes on. Is an
+agent busy? Then add [`--wait` or `--interrupt`](#restart-while-an-agent-is-busy). Afterwards you cannot go back to an older release. T3 Code's own
+**Update** skips a workspace, and says "needs a manual update". This is that update.
+
+## What restarts
+
+| | Only T3 Code | The whole workspace |
+| --- | --- | --- |
+| **With** | `roamspace start demo --t3 0.1.18`, or `workspace-restart` in the workspace | `roamspace restart demo`, or `workspace-restart --all` in the workspace |
+| **You need it for** | Another T3 Code, or a setting that it only reads at its start | New API keys of `roamspace setup --login`, a change in `/state/startup.sh`, or a version of roamspace that needs it. `start` does it by itself for `--devices`, `--docker` and `--time-zone` |
+| **It is away for** | Some seconds | About half a minute |
+| **Ends** | T3 Code, its agents and terminals, and what those started, also with `&` or `nohup` | All that runs. `/tmp` is empty after it |
+| **Goes on** | Services, jobs of `systemd-run`, Docker, screens, Tailscale and `/tmp` | Nothing. Services that you enabled start again |
+
+- **T3 Code ended by itself?** Then it starts again in the same way. If it ends within a minute, the whole workspace starts again.
+- **Did roamspace 0.27.0 or older start this workspace,** or does the new image set other variables? Then the whole workspace restarts, also for `--t3`.
 
 ## Restart while an agent is busy
 
@@ -91,6 +103,8 @@ roamspace restart demo --wait       # as soon as no agent is busy. Ctrl-C change
 roamspace restart demo --interrupt  # now
 ```
 
+`roamspace start demo --t3 0.1.18` has the same two.
+
 **What does it wait for?** After `roamspace update --all --restart`, or if an agent asked for it, the restart waits by itself, which can take
 hours. `roamspace status` then names the threads that hold it up, those that wait for your answer first:
 
@@ -98,13 +112,13 @@ hours. `roamspace status` then names the threads that hold it up, those that wai
 It restarts once no agent is busy. Now: 1 thread waits for your answer ("Fix the login"), and 2 are at work ("Update the docs", "Run the tests").
 ```
 
-`--wait` says the same. On your other machines, and in other workspaces, `status` only says how many there are, and that number can be some minutes old.
+For [only T3 Code](#what-restarts), it begins with `T3 Code in it restarts once no agent is busy`. `--wait` says the same. On your other machines, and in other workspaces, `status` only says how many there are, and that number can be some minutes old.
 
 **To take such a restart back:** `roamspace restart demo --cancel`, or `workspace-restart --cancel` in the workspace. It goes on as it is, until
 you restart it or run `roamspace update --all --restart` again. One with `--wait` ends with Ctrl-C, where it runs.
 
 **Work in the background counts too,** also after the turn that started it: a test or a subagent that an agent waits for, and a
-long job that it runs with `systemd-run --user`. The message says which of the two, and how to stop a job. A server that an agent
+long job that it runs with `systemd-run --user`. The message says which of the two, and how to stop a job. Only T3 Code does not wait for such a job, because that goes on. A server that an agent
 started in its thread and does not wait for, or that it enabled as a service, does not count.
 
 **With `--interrupt`,** T3 Code continues the turn by itself, and tells the agent that it was cut short. This was tested with T3 Code 0.1.18.

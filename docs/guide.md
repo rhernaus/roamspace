@@ -169,7 +169,7 @@ workspace-restart
 ```
 
 1. **Open the link that it shows** within 10 minutes, and approve it with the T3 account that you use in the app.
-2. **Wait for the restart.** It comes once no agent is busy. After that, `t3 connect status` says `publish-only` and `provisioned`.
+2. **Wait until T3 Code restarts.** That comes once no agent is busy, and [all else goes on](updates.md#what-restarts). After that, `t3 connect status` says `publish-only` and `provisioned`.
 3. **On your phone,** turn on **Settings → Notifications → Device Notifications**. With **Only when a thread needs you**, you hear nothing about work
    that is done.
 
@@ -953,8 +953,8 @@ A workspace updates itself while it runs, so that you do not have to:
 
 To turn this off for a workspace, run `touch /state/no-updates` in it.
 
-**An agent can restart its workspace** with `workspace-restart`, such as after you updated roamspace, or after a change that needs a new
-start. That happens once all turns and long jobs are done, its own turn too. The [log of the service](#check-your-machines) says that an
+**An agent can restart T3 Code** with `workspace-restart`, or the whole workspace with `workspace-restart --all`: [see what each is
+for](updates.md#what-restarts). That happens once all turns are done, its own turn too. The [log of the service](#check-your-machines) says that an
 agent asked for it. You can [see what it waits for, and take it back](updates.md#restart-while-an-agent-is-busy).
 
 ## Check your machines
@@ -1062,7 +1062,7 @@ roamspace create demo --image registry.example.com/my-workspace:1
 ```
 
 A workspace that exists has a system of its own. From another image, `roamspace start demo --image` only takes T3 Code and the other programs in
-`/opt/roamspace`. The scripts and docs of roamspace there are always those of the version on the machine. So you only have to build your image again for
+`/opt/roamspace`. In one that runs, T3 Code [restarts from it at once](updates.md#what-restarts), and the others come at the next start. The scripts and docs of roamspace there are always those of the version on the machine. So you only have to build your image again for
 what is new in the image of roamspace itself, such as a newer T3 Code.
 
 ## Tests in a browser

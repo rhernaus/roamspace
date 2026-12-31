@@ -29,7 +29,8 @@ switch (check) {
     process.exit(T3.countAsking(open(true)) === 0 ? 0 : 1);
   case "resumed": {
     const runs = open(true).prepare("SELECT payload_json AS payload FROM orchestration_v2_projection_runs").all();
-    process.exit(runs.some(({ payload }) => JSON.parse(String(payload)).restartContinuationOfRunId !== undefined) ? 0 : 1);
+    const continued = runs.filter(({ payload }) => JSON.parse(String(payload)).restartContinuationOfRunId !== undefined);
+    process.exit(continued.length >= Number(process.argv[4] ?? 1) ? 0 : 1);
   }
   // An older save, which was made during a turn. See `endTurns`.
   case "end":

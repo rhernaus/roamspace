@@ -74,7 +74,12 @@ Each one is a btrfs subvolume of your user, with three folders:
   keeps all of its older version, also the docs. So it never gets a script that cannot work in it. An older folder goes once no container uses it.
 - **What goes on running takes the newer script by itself:** the updates of a workspace within an hour, what keeps Tailscale running within a minute,
   and the service for screens as soon as no agent has one. What an agent started before goes on as it was.
-- **A restart that waits** for busy agents, after `roamspace update --restart` or `workspace-restart`, is a small file beside the workspace.
+- **T3 Code restarts apart from the rest.** It is a child of the script with which the container began. At the signal `SIGHUP`, that ends T3 Code and
+  starts it again. The service first deletes T3 Code's `server-runtime.json`, and waits for the new one. The claim of the machine stays, because
+  nothing moved.
+- **Another T3 Code** then comes from another folder of the machine. The workspace can read all of those in `/run/roamspace-programs`, and a small file
+  that only the service can write names the one for T3 Code. At the next start of the whole workspace, all comes from one folder again.
+- **A restart that waits** for busy agents, after `roamspace update --restart` or `workspace-restart`, is a small file beside the workspace. It says whether only T3 Code restarts, and if someone asks for both, the whole workspace does.
   The service of the machine that has it does the restart. So nobody has to stay connected, and it happens only once. If you take it back, the file says so, and the service does not ask again for the same update.
 - **The numbers of users** mean the same on each machine. The workspace's user is always 1000 inside, and your own user outside.
 - **A save** is a snapshot, which restic then uploads while the workspace goes on. It is as if the machine had lost power at that
