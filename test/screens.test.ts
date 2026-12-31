@@ -290,6 +290,12 @@ describe.skipIf(!able)("a screen", { timeout: 300_000 }, () => {
       await one.use("type_text", { text });
       await one.sees(`Has ${text}.`);
     }
+    // As T3 Code's card for a secret writes it, or with the line end of an editor.
+    fs.writeFileSync(file("secret"), "p@ß w0rd\"'$\n");
+    await one.use("click", { x: x + 300, y: from - 200 });
+    await one.use("key", { keys: "ctrl+a" });
+    await one.use("type_text", { file: file("secret") });
+    await one.sees(`Has p@ß w0rd"'$.`);
     await one.use("drag", { x1: x + 100, y1: from + 50, x2: x + 800, y2: from + 75 });
     await one.sees("Dropped it");
     await one.end();

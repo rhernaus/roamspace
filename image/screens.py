@@ -786,9 +786,11 @@ def serve() -> None:
 # ---------------------------------------------------------------- the tools
 
 ABOUT = """You have a private screen, with its own mouse, keyboard and browser. It starts when you first use one of these
-tools. Use it for programs with a window, and for a website where the user has to sign in or wants to watch. For your own
-tests of a web page, a headless browser is faster, such as `google-chrome --headless`. When you end your turn, the screen and
-its programs stay for up to 30 minutes, so the user can go on there, and your next use of a tool gives it back to you.
+tools. Use it for programs with a window, and for every website where the user signs in or wants to watch. Its browser keeps the
+sign-ins for all agents, and T3 Code's preview (`preview_*`) has other ones. Does a site ask for a password or a code? Ask the user
+for it with `request_secret` and `delivery: "file"`, and give type_text that file. Only for the rest, such as a passkey, they have to
+take control. For your own tests of a web page, a headless browser is faster, such as `google-chrome --headless`. When you end your
+turn, the screen and its programs stay for up to 30 minutes, so the user can go on there, and your next use of a tool gives it back to you.
 Before you start on it, show it to the user: screen_info says how. They can take control of that tab, as its status says. Then wait until they give it back."""
 
 BUTTONS = {"left": "1", "middle": "2", "right": "3"}
@@ -1109,8 +1111,12 @@ def scroll(x: int, y: int, direction: str = "down", amount: int = 3) -> str:
 
 
 @tool
-def type_text(text: str) -> str:
-    """Type text into the window that has the focus."""
+def type_text(text: str = "", file: str = "") -> str:
+    """Type text into the window that has the focus. For a password or a code, give the file from `request_secret` instead of
+    text: then it is not in the chat."""
+    if file:
+        with open(file, encoding="utf-8") as given:
+            text = given.read().rstrip("\r\n")
     with input_lock:
         # In short parts, because the user can take over meanwhile. xdotool sends no key for a line break in some programs.
         text, done = text.replace("\r\n", "\n").replace("\r", "\n"), 0

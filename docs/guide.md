@@ -826,7 +826,8 @@ first use, with a browser.
 and the agent goes on there when you tell it to. While you use the screen, it stays longer. At most three screens wait like this:
 with a fourth, the oldest one goes.
 
-**The browser stays signed in,** for all agents of the workspace, and also after a move. While one agent uses it, a second
+**The browser stays signed in,** for all agents of the workspace, and also after a move. T3 Code's own browser has other sign-ins, so sign in on
+an agent's screen. While one agent uses it, a second
 one gets a copy, with the sign-ins of that moment. What you sign in to in a copy is gone with that screen, and the
 page says so above the screen. A screen that waits gives the browser up if another agent needs it, but not in the five minutes after
 your last click or key there.
@@ -834,6 +835,7 @@ your last click or key there.
 **Ask for it in your own words:**
 
 - "Open this site on your screen. I'll sign in, then you continue."
+- "Sign in to this site. Ask me for the password and the code." You fill in a card in the chat, also on your phone, and the agent has it typed.
 - "Start the app on your screen, and click through the new flow while I watch."
 - "Install LibreOffice, and check how this document looks." It can [install what it needs](#what-agents-can-change).
 
