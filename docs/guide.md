@@ -173,8 +173,10 @@ workspace-restart
 3. **On your phone,** turn on **Settings → Notifications → Device Notifications**. With **Only when a thread needs you**, you hear nothing about work
    that is done.
 
-- **Your devices still reach the workspace only over Tailscale.** This makes no tunnel. T3 gets the names of your projects and threads, the model, and
-  whether an agent works, waits, failed or is done. It does not get your messages, or what an agent asks.
+- **Your devices still reach the workspace only over Tailscale.** This makes no tunnel.
+- **T3 gets** the names of the workspace, your projects and your threads, the model, and whether an agent works, waits, failed or is done. A new thread
+  is first named after the start of your first message, so T3 gets that too, up to 50 characters. It does not get the rest of your messages, or
+  what an agent asks.
 - **On an iPhone with Live Activity Updates,** a question shows in the live activity, on the lock screen or at the top of the screen, and not as a
   message of its own.
 - **To end it:** `t3 connect logout`.
