@@ -33,8 +33,8 @@ What happens then:
 4. **A workspace restarts only if this version needs that,** which is rare, as soon as no agent in it is busy. Until then, it keeps all of its older
    version. If none has to, the command says so.
 
-**Is there a new image too?** Each machine makes it in the background for the workspaces that run there, which can take minutes. A workspace gets the newer programs in it, such as
-Tailscale, at its next start, whenever that is. It works with the older ones until then.
+**Is there a new image too?** Each machine makes it in the background for the workspaces that run there, which can take minutes. A workspace gets the newer
+programs in it, such as Tailscale, at its next start, whenever that is. It works with the older ones until then.
 
 The command tells how it goes. With Ctrl-C you only stop looking, and `roamspace status` shows how far it is. A second run does no harm: it
 only tries again what failed. Without `--restart`, it names the workspaces that still have to restart, and you can do that later with the same command. In a script,
@@ -136,6 +136,27 @@ Only the newest versions are here. [The page of each release](https://github.com
 
 <a id="to-0210"></a><a id="to-0200"></a><a id="to-0190"></a><a id="to-0180"></a>**From before 0.25.0?** Read [the notes for older versions](older-versions.md) too.
 
+### 0.28.0
+
+**You have to do**
+
+- **Let each workspace restart one last time:** `roamspace update --all --restart` does that, each one as soon as no agent in it is busy. Until then, a workspace
+  keeps all of its older version. After that, most updates need no restart anymore.
+- **Do you use `workspace-restart` for more than T3 Code,** such as after a change in `/state/startup.sh`? Then add `--all`. Without that, it now only
+  restarts T3 Code.
+
+**New**
+
+- **[An update goes into the workspaces that run](#roamspace-itself),** within a minute, and nothing in them stops. A workspace only restarts if a version cannot
+  work without that, which is rare.
+- **[T3 Code restarts alone](#what-restarts),** for another version of it, for a setting that it only reads at its start, or if it crashed. It is away for some
+  seconds. Your services, jobs of `systemd-run`, Docker, screens, Tailscale, the relay and `/tmp` go on.
+- **`roamspace start demo --t3 <version>` has `--wait`,** and then does it as soon as no agent is busy.
+- **[Hear on your phone that an agent waits](guide.md#hear-on-your-phone-that-an-agent-waits),** also if your workspace is only on Tailscale. The guide says how.
+- **A new image is made in the background** after an update, so a start after a reboot does not wait for it. That takes some minutes of the CPUs, and about 1.5 GB more
+  on the disk until the workspaces have restarted.
+- **If the disk is almost full, what is old in all of `/tmp` goes,** and not only in `/tmp/cache`.
+
 ### 0.27.0
 
 **You have to do**
@@ -177,18 +198,3 @@ Only the newest versions are here. [The page of each release](https://github.com
 - **`roamspace doctor` and `setup` say what is missing before the long steps,** such as a newer Podman, and name a disk size that fits.
 - **The log of the service only has roamspace's own lines.** What a workspace prints is in `podman logs`.
 - **Do you use an S3 bucket?** A machine with one workspace makes about 100,000 small reads and 4,500 small writes more in it each month.
-
-### 0.26.1
-
-**You have to do**
-
-- Nothing.
-
-**New**
-
-- **[Relay](guide.md#run-commands-where-only-you-can-log-in) hides several lines at once.** At the question about output, `h !` hides all lines with a `!`,
-  and `h 81-100` the lines with those numbers. A private key now has a `!` on all its lines.
-- **Relay keeps the end of long output,** where an error mostly is: of more than 50,000 bytes, the first 20,000 and the last 30,000. A session that you
-  start after the update has all this, without a restart of a workspace.
-- **[`away`](guide.md#run-commands-on-other-machines) goes on sending all files that you named with `--send`,** also when an agent stops waiting. A
-  workspace gets that at its next restart.
