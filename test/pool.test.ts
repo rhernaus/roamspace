@@ -42,7 +42,7 @@ const makeWorld = (crash?: { readonly side: Side; readonly at: number; readonly 
     writes: { home: 0, big: 0 },
     lending: { address: "100.1.1.1" } as Lending | undefined,
     /** Containers on `big`. They end by themselves, and lose what runs when the machine restarts. */
-    containers: new Map<string, { running: boolean; until: number; publicKey: string; hostKey: string; idleMinutes: number }>(),
+    containers: new Map<string, { running: boolean; until: number; publicKey: string; hostKey: string; idleMinutes: number; memoryGb: number }>(),
     started: 0,
     broken: undefined as string | undefined,
     slowStart: 0,
@@ -52,7 +52,7 @@ const makeWorld = (crash?: { readonly side: Side; readonly at: number; readonly 
     slowBucket: 0,
     overloaded: false,
     memoryGb: 15,
-    /** What containers can get together. */
+    /** What nobody uses now. */
     free: 60,
     file: undefined as Rental | undefined,
     door: null as null | { usedAt: number; hostKey: string },
@@ -125,18 +125,18 @@ const makeWorld = (crash?: { readonly side: Side; readonly at: number; readonly 
           [...world.containers].map(([machine, one]) => ({ machine, running: one.running && now < one.until })),
         ),
       ),
-      start: ({ machine, publicKey, idleMinutes }, { seconds }) =>
+      start: ({ machine, publicKey, idleMinutes }, { seconds, memoryGb }) =>
         call(
           Effect.gen(function* () {
             if (world.broken) return yield* Effect.fail(failed(world.broken));
             const until = (yield* Clock.currentTimeMillis) + seconds * 1000;
             const hostKey = `ssh-ed25519 HOST${(world.started += 1)}`;
-            world.containers.set(machine, { running: true, until, publicKey, hostKey, idleMinutes });
+            world.containers.set(machine, { running: true, until, publicKey, hostKey, idleMinutes, memoryGb });
             return { port: 40_000 + world.started, hostKey };
           }),
         ),
       end: (machine) => call(Effect.sync(() => void world.containers.delete(machine))),
-      load: (promised) => Effect.sync(() => ({ cpus: 16, memoryGb: Math.min(world.memoryGb, world.free - promised), memory: { total: 31, used: 6 }, load: [2, 3.5, 1] as const, overloaded: world.overloaded })),
+      load: Effect.sync(() => ({ cpus: 16, memoryGb: Math.min(world.memoryGb, world.free), memory: { total: 31, used: 6 }, load: [2, 3.5, 1] as const, overloaded: world.overloaded })),
     });
     let looking = false;
     return Object.assign(service, {
@@ -430,9 +430,8 @@ it.effect("several workspaces use a machine at the same time, and none disturbs 
     assert.strictEqual((yield* ask(2))._tag, "Success");
     assert.deepStrictEqual(loans(), before);
 
-    // Each may take 15 GB. If only 2 GB would be left for a new one, it does not get in, and the others stay.
-    assert.deepStrictEqual(loans().map((one) => one.memoryGb), [15, 15, 15]);
-    world.free = 47;
+    // If only 2 GB is free, a new one does not get in, and the others stay.
+    world.free = 2;
     yield* pass(world, running, 70_000);
     assert.strictEqual((yield* ask(4))._tag, "Failure");
     assert.strictEqual(world.containers.size, 3);
@@ -455,40 +454,20 @@ it.effect("several workspaces use a machine at the same time, and none disturbs 
   }),
 );
 
-it.effect("the memory of a container is not promised again before it is gone", () =>
+it.effect("two containers with large limits that use little do not keep a third workspace out", () =>
   Effect.gen(function* () {
     yield* TestClock.setTime(START);
     const world = makeWorld();
     const running = yield* begin(world);
     world.free = 20;
-    const ask = (n: number) =>
-      running.home.own.create("big", { machine: `roamspace-0000000${n}`, name: `w${n}`, image: "i", publicKey: "ssh-ed25519 A", until: START + HOUR, idleMinutes: 60 });
-    yield* ask(1);
-    yield* pass(world, running, 20_000);
-    // The second one gets the image for a while. Meanwhile, nobody wants the first one anymore, but it is still there.
-    world.slowStart = 25_000;
-    yield* ask(2);
-    yield* pass(world, running, 20_000);
-    yield* running.home.own.remove("roamspace-00000001");
-    yield* pass(world, running, 40_000);
-    const [second] = world.pool().lenders.big!.loans;
-    // Never more than there is, whichever came first.
-    const both = world.containers.has("roamspace-00000001") ? 15 : 0;
-    assert.isAtMost(both + (second?.memoryGb ?? 0), 20);
-    assert.strictEqual(world.containers.size, 1);
-    // One that takes the place of another gets its memory at once.
-    world.slowStart = 0;
-    world.free = 15;
-    yield* running.home.own.remove("roamspace-00000002");
-    yield* ask(3);
-    yield* pass(world, running, 20_000);
-    assert.deepStrictEqual([...world.containers.keys()], ["roamspace-00000003"]);
-    assert.isNull(world.loan()!.problem);
-    world.free = 20;
-    // A service that starts again still knows what is promised.
-    running.big = world.startBig();
-    yield* pass(world, running, 70_000);
-    assert.strictEqual(world.pool().lenders.big!.memoryGb, 5);
+    for (const n of [1, 2, 3]) {
+      yield* running.home.own.create("big", { machine: `roamspace-0000000${n}`, name: `w${n}`, image: "i", publicKey: "ssh-ed25519 A", until: START + HOUR, idleMinutes: 60 });
+      // It tells once a minute what it has.
+      yield* pass(world, running, 70_000);
+      // What a container uses is not free anymore.
+      world.free -= 1;
+    }
+    assert.deepStrictEqual([...world.containers.values()].map((one) => one.memoryGb), [15, 15, 15]);
   }),
 );
 

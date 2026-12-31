@@ -1723,7 +1723,7 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
           memoryBytes: memoryGb * 1024 ** 3,
         }),
       end: containers.endLent,
-      load: (promised) => Effect.sync(() => {
+      load: Effect.sync(() => {
         const cpus = NodeOS.availableParallelism();
         const [busy = 0, five = 0, fifteen = 0] = NodeOS.loadavg();
         let waiting = 100;
@@ -1736,7 +1736,7 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
           cpus,
           load: [busy, five, fifteen] as const,
           memory: { total: Math.round(total), used: Math.round(total - free) },
-          memoryGb: Math.max(Math.floor(Math.min(total / 2, free - promised)), 0),
+          memoryGb: Math.floor(Math.min(total / 2, free)),
           // As in `away`: that much work, and it has to wait for a CPU often.
           overloaded: busy >= cpus && waiting >= 25,
         };

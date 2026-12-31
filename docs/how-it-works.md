@@ -327,6 +327,8 @@ Agents are root in the container, and nothing on your machine:
 - **At the limit, a program ends, and not its container.** Sometimes a second one goes with it, because it takes a moment until the memory
   of the first is free. T3 Code gives its agents, and all that they start, a higher score for that
   than it has itself. The Docker of a workspace gets the same one, and a container that the machine lends a higher one. So those go first.
+- **A machine that lends counts what is really free**, and not what the containers that it lends already may still take: most use far
+  less than that. So two very large builds at the same moment can fill the memory, and then one of them ends.
 - **Another limit?** `systemctl --user edit roamspace.slice`, with `MemoryMax=` under `[Slice]`. roamspace leaves that alone.
 
 ## Limits
