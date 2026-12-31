@@ -23,7 +23,7 @@ import * as CliError from "effect/cli/CliError";
 import packageJson from "../package.json" with { type: "json" };
 import { money } from "./agents.ts";
 import { CAP_CURRENCY, spentIn } from "./budget.ts";
-import { codeSecretFrom, type Login, siteFrom } from "./secrets.ts";
+import { codeSecretFrom, ENV_NAME, isLogin, type Login, siteFrom, type Value } from "./secrets.ts";
 import type { Offer } from "./clouds.ts";
 import { sizeIn } from "./disk.ts";
 import { judge, show } from "./doctor.ts";
@@ -1598,23 +1598,45 @@ const askCode = Effect.fnUntraced(function* (message: string) {
   if (code === undefined) return yield* usage("Codes cannot be made from that, so nothing is saved. It is the text beside the QR code, of at least 16 letters and digits. A code of six digits is something else.");
   return code;
 });
+const envFlag = Flag.String("env").pipe(Flag.withDescription("For a key or a token: the variable that commands want it in, such as STRIPE_API_KEY."), Flag.optional);
+const valueFileFlag = Flag.String("file").pipe(Flag.withDescription("For a secret that is a file, such as the JSON of a service account. The variable of --env then has the path of a file with this in it."), Flag.optional);
+/** Of a file, or typed. */
+const askValue = Effect.fnUntraced(function* (file: Option.Option<string>, message: string) {
+  if (Option.isNone(file)) {
+    yield* mustType;
+    return (yield* hidden(message)).trim();
+  }
+  const text = yield* readFile(file.value);
+  if (text.length > 64_000) return yield* usage(`${file.value} is too large. A secret can have 64,000 characters.`);
+  return text;
+});
 const mustType = Effect.suspend(() => (isTerminal() ? Effect.void : usage("Run this in a terminal of your own: it asks for the password. An agent must not see that.")));
 
-const secretAddCommand = Command.make("add", { ...homeFlag, name: secretName, site: siteFlag, for: secretForFlag, ask: askFlag, account: accountFlag }).pipe(
-  Command.withDescription("Save a login for a website, so that agents can sign in there without you. It asks for the user name, the password, and what your app makes codes from."),
+const secretAddCommand = Command.make("add", { ...homeFlag, name: secretName, site: siteFlag, for: secretForFlag, ask: askFlag, account: accountFlag, env: envFlag, file: valueFileFlag }).pipe(
+  Command.withDescription("Save a login for a website with --site, so that agents can sign in there without you, or a key for their commands with --env. It asks for the rest: a password or a key is never in the command."),
   Command.withHandler((flags) =>
     withMachine(
       flags,
       Effect.fnUntraced(function* (machine) {
         yield* checkName(flags.name);
-        if (Option.isNone(flags.site)) return yield* usage("Say for which website, with --site.");
+        if (Option.isSome(flags.site) === Option.isSome(flags.env)) return yield* usage("Say for which website, with --site, or in which variable commands want it, with --env.");
+        if (Option.isSome(flags.env) && (Option.isSome(flags.ask) || Option.isSome(flags.account))) return yield* usage("--ask and --account are for a website, with --site.");
+        if (Option.isSome(flags.site) && Option.isSome(flags.file)) return yield* usage("--file is for commands, with --env.");
+        if (Option.isSome(flags.env) && !ENV_NAME.test(flags.env.value)) return yield* usage(`${flags.env.value} is not the name of a variable. Use one such as STRIPE_API_KEY.`);
         if (Option.isNone(flags.for)) return yield* usage("Say for which workspaces, with --for.");
-        const sites = yield* sitesIn(flags.site.value);
+        const sites = Option.isNone(flags.site) ? [] : yield* sitesIn(flags.site.value);
         const whose = yield* machine.whose(listOf(flags.for.value));
         if (whose.length === 0) return yield* usage("Name at least one workspace.");
         const secrets = yield* machine.secrets;
         // Before someone types a password for nothing.
         if ((yield* secrets.list).some(({ name }) => name === flags.name)) return yield* usage(`There is a secret ${flags.name} already. Use \`roamspace secret change ${flags.name}\`, or choose another name.`);
+        const names = whose.map(({ name }) => name).join(", ");
+        if (Option.isSome(flags.env)) {
+          const value = yield* askValue(flags.file, `What goes in ${flags.env.value}`);
+          if (value === "") return yield* usage("Nothing is saved, because it is empty.");
+          yield* secrets.add({ kind: "value", name: flags.name, env: flags.env.value, value, file: Option.isSome(flags.file), for: whose });
+          return yield* Console.log(`✓ Agents in ${names} can give it to a command: workspace-secret ${flags.name} -- <command>`);
+        }
         yield* mustType;
         const user = (yield* fromUser(Prompt.String({ message: "User name or email address" }))).trim();
         const password = yield* hidden("Password");
@@ -1625,7 +1647,7 @@ const secretAddCommand = Command.make("add", { ...homeFlag, name: secretName, si
           ...(code === undefined ? {} : { code }),
           ...(Option.isNone(flags.account) ? {} : { account: flags.account.value }),
         });
-        yield* Console.log(`✓ Agents in ${whose.map(({ name }) => name).join(", ")} can sign in to ${sites.join(", ")}${Option.getOrElse(flags.ask, () => false) ? ", if you approve it each time" : ""}.`);
+        yield* Console.log(`✓ Agents in ${names} can sign in to ${sites.join(", ")}${Option.getOrElse(flags.ask, () => false) ? ", if you approve it each time" : ""}.`);
       }),
     ),
   ),
@@ -1638,9 +1660,9 @@ const secretListCommand = Command.make("list", homeFlag).pipe(
       flags,
       Effect.fnUntraced(function* (machine) {
         const all = yield* (yield* machine.secrets).list;
-        if (all.length === 0) return yield* Console.log("Nothing is saved. Add a login with:\n  roamspace secret add github --site github.com --for demo");
-        const rows = all.map((one) => [one.name, one.sites.join(", "), one.user, `for ${one.for.map(({ name }) => name).join(", ")}`,
-          [...(one.code === undefined ? [] : ["with codes"]), ...(one.ask ? ["asks you each time"] : []), one.used === undefined ? "never used" : `last used ${new Date(one.used).toISOString().slice(0, 10)}`].join(", ")]);
+        if (all.length === 0) return yield* Console.log("Nothing is saved. Add a login for a website, or a key for commands:\n  roamspace secret add github --site github.com --for demo\n  roamspace secret add stripe --env STRIPE_API_KEY --for demo");
+        const rows = all.map((one) => [one.name, isLogin(one) ? one.sites.join(", ") : one.env, isLogin(one) ? one.user : one.file ? "a file" : "a key", `for ${one.for.map(({ name }) => name).join(", ")}`,
+          [...(isLogin(one) && one.code !== undefined ? ["with codes"] : []), ...(isLogin(one) && one.ask ? ["asks you each time"] : []), one.used === undefined ? "never used" : `last used ${new Date(one.used).toISOString().slice(0, 10)}`].join(", ")]);
         const wide = rows[0]!.map((_, i) => Math.max(...rows.map((row) => row[i]!.length)));
         yield* Console.log(rows.map((row) => row.map((text, i) => (i === row.length - 1 ? text : text.padEnd(wide[i]!))).join("  ")).join("\n"));
       }),
@@ -1648,8 +1670,8 @@ const secretListCommand = Command.make("list", homeFlag).pipe(
   ),
 );
 
-const secretChangeCommand = Command.make("change", { ...homeFlag, name: secretName, site: siteFlag, for: secretForFlag, ask: askFlag, account: accountFlag }).pipe(
-  Command.withDescription("Change what the options say. Without options, it asks for a new user name, password and secret for codes."),
+const secretChangeCommand = Command.make("change", { ...homeFlag, name: secretName, site: siteFlag, for: secretForFlag, ask: askFlag, account: accountFlag, env: envFlag, file: valueFileFlag }).pipe(
+  Command.withDescription("Change what the options say. Without options, it asks for a new user name, password and secret for codes, or for a new key."),
   Command.withHandler((flags) =>
     withMachine(
       flags,
@@ -1657,6 +1679,20 @@ const secretChangeCommand = Command.make("change", { ...homeFlag, name: secretNa
         const secrets = yield* machine.secrets;
         const known = (yield* secrets.list).find(({ name }) => name === flags.name);
         if (known === undefined) return yield* usage(`There is no secret ${flags.name}. See \`roamspace secret list\`.`);
+        if (!isLogin(known)) {
+          if (Option.isSome(flags.site) || Option.isSome(flags.ask) || Option.isSome(flags.account)) return yield* usage(`${flags.name} is for commands. --site, --ask and --account are for a login.`);
+          if (Option.isSome(flags.env) && !ENV_NAME.test(flags.env.value)) return yield* usage(`${flags.env.value} is not the name of a variable. Use one such as STRIPE_API_KEY.`);
+          const whose = Option.isNone(flags.for) ? known.for : yield* machine.whose(listOf(flags.for.value));
+          if (whose.length === 0) return yield* usage(`Name at least one workspace. To end it for all: roamspace secret remove ${flags.name}`);
+          const isNew = Option.isSome(flags.file) || (Option.isNone(flags.env) && Option.isNone(flags.for));
+          if (known.file && isNew && Option.isNone(flags.file)) return yield* usage(`${flags.name} is a file. Name the new one: roamspace secret change ${flags.name} --file <file>`);
+          const value = isNew ? yield* askValue(flags.file, `What goes in ${known.env}`) : known.value;
+          if (value === "") return yield* usage("Nothing changed, because it is empty.");
+          const next: Value = { ...known, value, for: whose, env: Option.getOrElse(flags.env, () => known.env), file: isNew ? Option.isSome(flags.file) : known.file };
+          yield* secrets.change(flags.name, (one) => ({ ...next, ...(one.used === undefined ? {} : { used: one.used }) }));
+          return yield* Console.log(`✓ ${flags.name} is changed.`);
+        }
+        if (Option.isSome(flags.env) || Option.isSome(flags.file)) return yield* usage(`${flags.name} is a login. --env and --file are for commands.`);
         const changes: { -readonly [K in keyof Login]?: Login[K] } = {
           ...(Option.isNone(flags.site) ? {} : { sites: yield* sitesIn(flags.site.value) }),
           ...(Option.isNone(flags.for) ? {} : { for: yield* machine.whose(listOf(flags.for.value)) }),
@@ -1671,7 +1707,7 @@ const secretChangeCommand = Command.make("change", { ...homeFlag, name: secretNa
           const code = yield* askCode("New secret for codes, or press Enter to keep what there is");
           Object.assign(changes, { user }, password === "" ? {} : { password }, code === undefined ? {} : { code });
         }
-        yield* secrets.change(flags.name, (login) => ({ ...login, ...changes }));
+        yield* secrets.change(flags.name, (one) => (isLogin(one) ? { ...one, ...changes } : one));
         yield* Console.log(`✓ ${flags.name} is changed.`);
       }),
     ),
@@ -1679,7 +1715,7 @@ const secretChangeCommand = Command.make("change", { ...homeFlag, name: secretNa
 );
 
 const secretRemoveCommand = Command.make("remove", { ...homeFlag, name: secretName }).pipe(
-  Command.withDescription("Forget a login. Where agents are signed in already, they stay so until you end that session at the website."),
+  Command.withDescription("Forget a login or a key. Where agents are signed in already, they stay so until you end that session at the website."),
   Command.withHandler((flags) =>
     withMachine(
       flags,
@@ -1688,14 +1724,14 @@ const secretRemoveCommand = Command.make("remove", { ...homeFlag, name: secretNa
         const known = (yield* secrets.list).find(({ name }) => name === flags.name);
         if (known === undefined) return yield* usage(`There is no secret ${flags.name}. See \`roamspace secret list\`.`);
         yield* secrets.remove(flags.name);
-        yield* Console.log(`✓ ${flags.name} is gone. Agents that are signed in to ${known.sites.join(", ")} stay so. To end that too, sign out all devices at the website.`);
+        yield* Console.log(`✓ ${flags.name} is gone. ${isLogin(known) ? `Agents that are signed in to ${known.sites.join(", ")} stay so. To end that too, sign out all devices at the website.` : "Someone who has the key can still use it. To end that too, revoke it where you made it."}`);
       }),
     ),
   ),
 );
 
 const secretCommand = Command.make("secret").pipe(
-  Command.withDescription("Manage the logins that agents can use without seeing them."),
+  Command.withDescription("Manage the logins and keys that agents can use."),
   Command.withSubcommands([secretAddCommand, secretListCommand, secretChangeCommand, secretRemoveCommand]),
 );
 

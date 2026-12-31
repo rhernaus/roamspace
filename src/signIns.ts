@@ -1,5 +1,5 @@
 /**
- * How an agent signs in to a website with a login that the owner saved, and saves one that the owner typed on a card. The service looks
+ * How agents use what the owner saved for them, and save what the owner typed on a card. A key goes to one command. For a login, the service looks
  * itself which site is in front in the browser on the agent's screen, and hands the login to roamspace's extension there. The agent
  * only hears what was filled in.
  */
@@ -9,10 +9,10 @@ import * as Schema from "effect/Schema";
 
 import { type Approvals, howToAsk, isApproved } from "./approvals.ts";
 import type { Answer, Ask } from "./asks.ts";
-import { codeAt, codeSecretFrom, fits, type Login, type Secrets, SecretsError, siteFrom } from "./secrets.ts";
+import { codeAt, codeSecretFrom, fits, isLogin, type Login, seal, type Secret, type Secrets, SecretsError, siteFrom } from "./secrets.ts";
 import type { Said } from "./t3.ts";
 
-export const SIGN_INS = new Set<Ask["ask"]>(["sign-in", "secret-list", "secret-add", "secret-change"]);
+export const SIGN_INS = new Set<Ask["ask"]>(["sign-in", "secret-list", "secret-add", "secret-change", "secret-use"]);
 
 interface Trouble {
   readonly message: string;
@@ -44,7 +44,14 @@ const Filled = Schema.fromJsonString(
 const WORDS = { account: "the account", user: "the user name", password: "the password", code: "the code" } as const;
 const listed = (words: ReadonlyArray<string>) => (words.length < 2 ? words.join("") : `${words.slice(0, -1).join(", ")} and ${words.at(-1)}`);
 const about = ({ name, sites, ask }: Login) => `${name}  ${sites.join(", ")}${ask ? "  (the user approves each time)" : ""}`;
+const howTo = (one: Secret) => (isLogin(one) ? `${about(one)}  workspace-sign-in ${one.name}` : `${one.name}  ${one.env}${one.file ? " (the path of a file)" : ""}  workspace-secret ${one.name} -- <command>`);
 const BY_CARD = "Ask the user for it with `request_secret` and `delivery: \"file\"`, and give type_text that file";
+
+/** Once a day is enough to know if it is still used. Nobody waits for it. */
+const markUsed = Effect.fnUntraced(function* (secrets: Secrets, { name, used = 0 }: Secret) {
+  const now = yield* Clock.currentTimeMillis;
+  if (now - used > DAY_MS) yield* Effect.forkDetach(Effect.ignore(secrets.change(name, (one) => ({ ...one, used: now }))));
+});
 
 const signIn = Effect.fn("signIns.signIn")(function* (ports: SignInPorts, name: string, question: Ask, mine: ReadonlyArray<Login>) {
   const refused = (text: string): Answer => ({ state: "refused", text });
@@ -85,9 +92,7 @@ const signIn = Effect.fn("signIns.signIn")(function* (ports: SignInPorts, name: 
   const done = yield* Effect.flatMap(ask({ op: "fill", origin: page.origin, document: page.document, values }), Schema.decodeEffect(Filled));
   if ("error" in done) return refused(`Nothing is filled in. ${done.error}`);
   if (done.filled.length === 0) return refused(`This page asks for something that is not saved with ${login.name}. ${BY_CARD}.`);
-  // Once a day is enough to know if it is still used.
-  if (now - (login.used ?? 0) > DAY_MS)
-    yield* Effect.forkDetach(Effect.ignore(Effect.flatMap(ports.secrets, (secrets) => secrets.change(login.name, (one) => ({ ...one, used: now })))));
+  yield* Effect.flatMap(ports.secrets, (secrets) => markUsed(secrets, login));
   yield* Effect.logInfo("An agent signed in with a saved login", { name, login: login.name, origin: page.origin });
   return {
     state: "done",
@@ -101,10 +106,37 @@ export const answerSignIn = Effect.fn("signIns.answerSignIn")(
     const secrets = yield* ports.secrets;
     const workspace = yield* ports.workspace(name);
     const mine = yield* secrets.of(workspace);
-    if (question.ask === "sign-in") return yield* reply(yield* signIn(ports, name, question, mine));
+    if (question.ask === "sign-in") return yield* reply(yield* signIn(ports, name, question, mine.filter(isLogin)));
     if (question.ask === "secret-list")
-      return yield* reply({ state: "done", text: mine.length === 0 ? "The user saved no logins for this workspace. How to save one: workspace-sign-in --help" : mine.map(about).join("\n") });
-    const { secret, login } = question;
+      return yield* reply({ state: "done", text: mine.length === 0 ? "The user saved nothing for this workspace. How to save something: workspace-sign-in --help, and workspace-secret --help" : mine.map(howTo).join("\n") });
+    if (question.ask === "secret-use") {
+      const { names = [], key } = question;
+      if (names.length === 0 || key === undefined) return yield* refuse("That is not complete. See `workspace-secret --help`.");
+      const found = names.map((one) => mine.find((other) => other.name === one));
+      const wrong = names.find((_, i) => found[i] === undefined || isLogin(found[i]));
+      if (wrong !== undefined)
+        return yield* refuse(mine.some((one) => one.name === wrong) ? `${wrong} is a login for a website, which no command gets. Use it with: workspace-sign-in ${wrong}` : `The user saved no ${wrong} for this workspace. See \`workspace-secret --list\`.`);
+      const values = found.flatMap((one) => (one === undefined || isLogin(one) ? [] : [one]));
+      yield* Effect.logInfo("An agent used a saved secret for a command", { name, secrets: names.join(", ") });
+      yield* reply({ state: "done", sealed: seal(key, JSON.stringify(values.map(({ env, value, file }) => ({ env, value, file })))) });
+      return yield* Effect.forEach(values, (one) => markUsed(secrets, one));
+    }
+    const { secret } = question;
+    const known = mine.find((one) => one.name === secret);
+    if (question.ask === "secret-change" && secret !== undefined && known === undefined) return yield* refuse(`The user saved no ${secret} for this workspace. See \`workspace-secret --list\`.`);
+    if (question.value !== undefined || question.env !== undefined) {
+      const { env, value } = question;
+      if (secret === undefined || value === undefined || value === "") return yield* refuse("There is no value, so nothing is saved.");
+      if (known !== undefined && question.ask === "secret-change") {
+        if (isLogin(known)) return yield* refuse(`${secret} is a login for a website. See \`workspace-sign-in --help\`.`);
+        yield* secrets.change(secret, (one) => (isLogin(one) ? one : { ...one, value }));
+        return yield* reply({ state: "done", text: `${secret} is changed.` });
+      }
+      if (env === undefined) return yield* refuse("Name the variable that the command wants it in, such as --env STRIPE_API_KEY.");
+      yield* secrets.add({ kind: "value", name: secret, env, value, file: question.file === true, for: [{ name, workspace }] });
+      return yield* reply({ state: "done", text: `Saved. A command gets it in ${env} with: workspace-secret ${secret} -- <command>` });
+    }
+    const { login } = question;
     if (secret === undefined || login === undefined) return yield* refuse("That is not complete. See `workspace-sign-in --help`.");
     const code = login.code === undefined ? undefined : codeSecretFrom(login.code);
     if (login.code !== undefined && code === undefined)
@@ -116,8 +148,8 @@ export const answerSignIn = Effect.fn("signIns.answerSignIn")(
       ...(login.account === undefined ? {} : { account: login.account }),
     };
     if (question.ask === "secret-change") {
-      if (!mine.some((one) => one.name === secret)) return yield* refuse(`This workspace has no login ${secret}. See \`workspace-sign-in --list\`.`);
-      yield* secrets.change(secret, (one) => ({ ...one, ...given }));
+      if (known !== undefined && !isLogin(known)) return yield* refuse(`${secret} is for commands. See \`workspace-secret --help\`.`);
+      yield* secrets.change(secret, (one) => (isLogin(one) ? { ...one, ...given } : one));
       return yield* reply({ state: "done", text: `${secret} is changed.` });
     }
     const site = siteFrom(question.site ?? "");

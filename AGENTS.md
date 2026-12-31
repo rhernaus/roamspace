@@ -22,7 +22,7 @@ containers or disks**, and only count them as skipped. GitHub runs all but D for
 | `src/copying.ts` | The second copy, and moving the storage: `test/copying.test.ts`, with a stop at every step. `node scripts/check-bucket.ts <file>` tries on a real bucket what they need | A, C |
 | `src/pool.ts`, `src/lending.ts`, `image/lent.sh` | Machines that lend: `test/lent.test.ts` | A |
 | `src/reviewer.ts` | Which AI judges a command of the relay, and what it is told: `test/reviewer.test.ts` | A, D |
-| `src/secrets.ts`, `src/signIns.ts`, `image/fill.mjs`, `image/sign-in.js` | Logins that agents use without seeing them: `test/secrets.test.ts`, `test/signIns.test.ts`, and in a real browser `test/screens.test.ts`. No answer, log or argument may have a password | A |
+| `src/secrets.ts`, `src/signIns.ts`, `image/fill.mjs`, `image/sign-in.js` | Logins that agents use without seeing them, and keys for one command (`workspace-secret` in `image/saves.mjs`): `test/secrets.test.ts`, `test/signIns.test.ts`, and in a real browser `test/screens.test.ts`. No answer, log or argument may have a password | A |
 | `src/clouds.ts` and a file for each provider, `src/Rentals.ts`, `src/rented.ts`, `src/budget.ts`, `src/agents.ts` | Renting, and what agents may rent. Only `test/first-start.sh` really starts a rented machine for the first time, and only at GitHub | A for `src/rented.ts` |
 | `image/opencode.js` | The plugin that tells OpenCode about its workspace: `test/workspace.test.ts` | A |
 | `image/upkeep.sh`, `image/news.sh`, `image/missing.sh` | Updates, what an agent hears about them, and about a command that is not there: `test/system.test.ts`, `test/upkeep.test.ts` | A |

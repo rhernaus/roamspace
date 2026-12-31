@@ -1,7 +1,7 @@
 /**
- * The logins that the owner saved for agents. One object in the bucket for all machines, which is encrypted as a whole: also names and
+ * The logins and keys that the owner saved for agents. One object in the bucket for all machines, which is encrypted as a whole: also names and
  * sites are nobody's business there. It is never a file in a workspace, so it is not in saves either. A login only goes to the
- * extension that fills it in (image/fill), and no command or answer has its password.
+ * extension that fills it in (image/sign-in.js), and no command or answer has its password. A key goes to one command (image/saves.mjs).
  */
 import * as NodeCrypto from "node:crypto";
 
@@ -31,7 +31,24 @@ const Login = Schema.Struct({
   used: Schema.optionalKey(Schema.Finite),
 });
 export type Login = typeof Login.Type;
-const Store = Schema.Struct({ secrets: Schema.Array(Login) });
+/** For a command, such as an API key or a token. */
+const Value = Schema.Struct({
+  kind: Schema.Literal("value"),
+  name: Schema.NonEmptyString,
+  /** The variable that the command gets it in. */
+  env: Schema.NonEmptyString,
+  value: Schema.NonEmptyString,
+  /** The variable has the path of a file with it, as for the JSON of a service account. */
+  file: Schema.Boolean,
+  for: Schema.Array(Whose),
+  used: Schema.optionalKey(Schema.Finite),
+});
+export type Value = typeof Value.Type;
+const Secret = Schema.Union([Login, Value]);
+export type Secret = typeof Secret.Type;
+const Store = Schema.Struct({ secrets: Schema.Array(Secret) });
+export const isLogin = (one: Secret): one is Login => one.kind === "login";
+export const ENV_NAME = /^[A-Za-z_][A-Za-z0-9_]{0,99}$/u;
 
 export class SecretsError extends Schema.TaggedError<SecretsError>()("SecretsError", {
   detail: Schema.String,
@@ -110,9 +127,9 @@ export const codeAt = (secret: string, now: number): string => {
   return String((hash.readUInt32BE(hash.at(-1)! & 15) & 0x7fffffff) % 1_000_000).padStart(6, "0");
 };
 
-const isSame = (one: Login, other: Login) => JSON.stringify(one) === JSON.stringify(other);
+const isSame = (one: Secret, other: Secret) => JSON.stringify(one) === JSON.stringify(other);
 /** In the order of the schema, so that two can be compared. */
-const tidy = (login: Login) => Schema.decodeUnknownSync(Login)(login);
+const tidy = (secret: Secret) => Schema.decodeUnknownSync(Secret)(secret);
 
 export const makeSecrets = (records: SharedRecords, saveKey: string) => {
   const store = makeShared({
@@ -133,16 +150,16 @@ export const makeSecrets = (records: SharedRecords, saveKey: string) => {
     list,
     /** Those that agents in this workspace may use. */
     of: (workspace: string) => Effect.map(list, (all) => all.filter((one) => one.for.some((whose) => whose.workspace === workspace))),
-    add: (given: Login) => {
-      const login = tidy(given);
+    add: (given: Secret) => {
+      const secret = tidy(given);
       return store.change((value) => {
-        const known = value.secrets.find(({ name }) => name === login.name);
-        if (known === undefined) return Effect.succeed({ secrets: [...value.secrets, login].sort((a, b) => a.name.localeCompare(b.name)) });
+        const known = value.secrets.find(({ name }) => name === secret.name);
+        if (known === undefined) return Effect.succeed({ secrets: [...value.secrets, secret].sort((a, b) => a.name.localeCompare(b.name)) });
         // An earlier try got through.
-        return isSame(known, login) ? Effect.succeed(value) : Effect.fail(refuse(`There is a secret ${login.name} already. Use \`roamspace secret change ${login.name}\`, or choose another name.`));
+        return isSame(known, secret) ? Effect.succeed(value) : Effect.fail(refuse(`There is a secret ${secret.name} already. Use \`roamspace secret change ${secret.name}\`, or choose another name.`));
       });
     },
-    change: (name: string, next: (login: Login) => Login) =>
+    change: (name: string, next: (secret: Secret) => Secret) =>
       store.change((value) => {
         const known = value.secrets.find((one) => one.name === name);
         if (known === undefined) return Effect.fail(unknown(name));

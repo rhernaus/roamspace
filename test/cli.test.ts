@@ -1384,7 +1384,7 @@ it.live("secret keeps a login that someone typed, and never shows its password",
     const shown: string[] = [];
     const secret = (args: string[], answers: string[] = []) => run(["secret", ...args], { bucket: bucketOf(objects), platform: Layer.mergeAll(NodeServices.layer, typing(answers, shown)) });
     const add = ["add", "shop", "--site", "https://shop.example/login", "--for", "demo"];
-    assert.include(yield* secret(["list"]), "Nothing is saved. Add a login with:");
+    assert.include(yield* secret(["list"]), "Nothing is saved. Add a login for a website, or a key for commands:");
     // An agent that runs this gets no question that it could answer.
     assert.include(yield* secret(add), "refused: Run this in a terminal of your own");
     terminal(true);
@@ -1403,6 +1403,26 @@ it.live("secret keeps a login that someone typed, and never shows its password",
     const kept = JSON.parse(unseal("key", objects.get("/b/p/secrets.json")!)!).secrets[0];
     assert.deepInclude(kept, { user: "robin", password: "n3w", code: "GEZDGNBVGY3TQOJQ", ask: true, sites: ["shop.example"], for: [{ name: "demo", workspace: RECORD.workspace }] });
     for (const text of ["w0rd", "n3w", "gezd"]) assert.notInclude(shown.join(""), text);
+    // A key for commands, typed or from a file.
+    assert.include(yield* secret(["add", "stripe", "--for", "demo"]), "refused: Say for which website, with --site, or in which variable");
+    assert.include(yield* secret(["add", "stripe", "--env", "MY KEY", "--for", "demo"]), "refused: MY KEY is not the name of a variable.");
+    assert.strictEqual(yield* secret(["add", "stripe", "--env", "STRIPE_API_KEY", "--for", "demo"], ["sk_test_made_up"]), "✓ Agents in demo can give it to a command: workspace-secret stripe -- <command>");
+    put("sa.json", '{"private_key": "made up"}\n');
+    assert.include(yield* secret(["add", "cloud", "--env", "GOOGLE_APPLICATION_CREDENTIALS", "--file", at("sa.json"), "--for", "demo"]), "✓ Agents in demo");
+    assert.strictEqual(yield* secret(["change", "stripe"], ["sk_test_newer"]), "✓ stripe is changed.");
+    assert.include(yield* secret(["change", "stripe", "--ask"]), "refused: stripe is for commands.");
+    // What someone types does not take the place of a file.
+    assert.include(yield* secret(["change", "cloud"], ["key.json"]), "refused: cloud is a file. Name the new one:");
+    put("sa.json", '{"private_key": "newer"}\n');
+    assert.strictEqual(yield* secret(["change", "cloud", "--file", at("sa.json")]), "✓ cloud is changed.");
+    assert.include(yield* secret(["change", "shop", "--env", "SHOP"]), "refused: shop is a login.");
+    const rows = (yield* secret(["list"])).split("\n").map((row) => row.split(/ {2,}/u));
+    assert.deepStrictEqual(rows, [["cloud", "GOOGLE_APPLICATION_CREDENTIALS", "a file", "for demo", "never used"], ["shop", "shop.example", "robin", "for demo", "with codes, asks you each time, never used"], ["stripe", "STRIPE_API_KEY", "a key", "for demo", "never used"]]);
+    const [cloud, , stripe] = JSON.parse(unseal("key", objects.get("/b/p/secrets.json")!)!).secrets;
+    assert.deepInclude(stripe, { kind: "value", env: "STRIPE_API_KEY", value: "sk_test_newer", file: false });
+    assert.deepInclude(cloud, { value: '{"private_key": "newer"}\n', file: true });
+    assert.notInclude(shown.join(""), "sk_test");
+    for (const name of ["stripe", "cloud"]) assert.include(yield* secret(["remove", name]), "Someone who has the key can still use it.");
     assert.include(yield* secret(["remove", "shp"]), "refused: There is no secret shp.");
     assert.include(yield* secret(["remove", "shop"]), "✓ shop is gone. Agents that are signed in to shop.example stay so.");
     assert.include(yield* secret(["list"]), "Nothing is saved.");
