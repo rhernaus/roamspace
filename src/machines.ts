@@ -106,7 +106,7 @@ export const isGone = (record: Stored): record is null => record === null || rec
 export const lastSave = (record: Stored) => (record?.savedAt ? `work until ${clockTime(Date.parse(record.savedAt))}` : "never");
 
 /** Without agents at work, there is one every half hour, and a save itself takes some minutes at most. */
-const OVERDUE_MS = 45 * 60_000;
+export const OVERDUE_MS = 45 * 60_000;
 const isLate = (record: Stored, now: number) => now - Date.parse(record?.savedAt ?? "") > OVERDUE_MS;
 /** Of a machine that does not say how it is, only this shows. */
 export const noNews = ({ record, owned }: WorkspaceStatus, now: number) =>

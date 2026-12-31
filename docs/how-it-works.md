@@ -25,6 +25,7 @@ roamspace itself runs [on your first machine](guide.md#your-own-storage), or one
 | **Machines that lend**, how busy they are and who uses them | No |
 | **What each machine says of itself**: its version, which workspaces or extra machines have a problem, what restarts soon, and how many threads hold that up | No |
 | **Which version all machines have to get**, once you asked for an update | No |
+| **Where messages for your phone go**, and about which machines you got one | No |
 
 **So that `roamspace status` knows all machines,** the service on each one writes that last part when it changes, and else every ten minutes. It only
 has names, numbers and fixed sentences, such as "Something is wrong with its saves". Folders, messages of errors and titles of threads stay on the machine
@@ -36,6 +37,13 @@ minutes without news, `status` calls a machine silent. For each machine, this co
 first machine. The service of each other one looks there once a minute, which is 43,000 small reads each month. Is it newer than its own? Then it gets that from the official
 release, checks its checksum, and restarts itself. The storage only says which version and whether workspaces restart, and never where a program comes from. An older
 version does not count. Each container has a label with the version that started it, so only workspaces from an older one restart.
+
+**So that you get [a message](guide.md#a-message-on-your-phone) when a workspace is no longer saved,** the service on each machine looks at its own workspaces once a
+minute, which costs no more reads than before. It keeps the address on its own disk too, for when the storage does not answer. About a machine that wrote
+nothing for 45 minutes, another one tells it. Whoever tells something first writes that in the storage, so only one of them sends it. After a start or sleep, a
+machine waits 45 minutes, because the others may just have to save first. So does one that just got a workspace, or took it back to an older save. Before a machine
+says that all are saved again, it looks at the records of all workspaces, and only one of them says it. Each machine looks every five minutes if messages are on, and
+then how the others are. That costs 9,000 small reads in your bucket each month, or 18,000 with messages on.
 
 ## The disk of a workspace
 

@@ -408,6 +408,42 @@ it.live("status is short for whoever lends and rents nothing, and never says tha
   }),
 );
 
+it.live("notify sends a first message before it keeps an address, and status says that messages are on", () =>
+  Effect.gen(function* () {
+    program("bin/podman", `case "$*" in ps*) printf 'roamspace-c\\trunning\\n' ;; esac`);
+    const objects = new Map([["/b/p/workspaces/demo.json", JSON.stringify(RECORD)]]);
+    const sent: string[] = [];
+    let status = 404;
+    const storage = bucketOf(objects);
+    const bucket = HttpClient.make((request) => {
+      if (request.method !== "POST") return storage.execute(request);
+      sent.push(`${request.url} ${new TextDecoder().decode(request.body._tag === "Uint8Array" ? request.body.body : undefined)}`);
+      return Effect.succeed(HttpClientResponse.fromWeb(request, new Response("", { status })));
+    });
+    const notify = (...args: string[]) => run(["notify", ...args], { bucket });
+    const none = yield* notify();
+    const [, address] = /^ {2}2\. Run: roamspace notify (https:\/\/ntfy\.sh\/roamspace-[\da-f]{32})$/mu.exec(none)!;
+    assert.include(none, `: ${address!.split("/").at(-1)}\n`);
+    assert.notInclude(yield* run(["status"], { bucket }), "Messages");
+    assert.include(yield* notify("http://ntfy.sh/topic"), "refused: Nothing changed. Use https.");
+    assert.deepStrictEqual(sent, []);
+    assert.include(yield* notify(address!), "refused: Nothing changed. The message was not sent. That address answered HTTP 404.");
+    assert.isFalse(objects.has("/b/p/notify.json"));
+
+    status = 200;
+    assert.include(yield* notify(address!), "✓ A first message is sent.");
+    assert.match(sent.at(-1)!, /^https:\/\/ntfy\.sh\/roamspace-\w{32} roamspace: this works\./u);
+    assert.include(yield* notify(), `Your machines send a message to ${address} when`);
+    const on = yield* run(["status"], { bucket });
+    assert.include(on, "\nMessages: on. You get one when a workspace is no longer saved.\n✓ All is well.");
+    // Whoever knows it can send there.
+    assert.notInclude(on, address!);
+    assert.include(yield* notify(address!, "--off"), "refused: Use --off alone.");
+    assert.include(yield* notify("--off"), "✓ Your machines send no messages anymore.");
+    assert.include(yield* notify(), "Your machines send no messages.");
+  }),
+);
+
 it.live("status says that all saves are only on one machine, as long as its storage has no second copy", () =>
   Effect.gen(function* () {
     program("bin/podman", `case "$*" in ps*) printf 'roamspace-c\\trunning\\n' ;; esac`);

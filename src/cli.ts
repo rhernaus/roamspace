@@ -994,6 +994,7 @@ const listCommand = Command.make("list", {
                 spending: yield* Effect.forkChild(Effect.result(Effect.all([machine.mayRent, machine.totals], { concurrency: 2 }))),
                 size: yield* Effect.forkChild(Effect.result(machine.storageSize)),
                 copies: yield* Effect.forkChild(Effect.result(machine.copies)),
+                notifies: yield* Effect.forkChild(Effect.orElseSucceed(machine.notifies, () => null)),
               }
             : undefined;
         const { workspaces, missing } = only === undefined ? yield* host.all : yield* host.one(only);
@@ -1088,6 +1089,7 @@ const listCommand = Command.make("list", {
             unwell.add("the second copy");
           }
         }
+        if ((yield* Fiber.join(rest.notifies)) !== null) yield* Console.log("Messages: on. You get one when a workspace is no longer saved.");
         if (workspaces.length === 0) return;
         yield* Console.log(heard.verdict(unwell, "✓ All is well. To check this machine too: roamspace doctor").join("\n"));
         const size = yield* Fiber.join(rest.size);
@@ -1266,6 +1268,41 @@ const confirm = Effect.fnUntraced(function* (message: string, yes: boolean, resu
   return agreed;
 });
 const reasonOf = (error: { readonly message: string }) => ("userMessage" in error ? String(error.userMessage) : error.message);
+
+const notifyCommand = Command.make("notify", {
+  ...homeFlag,
+  address: Argument.String("address").pipe(
+    Argument.withDescription("A topic of ntfy, such as https://ntfy.sh/<a long random name>, or another address that takes a message as the body of a POST."),
+    Argument.optional,
+  ),
+  off: Flag.Boolean("off").pipe(Flag.withDescription("End the messages, for all machines."), Flag.withDefault(false)),
+}).pipe(
+  Command.withDescription("Get a message on your phone when a workspace is no longer saved for 45 minutes, and when all are saved again. Once, for all your machines. Without an address, it says what is set."),
+  Command.withHandler((flags) =>
+    withMachine(
+      flags,
+      Effect.fnUntraced(function* (machine) {
+        const address = Option.getOrNull(flags.address);
+        if (flags.off && address !== null) return yield* usage("Use --off alone.");
+        if (flags.off) {
+          yield* machine.notifyAt(null);
+          return yield* Console.log("✓ Your machines send no messages anymore. It can take five minutes until each of them knows that.");
+        }
+        if (address !== null) {
+          yield* machine.notifyAt(address);
+          return yield* Console.log("✓ A first message is sent. Did you get it? Then this works, and all your machines use it within about five minutes.");
+        }
+        const now = yield* machine.notifies;
+        const topic = `roamspace-${NodeCrypto.randomBytes(16).toString("hex")}`;
+        yield* Console.log(
+          now !== null
+            ? `Your machines send a message to ${now} when a workspace is no longer saved.\nEnd that with: roamspace notify --off`
+            : `Your machines send no messages. To get one on your phone when a workspace is no longer saved:\n  1. Install the app ntfy on your phone, and subscribe to this topic, which nobody can guess: ${topic}\n  2. Run: roamspace notify https://ntfy.sh/${topic}`,
+        );
+      }),
+    ),
+  ),
+);
 
 const updateCommand = Command.make("update", {
   ...homeFlag,
@@ -2226,6 +2263,7 @@ export const command = Command.make("roamspace").pipe(
     screensCommand,
     listCommand,
     doctorCommand,
+    notifyCommand,
     updateCommand,
     moveCommand,
     burstCommand,

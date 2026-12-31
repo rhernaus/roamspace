@@ -9,7 +9,7 @@
 | Work elsewhere | [Commands where only you can log in](#run-commands-where-only-you-can-log-in) |
 | Change a workspace | [Agents](#other-agents-and-accounts) · [Screens](#screens-for-agents) · [What agents can change](#what-agents-can-change) · [GPU](#gpu-and-virtual-machines) · [Automatic updates](#automatic-updates) · [Docker](#docker-in-a-workspace) · [Your own image](#your-own-image) |
 | After a breakdown | [What broke?](what-broke.md) A machine or the storage is lost, or a machine is stolen |
-| Look after it | [Update](updates.md) · [Check](#check-your-machines) · [Known problems](known-problems.md) · [Make room](#make-room-on-a-machine) · [Delete](#delete) · [Remove roamspace](#remove-roamspace) |
+| Look after it | [Update](updates.md) · [Check](#check-your-machines) · [Messages](#a-message-on-your-phone) · [Known problems](known-problems.md) · [Make room](#make-room-on-a-machine) · [Delete](#delete) · [Remove roamspace](#remove-roamspace) |
 
 ## Set up the first machine
 
@@ -971,6 +971,25 @@ workspace printed since its last start is in `podman logs roamspace-<id>`, and f
 **When memory is full:** all workspaces on a machine together can use 90% of its memory, with their Docker and [what the machine
 lends](#lend-your-own-machines). The rest is for the machine itself. At that limit, the system ends the program that takes the most,
 such as a build. The workspace and T3 Code go on.
+
+### A message on your phone
+
+When a workspace was not saved for 45 minutes, your machines can tell you. Set it up once, on one of them:
+
+1. Install the app [ntfy](https://docs.ntfy.sh/subscribe/phone/) on your phone. You need no account.
+2. Run `roamspace notify`. It makes up a topic with a long random name. Subscribe to that in the app.
+3. Run the command that it shows, such as `roamspace notify https://ntfy.sh/<topic>`. You get a first message at once.
+
+After that you only get two messages: one when a workspace is no longer saved, and one when all are saved again. That second one comes once, however many
+messages came before it. `roamspace status` says what is wrong.
+
+- **Each machine tells about its own workspaces.** Does the storage not answer for 45 minutes? Then nothing is saved, and each machine sends one, also those
+  without a workspace.
+- **Is a machine with a workspace off, or without internet, for 45 minutes?** Then another one tells you. So with only one machine, nobody does. Do you
+  turn a machine off on purpose? First [release or move](#add-a-machine-move-a-workspace) its workspaces, and you get no message.
+- **Whoever knows the topic can read the messages and send some too.** So use the long random name. The messages never say which workspace or machine it is.
+- **Another service** works too, if it takes a message as the body of a POST. The address has to begin with `https`, or can have `http` on your tailnet or local network.
+- `roamspace notify --off` ends it for all machines.
 
 ## Make room on a machine
 
