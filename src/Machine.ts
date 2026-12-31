@@ -2015,6 +2015,7 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
       docker: string | null;
       tendingDocker: boolean;
       restarting: boolean;
+      prepared: boolean;
     }
     const together = (...problems: ReadonlyArray<string | null>) => problems.filter((text) => text !== null).join(" ") || null;
     const progress = new Map<string, Progress>();
@@ -2091,6 +2092,13 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
         Effect.ensuring(Effect.sync(() => (state.tendingDocker = false))),
       );
     const startOne = yield* Semaphore.make(1);
+    /** An update can bring a new image. Then the next start does not wait for that, such as after a reboot, also if nobody asked for a restart. */
+    const prepareNext = (name: string) =>
+      workspaces.status(name).pipe(
+        Effect.flatMap(({ record, owned }) => (owned && record?.state === "active" ? startOne.withPermits(1)(workspaces.prepare(record.image)) : Effect.void)),
+        Effect.tapError(({ message }) => Effect.logWarning("The next start of a workspace is not prepared. This tries again in an hour", { name, detail: message })),
+        Effect.retry(Schedule.spaced("1 hour")),
+      );
     const step = Effect.fn("WorkspaceMachine.step")(function* (name: string, state: Progress) {
       const now = yield* Clock.currentTimeMillis;
       const supervised = yield* Effect.annotateLogs(workspaces.supervise(name), { name });
@@ -2121,6 +2129,11 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
       if (!state.tendingDocker) {
         state.tendingDocker = true;
         yield* Effect.forkDetach(tendDocker(name, state));
+      }
+      // Only once it runs. Its start prepares the same.
+      if (!state.prepared) {
+        state.prepared = true;
+        yield* Effect.forkDetach(prepareNext(name));
       }
       if (!state.restarting && isOpen(yield* restartAsks.read(name))) {
         state.restarting = true;
@@ -2530,6 +2543,7 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
           docker: null,
           tendingDocker: false,
           restarting: false,
+          prepared: false,
         };
         progress.set(name, state);
         // A start or a stop can outlast the interval.

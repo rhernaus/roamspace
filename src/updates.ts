@@ -186,7 +186,7 @@ export const updateOthers = Effect.fn("updates.updateOthers")(function* ({ here,
     }
   }).pipe(Effect.onInterrupt(() => tell("\nYour machines go on with this by themselves. `roamspace status` shows how far they are.")));
   if (done.length > 0) yield* tell(`\nRestarted: ${done.join(", ")}.`);
-  else if (failed.length + off.length + outdated.length === 0) yield* tell("\nNo workspace has to restart for this version.");
+  else if (failed.length + off.length + outdated.length === 0) yield* tell("\nNo workspace has to restart: those that run have this version already.");
   return { failed, off, outdated };
 });
 
@@ -233,7 +233,7 @@ export const answerUpdate = Effect.fn("updates.answerUpdate")(
     );
     if (!isApproved(chat, approval))
       return yield* refuse(
-        `This machine has roamspace ${packageJson.version}, and ${version} is the newest. This gives it to all machines of the user${restart ? ", and then restarts the workspaces that need it, each once no agent in it is busy" : ""}. First read what changes, because some versions need a step before the update: ${notesOf(version)}\n\n${howToAsk(approval, "Say what changes for them")}`,
+        `This machine has roamspace ${packageJson.version}, and ${version} is the newest. This gives it to all machines of the user, and to the workspaces that run on them${restart ? ". One that has to restart for this version does that once no agent in it is busy" : ""}. First read what changes, because some versions need a step before the update: ${notesOf(version)}\n\n${howToAsk(approval, "Say what changes for them")}`,
       );
     yield* ports.start(version, restart);
     ports.approvals.use(approval);
