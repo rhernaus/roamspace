@@ -38,6 +38,8 @@ All other commands of roamspace run on the user's machine itself, and not in a w
        workspace-sign-in --list
        workspace-sign-in --save <name> --site <website> --user <file> --password <file> [--code <file>] [--account <text>] [--ask]
        workspace-sign-in --change <name> [--user <file>] [--password <file>] [--code <file>]
+       workspace-sign-in --passkey <name> [--site <website>]
+       workspace-sign-in --no-passkey [<name>]
 
 Fills in a login that the user saved, on the page that is in front in the browser on your screen, and sends it. You do not see the
 password, and nobody can read it back. Run it again if the next page asks for more, such as a code. With a name, it takes that login.
@@ -52,6 +54,10 @@ password, and nobody can read it back. Run it again if the next page asks for mo
   --account <text>  for a site with a third field, such as the account ID or alias of AWS
   --ask             the user approves each sign-in, on a card. Use it if they want that
   --change <name>   saves another password, user name or secret for codes, from a card like that
+  --passkey <name>  lets a website make a passkey for this login. The user approves that on a card, and this says how. Then press the button
+                    to add a passkey in the settings of the account. From then on, no password or code is needed. For a login that is
+                    not there yet, name the website too. Suggest this if the website has passkeys: nobody can take one from here
+  --no-passkey      signs in with the password, if a page has no button for a passkey
 
 The user can let other workspaces use a login, and remove it, on a machine: \`roamspace secret\`. Keys for commands: \`workspace-secret --help\``
   : isSecret
@@ -248,19 +254,24 @@ const signIn = async (args) => {
   const [text, is] = [{ type: "string" }, { type: "boolean" }];
   let given;
   try {
-    given = parseArgs({ args, allowPositionals: true, options: { list: is, save: text, change: text, site: text, user: text, password: text, code: text, account: text, ask: is } });
+    given = parseArgs({ args, allowPositionals: true, options: { list: is, save: text, change: text, site: text, user: text, password: text, code: text, account: text, ask: is, passkey: text, "no-passkey": is } });
   } catch (error) {
     throw new Failure(`${error.message}\n\n${USAGE}`);
   }
-  const { positionals, values: { list, save, change, site, ask: approve, account, ...files } } = given;
-  const name = save ?? change ?? positionals[0];
+  const { positionals, values: { list, save, change, site, ask: approve, account, passkey, "no-passkey": noPasskey, ...files } } = given;
+  const name = save ?? change ?? passkey ?? positionals[0];
   if (name !== undefined && !/^[a-z0-9](?:[a-z0-9-]{0,38}[a-z0-9])?$/u.test(name)) throw new Failure("Use 1 to 40 lowercase letters, digits and dashes for the name.");
   const isBare = !site && !approve && !account && Object.keys(files).length === 0;
+  const thread = process.env.T3CODE_THREAD_ID;
+  const screen = Number(/^:1(\d\d)(?:\.0)?$/u.exec(process.env.DISPLAY ?? "")?.[1]);
+  const here = { ...(screen && { screen }), ...(thread && { thread }) };
+  if (passkey !== undefined) {
+    if (list || noPasskey || account || save !== undefined || change !== undefined || positionals.length > 0 || Object.keys(files).length > 0) throw new Failure(USAGE);
+    return console.log((await ask({ ask: "secret-passkey", secret: name, ...(site && { site }), ...(approve && { approve }), ...here }, "Still busy.")).text);
+  }
   if (list && isBare && name === undefined) return console.log((await ask({ ask: "secret-list" }, "Still looking.")).text);
   if (!list && isBare && positionals.length < 2 && save === undefined && change === undefined) {
-    const thread = process.env.T3CODE_THREAD_ID;
-    const screen = Number(/^:1(\d\d)(?:\.0)?$/u.exec(process.env.DISPLAY ?? "")?.[1]);
-    return console.log((await ask({ ask: "sign-in", ...(name && { secret: name }), ...(screen && { screen }), ...(thread && { thread }) }, "Still busy.")).text);
+    return console.log((await ask({ ask: "sign-in", ...(name && { secret: name }), ...(noPasskey && { noPasskey }), ...here }, "Still busy.")).text);
   }
   const isWhole = save === undefined ? change !== undefined && !site && !approve && !account && Object.keys(files).length > 0 : change === undefined && site && files.password;
   if (list || positionals.length > 0 || !isWhole) throw new Failure(USAGE);

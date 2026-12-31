@@ -9,10 +9,11 @@ import * as Schema from "effect/Schema";
 
 import { type Approvals, howToAsk, isApproved } from "./approvals.ts";
 import type { Answer, Ask } from "./asks.ts";
+import { isFor, makePasskey, signWith, wishFrom } from "./passkeys.ts";
 import { codeAt, codeSecretFrom, fits, isLogin, type Login, seal, type Secret, type Secrets, SecretsError, siteFrom } from "./secrets.ts";
 import type { Said } from "./t3.ts";
 
-export const SIGN_INS = new Set<Ask["ask"]>(["sign-in", "secret-list", "secret-add", "secret-change", "secret-use"]);
+export const SIGN_INS = new Set<Ask["ask"]>(["sign-in", "secret-list", "secret-add", "secret-change", "secret-use", "secret-passkey", "passkey"]);
 
 interface Trouble {
   readonly message: string;
@@ -27,6 +28,9 @@ export interface SignInPorts {
   readonly chat: (name: string, thread: string) => Effect.Effect<ReadonlyArray<Said>, Trouble>;
   /** Until when a thread may go on with a login that the user approved, because some sites ask for each part on a page of its own. */
   readonly approved: Map<string, number>;
+  /** For which login of a workspace a website may make a passkey, because the user approved it, and which one an agent chose to sign in with. */
+  readonly making: Map<string, { readonly secret: string; readonly until: number }>;
+  readonly chosen: Map<string, { readonly secret: string; readonly until: number }>;
 }
 const APPROVED_MS = 5 * 60_000;
 const DAY_MS = 24 * 3_600_000;
@@ -43,7 +47,7 @@ const Filled = Schema.fromJsonString(
 );
 const WORDS = { account: "the account", user: "the user name", password: "the password", code: "the code" } as const;
 const listed = (words: ReadonlyArray<string>) => (words.length < 2 ? words.join("") : `${words.slice(0, -1).join(", ")} and ${words.at(-1)}`);
-const about = ({ name, sites, ask }: Login) => `${name}  ${sites.join(", ")}${ask ? "  (the user approves each time)" : ""}`;
+const about = ({ name, sites, ask, passkey }: Login) => `${name}  ${sites.join(", ")}${passkey ? "  (has a passkey)" : ""}${ask ? "  (the user approves each time)" : ""}`;
 const howTo = (one: Secret) => (isLogin(one) ? `${about(one)}  workspace-sign-in ${one.name}` : `${one.name}  ${one.env}${one.file ? " (the path of a file)" : ""}  workspace-secret ${one.name} -- <command>`);
 const BY_CARD = "Ask the user for it with `request_secret` and `delivery: \"file\"`, and give type_text that file";
 
@@ -67,8 +71,9 @@ const signIn = Effect.fn("signIns.signIn")(function* (ports: SignInPorts, name: 
         ? `There is more than one login for ${page.origin}, or none with that name. Choose one: workspace-sign-in <name>\n${here.map(about).join("\n")}`
         : `The user saved no login for ${page.origin}, which is in front on your screen.${mine.length === 0 ? "" : ` There are these:\n${mine.map(about).join("\n")}`}\n${BY_CARD}. To save it for the next time: workspace-sign-in --help`,
     );
-  const wanted = page.has.filter((one) => one !== "code" || login.code !== undefined);
-  if (wanted.length === 0)
+  const isPasskey = login.passkey !== undefined && question.noPasskey !== true;
+  const wanted = page.has.filter((one) => (one !== "code" || login.code !== undefined) && (one !== "password" || login.password !== undefined));
+  if (!isPasskey && wanted.length === 0)
     return refused(page.has.includes("code") ? `This page wants a code, and nothing to make one from is saved with ${login.name}. ${BY_CARD}.` : `${page.origin} shows no fields to sign in. Look at a screenshot: is there a button to press first, or are you signed in already?`);
   const now = yield* Clock.currentTimeMillis;
   if (login.ask) {
@@ -81,12 +86,21 @@ const signIn = Effect.fn("signIns.signIn")(function* (ports: SignInPorts, name: 
       if (!isApproved(chat, approval)) return refused(`The user wants to approve each sign-in with ${login.name}. ${howToAsk(approval, "Say what you want to do there")}`);
       ports.approvals.use(approval);
       ports.approved.set(key, now + APPROVED_MS);
+      // The website asks for a passkey from the browser, which knows no thread.
+      ports.approved.set(JSON.stringify([name, null, login.name]), now + APPROVED_MS);
     }
+  }
+  if (isPasskey) {
+    ports.chosen.set(name, { secret: login.name, until: now + APPROVED_MS });
+    return {
+      state: "done",
+      text: `${login.name} has a passkey for ${login.passkey!.rp}, and it is ready. Press the button on the page to sign in with a passkey, within five minutes. Nobody has to confirm it. ${login.password === undefined ? "This login has no password." : "Is there no such button? Run: workspace-sign-in --no-passkey"}`,
+    } satisfies Answer;
   }
   const values = {
     ...(wanted.includes("user") ? { user: login.user } : {}),
     ...(wanted.includes("account") && login.account !== undefined ? { account: login.account } : {}),
-    ...(wanted.includes("password") ? { password: login.password } : {}),
+    ...(wanted.includes("password") && login.password !== undefined ? { password: login.password } : {}),
     ...(wanted.includes("code") ? { code: codeAt(login.code!, now) } : {}),
   };
   const done = yield* Effect.flatMap(ask({ op: "fill", origin: page.origin, document: page.document, values }), Schema.decodeEffect(Filled));
@@ -100,6 +114,61 @@ const signIn = Effect.fn("signIns.signIn")(function* (ports: SignInPorts, name: 
   } satisfies Answer;
 });
 
+/** The user approves each new passkey, because it is a way in that stays. */
+const allowPasskey = Effect.fn("signIns.allowPasskey")(function* (ports: SignInPorts, name: string, workspace: string, question: Ask, mine: ReadonlyArray<Secret>) {
+  const refused = (text: string): Answer => ({ state: "refused", text });
+  const { secret, thread, screen } = question;
+  if (secret === undefined) return refused("Say for which login, such as: workspace-sign-in --passkey github");
+  const known = mine.find((one) => one.name === secret);
+  if (known !== undefined && !isLogin(known)) return refused(`${secret} is a key for commands. Choose another name.`);
+  const site = known === undefined ? siteFrom(question.site ?? "") : undefined;
+  if (known === undefined && site === undefined) return refused(`There is no login ${secret} yet. Name its website too, such as --site github.com.`);
+  if (thread === undefined) return refused("The user has to approve a new passkey, and that only works in a thread of T3 Code.");
+  if (screen === undefined) return refused("This shell has no screen. Open the website with your tool open_url, and use a new shell.");
+  const now = yield* Clock.currentTimeMillis;
+  const sites = known?.sites ?? [site!];
+  const chat = ports.approvals.waits(name, thread) ? yield* ports.chat(name, thread) : [];
+  const approval = ports.approvals.ask({ workspace: name, thread, what: `a new passkey for ${sites.join(", ")} as ${secret}`, short: secret }, now);
+  if (!isApproved(chat, approval))
+    return refused(`With a passkey, agents in this workspace can sign in to ${sites.join(", ")} without a password, until the user removes it. ${howToAsk(approval, "Say that")}`);
+  const secrets = yield* ports.secrets;
+  if (known === undefined) yield* secrets.add({ kind: "login", name: secret, sites, user: "", ask: question.approve === true, for: [{ name, workspace }] });
+  // This also brings the extension, if this is the first time.
+  const page = yield* Effect.flatMap(ports.fill(name, screen, JSON.stringify({ op: "look" })), Schema.decodeEffect(Look));
+  if ("error" in page) return refused(page.error);
+  ports.approvals.use(approval);
+  ports.making.set(name, { secret, until: now + APPROVED_MS });
+  return { state: "done", text: `Now press the button to add a passkey on ${sites.join(", ")}, in the settings of the account, within five minutes. Then sign in with: workspace-sign-in ${secret}` } satisfies Answer;
+});
+
+/** What a website asked in the browser. An agent does not hear this answer: the website shows if it worked. */
+const answerPasskey = Effect.fn("signIns.answerPasskey")(function* (ports: SignInPorts, name: string, question: Ask, mine: ReadonlyArray<Login>) {
+  const refused = (text: string): Answer => ({ state: "refused", text });
+  const wish = question.passkey && wishFrom(question.passkey.op, question.passkey.details);
+  if (wish === undefined) return refused("This website cannot ask for a passkey here.");
+  const now = yield* Clock.currentTimeMillis;
+  const secrets = yield* ports.secrets;
+  if (wish.op === "create") {
+    const making = ports.making.get(name);
+    const login = mine.find((one) => one.name === making?.secret && fits(wish.origin, one));
+    if (making === undefined || making.until < now || login === undefined) return refused("The user did not approve a new passkey for this website. First run: workspace-sign-in --passkey <name>");
+    const made = makePasskey(wish, login.passkey);
+    if (typeof made === "string") return refused(made);
+    yield* secrets.change(login.name, (one) => (isLogin(one) ? { ...one, passkey: made.passkey } : one));
+    ports.making.delete(name);
+    yield* Effect.logInfo("A website made a passkey, which the user approved", { name, login: login.name, origin: wish.origin });
+    return { state: "done", passkey: made.answer } satisfies Answer;
+  }
+  const all = mine.filter((one) => one.passkey !== undefined && isFor(wish, one.passkey) && fits(wish.origin, one));
+  const chosen = ports.chosen.get(name);
+  const login = all.length < 2 ? all[0] : all.find((one) => one.name === chosen?.secret && chosen.until >= now);
+  if (login === undefined) return refused(all.length === 0 ? "There is no passkey for this website." : "There is more than one passkey for this website. First run: workspace-sign-in <name>");
+  if (login.ask && (ports.approved.get(JSON.stringify([name, null, login.name])) ?? 0) < now) return refused(`The user approves each sign-in with ${login.name}. First run: workspace-sign-in`);
+  yield* markUsed(secrets, login);
+  yield* Effect.logInfo("An agent signed in with a passkey", { name, login: login.name, origin: wish.origin });
+  return { state: "done", passkey: signWith(wish, login.passkey!) } satisfies Answer;
+});
+
 export const answerSignIn = Effect.fn("signIns.answerSignIn")(
   function* (ports: SignInPorts, name: string, question: Ask, reply: (answer: Answer) => Effect.Effect<void>) {
     const refuse = (text: string) => reply({ state: "refused", text });
@@ -107,6 +176,8 @@ export const answerSignIn = Effect.fn("signIns.answerSignIn")(
     const workspace = yield* ports.workspace(name);
     const mine = yield* secrets.of(workspace);
     if (question.ask === "sign-in") return yield* reply(yield* signIn(ports, name, question, mine.filter(isLogin)));
+    if (question.ask === "passkey") return yield* reply(yield* answerPasskey(ports, name, question, mine.filter(isLogin)));
+    if (question.ask === "secret-passkey") return yield* reply(yield* allowPasskey(ports, name, workspace, question, mine));
     if (question.ask === "secret-list")
       return yield* reply({ state: "done", text: mine.length === 0 ? "The user saved nothing for this workspace. How to save something: workspace-sign-in --help, and workspace-secret --help" : mine.map(howTo).join("\n") });
     if (question.ask === "secret-use") {

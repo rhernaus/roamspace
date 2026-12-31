@@ -2461,7 +2461,7 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
       secrets: secretsOf(ports),
       workspace: (name) => Effect.map(whoseAre(ports, [name]), ([one]) => one!.workspace),
       fill: (name, screen, question) => workspaces.exec(name, ["/opt/roamspace/lib/fill", "ask", String(screen)], { stdin: question }),
-      ...{ approvals: agentPorts.approvals, chat: agentPorts.chat, approved: new Map() },
+      ...{ approvals: agentPorts.approvals, chat: agentPorts.chat, approved: new Map(), making: new Map(), chosen: new Map() },
     };
     const savedPorts: SavedPorts = {
       workspaces,

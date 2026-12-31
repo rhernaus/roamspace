@@ -1662,7 +1662,7 @@ const secretListCommand = Command.make("list", homeFlag).pipe(
         const all = yield* (yield* machine.secrets).list;
         if (all.length === 0) return yield* Console.log("Nothing is saved. Add a login for a website, or a key for commands:\n  roamspace secret add github --site github.com --for demo\n  roamspace secret add stripe --env STRIPE_API_KEY --for demo");
         const rows = all.map((one) => [one.name, isLogin(one) ? one.sites.join(", ") : one.env, isLogin(one) ? one.user : one.file ? "a file" : "a key", `for ${one.for.map(({ name }) => name).join(", ")}`,
-          [...(isLogin(one) && one.code !== undefined ? ["with codes"] : []), ...(isLogin(one) && one.ask ? ["asks you each time"] : []), one.used === undefined ? "never used" : `last used ${new Date(one.used).toISOString().slice(0, 10)}`].join(", ")]);
+          [...(isLogin(one) && one.code !== undefined ? ["with codes"] : []), ...(isLogin(one) && one.passkey !== undefined ? ["with a passkey"] : []), ...(isLogin(one) && one.ask ? ["asks you each time"] : []), one.used === undefined ? "never used" : `last used ${new Date(one.used).toISOString().slice(0, 10)}`].join(", ")]);
         const wide = rows[0]!.map((_, i) => Math.max(...rows.map((row) => row[i]!.length)));
         yield* Console.log(rows.map((row) => row.map((text, i) => (i === row.length - 1 ? text : text.padEnd(wide[i]!))).join("  ")).join("\n"));
       }),

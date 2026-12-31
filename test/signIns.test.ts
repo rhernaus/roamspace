@@ -13,7 +13,7 @@ import { type Login, makeSecrets } from "../src/secrets.ts";
 import { answerSignIn } from "../src/signIns.ts";
 import type { Said } from "../src/t3.ts";
 
-const LOGIN: Login = { ...{ kind: "login", name: "shop", sites: ["shop.example"], user: "robin", password: "p@ß w0rd", code: "GEZDGNBVGY3TQOJQ", ask: false }, for: [{ name: "demo", workspace: "w-demo" }] };
+const LOGIN: Login & { readonly password: string } = { ...{ kind: "login", name: "shop", sites: ["shop.example"], user: "robin", password: "p@ß w0rd", code: "GEZDGNBVGY3TQOJQ", ask: false }, for: [{ name: "demo", workspace: "w-demo" }] };
 const FORM = { origin: "https://shop.example", document: "D1", has: ["user", "password"] };
 
 const make = () => {
@@ -28,7 +28,7 @@ const make = () => {
   const browser = { page: FORM as object, asked: [] as any[], fill: { filled: ["user", "password"], sent: true } as object };
   const chat: Said[] = [];
   const ports = {
-    ...{ secrets: Effect.succeed(secrets), workspace: (name: string) => Effect.succeed(`w-${name}`), approvals: makeApprovals(), approved: new Map(), chat: () => Effect.succeed(chat) },
+    ...{ secrets: Effect.succeed(secrets), workspace: (name: string) => Effect.succeed(`w-${name}`), approvals: makeApprovals(), approved: new Map(), making: new Map(), chosen: new Map(), chat: () => Effect.succeed(chat) },
     fill: (_name: string, _screen: number, question: string) => Effect.sync(() => {
       const asked = JSON.parse(question);
       browser.asked.push(asked);
@@ -40,7 +40,7 @@ const make = () => {
       let said: Answer | undefined;
       yield* answerSignIn(ports, name, { at: 0, ...question }, (answer) => Effect.sync(() => void (said = answer)));
       // Nothing that an agent hears has a password in it.
-      for (const word of [LOGIN.password, LOGIN.code!]) assert.notInclude(JSON.stringify(said), word);
+      for (const word of [LOGIN.password, LOGIN.code!, ...((yield* secrets.list) as Login[]).flatMap(({ passkey }) => passkey?.key ?? [])]) assert.notInclude(JSON.stringify(said), word);
       return said!;
     });
   return { ask, browser, chat, secrets };
@@ -118,6 +118,50 @@ it.live("saves and changes what the user typed on a card, for this workspace onl
     assert.strictEqual((yield* ask({ ask: "secret-change", secret: "shop", login: { password: "new" } })).text, "shop is changed.");
     assert.deepStrictEqual(yield* secrets.list, [{ ...LOGIN, password: "new" }]);
     assert.strictEqual((yield* ask({ ask: "secret-list" })).text, "shop  shop.example  workspace-sign-in shop");
+  }),
+);
+
+it.live("signs in with a passkey only for its website, and after the user's yes if they want that", () =>
+  Effect.gen(function* () {
+    const { ask, browser, chat, secrets } = make();
+    const from = { extensions: { remoteDesktopClientOverride: { origin: "https://shop.example", sameOriginWithAncestors: true } } };
+    const passkey = (op: "create" | "get", more: object = {}) =>
+      ask({ ask: "passkey", passkey: { op, details: JSON.stringify({ challenge: "YWJj", rpId: "shop.example", rp: { id: "shop.example" }, user: { id: "cm9iaW4" }, pubKeyCredParams: [{ alg: -7 }], ...from, ...more }) } });
+    yield* secrets.add(LOGIN);
+    assert.include((yield* passkey("get")).text, "There is no passkey for this website.");
+    assert.include((yield* passkey("create")).text, "The user did not approve a new passkey for this website.");
+    const allow = (secret: string) => ask({ ask: "secret-passkey", secret, screen: 3, thread: "t1" });
+    const approve = (text: string) => {
+      const label = /^ {2}(Approve .*)$/mu.exec(text)![1]!;
+      chat.push({ at: Date.now() + 1000, from: "user", text: label, answers: [label] });
+    };
+    assert.include((yield* allow("other")).text, "There is no login other yet. Name its website too");
+    approve((yield* allow("shop")).text!);
+    assert.strictEqual((yield* allow("shop")).state, "done");
+    // Of another website, although the user approved one for this.
+    const other = { extensions: { remoteDesktopClientOverride: { origin: "https://other.example", sameOriginWithAncestors: true } }, rp: { id: "other.example" } };
+    assert.include((yield* passkey("create", other)).text, "did not approve");
+    assert.isDefined((yield* passkey("create")).passkey);
+    assert.include((yield* passkey("create")).text, "did not approve");
+    const [login] = (yield* secrets.list) as Login[];
+    assert.strictEqual(login!.password, LOGIN.password);
+    assert.isDefined((yield* passkey("get")).passkey);
+
+    // Two accounts at one website, of which the user approves the second one each time.
+    yield* secrets.add({ ...login!, name: "shop-work", ask: true });
+    assert.include((yield* passkey("get")).text, "There is more than one passkey for this website.");
+    // The password stays, for a page without a button for it.
+    assert.include((yield* ask({ ask: "sign-in", screen: 3, secret: "shop" })).text, "Is there no such button? Run: workspace-sign-in --no-passkey");
+    assert.isTrue(browser.asked.every(({ op }) => op === "look"));
+    assert.include((yield* ask({ ask: "sign-in", screen: 3, secret: "shop", noPasskey: true })).text, "Filled in the user name and the password of shop");
+
+    const sign = () => ask({ ask: "sign-in", screen: 3, secret: "shop-work", thread: "t1" });
+    const waits = (yield* sign()).text!;
+    approve(waits);
+    assert.include((yield* sign()).text, "shop-work has a passkey");
+    assert.isDefined((yield* passkey("get")).passkey);
+    yield* secrets.remove("shop");
+    assert.isDefined((yield* passkey("get")).passkey);
   }),
 );
 

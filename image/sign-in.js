@@ -82,16 +82,37 @@ const answer = async ({ op, document: known, origin, values }) => {
   );
 };
 
+// A passkey is on the owner's machine, and never here. Chrome hands over what a website asks, and says itself which website that is. This is
+// only so in the browser of a screen: a Chrome of a test keeps its own way.
+const passkeys = chrome.webAuthenticationProxy;
+const waiting = new Map();
+let last = 0;
+const pass = (op, complete) => async ({ requestId, requestDetailsJson: details }) => {
+  const said = await new Promise((resolve) => {
+    waiting.set((last += 1), resolve);
+    port.postMessage({ id: last, passkey: { op, details } });
+  });
+  // The website may already have stopped waiting.
+  await complete({ requestId, ...(said.passkey ? { responseJson: said.passkey } : { error: { name: "NotAllowedError", message: said.text ?? "roamspace does not answer." } }) }).catch(() => {});
+};
+passkeys.onIsUvpaaRequest.addListener(({ requestId }) => passkeys.completeIsUvpaaRequest({ requestId, isUvpaa: true }));
+passkeys.onCreateRequest.addListener(pass("create", (answer) => passkeys.completeCreateRequest(answer)));
+passkeys.onGetRequest.addListener(pass("get", (answer) => passkeys.completeGetRequest(answer)));
+
 let port;
 const connect = () => {
   if (port) return;
   port = chrome.runtime.connectNative("roamspace.fill");
-  port.onMessage.addListener(async ({ id, ...asked }) => {
+  port.onMessage.addListener(async ({ id, isOurs, passkey, ...asked }) => {
+    if (isOurs) return void passkeys.attach();
+    if (passkey) return waiting.get(id)?.(passkey), void waiting.delete(id);
     const said = await answer(asked).catch((error) => ({ error: String(error.message) }));
     port?.postMessage({ id, ...said });
   });
   port.onDisconnect.addListener(() => {
     port = undefined;
+    for (const resolve of waiting.values()) resolve({});
+    waiting.clear();
     setTimeout(connect, 1000);
   });
 };

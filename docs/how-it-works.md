@@ -351,7 +351,9 @@ Agents are root in the container, and nothing on your machine:
   machines can read it. From a card, it first is in files of the workspace, which `workspace-sign-in` deletes once the login is saved.
 - **A key goes to one command:** `workspace-secret` sends a new key of its own with its question, and only that opens the answer. The command gets the secret
   in a variable, or as a file in memory. In a terminal, a person sees all that it prints. For an agent, a filter hides the secret.
-- **To sign in,** the service asks a small extension in the browser on that screen which site is in front. The agent does not say that. If the login is
+- **A passkey for agents** is made and used by the service. The extension hands over what the website asks, with the address that Chrome gives, and gets a
+  signature back. The private key never leaves your machines. A website can only make one within five minutes after you approved that.
+- **To sign in with a password,** the service asks a small extension in the browser on that screen which site is in front. The agent does not say that. If the login is
   for that site, the extension gets it on its standard input, looks once more if the page is still the same, and fills it in. Codes are made on the machine.
 - **The extension comes at the first sign-in,** with a policy of Chrome in `/etc/opt/chrome`, also in a browser that is open. Chrome then says that it is
   managed by your organization, and does not offer to keep passwords itself: each program in the workspace could read those. It talks over a

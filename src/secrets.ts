@@ -13,17 +13,30 @@ import { makeShared, type SharedRecords } from "./shared.ts";
 /** A new workspace with an old name is another one. */
 const Whose = Schema.Struct({ name: Schema.NonEmptyString, workspace: Schema.NonEmptyString });
 
+const Passkey = Schema.Struct({
+  id: Schema.NonEmptyString,
+  /** PKCS 8, in base64url like the rest. */
+  key: Schema.NonEmptyString,
+  /** The website that it is for, in its own words. */
+  rp: Schema.NonEmptyString,
+  /** What the website calls the account. It wants that back. */
+  user: Schema.String,
+});
+export type Passkey = typeof Passkey.Type;
 const Login = Schema.Struct({
   kind: Schema.Literal("login"),
   name: Schema.NonEmptyString,
   /** Hosts, such as `github.com`. Those below it fit too. */
   sites: Schema.Array(Schema.NonEmptyString),
   user: Schema.String,
-  password: Schema.NonEmptyString,
+  /** Without one, it only has a passkey. */
+  password: Schema.optionalKey(Schema.NonEmptyString),
   /** What an app makes codes from, in base32. */
   code: Schema.optionalKey(Schema.NonEmptyString),
   /** A third field that some sites have, such as AWS. */
   account: Schema.optionalKey(Schema.NonEmptyString),
+  /** One of its own, that a website made for the agents. Only the service has the private key: see src/passkeys.ts. */
+  passkey: Schema.optionalKey(Passkey),
   /** The user approves each time. */
   ask: Schema.Boolean,
   for: Schema.Array(Whose),

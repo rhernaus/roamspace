@@ -31,11 +31,15 @@ const Login = Schema.optionalKey(Schema.String.check(Schema.isMaxLength(4000)));
 const Ask = Schema.Struct({
   at: Schema.Finite,
   /** `borrow` is for a free machine of the owner. It never rents. `overview` is what `roamspace status` says in a workspace, and `update` is its `roamspace update --all`. `restart` names the thread that asks, whose turn ends. */
-  ask: Schema.Literals(["status", "rent", "borrow", "stop", "relay", "save", "saves", "missing", "restore", "restored", "restart", "cancel-restart", "overview", "update", "sign-in", "secret-list", "secret-add", "secret-change", "secret-use"]),
+  ask: Schema.Literals(["status", "rent", "borrow", "stop", "relay", "save", "saves", "missing", "restore", "restored", "restart", "cancel-restart", "overview", "update", "sign-in", "secret-list", "secret-add", "secret-change", "secret-use", "secret-passkey", "passkey"]),
   /** For `sign-in`: the number of the screen of the agent. */
   screen: Schema.optionalKey(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 99 }))),
   /** For `sign-in` and the next ones: the name of a login. */
   secret: Schema.optionalKey(Schema.String.check(Schema.isPattern(/^[a-z0-9](?:[a-z0-9-]{0,38}[a-z0-9])?$/u))),
+  /** For `sign-in`: with the password, although there is a passkey. */
+  noPasskey: Schema.optionalKey(Schema.Boolean),
+  /** For `passkey`: what a website asks in the browser of a screen, as Chrome says it. */
+  passkey: Schema.optionalKey(Schema.Struct({ op: Schema.Literals(["create", "get"]), details: Schema.String.check(Schema.isMaxLength(100_000)) })),
   /** For `secret-use`: what one command gets, and what only the one who asked can open the answer with. */
   names: Schema.optionalKey(Schema.Array(Schema.String.check(Schema.isMaxLength(40)))),
   key: Schema.optionalKey(Schema.String.check(Schema.isPattern(/^[0-9a-f]{64}$/u))),
@@ -94,6 +98,8 @@ export interface Answer {
   /** `working` is followed by one of the others. */
   readonly state: "done" | "working" | "ready" | "refused" | "failed";
   readonly text?: string;
+  /** For `passkey`: what the website gets. */
+  readonly passkey?: string;
   /** For `secret-use`: the variables, sealed with the key of the question. */
   readonly sealed?: string;
   /** What a command printed on the machine that only the owner can reach, in base64. */
