@@ -16,6 +16,7 @@ and use each `label` as a heading, in the same order. First show the user the te
 
 - **A new feature that the owner did not ask for?** First open an issue, so that you do not make something that does not fit.
 - **One subject in each pull request.** Another fix or a cleanup gets its own.
+- **Leave the version in `package.json` as it is.** The merge of a new one releases it, so only the owner does that.
 - **The title** says in plain words what gets better, such as "Moving back to a machine downloads only what differs".
 - **The text** follows [the template](.github/pull_request_template.md). GitHub fills it in on the website. `gh` and the tools of agents often do not: then
   read that file, and use its headings.
