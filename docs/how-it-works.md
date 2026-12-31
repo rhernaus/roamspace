@@ -58,20 +58,22 @@ Each one is a btrfs subvolume of your user, with three folders:
 - **Why three?** The service reads and writes in `state`, and makes `volumes`. If those were folders in `system`, an agent could replace
   them with a link to files of your machine.
 - **`/tmp`** is a folder of the machine. It is empty at each start, and in no save. Most caches are there. If the disk
-  has less than 10 GB left, roamspace deletes whole folders in `/tmp/cache` in which nothing was written for a day and that no
-  program uses, the oldest first. The store of pnpm is in the home folder, because what `pnpm add -g` installs are links into it.
+  has less than 10 GB left, roamspace deletes what is old in `/tmp` and `/tmp/cache`: whole folders, and files of more than 1 MB, in which nothing was
+  written for a day and that no program uses, the oldest first. The store of pnpm is in the home folder, because what `pnpm add -g` installs are links into it.
 - **The programs of roamspace and T3 Code**, and these docs, are in `/opt/roamspace`. That is a folder of the machine, which its workspaces
   share and can only read. So they work whatever an agent changed.
 - **What an update needs** depends on what changed:
 
   | Changed | A new image | A restart |
   | --- | --- | --- |
-  | The docs, and commands that are read anew at each use, such as `away` and `workspace-save` | No | No. The service puts them in the folder of running workspaces |
-  | Scripts that go on running, such as the one for screens, or how a container is made | No | Yes. The machine makes another folder, and a workspace gets that at its next start |
-  | The system, T3 Code and other programs in the image | Yes | Yes |
+  | The scripts of roamspace, such as `away` and the one for screens, and the docs | No | No. The service puts them in the folder of the workspaces that run |
+  | Tailscale, Node and other programs in the image | Yes, made in the background | No. A workspace gets them at its next start, and works with the older ones until then |
+  | Something that a workspace that runs cannot do without, such as a new option of its container | Mostly not | Yes |
 
-  The name of the folder comes from all that needs a restart. A workspace that has another one than it would get now has to restart, and until then it
-  keeps all of its older version, also the docs. So old and new scripts never mix. An older folder goes once no container uses it.
+  Each container has a number for that last row. Is it another one than this version needs? Then the workspace has to restart, and until then it
+  keeps all of its older version, also the docs. So it never gets a script that cannot work in it. An older folder goes once no container uses it.
+- **What goes on running takes the newer script by itself:** the updates of a workspace within an hour, what keeps Tailscale running within a minute,
+  and the service for screens as soon as no agent has one. What an agent started before goes on as it was.
 - **A restart that waits** for busy agents, after `roamspace update --restart` or `workspace-restart`, is a small file beside the workspace.
   The service of the machine that has it does the restart. So nobody has to stay connected, and it happens only once. If you take it back, the file says so, and the service does not ask again for the same update.
 - **The numbers of users** mean the same on each machine. The workspace's user is always 1000 inside, and your own user outside.
