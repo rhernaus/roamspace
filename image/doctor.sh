@@ -26,6 +26,10 @@ if [ -e /state/no-updates ]; then echo "-     Automatic updates are off, because
 elif long=$(find /state/home/.local/state/roamspace -maxdepth 1 -name "failed-*" -mmin +1440 -exec cat {} + 2> /dev/null) && [ -n "$long" ]; then bad WARN "automatic updates" "For more than a day, they fail for: $(paste -sd, <<< "$long"). See /state/home/.local/state/roamspace/upkeep.log."
 elif [ -n "$(find /proc/1 -maxdepth 0 -mmin -90)" ] || [ -n "$(find $looked -mmin -180 2> /dev/null)" ]; then ok "automatic updates"
 else bad WARN "automatic updates" "They did not finish in the last three hours. See /state/home/.local/state/roamspace/upkeep.log."; fi
+codex=/state/codex/AGENTS.md # See start.sh.
+if grep -qxF "# This machine is a roamspace workspace" $codex 2> /dev/null && ! grep -qF -e "- **About roamspace:**" $codex; then
+  bad WARN "the note for Codex" "It is an old one, and roamspace cannot see where it ends. In $codex, put the text of /etc/claude-code/CLAUDE.md in its place."
+fi
 waiting=/state/home/.local/state/roamspace/waiting
 [ ! -s $waiting ] || [ -e /state/no-updates ] || echo "-     Updates wait: $(cat $waiting)"
 ended=$(awk '$1 == "oom_kill" {print $2}' /sys/fs/cgroup/memory.events 2> /dev/null)

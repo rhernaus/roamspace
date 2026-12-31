@@ -772,7 +772,7 @@ agent can ask you to sign in again, because its sign-in was renewed since.
 Agents install languages and tools with [mise](https://mise.jdx.dev), `uv`, `npm` and `apt-get`. Those move along. A
 [short note](https://github.com/rhernaus/roamspace/blob/main/image/agents.md) tells them how a workspace works, and `/opt/roamspace/docs` has
 these docs, for the version that they work in. Your own rules for Claude Code go in `/state/claude/CLAUDE.md`. For Codex,
-put them below the note in `/state/codex/AGENTS.md`. For OpenCode, they go in `~/.config/opencode/AGENTS.md`. OpenCode gets the note, news about the workspace and the tools for a screen from a plugin.
+put them below the note in `/state/codex/AGENTS.md`: each start brings the current note, and leaves the rest of the file as it is. For OpenCode, they go in `~/.config/opencode/AGENTS.md`. OpenCode gets the note, news about the workspace and the tools for a screen from a plugin.
 To turn that off, put `"plugins": ["-roamspace"]` in `~/.config/opencode/opencode.json`.
 
 **Very large projects**, and several dev servers at once, can need more file watchers on each machine:

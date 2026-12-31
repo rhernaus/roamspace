@@ -397,6 +397,51 @@ it("tells each session what is wrong with the saves and the disk, for as long as
   assert.strictEqual(news(), "");
 });
 
+it("gives Codex the current note at each start, and leaves what the user wrote around it as it is", () => {
+  const current = fs.readFileSync("image/agents.md", "utf8");
+  write("note", current);
+  const script = fs.readFileSync("image/start.sh", "utf8");
+  // Only this part of it: the rest starts the workspace.
+  const part = script.slice(script.indexOf("\nnew=/etc/claude-code/CLAUDE.md"), script.indexOf("\n# T3 Code updates an agent")).replace("/etc/claude-code/CLAUDE.md", at("note"));
+  const file = "state/codex/AGENTS.md";
+  const start = () => {
+    const { status, stderr } = spawnSync("bash", ["-c", `set -euo pipefail${part}\necho goes on >&2`], { env: { ...process.env, CODEX_HOME: at("state/codex") }, encoding: "utf8" });
+    assert.deepStrictEqual([status, stderr], [0, "goes on\n"]);
+    return fs.readFileSync(at(file), "utf8");
+  };
+  const doctor = () => run("doctor.sh").out;
+  health(`${minutesAgo(4)}\n\n`, 50);
+  fs.mkdirSync(at("state/codex"), { recursive: true });
+  assert.strictEqual(start(), current);
+
+  const old = "# This machine is a roamspace workspace\n\nDocker is off.\n\n- **Docker:** off\n- **About roamspace:** see\n  the README, and\n  `docs/`.\n";
+  // What an update left behind up to 0.26.1: the copy is of another version than the note.
+  write("state/codex/.roamspace-agents.md", "Another version\n");
+  for (const [above, below] of [["", "\n# My rules\n\n- Be brief\n"], ["", "- Directly below, without a line break at the end"], ["My own first line\n\n", "\n\n  Indented\n"], ["", ""]] as const) {
+    write(file, above + old + below);
+    assert.strictEqual(start(), above + current + below);
+    assert.strictEqual(start(), above + current + below, "also at the next start");
+  }
+  assert.isFalse(fs.existsSync(at("state/codex/.roamspace-agents.md")));
+  assert.notInclude(doctor(), "Codex");
+
+  // The user took the note out.
+  write(file, "My own rules\n");
+  assert.strictEqual(start(), "My own rules\n");
+  assert.notInclude(doctor(), "Codex");
+  const noEnd = "# This machine is a roamspace workspace\n\n- **Size:** small\nMy own rules\n";
+  write(file, noEnd);
+  assert.strictEqual(start(), noEnd);
+  assert.match(doctor(), /^WARN {2}the note for Codex\n {6}.*\/state\/codex\/AGENTS\.md, put the text of/mu);
+
+  // A link stays a link.
+  write("rules.md", `${old}Mine\n`);
+  fs.rmSync(at(file));
+  fs.symlinkSync(at("rules.md"), at(file));
+  assert.strictEqual(start(), `${current}Mine\n`);
+  assert.isTrue(fs.lstatSync(at(file)).isSymbolicLink());
+});
+
 it("tells the relay's reviewer nothing, and keeps the news for an agent", () => {
   health(`${minutesAgo(50)}\n\n`, 50);
   write("state/system-note", "Something is gone.");

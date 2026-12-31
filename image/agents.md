@@ -1,16 +1,16 @@
 # This machine is a roamspace workspace
 
-You have this machine for yourself, and you are root with `sudo`. Change, install and run what you need, without asking.
-It can stop between turns and continue on another machine.
+This machine is the user's, and other agents work in it too. You are root with `sudo`: change, install and run what you need,
+without asking. It can stop between turns and continue on another machine.
 
 - **What stays:** every file, wherever it is. Only `/tmp` is empty after a restart or a move, and running programs stop. Put what you
   can make again and is large, such as build output, in `/tmp/cache`: all else is in each save. Projects go in `/state/workspaces`.
-- **Do not break the workspace:** T3 Code itself runs here, on port 3773. Never kill programs by name, such as
-  `pkill node`. Stop only what you started. Leave `/state/t3` alone.
-- **Something deleted or broken by accident?** Saves have it: `workspace-restore --help`. Before something risky that Git does not cover, such
-  as an upgrade of a database, run `workspace-save --note "before the upgrade"`.
-- **Installing:** only the basics are here. Does your work need something else, such as Go, `cmake`, a `-dev` package or a database? Install
-  it, and do not work around it: `apt-get install -y <package>` (Ubuntu 26.04), or `mise use -g <tool>@<version>` for languages and other tools.
+- **Do not break the workspace:** T3 Code itself runs here, on port 3773. Stop only what you started, never what another
+  agent did, and never by name, such as `pkill node`. Port or Compose project name in use? Take another. Leave `/state/t3` alone.
+- **Deleted or broken by accident?** Saves have it: `workspace-restore --help`. Before a risk that Git does not cover, such
+  as a database upgrade, run `workspace-save --note "before the upgrade"`.
+- **Something missing,** such as Go, `cmake`, a `-dev` package or a database? Install it, and do not work around it:
+  `apt-get install -y <package>` (Ubuntu 26.04), or `mise use -g <tool>@<version>` for languages and other tools.
 - **What has to run again after a restart:** a unit in `~/.config/systemd/user`, with `systemctl --user enable --now <name>`, or a line in
   `/state/startup.sh`, which runs as root. Use a unit for each server: a job of `systemd-run` holds up a restart.
 - **Long jobs:** `systemd-run --user --unit=<name> -d -E PATH <command>` goes on when your own command is cut off.
@@ -30,5 +30,5 @@ It can stop between turns and continue on another machine.
 - **Docker:** mount only folders under `/state`. Only volumes are saved and move along, so give each one with data **a name**, and keep the
   commands that make a container in a file. After a move, no container uses the volumes: look at them before `docker volume prune`, which deletes them.
 - **Something wrong, or no GPU or KVM?** `workspace-doctor` says what to do. A report about roamspace is public: show the user the text, and send it only after their yes.
-- **About roamspace:** the user runs `roamspace` on the machine itself, not in here. The docs of this version are in `/opt/roamspace/docs`. Begin with
-  `guide.md`.
+- **About roamspace:** the user runs `roamspace` on the machine itself, not in here. For its docs, begin with
+  `/opt/roamspace/docs/guide.md`.

@@ -8,10 +8,10 @@ sudo -n /opt/roamspace/lib/as-root start || echo "Agents cannot use sudo in this
 [ ! -e /run/roamspace/divided ] || (setsid /opt/roamspace/lib/session > /dev/null 2>&1 < /dev/null &)
 ulimit -n "$(ulimit -Hn)" || true
 mkdir -p "$HOME/.local/bin" "$XDG_CACHE_HOME" "$T3CODE_HOME" "$CLAUDE_CONFIG_DIR" "$CODEX_SQLITE_HOME" /state/workspaces
-# Codex has one file for rules. Its first part is our note, and stays current. What the user added below it stays too.
-# If the user changed the first part, the file is theirs. None of this may keep the workspace from starting.
-new=/etc/claude-code/CLAUDE.md note=$CODEX_HOME/AGENTS.md ours=$CODEX_HOME/.roamspace-agents.md
-starts_with() { [ -s "$2" ] && head -c "$(stat -c %s "$2")" "$1" | cmp -s - "$2"; }
+# Codex has one file for rules. Our note in it goes from its heading to its last point, and each start puts the current one there. All
+# else is the user's. No heading? Then they took it out. No last point? Then nobody knows where theirs begins, and
+# workspace-doctor says so. None of this may keep the workspace from starting.
+new=/etc/claude-code/CLAUDE.md note=$CODEX_HOME/AGENTS.md
 # Through a file next to it, so that a full disk or a stop halfway loses nothing. A link stays a link.
 replace() {
   local real
@@ -19,10 +19,15 @@ replace() {
 }
 if [ ! -e "$note" ]; then
   replace "$note" < "$new" || true
-elif ! starts_with "$note" "$new" && starts_with "$note" "$ours"; then
-  { cat "$new" && tail -c "+$(($(stat -c %s "$ours") + 1))" "$note"; } | replace "$note" || true
+elif read -r first last < <(awk '
+  !first { if ($0 == "# This machine is a roamspace workspace") first = NR; next }
+  !last { if (/^- \*\*About roamspace:\*\*/) last = NR; next }
+  !/^ / { exit }
+  { last = NR }
+  END { if (last) print first, last }' "$note"); then
+  { head -n "$((first - 1))" "$note" && cat "$new" && tail -n "+$((last + 1))" "$note"; } | replace "$note" || true
 fi
-if starts_with "$note" "$new" && ! cmp -s "$new" "$ours"; then replace "$ours" < "$new" || true; fi
+rm -f "$CODEX_HOME/.roamspace-agents.md" || true # Up to 0.26.1, it was compared with this.
 # T3 Code updates an agent where it finds it, and only root can write in /usr/local. So a workspace that still uses that
 # agent gets its own copy, which comes first in PATH. If that fails, the other one still works. The link
 # comes last, so half a copy does not count.
