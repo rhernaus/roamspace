@@ -181,6 +181,11 @@ it("OpenCode's plugin knows the sessions in which T3 Code only wants a text", ()
   assert.include(fs.readFileSync("image/opencode.js", "utf8"), `title?.startsWith("${T3.TEXTS}")`);
 });
 
+it("the news knows which sessions the user does not read", () => {
+  const news = fs.readFileSync("image/news.sh", "utf8");
+  for (const one of [`\${${T3.THREAD}:-} = ${T3.DELEGATED}*`, `\${CLAUDE_CODE_ENTRYPOINT:-}:\${${T3.THREAD}:-} = ${T3.CLAUDE}: `, `"thread_source":"${T3.DELEGATED_CODEX}"`]) assert.include(news, one);
+});
+
 it("the doctor and the check with a real T3 Code ask for the same address", () => {
   for (const file of ["image/doctor.sh", "test/compat.sh"]) assert.include(fs.readFileSync(file, "utf8"), T3.ABOUT);
 });

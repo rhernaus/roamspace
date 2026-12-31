@@ -5,20 +5,40 @@
 [ -z "${ROAMSPACE_REVIEWER:-}" ] || exit 0
 # Did the workspace restart since this session was here? The folder is gone after that, like all that ran.
 here=/run/user/$(id -u)/sessions
-read -r session source < <(timeout 2 jq -r '"\(.session_id) \(.source)"' 2> /dev/null)
+read -r session source file < <(timeout 2 jq -r '"\(.session_id) \(.source) \(.transcript_path)"' 2> /dev/null)
 if [[ $session =~ ^[A-Za-z0-9_-]{8,64}$ ]]; then
   if [ "$source" = resume ] && [ ! -e "$here/$session" ]; then
     echo "This workspace restarted at $(date -d "@$(stat -c %Y /proc/1)" '+%F %H:%M %Z'), after you were last here. What you had running is gone, such as dev servers, databases and background commands, and so is /tmp. All other files are still there, and services that you enabled with systemctl --user run again. Start what else your work needs."
   fi
   mkdir -p "$here" && touch "$here/$session"
 fi
-# Each session hears what is wrong, for as long as it is. A line more in health.sh is also told here.
-while IFS=$'\t' read -r state about todo; do
-  case $state in WARN | FAIL) echo "Something is wrong with this workspace. $about. $todo At the end of your next reply, tell the user in one line, with what to do." ;; esac
-done < <(/opt/roamspace/lib/health)
-# Of sessions that start at the same moment, only one hears the rest.
-said=/state/home/.config/roamspace waiting=/state/home/.local/state/roamspace/waiting
+# Does the user read this session? Not one that another agent started, or in which Claude Code writes a title for T3 Code: that one has
+# no thread. A hook of Codex does not get the ID of the thread, but its file about the session begins with who started it. See src/t3.ts.
+unread=''
+if [[ ${T3CODE_THREAD_ID:-} = thread:delegated-task:* || ${CLAUDE_CODE_ENTRYPOINT:-}:${T3CODE_THREAD_ID:-} = t3-code: ]] ||
+  head -n 1 "$file" 2> /dev/null | grep -q '"thread_source":"subagent"'; then unread=1; fi
+health=$(/opt/roamspace/lib/health)
+# Of sessions that start at the same moment, only one is asked to tell the user.
+said=/state/home/.config/roamspace waiting=/state/home/.local/state/roamspace/waiting-chosen
 mkdir -p $said && exec 9> $said/lock && flock 9 || exit 0
+# Each session hears what is wrong, for as long as it is. A line more in health.sh is also told here. The user hears it again after
+# 4 hours, if it got worse, or if it was well in between. After a ":" are numbers, which change while it is the same.
+declare -A told
+while read -r at was name; do told[$name]="$at $was"; done 2> /dev/null < $said/warned
+while IFS=$'\t' read -r state about todo; do
+  case $state in WARN | FAIL) ;; *) continue ;; esac
+  name=${about%%:*} end=''
+  read -r at was <<< "${told[$name]:-0 none}"
+  if [ $(($(date +%s) - at)) -lt 14400 ] && [ "$was $state" != "WARN FAIL" ]; then end=" The user knows this already."
+  elif [ -z "$unread" ]; then
+    end=" At the end of your next reply, tell the user in one line, with what to do."
+    at=$(date +%s) was=$state
+  fi
+  echo "Something is wrong with this workspace. $about. $todo$end"
+  echo "$at $was $name" >&3
+done <<< "$health" 3> $said/warned
+# The rest is told once, so it waits for a session that the user reads.
+[ -z "$unread" ] || exit 0
 if [ -s /state/system-note ]; then
   echo "About this workspace: $(cat /state/system-note) Tell the user, and put back what your work needs."
   rm -f /state/system-note
