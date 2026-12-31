@@ -3,7 +3,7 @@
 # other updates it only looks, and news.sh tells the agent. /state/no-updates turns that off. It also makes room if the disk is
 # almost full. start.sh starts it, and not the systemd that runs the screens, because not every machine has that.
 set -uo pipefail
-here=$HOME/.local/state/roamspace browser=''
+here=$HOME/.local/state/roamspace
 
 # Whether a program from below this folder runs, however it was started.
 runs() { local exe; for exe in /proc/[0-9]*/exe; do [[ $(readlink "$exe" 2> /dev/null) != "$1"/* ]] || return 0; done; return 1; }
@@ -147,10 +147,6 @@ try() {
 
 once() {
   [ ! -e /state/no-updates ] || return 0
-  # Playwright's own browser, which many projects ask for. It is in the cache, so again after each start, but not after `tidy`.
-  if [ -z "$browser" ] && ! full; then
-    { compgen -G "$PLAYWRIGHT_BROWSERS_PATH/chromium*/INSTALLATION_COMPLETE" > /dev/null || timeout 20m npx -y playwright@latest install chromium; } && browser=there
-  fi
   # For news.sh.
   local newest
   newest=$(curl -fsSI -m 20 https://github.com/rhernaus/roamspace/releases/latest | sed -n 's|^location: .*/tag/v\([0-9.]*\).*|\1|Ip')

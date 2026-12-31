@@ -42,7 +42,7 @@ const scriptOf = (file: string, more = "") => {
   return more === "" ? text : `${text.slice(0, text.indexOf('\nmkdir -p "$here"'))}\nmkdir -p "$here"; ${more}`;
 };
 // Bash takes the socket of Node for an SSH session. In a workspace, it then gets the real settings, unless this is there.
-const settings = () => ({ CLAUDE_CONFIG_DIR: at("claude"), HOME: at("state/home"), PATH: `${at("bin")}:${at("image")}:${process.env.PATH}`, APT_CONFIG: at("apt.conf"), PLAYWRIGHT_BROWSERS_PATH: at("playwright") });
+const settings = () => ({ CLAUDE_CONFIG_DIR: at("claude"), HOME: at("state/home"), PATH: `${at("bin")}:${at("image")}:${process.env.PATH}`, APT_CONFIG: at("apt.conf") });
 const run = (file: string, more = "", args: string[] = [], input = "") => {
   const { stdout, stderr, status } = spawnSync("bash", ["-c", scriptOf(file, more), file, ...args], { env: settings(), encoding: "utf8", input });
   return { out: stdout.trim(), errors: stderr.trim(), status };
@@ -257,14 +257,16 @@ it.skipIf(!HAS_APT)("tells an agent about the other updates, at most once a day,
   assert.strictEqual(news(), "");
 });
 
-it("looks what waits in each round, and a mise that hangs does not stop the rest", () => {
-  for (const name of ["npx", "npm"]) program(name, "exit 1");
+it("looks what waits in each round, downloads no browser for tests, and a mise that hangs does not stop the rest", () => {
+  program("npm", "exit 1");
+  program("npx", `echo "$*" >> "${home}/npx"`);
   program("mise", "sleep 100");
   write("fast.sh", scriptOf("upkeep.sh").replace("timeout -k 1 20", "timeout -k 1 0.2"), 0o755);
   const { status } = spawnSync("bash", [at("fast.sh")], { env: settings(), input: "", timeout: 100_000 });
   assert.strictEqual(status, 0);
   assert.isTrue(fs.existsSync(at(here, "looked")));
   assert.isTrue(fs.existsSync(at(here, "waiting")));
+  assert.isFalse(fs.existsSync(at("npx")));
 });
 
 it("tells one agent of those that start at the same moment, and nothing if the user wants no updates", async () => {
