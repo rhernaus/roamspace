@@ -143,7 +143,7 @@ does not.
 | | T3 Connect | Tailscale |
 | --- | --- | --- |
 | Works | From anywhere | From your own tailnet, without a T3 account |
-| Notifications on your phone | Yes | No |
+| Notifications on your phone | Yes | After [one more step](#hear-on-your-phone-that-an-agent-waits), with a T3 account |
 | Run | `roamspace connect demo --for you@example.com` | `roamspace connect demo --tailscale` |
 | Then | In T3 Code: **Settings → your account picture → Manage account → T3 Connect**. Check the code and add it | Sign in with the first link, or pass `--auth-key <file>`. Then open the second link, to pair T3 Code. It only shows links in a terminal, so that they do not end up in the chat of an agent |
 | Know | Each workspace counts as one machine in your T3 Connect plan | Needs [MagicDNS and HTTPS](https://tailscale.com/docs/how-to/set-up-https-certificates). Not with an *ephemeral* key. If its key expires, run the command again |
@@ -158,6 +158,30 @@ tailnet](https://tailscale.com/kb/1193/tailscale-ssh) allow. Start `tmux` there 
 
 The address belongs to the workspace, and stays the same after a move. One workspace can hold many projects. You only
 need another one to keep projects, sign-ins or budgets apart.
+
+### Hear on your phone that an agent waits
+
+T3 Code's app can tell you that an agent has a question, or is done. Is a workspace only on Tailscale? Then run this once in a T3 Code terminal of it:
+
+```sh
+t3 connect link --publish-only --headless
+workspace-restart
+```
+
+1. **Open the link that it shows** within 10 minutes, and approve it with the T3 account that you use in the app.
+2. **Wait for the restart.** It comes once no agent is busy. After that, `t3 connect status` says `publish-only` and `provisioned`.
+3. **On your phone,** turn on **Settings → Notifications → Device Notifications**. With **Only when a thread needs you**, you hear nothing about work
+   that is done.
+
+- **Your devices still reach the workspace only over Tailscale.** This makes no tunnel.
+- **T3 gets** the names of the workspace, your projects and your threads, the model, and whether an agent works, waits, failed or is done. A new thread
+  is first named after the start of your first message, so T3 gets that too, up to 50 characters. It does not get the rest of your messages, or
+  what an agent asks.
+- **On an iPhone with Live Activity Updates,** a question shows in the live activity, on the lock screen or at the top of the screen, and not as a
+  message of its own.
+- **To end it:** `t3 connect logout`.
+
+For a message when a workspace is no longer saved, see [A message on your phone](#a-message-on-your-phone).
 
 ### Links to a dev server
 
