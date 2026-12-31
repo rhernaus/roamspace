@@ -935,8 +935,18 @@ roamspace doctor
 ```
 
 `status` shows where each workspace runs, its last save and any problem. If you have them, it also shows which machines lend and who uses them, and
-what agents may rent and spent this month. Then it says whether all is well with the workspaces, and how large the storage is. That last line can take some seconds
-with a lot of saves. If all saves are only on one of your machines, without [a second copy](#a-second-copy), it does not say that all is well. Of a workspace on another machine, it only knows the last save: some problems, such as damaged saves, only show there. For one workspace only, use `roamspace status demo`.
+what agents may rent and spent this month. Then it says whether all is well, and how large the storage is. That last line can take some seconds
+with a lot of saves. For one workspace only, use `roamspace status demo`.
+
+**One look is enough for all your machines.** Each one says in the storage what is wrong with its workspaces, within about a minute. `status` shows that below the
+workspace, and names the machine where `roamspace status` has the details. It does not say that all is well if:
+
+- **a machine was silent for 25 minutes**, and it has a workspace, lends, or keeps the storage. It can be off, or its service does not run;
+- **a machine has an older roamspace** that does not say how it is. Update it, or look there;
+- **all saves are only on one of your machines**, without [a second copy](#a-second-copy).
+
+**Or ask an agent:** "is all well with roamspace?" In a workspace, `roamspace status` shows the same of all workspaces and machines, without folders and
+costs. So you can look from your phone. All other commands of `roamspace` only work on the machine itself.
 
 `doctor` checks this machine, each disk that roamspace uses, and the workspaces on it. Before `setup`, it says what the machine still needs. It changes nothing, and says what to do
 about each problem. Agents can run `workspace-doctor`. If saves or the second copy fail, the last save is more than 45 minutes old, or the disk has less than

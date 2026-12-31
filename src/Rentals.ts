@@ -63,6 +63,9 @@ export const Rental = Schema.Struct({
   bill: Schema.optionalKey(Bill),
 });
 export type Rental = typeof Rental.Type;
+/** Also when nobody could write down why it is still there, such as on a full disk. */
+export const problemOfRental = ({ cloud, until, problem }: Rental, now: number) =>
+  problem ?? (now > until + LATE_MS ? `It should be gone by now. ${cloud === OWN ? "" : `Look at ${cloud} if it still costs money. `}Then run \`roamspace doctor\` here: the disk can be full.` : null);
 
 export const PREPARED_WITHIN_MS = 30 * 60_000;
 /** The service gives the command time to notice first. */

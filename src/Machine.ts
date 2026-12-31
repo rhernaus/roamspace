@@ -31,7 +31,7 @@ import * as WorkspaceHost from "./Host.ts";
 import * as WorkspaceRecords from "./Records.ts";
 import { type Asked, makeRestarts } from "./restarts.ts";
 import * as Rentals from "./Rentals.ts";
-import { PREPARED_WITHIN_MS, type Rental } from "./Rentals.ts";
+import { PREPARED_WITHIN_MS, problemOfRental, type Rental } from "./Rentals.ts";
 import { type AgentPorts, answerAsk, endUnready, forbid, FREE, makeBudgetPort } from "./agents.ts";
 import { makeApprovals } from "./approvals.ts";
 import { type Answer, makeAsks } from "./asks.ts";
@@ -61,6 +61,7 @@ import {
   wrongWithCopy,
 } from "./copying.ts";
 import { type Lending, makeLender } from "./lending.ts";
+import { type AllSaid, makeMachines, overview, type Said, SAY_EVERY_MS, SAYS, type Wrong, wrongWith } from "./machines.ts";
 import { acquireLock } from "./lock.ts";
 import {
   isOnInternet,
@@ -81,7 +82,7 @@ import {
 import { ASKED_WITHIN_MS, FORGET_MS, type Heard, type Lender, makeOwn, makePool, OWN } from "./pool.ts";
 import { CLOUDS, forAgents } from "./providers.ts";
 import { type Access, bootScript, enter, imagesOnly, sshFiles } from "./rented.ts";
-import { answerSaved, type SavedPorts } from "./saved.ts";
+import { answerSaved, patient, type SavedPorts } from "./saved.ts";
 import { type Answer as SaveAnswer, makeSaveNow } from "./saveNow.ts";
 import { Checked, makeChecking } from "./checking.ts";
 import { makePolicy, makeThinning } from "./thinning.ts";
@@ -192,6 +193,8 @@ const SAVED: ReadonlySet<string> = new Set(["save", "saves", "missing", "restore
 const SHARE_IMAGES_EVERY_MS = 60_000;
 const SHARE_IMAGES_RETRY_MS = 2 * 60 * 60_000;
 const SUPERVISE_EVERY = "10 seconds";
+/** Whether this machine has something new to say to the others. */
+const SAY_LOOK_EVERY = "1 minute";
 /** Of one workspace at the same time. Each one asks the bucket and the provider. */
 const MOST_QUESTIONS = 10;
 const SAVE_AT_LEAST_EVERY_MS = 5 * 60_000;
@@ -303,8 +306,10 @@ export class WorkspaceMachine extends Context.Service<
     /** Keeps this machine's workspaces running and saved. Never returns. */
     readonly run: Effect.Effect<never, WorkspaceSetupError>;
     readonly problem: (name: string) => Effect.Effect<{ readonly saves?: string; readonly docker?: string }>;
-    /** Why the service did not restart it, after an update or for an agent. `epoch` is from its record. */
-    readonly restartProblem: (name: string, epoch: number) => Effect.Effect<string | undefined>;
+    /** What is wrong with what this machine has of a workspace, and whether the service here still has to restart it. */
+    readonly look: (workspace: WorkspaceHost.WorkspaceStatus) => Effect.Effect<{ readonly wrong: ReadonlyArray<Wrong>; readonly waits: boolean }>;
+    /** What all machines say of themselves. */
+    readonly said: Effect.Effect<AllSaid, WorkspaceSetupError | WorkspaceRecords.StorageUnavailableError>;
     /** Asks the service for a save that begins after this. `hear` has the answer once it is over. */
     readonly saveNow: (name: string) => Effect.Effect<
       {
@@ -970,7 +975,7 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
     if (gone !== undefined) yield* store(files.peers, Peers, others);
     const ports = yield* built;
     yield* poolOf(ports).change(name, () => undefined);
-    yield* Effect.ignore(makeCopies(Context.get(ports, WorkspaceRecords.WorkspaceRecords)).set(name, undefined));
+    for (const list of [makeCopies, makeMachines]) yield* Effect.ignore(list(Context.get(ports, WorkspaceRecords.WorkspaceRecords)).set(name, undefined));
   });
 
   /** Installs a user service, starts it, and restarts it if its text changed. */
@@ -1068,11 +1073,13 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
   });
   const refresh = Effect.gen(function* () {
     // First the storage: the service saves all workspaces as soon as it starts.
-    if ((yield* load(files.machine, Machine)) !== undefined) yield* ensureStorage;
-    // A machine without workspaces may not have it.
+    const isSetUp = (yield* load(files.machine, Machine)) !== undefined;
+    if (isSetUp) yield* ensureStorage;
     const has = NodeFS.existsSync(path.join(NodeOS.homedir(), ".config/systemd/user", SERVICE));
     if (has && !(yield* succeeds(["systemctl", "--user", "restart", SERVICE])))
       return yield* new WorkspaceSetupError({ detail: `The service did not restart. Run \`systemctl --user restart ${SERVICE}\`.` });
+    // Before 0.27.0, a machine that only keeps the storage had none.
+    if (!has && isSetUp && (yield* keptHere) !== undefined) yield* ensureService;
   });
   const ensureService = Effect.gen(function* () {
     yield* ensureStorage;
@@ -1819,6 +1826,27 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
     return { hear: saveAsks.hear(name, id), forget: saveAsks.forget(name, id) };
   });
 
+  const look = Effect.fn("WorkspaceMachine.look")(function* (workspace: WorkspaceHost.WorkspaceStatus) {
+    const { name, record, owned } = workspace;
+    const restart = owned && record ? yield* restartAsks.problem(name, record.epoch) : undefined;
+    const wrong = wrongWith(workspace, { ...(yield* problem(name)), restart }, yield* Clock.currentTimeMillis);
+    return { wrong, waits: owned && (yield* restartAsks.waits(name)) };
+  });
+  /** What this machine says to the others. */
+  const sayOf = Effect.fn("WorkspaceMachine.sayOf")(function* (workspaces: ReadonlyArray<WorkspaceHost.WorkspaceStatus>) {
+    const now = yield* Clock.currentTimeMillis;
+    const looked = yield* Effect.forEach(workspaces, (one) => Effect.map(look(one), (found) => ({ about: one.name, ...found })));
+    return {
+      at: now,
+      version: packageJson.version,
+      problems: [
+        ...looked.flatMap(({ about, wrong }) => wrong.map(({ what }) => ({ about, what }))),
+        ...(yield* rentalFiles.all).flatMap((one) => (problemOfRental(one, now) === null ? [] : [{ about: one.label, what: SAYS.extra }])),
+      ],
+      waits: looked.flatMap(({ about, waits }) => (waits ? [{ about, what: SAYS.waits }] : [])),
+    } satisfies Said;
+  });
+
   const restarts: WorkspaceMachine["Service"]["restarts"] = Effect.fn("WorkspaceMachine.restarts")(function* (isNew) {
     const workspaces = yield* host;
     const found: Array<Asked> = [];
@@ -2103,6 +2131,43 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
       Effect.forkDetach,
     );
 
+    const { name: here } = (yield* configured).machine;
+    const machines = makeMachines(Context.get(ports, WorkspaceRecords.WorkspaceRecords));
+    let last = { text: "", at: 0 };
+    yield* Effect.gen(function* () {
+      const mine = yield* sayOf(yield* Effect.forEach(yield* workspaces.local, workspaces.status));
+      const text = JSON.stringify({ ...mine, at: 0 });
+      if (text === last.text && Math.abs(mine.at - last.at) < SAY_EVERY_MS) return;
+      yield* machines.set(here, mine);
+      last = { text, at: mine.at };
+    }).pipe(
+      // Without the storage, the others hear nothing, and say that.
+      Effect.ignore,
+      Effect.catchCause((cause) => Effect.logWarning(cause)),
+      Effect.andThen(Effect.sleep(SAY_LOOK_EVERY)),
+      Effect.forever,
+      Effect.forkDetach,
+    );
+    /** For `roamspace status` in a workspace. */
+    const answerOverview = (reply: (answer: Answer) => Effect.Effect<void>) =>
+      Effect.gen(function* () {
+        const [all, { workspaces: found, missing }, copies, lending, keeps] = yield* Effect.all(
+          [machines.read, workspaces.all, makeCopies(Context.get(ports, WorkspaceRecords.WorkspaceRecords)).read, lenders, keeper],
+          { concurrency: "unbounded" },
+        );
+        if (missing !== null) return yield* new WorkspaceSetupError({ detail: missing });
+        const local = new Set(yield* workspaces.local);
+        const mine = yield* sayOf(found.filter(({ name }) => local.has(name)));
+        return overview({ all: { ...all, [here]: mine }, workspaces: found, copies, lenders: lending, keeper: keeps, now: mine.at });
+      }).pipe(
+        patient(reply),
+        Effect.matchEffect({
+          onSuccess: (text) => reply({ state: "done", text }),
+          // Its message can name the storage.
+          onFailure: () => reply({ state: "refused", text: "The user's storage does not answer now, so nobody can tell if all is well. Work goes on, but nothing is saved." }),
+        }),
+      );
+
     // The next machine then does not have to build it. Work on this one does not wait for that.
     const shared = new Set<string>();
     const shareImages = Effect.gen(function* () {
@@ -2225,9 +2290,11 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
             Effect.ensuring(
               ask?.ask === "relay"
                 ? relay.answer(name, ask, reply)
-                : ask !== null && SAVED.has(ask.ask)
-                  ? answerSaved(savedPorts, name, id, ask, reply)
-                  : answerAsk(agentPorts, name, ask, reply),
+                : ask?.ask === "overview"
+                  ? answerOverview(reply)
+                  : ask !== null && SAVED.has(ask.ask)
+                    ? answerSaved(savedPorts, name, id, ask, reply)
+                    : answerAsk(agentPorts, name, ask, reply),
               Effect.sync(() => count(name, -1)),
             ),
           );
@@ -2402,7 +2469,8 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
     problem,
     saveNow,
     restarts,
-    restartProblem: restartAsks.problem,
+    look,
+    said: Effect.flatMap(built, (ports) => makeMachines(Context.get(ports, WorkspaceRecords.WorkspaceRecords)).read),
     addCloud,
     cloudNamed,
     budgets: budgetAt,

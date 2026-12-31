@@ -21,16 +21,17 @@ import * as CliError from "effect/cli/CliError";
 
 import packageJson from "../package.json" with { type: "json" };
 import { money } from "./agents.ts";
-import { CAP_CURRENCY, LATE_MS, spentIn } from "./budget.ts";
+import { CAP_CURRENCY, spentIn } from "./budget.ts";
 import type { Offer } from "./clouds.ts";
 import { sizeIn } from "./disk.ts";
 import { judge, show } from "./doctor.ts";
 import { install, isNewer, newest } from "./update.ts";
 import type { WorkspaceHost, WorkspaceStatus } from "./Host.ts";
 import { describeImage, imageForT3 } from "./image.ts";
+import { clockTime, hear, isGone, lastSave, noNews, SAYS, whereIs, withoutCopy } from "./machines.ts";
 import { OWN, SILENT_MS, whyNot } from "./pool.ts";
 import { CLOUDS } from "./providers.ts";
-import type { Rental } from "./Rentals.ts";
+import { problemOfRental, type Rental } from "./Rentals.ts";
 import { notThere, placeOf, someOf } from "./saved.ts";
 import { wrongWithCopy } from "./copying.ts";
 import { type Save, shortId, sizeOf } from "./Saves.ts";
@@ -56,8 +57,6 @@ const CONTINUE_FLAG = "continue-from-last-save";
 const dockerFlag = Flag.Boolean("docker");
 const devicesFlag = Flag.Boolean("devices");
 const timeZoneFlag = Flag.String("time-zone").pipe(Flag.withMetavar("zone"));
-/** Without agents at work, there is one every half hour, and a save itself takes some minutes at most. */
-const OVERDUE_MS = 45 * 60_000;
 const NOTES = "https://github.com/rhernaus/roamspace/blob/main/docs/updates.md";
 
 const usage = (message: string) =>
@@ -200,12 +199,14 @@ const setupCommand = Command.make("setup", {
               : `\nYour save key is in ${machine.saveKeyFile}. Copy it somewhere safe. ${warning}.`,
           );
         }
-        if (disk === null) return;
+        // The other machines hear from it how this one is, also if it only keeps the storage.
+        if (disk === null) return yield* machine.ensureService;
         yield* Console.log("\nNow the disk:");
         yield* machine.makeDisk(disk);
         yield* tellReady;
         if (disk.names.length > 0) yield* Console.log(`\nStart what you released:\n${disk.names.map((one) => `  roamspace start ${one}`).join("\n")}`);
         if (disk.old !== null) yield* Console.log(`\nThe files of before are in ${disk.old}. What to look at before you delete that:\n  https://github.com/rhernaus/roamspace/blob/main/docs/guide.md#a-disk-with-btrfs`);
+        yield* machine.ensureService;
       }),
     ),
   ),
@@ -716,27 +717,6 @@ const moveCommand = Command.make("move", {
   ),
 );
 
-const isGone = (record: WorkspaceStatus["record"]): record is null =>
-  record === null || record?.state === "deleted" || record?.state === "deleting";
-const lastSave = (record: WorkspaceStatus["record"]) =>
-  record?.savedAt ? `work until ${clockTime(Date.parse(record.savedAt))}` : "never";
-/** What is wrong with its saves. */
-const problemOf = Effect.fnUntraced(function* (
-  machine: WorkspaceMachine.WorkspaceMachine["Service"],
-  { name, record, owned, container }: WorkspaceStatus,
-) {
-  const isLate = (yield* Clock.currentTimeMillis) - Date.parse(record?.savedAt ?? "") > OVERDUE_MS;
-  return (
-    (yield* machine.problem(name)).saves ??
-    // Seen from here, so it also shows when the service is dead or the disk is full.
-    (owned && container === "running" && isLate
-      ? "No newer save is done yet: it takes long, or it fails. See `journalctl --user -u roamspace`."
-      : !owned && record?.state === "active" && isLate
-        ? `No newer save came from ${record.machine}. If that machine is on, run \`roamspace status\` there.`
-        : undefined)
-  );
-});
-
 const waitForSave = Effect.fnUntraced(function* (
   machine: WorkspaceMachine.WorkspaceMachine["Service"],
   name: string,
@@ -964,7 +944,8 @@ const thinCommand = Command.make("thin", {
             Effect.gen(function* () {
               const { name, owned, record } = workspace;
               const { saves, surplus } = yield* host.weighKeep(name, keep);
-              const problem = given ? undefined : yield* problemOf(machine, workspace);
+              const { wrong } = yield* machine.look(workspace);
+              const problem = given ? undefined : (wrong.find(({ what }) => what === SAYS.saves)?.detail ?? noNews(workspace, yield* Clock.currentTimeMillis));
               const what = surplus === 0 ? "none to delete" : given ? `this deletes ${surplus} for good` : `${surplus} to delete at the next daily run`;
               yield* Console.log(
                 `  ${name}: ${saves} saves, ${what}${owned || surplus === 0 ? "" : `, by ${record?.machine}`}${problem === undefined ? "" : `\n    problem: ${problem}`}`,
@@ -998,6 +979,7 @@ const listCommand = Command.make("list", {
         const only = Option.getOrUndefined(flags.name);
         if (only !== undefined) yield* checkName(only);
         // At the same time as the workspaces, which are shown first. The size can take some seconds, so it comes last.
+        const said = yield* Effect.forkChild(Effect.orElseSucceed(machine.said, () => ({})));
         const rest =
           only === undefined
             ? {
@@ -1020,59 +1002,50 @@ const listCommand = Command.make("list", {
           const newest = Math.max(...inCopies.map((saved) => saved[name] ?? 0));
           return newest === 0 ? "not in it yet" : `work until ${clockTime(newest)}`;
         };
+        const lenders = rest === undefined ? [] : yield* Fiber.join(rest.lenders);
+        const now = yield* Clock.currentTimeMillis;
+        const heard = hear({
+          ...{ here: yield* machine.name, all: yield* Fiber.join(said), workspaces, now },
+          ...{ lenders: lenders.map(([name]) => name), keeper: rest === undefined ? null : yield* machine.keeper },
+        });
         /** What the owner has to look at. */
         const unwell = new Set<string>();
         for (const workspace of workspaces) {
-          const { name, record, owned, container, kept, old } = workspace;
-          const restart = owned && record ? yield* machine.restartProblem(name, record.epoch) : undefined;
-          const problems = [
-            yield* problemOf(machine, workspace),
-            (yield* machine.problem(name)).docker,
-            restart && `It did not restart by itself. ${restart} Solve that, and run: roamspace restart ${name} --wait`,
-          ].filter((one) => one !== undefined);
-          const isDown = owned && record?.state === "active" && container !== "running" && container !== "paused";
-          if (problems.length + kept.length > 0 || isDown || record == null || record.state === "deleting") unwell.add(name);
-          const where =
-            record === undefined
-              ? `the storage does not answer. Here: ${container}`
-              : record === null
-                ? "its record is missing from the storage"
-                : record.state === "deleting"
-                  ? `its deletion was interrupted. Finish it with \`roamspace delete ${name}\``
-                  : record.state === "deleted"
-                    ? `deleted, but this machine still has files of it. Remove them with \`roamspace delete ${name}\``
-                    : record.state === "moved"
-                      ? "moved with the whole storage. To use that here, run `roamspace machine add` for this machine on one that has it"
-                      : record.state === "saved"
-                        ? `saved, not running, with ${describeImage(record.image)}`
-                        : owned
-                          ? `here (${container}), with ${describeImage(record.image)}`
-                          : `on ${record.machine}, with ${describeImage(record.image)}`;
+          const { name, record, kept, old } = workspace;
+          const { wrong, waits } = yield* machine.look(workspace);
+          const others = heard.of(workspace);
+          if (wrong.length > 0 || others.isUnwell || record === undefined || record?.state === "deleting") unwell.add(name);
           yield* Console.log(
             [
-              `${name}: ${where}`,
+              `${name}: ${whereIs(workspace)}`,
               ...(record === undefined ||
               record?.state === "deleting" ||
               record?.state === "deleted"
                 ? []
                 : [`  last save: ${lastSave(record)}`, ...(inCopies.length === 0 ? [] : [`  second copy: ${inCopy(name)}`])]),
-              ...problems.map((problem) => `  problem: ${problem}`),
+              ...wrong.flatMap(({ detail }) => (detail === undefined ? [] : [`  problem: ${detail}`])),
+              ...(waits ? [`  ${SAYS.waits}.`] : []),
               ...kept.map((directory) => `  unsaved work: ${directory}`),
+              ...others.lines,
               ...old.map((directory) => `  old copy, with all its work in the saves: ${directory}`),
               ...(old.length === 0 ? [] : [`  To make room: roamspace delete ${name} --old-copies`]),
             ].join("\n"),
           );
         }
-        const now = yield* Clock.currentTimeMillis;
         for (const rental of rentals) {
           yield* Console.log(lineOf(rental, now));
           if (problemOfRental(rental, now) !== null) unwell.add(rental.label);
         }
-        if (rest === undefined) return;
+        for (const name of heard.silent) unwell.add(name);
+        if (rest === undefined) return yield* Effect.forEach(heard.silence, (line) => Console.log(line), { discard: true });
 
-        const lenders = yield* Fiber.join(rest.lenders);
-        if (lenders.length > 0) yield* Console.log(["Machines that lend:", ...lenders.map((one) => lineOfLender(one, now))].join("\n"));
+        if (lenders.length > 0) yield* Console.log(["Machines that lend:", ...lenders.map((one) => lineOfLender(one, now, heard.silent))].join("\n"));
         for (const [name, lender] of lenders) if (lender?.loans.some(({ problem }) => problem !== null)) unwell.add(name);
+        for (const { about, line } of heard.others) {
+          yield* Console.log(line);
+          unwell.add(about);
+        }
+        for (const line of [...heard.silence, ...heard.versions]) yield* Console.log(line);
         // The reason is at the top already.
         if (missing !== null) {
           yield* Console.log("Not all is known, because the storage does not answer.");
@@ -1093,23 +1066,14 @@ const listCommand = Command.make("list", {
             yield* Console.log(wrong ?? `Second copy: until ${clockTime(state.until!)}, on ${name} in ${state.place}`);
             if (wrong !== undefined) unwell.add("the second copy");
           }
-          const keeper = yield* machine.keeper;
-          if (keeper !== null && Object.keys(copies.success).length === 0 && workspaces.some(({ record }) => record?.savedAt && !isGone(record))) {
-            yield* Console.log(
-              `Second copy: none, so all saves are only on ${keeper}. If its disk breaks, they are gone. Make a copy on another disk, or better on another machine:\n  roamspace storage copy --to <folder> --nightly`,
-            );
+          const none = withoutCopy(yield* machine.keeper, copies.success, workspaces);
+          if (none !== undefined) {
+            yield* Console.log(none);
             unwell.add("the second copy");
           }
         }
         if (workspaces.length === 0) return;
-        // The storage only has their saves. Damaged ones, Docker and a failed restart are known where a workspace runs.
-        const elsewhere = [...new Set(workspaces.flatMap(({ owned, record }) => (!owned && record?.state === "active" ? [record.machine] : [])))].join(", ");
-        yield* Console.log(
-          unwell.size > 0
-            ? `✗ Not all is well. Look above at: ${[...unwell].join(", ")}.`
-            : `✓ All is well${elsewhere === "" ? " with your workspaces" : ", as far as this machine knows"}. To check this machine too: roamspace doctor`,
-        );
-        if (elsewhere !== "") yield* Console.log(`  The workspaces on ${elsewhere} can have a problem that only shows with \`roamspace status\` there.`);
+        yield* Console.log(heard.verdict(unwell, "✓ All is well. To check this machine too: roamspace doctor").join("\n"));
         const size = yield* Fiber.join(rest.size);
         yield* Console.log(
           size._tag === "Success" ? `The storage has ${sizeOf(size.success)}, with all saves.` : `It is not known how large the storage is. ${size.failure.message}`,
@@ -1120,10 +1084,11 @@ const listCommand = Command.make("list", {
 );
 
 type Known<Key extends "lenders" | "mayRent" | "totals"> = Effect.Success<WorkspaceMachine.WorkspaceMachine["Service"][Key]>;
-const lineOfLender = ([name, lender]: Known<"lenders">[number], now: number) => {
+const lineOfLender = ([name, lender]: Known<"lenders">[number], now: number, silent: ReadonlyArray<string>) => {
   if (lender === undefined) return `  ${name}: the storage does not say yet who uses it`;
   const users = lender.loans.map((loan) => `${loan.name} on ${loan.from} until ${clockTime(loan.until)} at the latest`);
-  const why = whyNot(lender, now);
+  // Of a silent one, a line of its own says it.
+  const why = silent.includes(name) ? undefined : whyNot(lender, now);
   return [
     `  ${name}: ${users.length === 0 ? "nobody uses it" : `used by ${users.join(", and by ")}`}${why === undefined ? "" : `. It takes no new work now: ${why}`}`,
     ...lender.loans.flatMap(({ problem }) => (problem === null ? [] : [`    problem: ${problem}`])),
@@ -1571,16 +1536,6 @@ const cloudCommand = Command.make("cloud").pipe(
   Command.withSubcommands([cloudAddCommand, cloudBudgetCommand]),
 );
 
-const clockTime = (at: number) =>
-  // With the time zone: a server is often in another one than whoever reads this.
-  new Date(at).toLocaleString("en-GB", {
-    ...{ day: "numeric", month: "short", year: "numeric" },
-    ...{ hour: "2-digit", minute: "2-digit", timeZoneName: "short" },
-  });
-
-/** Also when nobody could write down why it is still there, such as on a full disk. */
-const problemOfRental = ({ cloud, until, problem }: Rental, now: number) =>
-  problem ?? (now > until + LATE_MS ? `It should be gone by now. ${cloud === OWN ? "" : `Look at ${cloud} if it still costs money. `}Then run \`roamspace doctor\` here: the disk can be full.` : null);
 const lineOf = (rental: Rental, now: number) => {
   const { machine, cloud, name, until, access, stop, ending, agent } = rental;
   const problem = problemOfRental(rental, now);

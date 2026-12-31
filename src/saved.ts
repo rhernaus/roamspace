@@ -52,6 +52,11 @@ export const someOf = (saves: ReadonlyArray<Save>, most = 20): ReadonlyArray<Sav
 };
 
 const PULSE = "10 seconds";
+/** Shows whoever waits that this goes on. */
+export const patient =
+  (reply: (answer: Answer) => Effect.Effect<void>) =>
+  <A, E>(work: Effect.Effect<A, E>) =>
+    Effect.raceFirst(work, reply({ state: "working" }).pipe(Effect.andThen(Effect.sleep(PULSE)), Effect.forever));
 
 export const answerSaved = Effect.fn("saved.answerSaved")(
   function* (
@@ -62,12 +67,7 @@ export const answerSaved = Effect.fn("saved.answerSaved")(
     reply: (answer: Answer) => Effect.Effect<void>,
   ) {
     const refuse = (text: string) => reply({ state: "refused", text });
-    /** Shows whoever waits that this goes on. */
-    const patiently = <A, E>(work: Effect.Effect<A, E>) =>
-      Effect.raceFirst(
-        work,
-        reply({ state: "working" }).pipe(Effect.andThen(Effect.sleep(PULSE)), Effect.forever),
-      );
+    const patiently = patient(reply);
     const folder = NodePath.join(ports.out(name), RESTORED);
 
     if (question.ask === "restored") {

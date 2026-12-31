@@ -667,6 +667,7 @@ describe.skipIf(IMAGE === undefined || DISK === undefined)("a workspace", () => 
     sh("systemctl --user stop long server");
     assert.deepStrictEqual(await use((containers) => containers.jobs(ID)), []);
     assert.include(sh("workspace-restart --help"), "Usage: workspace-restart");
+    assert.include(sh("roamspace --help"), "Usage: roamspace status");
     // Its command is cut off, and the job is not.
     const job = inside("bash", "-c", "bash -c 'systemd-run --user --unit=convert -d -E PATH bash -c \"echo one; sleep 3; echo two >&2; exit 4\"; touch /tmp/given; sleep 999' & until [ -e /tmp/given ]; do sleep 0.1; done; pkill -P $!; kill $!");
     assert.include(job.errors, "/state/logs/convert.log");

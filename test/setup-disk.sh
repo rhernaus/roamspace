@@ -14,8 +14,8 @@ export ROAMSPACE_HOME="$work/.roamspace"
 disk=$ROAMSPACE_HOME/workspaces
 cp /etc/fstab "$HOME/fstab.before"
 end() {
-  systemctl --user disable --now roamspace-storage || true
-  rm -f ~/.config/systemd/user/roamspace-storage.service
+  systemctl --user disable --now roamspace roamspace-storage || true
+  rm -f ~/.config/systemd/user/roamspace{,-storage}.service ~/.config/systemd/user/roamspace.slice
   ! mountpoint -q "$disk" || sudo umount "$disk"
   sudo cp "$HOME/fstab.before" /etc/fstab
   sudo rm -f /etc/udev/rules.d/60-roamspace.rules
@@ -23,7 +23,7 @@ end() {
 }
 trap end EXIT
 fail() { echo "FAIL  $1" >&2; exit 1; }
-# It ends with an error if anything on the machine is wrong, such as that the service does not run yet.
+# It ends with an error if anything on the machine is wrong.
 doctor() { grep -q "$1" <<< "$("$program" doctor)"; }
 sudo loginctl enable-linger "$(id -un)"
 
@@ -39,9 +39,11 @@ grep -q 'is ready for workspaces' <<< "$said" || fail "workspaces can start afte
 [ "$(stat -c '%u %a' "$disk")" = "$(id -u) 700" ] || fail "the disk is of this user"
 direct() { sudo udevadm settle; doctor '^ok    direct I/O' || { losetup -l; fail "$1"; }; }
 direct "the disk has direct I/O"
+doctor '^ok    the service runs' || fail "setup starts the service"
 echo "ok    setup makes the disk"
 
-# As after a restart: only with what is in /etc/fstab.
+# As after a restart: only with what is in /etc/fstab. The service looks in there too.
+systemctl --user stop roamspace
 sudo umount "$disk"
 ! touch "$disk/file" 2> /dev/null || fail "nothing gets in while the disk is not mounted"
 doctor 'it is not mounted. Run `sudo mount' || fail "the doctor sees that it is not mounted"
