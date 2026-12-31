@@ -39,6 +39,10 @@ const LOOK_EVERY = "1500 millis";
 const SEND_AGAIN_MS = 15_000;
 /** Whoever looks at the other machine has answered by then, and does not have to hear about it. */
 const TELL_AFTER_MS = 20_000;
+/** So long at most, a command waits until that of another thread has its answer. */
+const LINE_MS = 40_000;
+/** The reviewer has so long. With the time in line, it is not more than `WAIT_MS`. */
+const JUDGE_MS = 45_000;
 /** The other machine says within a few seconds whether it asks its owner, or already runs the command. That can get lost. */
 const HEAR_MS = 10_000;
 /** What the other machine says while it waits for the owner. It is no answer yet. */
@@ -51,6 +55,8 @@ export class RelayError extends Schema.TaggedError<RelayError>()("RelayError", {
   isBusy: Schema.optionalKey(Schema.Boolean),
   /** There is no answer yet. See `Answer.waits`. */
   waits: Schema.optionalKey(Schema.Struct({ step: Schema.String, tellUser: Schema.Boolean })),
+  /** See `Answer.again`. */
+  again: Schema.optionalKey(Schema.Boolean),
 }) {
   override get message(): string {
     return this.detail;
@@ -69,6 +75,8 @@ const Asked = Schema.Struct({
   reason: Schema.String,
   /** In seconds. Not there until 0.12.0. */
   at: Schema.optionalKey(Schema.Int),
+  /** Who asked. Not there if it was no thread, or in a session of an older version. */
+  thread: Schema.optionalKey(Schema.String),
   /** As it goes to the bucket. */
   message: Schema.String,
 });
@@ -92,7 +100,7 @@ const Session = Schema.Struct({
   /** In seconds, as the other side has it. */
   until: Schema.Int,
   /** The last command of this workspace in an earlier session. An agent can still wait for it. */
-  before: Schema.optionalKey(Schema.Struct({ command: Schema.String, ...Decided.fields })),
+  before: Schema.optionalKey(Schema.Struct({ command: Schema.String, thread: Asked.fields.thread, ...Decided.fields })),
   /** What `refusedIn` gave for the earlier sessions of this workspace. */
   refused: Schema.optionalKey(Schema.Array(Schema.String)),
 });
@@ -116,6 +124,10 @@ interface Target {
   /** Only if it was asked just now. */
   readonly fits?: typeof Fits.Type;
 }
+
+/** Whether this thread asked it, or may have: an older version did not keep that. */
+const isOf = (asked: { readonly thread?: string }, thread: string | undefined) =>
+  thread === undefined || asked.thread === undefined || asked.thread === thread;
 
 /** `RelayPorts.workspace` without which start it is. */
 const idOf = (workspace: string) => workspace.split(" ")[0];
@@ -284,7 +296,9 @@ const decodeVerdict = Schema.decodeUnknownEffect(
     }),
   ),
 );
-const FIRST = "The last command has no answer yet, so this one was not sent. Use `away --relay --wait`.";
+const FIRST = "Your last command has no answer yet, so this one was not sent. Use `away --relay --wait`.";
+const IN_LINE =
+  "Another thread uses the relay now, and its command has no answer yet. So yours was not sent. Send it again in a minute: `--wait` is only for your own commands. If this goes on, tell the user.";
 const REPLACED = "The user started another session. Nobody here knows whether your command ran. Ask them.";
 const AWAY = "The storage cannot be reached now, so this was not sent. Try again later.";
 const NOTES = { yes: "", no: "This is not what you asked for. ", unsure: "It is not clear that you asked for this. " };
@@ -342,9 +356,13 @@ export interface RelayPorts {
   readonly waitMs?: number;
   /** How long a question is open there before an agent has to tell the owner. */
   readonly tellAfterMs?: number;
+  /** How long a command waits for that of another thread. */
+  readonly lineMs?: number;
 }
 
-export const makeRelay = ({ root, machine, objects, workspace, review, chat, waitMs = WAIT_MS, tellAfterMs = TELL_AFTER_MS }: RelayPorts) => {
+export const makeRelay = ({ root, machine, objects, workspace, review, chat, waitMs = WAIT_MS, tellAfterMs = TELL_AFTER_MS, lineMs = LINE_MS }: RelayPorts) => {
+  /** The workspaces with a command that is being checked. Only the service adds commands, so this does not have to be on disk. */
+  const checking = new Set<string>();
   const place = (name: string) => NodePath.join(root, name);
   const current = (name: string) => NodePath.join(place(name), "current");
   const objectOf = (id: string, one: (typeof OBJECTS)[number]) => `relay/${id}/${one}`;
@@ -564,12 +582,12 @@ export const makeRelay = ({ root, machine, objects, workspace, review, chat, wai
         const session = isWhole ? loadFrom(oldFolder) : undefined;
         // A deleted workspace can have had the same name.
         const mine = session !== undefined && idOf(session.workspace) === idOf(owner) ? session : undefined;
-        const { command, decision = "unknown" as const, code, output } = mine?.steps.at(-1) ?? mine?.before ?? {};
+        const { command, thread, decision = "unknown" as const, code, output } = mine?.steps.at(-1) ?? mine?.before ?? {};
         const refused = mine === undefined ? [] : refusedIn(mine);
         const before =
           command === undefined
             ? undefined
-            : { command, decision, ...(code === undefined ? {} : { code }), ...(output === undefined ? {} : { output }) };
+            : { command, decision, ...(thread === undefined ? {} : { thread }), ...(code === undefined ? {} : { code }), ...(output === undefined ? {} : { output }) };
         const folder = NodePath.join(place(name), id);
         NodeFS.mkdirSync(folder, { recursive: true, mode: 0o700 });
         writeOnce(NodePath.join(folder, "session.json"), { id, workspace: owner, goal, until, ...(before && { before }), ...(refused.length > 0 && { refused }) });
@@ -633,7 +651,7 @@ export const makeRelay = ({ root, machine, objects, workspace, review, chat, wai
     const input = { asked, chat: heard, where: { host, user }, earlier, why, command };
     const verdict = yield* review(name, JSON.stringify(input)).pipe(
       Effect.flatMap(decodeVerdict),
-      Effect.timeout("45 seconds"),
+      Effect.timeout(JUDGE_MS),
       Effect.tapError((error) => Effect.logInfo("The reviewer gave no answer", { name, error: String(error.message).slice(-300) })),
       Effect.orElseSucceed(() => undefined),
     );
@@ -669,7 +687,6 @@ export const makeRelay = ({ root, machine, objects, workspace, review, chat, wai
     const session = load(name);
     const over = fail("The session is over, so this was not sent. Ask the user to start a new one.");
     if (session?.id !== id || !isOpen(session) || (yield* Clock.currentTimeMillis) / 1000 > session.until) return yield* over;
-    if (isWaiting(session)) return yield* fail(FIRST);
     const joined = yield* join(session);
     if (joined === "away") return yield* fail(AWAY);
     if (joined === "waiting")
@@ -687,27 +704,49 @@ export const makeRelay = ({ root, machine, objects, workspace, review, chat, wai
     }
     return { open, n };
   });
+  /** Waits until there is no command of another thread. Then this one is the only one that is being checked. */
+  const turn = Effect.fn("relay.turn")(function* (name: string, thread: string | undefined) {
+    const end = (yield* Clock.currentTimeMillis) + lineMs;
+    while (true) {
+      const { session: found, isAway } = yield* find(name);
+      // That took a while. From here to `checking.add`, nothing comes in between.
+      const session = load(name) ?? found;
+      const isTaken = isWaiting(session);
+      if (isTaken && isOf(session.steps.at(-1)!, thread)) return yield* fail(FIRST);
+      if (isAway) return yield* fail(AWAY);
+      if (!isTaken && !checking.has(name)) {
+        checking.add(name);
+        return session;
+      }
+      // The other thread may not look for its answer now. Once it is written down, that thread can still get it.
+      const state = !isTaken
+        ? "waiting"
+        : yield* Effect.catch(alone(name, collect(session.folder)), (error) =>
+            error.isBusy === true ? Effect.succeed("waiting") : Effect.fail(error),
+          );
+      if (state === "done") continue;
+      if ((yield* Clock.currentTimeMillis) > end) return yield* new RelayError({ detail: IN_LINE, again: true });
+      yield* Effect.sleep(LOOK_EVERY);
+    }
+  });
   const add = Effect.fn("relay.add")(function* (name: string, wanted: Wanted) {
-    const { session, isAway } = yield* find(name);
-    if (isWaiting(session)) return yield* fail(FIRST);
-    if (isAway) return yield* fail(AWAY);
-    const { id, folder } = session;
+    const session = yield* turn(name, wanted.thread);
+    return yield* Effect.ensuring(check(name, session, wanted), Effect.sync(() => checking.delete(name)));
+  });
+  const check = Effect.fn("relay.check")(function* (name: string, { id, folder }: Known, wanted: Wanted) {
     const { open: known } = yield* alone(name, ready(name, id));
     const { risk, fits, reason } = yield* judge(name, known, wanted);
-    const { why, command } = wanted;
+    const { why, command, thread } = wanted;
     // That took a while, so everything can be different.
     if ((yield* find(name)).isAway) return yield* fail(AWAY);
     return yield* alone(
       name,
       Effect.gen(function* () {
         const { open, n } = yield* ready(name, id);
-        // The reviewer did not hear of that one, nor what the owner decided about it.
-        if (n !== known.steps.length + 1)
-          return yield* fail("Another command was asked while this one was being checked, so this was not sent. Look at what came of that one first.");
         const at = Math.floor((yield* Clock.currentTimeMillis) / 1000);
         const message = seal(open, n, ["command", at, risk, fits, reason, why, command, ""].join("\n"));
         // First here. `wait` sends it.
-        writeOnce(NodePath.join(folder, `${n}.asked.json`), { command, risk, fits, reason, at, message });
+        writeOnce(NodePath.join(folder, `${n}.asked.json`), { command, risk, fits, reason, at, message, ...(thread === undefined ? {} : { thread }) });
         return { folder, n, fits };
       }),
     );
@@ -746,20 +785,21 @@ export const makeRelay = ({ root, machine, objects, workspace, review, chat, wai
 
   /**
    * Waits for the answer to a command, or gives the one that was there already. Without `asked`, it is about the
-   * last command. If the user has to hear about it first, this only waits until they are asked there.
+   * last command of this thread. If the user has to hear about it first, this only waits until they are asked there.
    */
-  const wait = Effect.fn("relay.wait")(function* (name: string, asked: Target | undefined, end: number) {
+  const wait = Effect.fn("relay.wait")(function* (name: string, asked: Target | undefined, thread: string | undefined, end: number) {
     // Whoever only waits can have been stopped before their own command was written down.
     const aboutThe = ({ command }: { readonly command: string }, when = "") =>
       asked === undefined ? `About the last command, \`${command}\`${when}: ` : "";
     let target = asked;
     if (target === undefined) {
       const { session } = yield* find(name, true);
-      if (session.steps.length === 0)
-        return yield* session.before === undefined
-          ? fail("Nothing was asked in this session.")
+      const last = session.steps.findLast((step) => isOf(step, thread));
+      if (last === undefined)
+        return yield* session.before === undefined || !isOf(session.before, thread)
+          ? fail("This thread asked nothing in this session. If it sent a command before that, ask the user whether it ran.")
           : outcomeOf(session.before, aboutThe(session.before, ", in a session before this one"));
-      target = { folder: session.folder, n: session.steps.length };
+      target = { folder: session.folder, n: last.n };
     }
     const { folder, n } = target;
     /** Only for who asked it just now: after that they know. */
@@ -936,7 +976,7 @@ export const makeRelay = ({ root, machine, objects, workspace, review, chat, wai
           return "The user started a session. As far as this machine knows, they still have to type the code on the other machine.";
         return `Commands with \`away --relay\` run as ${there.user} on ${there.host}, ${there.limit} seconds each at most, until ${until}.`;
       }).pipe(Effect.catchCause(() => Effect.succeed(undefined))),
-    /** Asks for a command, or without one waits on for the answer to the last. */
+    /** Asks for a command, or without one waits on for the answer to the last of this thread. */
     answer: (
       name: string,
       question: { readonly why?: string; readonly command?: string; readonly thread?: string; readonly step?: string },
@@ -954,10 +994,15 @@ export const makeRelay = ({ root, machine, objects, workspace, review, chat, wai
           // Not the score: an agent that sees it can look for words that make it lower.
           yield* reply({ state: "working", text: "The user may have to look at it." });
         }
-        yield* reply({ state: "done", relay: yield* wait(name, asked, end) });
+        yield* reply({ state: "done", relay: yield* wait(name, asked, question.thread, end) });
       }).pipe(
         Effect.catch((error) =>
-          reply({ state: "refused", text: error.message, ...(error.waits === undefined ? {} : { waits: error.waits }) }),
+          reply({
+            state: "refused",
+            text: error.message,
+            ...(error.waits === undefined ? {} : { waits: error.waits }),
+            ...(error.again === undefined ? {} : { again: error.again }),
+          }),
         ),
         // Whoever asked waits for an answer, also after a mistake in here.
         Effect.catchCause((cause) =>
