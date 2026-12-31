@@ -740,6 +740,8 @@ is about output.
   messages. Did you choose none, or one of another provider? Or does it give no answer? Then it is Claude Sonnet, and without Claude Code the model that Codex
   takes by itself.
 - **With Auto, output with a `!` waits for you.** That mark is a guess: it misses some secrets, and those go to the agent. With Full access, all output goes.
+- **All threads of the workspace share it**, for one command at a time. The command of another thread waits for its turn, and each
+  thread only gets the answers to its own commands. They do share your account there, with its files and settings.
 - **A command has no terminal**, so `sudo` works only without a password. It ends after 120 seconds. For more, first run
   `export RELAY_LIMIT=600` there. Of more than 50,000 bytes of output, only the first 20,000 and the last 30,000 are kept.
 - **Behind a web proxy**, first run `export https_proxy=http://proxy:3128` there. The

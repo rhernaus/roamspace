@@ -260,6 +260,8 @@ machine: the program that you start there looks in the bucket every two seconds.
   everything in them is on the screen. It stops at anything else. It only asks whether to run a command once each row of it was there. After 15 minutes, only a typed `yes` still runs one, also with Full access.
 - **The first answer to a command is written down, and counts.** If a session ends without one, the agent hears that
   nobody knows whether the command ran.
+- **Each answer is kept with the thread that asked.** `away --relay --wait` gives a thread only its own. This stops mix-ups, and is no
+  protection: all agents of a workspace have the same rights in it.
 
 **What runs by itself**, if the permissions are Auto:
 
