@@ -464,13 +464,13 @@ it("keeps the news for a session that the user reads", () => {
     // The hook of Codex does not know the thread.
     [{}, codex("another agent.jsonl", T3.DELEGATED_CODEX)],
     // Claude Code writes a title for T3 Code.
-    [{ CLAUDE_CODE_ENTRYPOINT: T3.TEXTS_CLAUDE }, {}],
+    [{ CLAUDE_CODE_ENTRYPOINT: T3.CLAUDE }, {}],
   ];
   for (const [env, more] of others) {
     const text = newsFor(env, { source: "resume", session_id: `session-${Object.keys(env)}`, ...more });
     assert.match(text, /^This workspace restarted at .*\nSomething is wrong with this workspace\. the last save: [^\n]*`roamspace list`\.$/u);
   }
-  const text = newsFor({ [T3.THREAD]: "mcp:00000000-0000", CLAUDE_CODE_ENTRYPOINT: "t3-code" }, codex("mine.jsonl", "user"));
+  const text = newsFor({ [T3.THREAD]: "mcp:00000000-0000", CLAUDE_CODE_ENTRYPOINT: T3.CLAUDE }, codex("mine.jsonl", "user"));
   for (const one of ["tell the user in one line, with what to do.", "Something is gone.", "3 packages", "roamspace 99.0.0 is out"]) assert.include(text, one);
 });
 

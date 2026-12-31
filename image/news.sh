@@ -12,10 +12,10 @@ if [[ $session =~ ^[A-Za-z0-9_-]{8,64}$ ]]; then
   fi
   mkdir -p "$here" && touch "$here/$session"
 fi
-# Does the user read this session? Not one that another agent started, or in which Claude Code writes a title for T3 Code. A hook of
-# Codex does not get the ID of the thread, but its file about the session begins with who started it. See src/t3.ts.
+# Does the user read this session? Not one that another agent started, or in which Claude Code writes a title for T3 Code: that one has
+# no thread. A hook of Codex does not get the ID of the thread, but its file about the session begins with who started it. See src/t3.ts.
 unread=''
-if [[ ${T3CODE_THREAD_ID:-} = thread:delegated-task:* || ${CLAUDE_CODE_ENTRYPOINT:-} = sdk-cli ]] ||
+if [[ ${T3CODE_THREAD_ID:-} = thread:delegated-task:* || ${CLAUDE_CODE_ENTRYPOINT:-}:${T3CODE_THREAD_ID:-} = t3-code: ]] ||
   head -n 1 "$file" 2> /dev/null | grep -q '"thread_source":"subagent"'; then unread=1; fi
 health=$(/opt/roamspace/lib/health)
 # Of sessions that start at the same moment, only one is asked to tell the user.

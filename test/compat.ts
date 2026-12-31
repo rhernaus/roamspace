@@ -74,9 +74,9 @@ switch (check) {
     console.log(`title:\`${T3.TEXTS}\${`);
     break;
   case "unread": {
-    // What `image/news.sh` looks for: the ID of a delegated thread, what Codex hears about it, and `claude -p` for a title.
+    // What `image/news.sh` looks for: the ID of a delegated thread, what Codex hears about it, and what each Claude Code has.
     const word = (text: string) => `["\`]${text}["\`]`;
-    console.log([T3.DELEGATED, `threadSource:.{1,40}[?][[:space:]]*${word(T3.DELEGATED_CODEX)}`, `${word("-p")},.{1,250}${word("--json-schema")}`].join("\n"));
+    console.log([T3.DELEGATED, `threadSource:.{1,40}[?][[:space:]]*${word(T3.DELEGATED_CODEX)}`, `CLAUDE_CODE_ENTRYPOINT:[[:space:]]*${word(T3.CLAUDE)}`].join("\n"));
     break;
   }
   case "typed":
