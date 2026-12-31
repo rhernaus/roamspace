@@ -294,10 +294,11 @@ it.effect("an agent uses another machine of the owner, for free, and nothing sta
     yield* running.home.ask({ at: 0, ask: "status" });
     assert.deepStrictEqual(last(world).status!.used, [{ label: "big", isOwn: true, text: "can be used until 00:00 UTC at the latest." }]);
 
-    // Hours of work, and then an hour without.
-    yield* pass(world, running, 3 * HOUR, true);
-    assert.strictEqual(world.containers.size, 1);
-    yield* pass(world, running, 62 * MINUTE);
+    // An hour of work, and then hours without. It stays ready until its last hour is over.
+    yield* pass(world, running, HOUR, true);
+    yield* pass(world, running, 10 * HOUR);
+    assert.deepStrictEqual([[...world.containers.keys()], world.door?.hostKey], [[machine], container.hostKey]);
+    yield* pass(world, running, HOUR);
     assert.deepStrictEqual([world.containers.size, world.file, world.door, world.loan()], [0, undefined, null, null]);
 
     // The next one gets a new container.
@@ -326,7 +327,8 @@ it.effect("whichever side crashes, nothing stays behind and the machine can be u
           if (world.door) assert.isTrue([...world.containers.values()].some((one) => one.hostKey === world.door!.hostKey), label);
           yield* Effect.forkDetach(running.home.ask(STOP));
           yield* pass(world, running, 3 * MINUTE);
-          for (let i = 0; i < 70 && world.file !== undefined; i += 1) yield* pass(world, running, MINUTE);
+          // If the crash took the request to stop along, it stays until its last hour is over.
+          for (let i = 0; i < 12 * 60 && world.file !== undefined; i += 1) yield* pass(world, running, MINUTE);
           yield* pass(world, running, 20_000);
           assert.deepStrictEqual([world.file, world.door, world.loan(), world.containers.size], [undefined, null, null, 0], label);
           const crashed = world.calls[side] >= at;

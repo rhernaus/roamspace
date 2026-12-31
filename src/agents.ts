@@ -133,8 +133,7 @@ export interface AgentPorts {
 /** The owner's own rentals wait longer. */
 const IDLE_MINUTES = 15;
 const HOURS = 1;
-/** On a machine of the owner, waiting costs nothing, and starting again costs time. */
-const OWN_IDLE_MINUTES = 60;
+/** A machine of the owner stays for all of these: waiting costs little there, and starting again costs time. */
 const OWN_HOURS = 12;
 const HOUR_MS = 3_600_000;
 /** `away` waits for 20 seconds, and some providers have long price lists. The next time, those are known. */
@@ -430,7 +429,7 @@ export const answerAsk = Effect.fn("agents.answerAsk")(function* (
       ...{ name, size, hours, another, onFile: () => ports.getting.delete(mineNow) && !mineNow.isOver },
       ...(mine === undefined
         ? { cloud: chosen!.cloud, idleMinutes: IDLE_MINUTES }
-        : { cloud: OWN, idleMinutes: OWN_IDLE_MINUTES }),
+        : { cloud: OWN, idleMinutes: hours * 60 }),
       agent: { size, price, ...(approved ? { approved } : {}) },
       tell: (text) => Effect.logInfo(text, { name }),
     })
