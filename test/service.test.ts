@@ -221,7 +221,7 @@ it.effect(
       const asked: string[] = [];
       const run: ProcessRunner.ProcessRunner["Service"]["run"] = ({ args }) =>
         Effect.sync(() => {
-          const line = args.join(" ");
+          const line = args.filter((one) => !one.startsWith("--events-backend=")).join(" ");
           asked.push(line);
           const answer = (stdout: string) => ({ code: 0, stdout, stderr: "" });
           if (line.startsWith("rm")) isGone = true;

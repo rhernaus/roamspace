@@ -1957,7 +1957,7 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
     const startOne = yield* Semaphore.make(1);
     const step = Effect.fn("WorkspaceMachine.step")(function* (name: string, state: Progress) {
       const now = yield* Clock.currentTimeMillis;
-      const supervised = yield* workspaces.supervise(name);
+      const supervised = yield* Effect.annotateLogs(workspaces.supervise(name), { name });
       yield* tell(name, "version", packageJson.version);
       // Until when the last save has the work, in seconds, and what is wrong with its saves.
       if (state.lastSave !== undefined || state.saves) yield* tell(name, "save", `${Math.floor((state.lastSave?.at ?? 0) / 1000)}\n${state.saves ?? ""}`);

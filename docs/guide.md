@@ -945,7 +945,9 @@ a new sign-in. If the memory was full or the machine is overloaded, an agent hea
 can go [to another machine](#run-commands-on-other-machines). See also the [known problems](known-problems.md).
 
 The service `roamspace` on each machine runs `roamspace run`, which keeps the workspaces running and saves them. Its log is in
-`journalctl --user -u roamspace`.
+`journalctl --user -u roamspace`. If a workspace or its Docker stops by itself, the last lines that it printed are in there too. All that a
+workspace printed since its last start is in `podman logs roamspace-<id>`, and for its Docker in `podman logs roamspace-<id>-docker`. The
+`id` is in `~/.roamspace/workspaces/demo/lease.json`.
 
 **When memory is full:** all workspaces on a machine together can use 90% of its memory, with their Docker and [what the machine
 lends](#lend-your-own-machines). The rest is for the machine itself. At that limit, the system ends the program that takes the most,

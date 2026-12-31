@@ -48,7 +48,7 @@ const put = (file: string, text: string, mode = 0o600) => {
   NodeFS.writeFileSync(at(file), text, { mode });
 };
 /** A program that writes down what it was asked. */
-const program = (name: string, script: string) => put(name, `#!/bin/bash\necho "${NodePath.basename(name)} $*" >> "${at("ran")}"\n${script}\n`, 0o755);
+const program = (name: string, script: string) => put(name, `#!/bin/bash\n[ "$1" != --events-backend=file ] || shift\necho "${NodePath.basename(name)} $*" >> "${at("ran")}"\n${script}\n`, 0o755);
 const ran = () => (NodeFS.existsSync(at("ran")) ? NodeFS.readFileSync(at("ran"), "utf8").trim().split("\n") : []);
 const terminal = (is: boolean) => {
   for (const one of [process.stdin, process.stdout]) Object.defineProperty(one, "isTTY", { value: is, configurable: true });
