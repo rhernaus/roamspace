@@ -58,6 +58,7 @@ import {
   sayMoved,
   type To,
   writePlaces,
+  wrongWithCopy,
 } from "./copying.ts";
 import { type Lending, makeLender } from "./lending.ts";
 import { acquireLock } from "./lock.ts";
@@ -253,6 +254,8 @@ export class WorkspaceMachine extends Context.Service<
     ) => Effect.Effect<void, WorkspaceSetupError>;
     /** The owner's machines: those that were added here, that lend, that have a workspace, or that keep the storage. */
     readonly known: Effect.Effect<KnownMachines, WorkspaceSetupError | WorkspaceHost.WorkspaceHostError>;
+    /** The machine that keeps the storage. Null with a bucket. */
+    readonly keeper: Effect.Effect<string | null, WorkspaceSetupError>;
     /** Gives this machine a new key: the one of `storage`, or a new one for the storage that it keeps itself. */
     readonly replaceKey: (
       storage: WorkspaceRecords.WorkspaceStorage | null,
@@ -919,6 +922,10 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
     yield* store(files.peers, Peers, { ...(yield* peers), [name]: peer });
   });
 
+  const keeper = Effect.gen(function* () {
+    const { machine, storage } = yield* configured;
+    return storage.own !== true ? null : (yield* keptHere) !== undefined ? machine.name : new URL(storage.endpoint).hostname.split(".")[0]!;
+  });
   const known = Effect.gen(function* () {
     const { machine, storage } = yield* configured;
     const ports = yield* built;
@@ -930,15 +937,14 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
     ];
     const active = workspaces.flatMap(({ name, record }) => (record?.state === "active" ? [{ name, on: record.machine }] : []));
     const names = new Set([machine.name, ...Object.keys(added), ...lending.map(([name]) => name), ...active.map(({ on }) => on)]);
-    const keeper =
-      storage.own !== true ? null : (yield* keptHere) !== undefined ? machine.name : new URL(storage.endpoint).hostname.split(".")[0]!;
+    const keeps = yield* keeper;
     // An address has no capitals, and the name of a machine can.
-    if (keeper !== null && ![...names].some((name) => name.toLowerCase() === keeper.toLowerCase())) names.add(keeper);
+    if (keeps !== null && ![...names].some((name) => name.toLowerCase() === keeps.toLowerCase())) names.add(keeps);
     const earlier = new Set(workspaces.flatMap(({ record }) => (record != null && !names.has(record.machine) ? [record.machine] : [])));
     return {
       earlier: [...earlier],
       here: machine.name,
-      keeper,
+      keeper: keeps,
       accessKeyId: storage.accessKeyId,
       machines: [...names].map((name) => ({
         name,
@@ -1244,8 +1250,8 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
       ),
     );
     const copied = yield* aloneCopying(work);
-    const { problems } = copied;
-    const state = { ...start, ...(problems.length === 0 ? { until: copied.until, problem: null } : { problem: problems.join(" ") }) };
+    const { problems, saved } = copied;
+    const state = { ...start, saved, ...(problems.length === 0 ? { until: copied.until, problem: null } : { problem: problems.join(" ") }) };
     yield* tell(state);
     return { ...copied, ...state, until: copied.until };
   });
@@ -2079,6 +2085,21 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
       Effect.forkDetach,
     );
 
+    // Agents hear it too if a copy is late or fails, also one that another machine makes.
+    yield* Effect.gen(function* () {
+      const all = Object.entries(yield* makeCopies(Context.get(ports, WorkspaceRecords.WorkspaceRecords)).read);
+      const now = yield* Clock.currentTimeMillis;
+      const wrong = all.flatMap(([on, state]) => wrongWithCopy(on, state, now) ?? []).join(" ");
+      for (const name of yield* workspaces.local) yield* asks.tell(name, "copy", wrong.replaceAll("\n", " "));
+    }).pipe(
+      // Without the storage, they keep what they heard, and hear that nothing is saved.
+      Effect.ignore,
+      Effect.catchCause((cause) => Effect.logWarning(cause)),
+      Effect.andThen(Effect.sleep(COPY_LOOK_EVERY)),
+      Effect.forever,
+      Effect.forkDetach,
+    );
+
     // The next machine then does not have to build it. Work on this one does not wait for that.
     const shared = new Set<string>();
     const shareImages = Effect.gen(function* () {
@@ -2360,6 +2381,7 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
     peers,
     addPeer,
     known,
+    keeper,
     replaceKey,
     forgetMachine,
     copy,

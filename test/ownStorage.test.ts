@@ -551,7 +551,7 @@ it.live("a second copy in a folder is made with a key of its own, and gets only 
     assert.isBelow(next.added, next.size);
     assert.notStrictEqual(theirs().secretAccessKey, before.secretAccessKey);
     // All machines know of it. Without a place, it goes there again, and each night still.
-    assert.deepStrictEqual(yield* one.use((it) => it.copies), { [os.hostname()]: { place: to.folder, nightly: true, until: next.until, problem: null } });
+    assert.deepStrictEqual(yield* one.use((it) => it.copies), { [os.hostname()]: { place: to.folder, nightly: true, until: next.until, problem: null, saved: next.saved } });
     assert.isTrue((yield* one.use((it) => it.copy(undefined, false))).nightly);
 
     // Its disk is away. That fills no other disk.
