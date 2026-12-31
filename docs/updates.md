@@ -123,10 +123,12 @@ Only the newest versions are here. [The page of each release](https://github.com
 **You have to do**
 
 - **Run this update the old way, once more:** `roamspace update --all --restart` on the machine where you added the others. A machine that it does not
-  reach over SSH needs `roamspace update` there. [More about it](#from-0261-or-older). Later updates need only one command, on any machine.
+  reach over SSH needs `roamspace update` there, and after that the first command once more. [More about it](#from-0261-or-older). Later updates need
+  only one command, on any machine.
 - **Let each workspace restart once.** The command above does that as soon as no agent in it is busy. Most of what is new only works after that.
-- **Do you have [your own image](guide.md#your-own-image)?** Build it again from the image of this version. After that, you only have to do so for
-  something new in the system.
+- **Do you have [your own image](guide.md#your-own-image)?** After the update, build it again from the image of this version, push it under a new tag,
+  and run `roamspace start demo --image` with that tag for each workspace that uses it. After that, you only have to do so for something new in the
+  system.
 - **Does this machine keep the storage, and do you have no second copy?** Then `roamspace status` says that not all is well, until you [make
   one](guide.md#a-second-copy).
 - **Did you write your own rules for Codex inside the note of roamspace,** in `/state/codex/AGENTS.md`? Put them below it: each start now replaces the
@@ -144,8 +146,8 @@ Only the newest versions are here. [The page of each release](https://github.com
   on with `roamspace notify`, once all machines have this version.
 - **[You see which threads a restart waits for](#restart-while-an-agent-is-busy),** and can take it back with `--cancel`.
 - **[`away`](guide.md#run-commands-on-other-machines) fails if a program in a pipe fails,** so `away 'pnpm test | tail -20'` no longer hides a failed
-  test. A search that finds nothing now counts as failed too: `away 'grep x file | wc -l || true'` prevents that. With the filter behind `away`, the
-  last line names a file with all output.
+  test. A search that finds nothing now counts as failed too: `away 'grep x file | wc -l || true'` prevents that. Is the filter behind `away`, and
+  does the command fail on another machine? Then the last line names a file with all its output.
 - **[A machine lends the memory that is really free](guide.md#lend-your-own-machines),** so more workspaces can use it. If very large builds fill it
   together, one can end with exit code 137.
 - **A borrowed machine stays ready for 12 hours,** also if nothing runs there, and `away --status` answers at once.
