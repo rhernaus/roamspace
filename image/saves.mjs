@@ -322,8 +322,7 @@ const secret = async (args) => {
   if (names === undefined || more !== undefined || command === undefined) throw new Failure(USAGE);
   const key = randomBytes(32).toString("hex");
   const { sealed } = await ask({ ask: "secret-use", names: names.split(","), key }, "Still busy.");
-  // With that, `away` keeps no output of its own, which would not go through the filter.
-  const env = { ...process.env, WORKSPACE_SECRET: "1" };
+  const env = { ...process.env };
   const words = new Set();
   let folder;
   for (const { env: name, value, file } of opened(key, sealed)) {
