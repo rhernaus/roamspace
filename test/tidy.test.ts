@@ -1,4 +1,4 @@
-/** What roamspace deletes by itself on a machine, and which group its containers are in. With an engine that only writes down what it is asked. */
+/** What roamspace deletes by itself on a machine, which group its containers are in, and where their logs are. With an engine that only writes down what it is asked. */
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
@@ -7,6 +7,7 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { afterEach, assert, beforeEach, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Logger from "effect/Logger";
 
 import { makeAsks } from "../src/asks.ts";
 import * as WorkspaceContainers from "../src/Containers.ts";
@@ -28,7 +29,9 @@ const use = <A>(
     const ran: string[] = [];
     const run: ProcessRunner.ProcessRunner["Service"]["run"] = ({ args, lines }) =>
       Effect.sync(() => {
-        const line = args.join(" ");
+        // Its events stay out of the journal.
+        if (args[0] !== "unshare") assert.strictEqual(args[0], "--events-backend=file");
+        const line = args.slice(args[0] === "unshare" ? 0 : 1).join(" ");
         ran.push(line);
         const stdout = answer(line);
         stdout?.split("\n").forEach((one) => lines?.(one));
@@ -75,7 +78,7 @@ it.live("images and programs of older versions go, but not what is needed, the v
   }),
 );
 
-it.live("all containers are in the group with the limit, if systemd makes the groups", () =>
+it.live("all containers have a log of their own, and are in the group with the limit if systemd makes the groups", () =>
   Effect.gen(function* () {
     for (const manager of ["systemd", "cgroupfs"]) {
       const spec = { id: "one", name: "one", image: "own:1", directory: `${root}/${manager}`, tmp: `${root}/tmp`, docker: true };
@@ -101,10 +104,50 @@ it.live("all containers are in the group with the limit, if systemd makes the gr
       );
       const started = ran.filter((line) => /^(create|run -d) /u.test(line));
       assert.lengthOf(started, 3);
-      for (const line of started) assert.strictEqual(line.includes("--cgroup-parent=roamspace.slice"), manager === "systemd", line);
+      for (const line of started) {
+        assert.strictEqual(line.includes("--cgroup-parent=roamspace.slice"), manager === "systemd", line);
+        assert.include(line, "--log-driver=k8s-file --log-opt=max-size=10m");
+      }
       // A build in Docker ends before T3 Code does.
       assert.include(started[1], "--oom-score-adj=300");
     }
+  }),
+);
+
+it.live("the last lines of a container that ended by itself are kept, before it is removed", () =>
+  Effect.gen(function* () {
+    const known = { workspace: "", helper: "" };
+    const answer = (args: string) => {
+      if (args.startsWith("ps ")) return [["roamspace-one", known.workspace], ["roamspace-one-docker", known.helper]].filter(([, state]) => state !== "").map((one) => one.join("\t")).join("\n");
+      if (args.startsWith("logs ")) return `first line\nlast line of ${args.split(" ").at(-1)}`;
+      if (args === "start roamspace-one") known.workspace = "exited";
+      if (args.startsWith("rm ")) known[args.endsWith("-docker") ? "helper" : "workspace"] = "";
+      return "";
+    };
+    const heard: unknown[] = [];
+    const listen = Effect.provide(Logger.layer([Logger.make(({ message }) => void heard.push(message))]));
+    const stop = use(answer, (containers) => containers.stop("one")).pipe(listen);
+
+    Object.assign(known, { workspace: "running", helper: "running" });
+    assert.isFalse((yield* stop).some((line) => line.startsWith("logs")));
+    assert.deepStrictEqual(heard, []);
+
+    Object.assign(known, { workspace: "exited", helper: "exited" });
+    const ran = yield* stop;
+    assert.deepStrictEqual(heard, ["roamspace-one", "roamspace-one-docker"].map((container) => ["A container had stopped", { container, log: `first line\nlast line of ${container}` }]));
+    assert.isBelow(ran.findLastIndex((line) => line.startsWith("logs")), ran.findIndex((line) => line.startsWith("rm")));
+
+    // A start that fails says it in its message. The next try does not say it again.
+    heard.length = 0;
+    const spec = { id: "one", name: "one", image: "own:1", directory: root, tmp: `${root}/tmp`, docker: true };
+    yield* use(answer, (containers) =>
+      Effect.gen(function* () {
+        const { message } = yield* Effect.flip(containers.launch(spec));
+        assert.include(message, "it stopped during startup. first line last line of roamspace-one");
+        yield* containers.stop("one");
+      }).pipe(Effect.orDie),
+    ).pipe(listen);
+    assert.deepStrictEqual([known.workspace, heard], ["", []]);
   }),
 );
 

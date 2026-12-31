@@ -90,28 +90,36 @@ P
   touch "$here/updated"
 }
 
-# The updates that are for the agent or the user to decide about, as text for news.sh. Empty if there are none.
+# The updates that are for the agent or the user to decide about, as text: all of them for doctor.sh, and for news.sh only those of
+# what someone chose, and of Node, because projects run on it. Empty if there are none.
 waiting() {
-  local count all=() names=() tools=() name now newest
+  local count all=() chosen=() names=() tools=() name now newest
   # Without an answer, it could hang.
   mise() { timeout -k 1 20 mise "$@"; }
-  count=$(apt-get -s upgrade --with-new-pkgs 2> /dev/null | grep -c '^Inst [^ ]* \[')
-  [ "$count" = 0 ] || all+=("$count $([ "$count" = 1 ] && echo package || echo packages) (\`apt-get upgrade -y --with-new-pkgs\`)")
+  some() { echo "$1 $2$([ "$1" = 1 ] || echo s)"; }
+  mapfile -t names < <(apt-get -s upgrade --with-new-pkgs 2> /dev/null | sed -n 's/^Inst \([^ ]*\) \[.*/\1/p' | sort)
+  [ ${#names[@]} = 0 ] || all+=("$(some ${#names[@]} package) (\`apt-get upgrade -y --with-new-pkgs\`)")
+  # As packagesHere in away.mjs: not what the image had. A workspace from before 0.19.0 has no list of that.
+  mapfile -t names < <(comm -12 <(printf '%s\n' "${names[@]}") <(apt-mark showmanual | grep -vxFf <(cat /var/lib/roamspace/packages 2> /dev/null) | sort))
+  [ ${#names[@]} = 0 ] || chosen+=("$(some ${#names[@]} package) (\`apt-get install -y --only-upgrade ${names[*]}\`)")
+  names=()
   # Those that came with the image and not from Ubuntu. If mise has installed one since, that comes first in PATH. Only an older
   # workspace has the last five.
   for name in gh glab uv node cloudflared go bun yq just hyperfine; do
     [ "$(command -v $name)" = "/usr/local/bin/$name" ] && now=$({ $name --version || $name version; } 2> /dev/null | grep -oEm1 '[0-9]+(\.[0-9]+)+' | head -n 1) && [ -n "$now" ] || continue
     [ $name != node ] || name=node@${now%%.*}
     newest=$(mise latest "$name" 2> /dev/null) && [[ $newest =~ ^[0-9.]+$ ]] || continue
-    [ "$(printf '%s\n' "$now" "$newest" | sort -V | tail -n 1)" = "$now" ] || { names+=("${name%@*}"); [[ $name = *@* ]] || name+=@latest; tools+=("$name"); }
+    [ "$(printf '%s\n' "$now" "$newest" | sort -V | tail -n 1)" = "$now" ] || { names+=("${name%@*}"); [[ $name = *@* ]] && chosen+=("node (\`mise use -g $name\`)") || name+=@latest; tools+=("$name"); }
   done
   [ ${#tools[@]} = 0 ] || all+=("$(printf '%s, ' "${names[@]}" | sed 's/, $//; s/\(.*\), /\1 and /') (\`mise use -g ${tools[*]}\`)")
   newest=$(mise version --json 2> /dev/null | jq -r '.latest // empty' 2> /dev/null)
   # Not in the folders of this user, who could not write there anymore.
   [ -z "$newest" ] || [[ $(mise version) = "$newest "* ]] || all+=("mise itself (\`sudo HOME=/root XDG_CACHE_HOME=/root/.cache MISE_DATA_DIR=/root/.local/share/mise mise self-update -y --no-plugins\`)")
   count=$(mise -C "$HOME" outdated --json 2> /dev/null | jq length 2> /dev/null)
-  [ "${count:-0}" = 0 ] || all+=("$count $([ "$count" = 1 ] && echo tool || echo tools) of mise (\`mise -C ~ upgrade\`)")
-  printf '%s, ' "${all[@]}" | sed 's/, $//' > "$here/waiting.new" && mv -f "$here/waiting.new" "$here/waiting"
+  [ "${count:-0}" = 0 ] || { name="$(some "$count" tool) of mise (\`mise -C ~ upgrade\`)"; all+=("$name"); chosen+=("$name"); }
+  save() { printf '%s, ' "${@:2}" | sed 's/, $//' > "$here/$1.new" && mv -f "$here/$1.new" "$here/$1"; }
+  save waiting "${all[@]}"
+  save waiting-chosen "${chosen[@]}"
 }
 
 # Only a workspace's own copy, and not while it runs.

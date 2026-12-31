@@ -18,41 +18,36 @@ workspaces can move between them. It is unofficial.
 
 ## 1. Check the machine
 
-This changes nothing. What `show-environment` prints can have secrets, so leave out its output:
+This changes nothing:
 
 ```sh
-PATH=$PATH:/usr/sbin:/sbin
-at=~/.roamspace/workspaces; [ -e "$at" ] || at=~
-uname -sm
-echo "user $(id -u)"
-systemctl --user show-environment > /dev/null && echo "systemd works"
+uname -sm; id -u
+command -v curl; ldconfig -p | grep libatomic.so.1
 command -v roamspace; ls -d ~/.roamspace
-podman info --format '{{.Host.OCIRuntime.Name}}'
-loginctl show-user "$(id -u)" -P Linger
-ldconfig -p | grep libatomic.so.1
-command -v mkfs.btrfs; command -v curl; command -v jq
-findmnt -n -o FSTYPE,OPTIONS -T "$at"
-cat /proc/sys/fs/inotify/max_user_watches /proc/sys/fs/inotify/max_user_instances
-df -h ~
 tailscale status --peers=false
 ```
 
 | It should say | If not |
 | --- | --- |
 | `Linux x86_64` | **Stop.** The user can run this prompt in T3 Code on a machine that is |
-| `user`, and a number that is not 0 | **Stop.** Root cannot run workspaces, and can only lend. The user has to log in as an ordinary user |
-| `systemd works` | **Stop.** Nothing would keep workspaces running. Is this shell from `su` or `sudo`? Then the user has to log in as themselves |
+| A number that is not 0 | **Stop.** Root cannot run workspaces, and can only lend. The user has to log in as an ordinary user |
+| The path of `curl`, and a line with `libatomic.so.1` | **Normal.** The program needs both. After the user's OK: `sudo apt-get update && sudo apt-get install -y curl libatomic1` |
 | Nothing about `roamspace` | It is set up already, at least in part. Ask what the user wants |
-| `crun` | **Normal on a new machine.** Needs `podman` and `crun`. Still `runc` after that? Then put `runtime = "crun"` below `[engine]` in `~/.config/containers/containers.conf` |
-| `yes`, for `Linger` | **Normal.** Needs `sudo loginctl enable-linger "$(id -un)"`, or all workspaces stop when the user logs out |
-| A line with `libatomic.so.1` | **Normal.** Needs `libatomic1` |
-| The paths of `mkfs.btrfs`, `curl` and `jq` | **Normal.** Needs `btrfs-progs` and `curl`, and `jq` only for a bucket |
-| `btrfs`, with `user_subvol_rm_allowed` and `flushoncommit` | **Normal.** Step 5 makes a disk in a file. Is it btrfs already? Then only add the mount options that are missing, also in `/etc/fstab` |
-| At least 524288 and 1024 | **Normal.** Dev servers can need more [file watchers](https://github.com/rhernaus/roamspace/blob/main/docs/guide.md#other-agents-and-accounts), with one command |
-| 30 GB free, and room for their projects | **Stop** until the user made room |
 | This machine's address on the tailnet | **Fine without,** for one machine with T3 Connect |
 
-**Will this machine only lend** to one that has roamspace already? Then it needs no btrfs and no `jq`, and can have Docker instead
+Then get the program in a temporary folder. Its `doctor` says what else is missing, and changes nothing either:
+
+```sh
+base=https://github.com/rhernaus/roamspace/releases/latest/download
+new=$(mktemp -d) && cd "$new" && pwd &&
+  curl -fsSL --fail-early -O $base/roamspace-linux-x64 -O $base/SHA256SUMS &&
+  sha256sum --check SHA256SUMS && chmod 755 roamspace-linux-x64 && ./roamspace-linux-x64 doctor
+```
+
+Each `FAIL` and `WARN` says what to do. A `FAIL` is normal on a new machine. For `btrfs`, it names the size of the disk that step 5 makes, or
+how much room the user has to make first.
+
+**Will this machine only lend** to one that has roamspace already? Then root is fine, it needs no btrfs, and it can have Docker instead
 of Podman. Solve the rest, and skip all other steps: the user runs `roamspace machine add <ssh-host>` on the other machine,
 and then `roamspace machine lend` here.
 
@@ -72,24 +67,17 @@ and then `roamspace machine lend` here.
   **Tailscale**, which needs a tailnet with MagicDNS and HTTPS certificates turned on.
 - If this machine is on a tailnet: do their agents or projects use addresses that only exist there? Then add
   `--dns 100.100.100.100 --dns 1.1.1.1` to `setup` in step 4.
-- **All that needs `sudo`, in one question:** the exact commands for what is missing after step 1, and the disk of step 5
-  with its size. That is a file, which is mounted with a line in `/etc/fstab`, and a rule for udev that makes it faster. At least 15 GB has to stay free beside it. For example, for what is missing:
+- **All that needs `sudo`, in one question:** the exact commands that `doctor` gave, `jq` if they chose a bucket, and the disk of step 5
+  with its size. That is a file, which is mounted with a line in `/etc/fstab`, and a rule for udev that makes it faster. At least 15 GB has to stay free beside it.
 
-  ```sh
-  sudo apt-get update && sudo apt-get install -y podman crun btrfs-progs libatomic1 curl jq
-  sudo loginctl enable-linger "$(id -un)"
-  ```
-
-After their OK, install what is missing, and do step 1 again. Go on when only the disk is still missing. Step 5 makes that.
+After their OK, do that, and run `doctor` again. Go on when `btrfs` is the only `FAIL` that is left. Step 5 solves that.
 
 ## 3. Install
 
+In the folder of step 1:
+
 ```sh
-base=https://github.com/rhernaus/roamspace/releases/latest/download
-mkdir -p ~/.local/bin && new=$(mktemp -d) && cd "$new" &&
-  curl -fsSL --fail-early -O $base/roamspace-linux-x64 -O $base/SHA256SUMS &&
-  sha256sum --check SHA256SUMS && install -m 755 roamspace-linux-x64 ~/.local/bin/roamspace &&
-  ~/.local/bin/roamspace --version
+mkdir -p ~/.local/bin && install -m 755 roamspace-linux-x64 ~/.local/bin/roamspace && ~/.local/bin/roamspace --version
 ```
 
 ## 4. Set up
@@ -117,7 +105,7 @@ the others by itself. Do they want to keep all?
 
 ## 5. Make the disk
 
-Skip this if step 1 found btrfs. Otherwise, with the size that the user agreed to in step 2:
+Skip this if `doctor` says `ok    btrfs`. Otherwise, with the size that the user agreed to in step 2:
 
 ```sh
 ~/.local/bin/roamspace setup --disk 100G --yes

@@ -65,8 +65,8 @@ If there is none, or packages change, install them there with: away <install com
                  most. All projects of this workspace can use it. With --another, also if there is one of that size
                  already. If it goes over the budget, this rents nothing, and says how to ask the user. Without a size,
                  this only shows the sizes and prices of each provider, and what is not allowed.
-  --hours <n>    for so many hours at most, instead of 1. It ends earlier after 15 minutes without a command, and a
-                 machine of the owner after an hour.
+  --hours <n>    for so many hours at most, instead of 1. It ends earlier after 15 minutes without a command. A
+                 machine of the owner stays for 12 hours if you do not say, also without a command.
 
   --relay        run a command on a machine that only the user can reach. They started that with \`roamspace relay\`, and
                  see everything there. A second AI compares each command with what they asked in this chat. What they

@@ -121,6 +121,10 @@ probe parent || fail "a thread says which one delegated it"
 # How it makes one. The ID has the encoded ID of the call in it.
 inside sh -c "tr '\n' ' ' < /opt/roamspace/t3/t3 | grep -qaE 'relationshipToParent:[[:space:]]*[\"\`]subagent[\"\`]'" || fail "T3 Code still marks a delegated thread"
 ok "a thread says which one delegated it"
+while read -r rule; do
+  inside sh -c "tr '\n' ' ' < /opt/roamspace/t3/t3 | grep -qaE '$rule'" < /dev/null || fail "T3 Code still starts a session that the user does not read like this: $rule"
+done <<< "$(probe unread)"
+ok "the news can see which sessions the user does not read"
 inside sh -c "grep -qaE '$(probe typed)' /opt/roamspace/t3/t3 || grep -rqaE '$(probe typed)' /opt/roamspace/t3" || fail "T3 Code still marks what the user types"
 ok "T3 Code still marks what the user types"
 while read -r part; do

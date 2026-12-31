@@ -37,10 +37,23 @@ export const sizeIn = (text: string): number | undefined => {
   return count === undefined ? undefined : Number(count) * (unit!.toUpperCase() === "T" ? 1024 : 1) * GB;
 };
 
+/** The largest that fits, in GB. */
+const mostIn = (free: number) => Math.floor((free - STAYS_FREE) / GB);
+/** In GB. A workspace starts with about 5. */
+const LEAST = 10;
+
+/** What to do where there is no btrfs. */
+export const propose = ({ at, free }: Pick<Disk, "at" | "free">) => {
+  const most = mostIn(free);
+  return most >= LEAST
+    ? `Workspaces need a disk with btrfs. \`roamspace setup\` makes one if you add \`--disk ${Math.min(most, 100)}G\` to it, in a file of that size.`
+    : `Workspaces need a disk with btrfs. \`roamspace setup --disk ${LEAST}G\` makes a small one, in a file, and 15 GB more has to stay free for images. The disk at ${at} has ${Math.floor(free / GB)} GB free, so first make ${LEAST - most} GB of room.`;
+};
+
 export const tooLarge = (size: number, { at, free }: Pick<Disk, "at" | "free">): string | undefined => {
   if (free - size >= STAYS_FREE) return undefined;
-  const most = Math.floor((free - STAYS_FREE) / GB);
-  return `The disk at ${at} has ${Math.floor(free / GB)} GB free, and 15 GB of that has to stay free for images. So ${size / GB} GB does not fit. ${most >= 10 ? `Choose at most ${most}G, or make` : "Make"} room first.`;
+  const most = mostIn(free);
+  return `The disk at ${at} has ${Math.floor(free / GB)} GB free, and 15 GB of that has to stay free for images. So ${size / GB} GB does not fit. ${most >= LEAST ? `Choose at most ${most}G, or make` : "Make"} room first.`;
 };
 
 /** A space ends a field there. */

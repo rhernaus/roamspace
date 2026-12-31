@@ -79,6 +79,12 @@ switch (check) {
     for (const word of [...Object.keys(T3.DRIVERS), T3.EFFORTS[0]]) console.log(`["\`]${word}["\`]`);
     console.log(T3.SETTINGS.at(-1)!.replace(".", "[.]"));
     break;
+  case "unread": {
+    // What `image/news.sh` looks for: the ID of a delegated thread, what Codex hears about it, and what each Claude Code has.
+    const word = (text: string) => `["\`]${text}["\`]`;
+    console.log([T3.DELEGATED, `threadSource:.{1,40}[?][[:space:]]*${word(T3.DELEGATED_CODEX)}`, `CLAUDE_CODE_ENTRYPOINT:[[:space:]]*${word(T3.CLAUDE)}`].join("\n"));
+    break;
+  }
   case "typed":
     console.log(T3.TYPED.map((source) => `["\`]${source}["\`]`).join(",[[:space:]]*"));
     break;

@@ -6,7 +6,7 @@ import * as path from "node:path";
 
 import { afterEach, assert, beforeEach, it } from "@effect/vitest";
 
-import { isDirect, isInFstab, planOf, sizeIn, tooLarge } from "../src/disk.ts";
+import { isDirect, isInFstab, planOf, propose, sizeIn, tooLarge } from "../src/disk.ts";
 
 const GB = 1024 ** 3;
 let root = "";
@@ -110,4 +110,12 @@ it("knows sizes, and what fits", () => {
   assert.isUndefined(tooLarge(100 * GB, { at: "/", free: 115 * GB }));
   assert.include(tooLarge(100 * GB, { at: "/", free: 80 * GB })!, "/ has 80 GB free, and 15 GB of that has to stay free for images. So 100 GB does not fit. Choose at most 65G, or make room first.");
   assert.include(tooLarge(1 * GB, { at: "/", free: 9 * GB })!, "Make room first.");
+});
+
+it("proposes a size that fits, or says how much room to make", () => {
+  for (const [free, says] of [[500, "add `--disk 100G`"], [115, "add `--disk 100G`"], [114.9, "add `--disk 99G`"], [25, "add `--disk 10G`"]] as const) {
+    assert.include(propose({ at: "/", free: free * GB }), says);
+    assert.isUndefined(tooLarge(sizeIn(/--disk (\w+)/u.exec(says)![1]!)!, { at: "/", free: free * GB }));
+  }
+  assert.include(propose({ at: "/home", free: 20.5 * GB }), "The disk at /home has 20 GB free, so first make 5 GB of room");
 });

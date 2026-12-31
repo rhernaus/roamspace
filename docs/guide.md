@@ -15,7 +15,7 @@
 
 ![Three steps: roamspace setup, roamspace create, and roamspace connect.](images/setup.svg)
 
-**You need** Linux x64 with Podman and `crun`, `btrfs-progs`, a systemd user session, `libatomic1`, and 15 GB of free disk beside what
+**You need** Linux x64 with Podman 4.3 or newer and `crun`, `btrfs-progs`, a systemd user session, `libatomic1`, and 15 GB of free disk beside what
 your workspaces take. **`roamspace doctor` says what is missing,** with the command for it. The first start builds the workspace image of
 about 4.5 GB, which takes several minutes. A machine that only [lends](#run-commands-on-other-machines) needs no btrfs, and can have
 Docker instead.
@@ -505,7 +505,7 @@ rented machine by itself.
 | **Your own work goes first** | Your programs keep about half of the CPUs or more. If you do nothing there, the containers get all |
 | **Memory** | A container gets at most half, and at most what is free when it starts. Together, they can want more than there is. If it runs out, the system normally ends programs in the containers first, and `away` says that the command was killed |
 | **Not lent** | While it is overloaded, has less than 3 GB of free memory, or less than 20 GB of free disk |
-| **It ends** | For agents: after an hour without a command, and after 12 hours at the latest. They can also end it with `away --stop my-server`, and then `away` gets none by itself for 12 hours. For your own `burst`: [as if rented](#rent-a-machine). For both, also if less than 5 GB of disk is free |
+| **It ends** | For agents: after 12 hours. Until then it stays ready, also if nothing runs there. They can end it earlier with `away --stop my-server`, and then `away` gets none by itself for 12 hours. For your own `burst`: [as if rented](#rent-a-machine). For both, also if less than 5 GB of disk is free |
 | **They must reach each other** | Through Tailscale, or an address that you name with `--address` |
 
 All machines need the same roamspace version. `roamspace status` shows who uses a machine. Lending costs about 300,000
@@ -920,7 +920,7 @@ A workspace updates itself while it runs, so that you do not have to:
 | **Security fixes of Ubuntu**, and Google Chrome while it is not open | Each day |
 | **Claude Code, Codex and OpenCode** | Each hour, but not while that agent runs |
 | **roamspace** | Never by itself. An agent tells you about a new version, and you run `roamspace update` on the machine |
-| **All other packages and tools** | Never by themselves. An agent hears once a day what waits, and can install it or tell you |
+| **All other packages and tools** | Never by themselves. Once a day, an agent hears which updates wait for Node and for what someone installed. It can install them or tell you. `workspace-doctor` shows all that wait |
 | **T3 Code** | [When you choose](updates.md#t3-code-in-a-workspace) |
 
 To turn this off for a workspace, run `touch /state/no-updates` in it.
@@ -943,12 +943,15 @@ with a lot of saves. If all saves are only on one of your machines, without [a s
 
 `doctor` checks this machine, each disk that roamspace uses, and the workspaces on it. Before `setup`, it says what the machine still needs. It changes nothing, and says what to do
 about each problem. Agents can run `workspace-doctor`. If saves or the second copy fail, the last save is more than 45 minutes old, or the disk has less than
-10 GB left, each agent hears that at the start of a session, and tells you. So does it in the last two weeks before Tailscale wants
-a new sign-in. If the memory was full or the machine is overloaded, an agent hears that after its next command, and that heavy work
+10 GB left, each agent hears that at the start of a session, and one of them tells you. After 4 hours you hear it again, or sooner if
+it gets worse. The same goes for the last two weeks before Tailscale wants a new sign-in.
+If the memory was full or the machine is overloaded, an agent hears that after its next command, and that heavy work
 can go [to another machine](#run-commands-on-other-machines). See also the [known problems](known-problems.md).
 
 The service `roamspace` on each machine runs `roamspace run`, which keeps the workspaces running and saves them. Its log is in
-`journalctl --user -u roamspace`.
+`journalctl --user -u roamspace`. If a workspace or its Docker stops by itself, the last lines that it printed are in there too. All that a
+workspace printed since its last start is in `podman logs roamspace-<id>`, and for its Docker in `podman logs roamspace-<id>-docker`. The
+`id` is in `~/.roamspace/workspaces/demo/lease.json`.
 
 **When memory is full:** all workspaces on a machine together can use 90% of its memory, with their Docker and [what the machine
 lends](#lend-your-own-machines). The rest is for the machine itself. At that limit, the system ends the program that takes the most,
@@ -1024,6 +1027,9 @@ workspace, use [`--old-copies`](#make-room-on-a-machine).
 
 ## Remove roamspace
 
+**Does this machine keep the storage?** Then this deletes the saves of all your workspaces, on all machines. To keep them, first
+[move the storage](#move-the-storage). An S3 bucket is not touched.
+
 **This also deletes the workspaces on this machine and its copy of the save key.** So first copy that key, end what you
 rented, and run `roamspace release` for each workspace here. That saves it, and `roamspace list` shows any problem.
 
@@ -1031,11 +1037,10 @@ If you made [a file or disk with btrfs](#a-disk-with-btrfs) for them, first unmo
 run `sudo rm -f /etc/udev/rules.d/60-roamspace.rules`.
 Otherwise, first run `podman unshare rm -rf ~/.roamspace/workspaces`, because its files belong to several users.
 
+If this machine kept the storage, also first run `systemctl --user disable --now roamspace-storage` and
+`sudo tailscale serve --https=8443 off`, and remove `~/.config/systemd/user/roamspace-storage.service`.
+
 ```sh
 systemctl --user disable --now roamspace
 rm -r ~/.roamspace ~/.local/bin/roamspace ~/.config/systemd/user/roamspace.{service,slice}
 ```
-
-**Does this machine keep the storage?** Then this also deletes the saves of all your workspaces, so first
-[move it](#move-the-storage). Also run `systemctl --user disable --now roamspace-storage` and
-`sudo tailscale serve --https=8443 off`, and remove `~/.config/systemd/user/roamspace-storage.service`. An S3 bucket is not touched.

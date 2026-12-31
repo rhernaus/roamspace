@@ -78,7 +78,7 @@ it.effect("says what a machine misses for Docker, and why one stopped, and tries
     const runner = Layer.succeed(ProcessRunner.ProcessRunner, {
       run: ({ args }: ProcessRunner.ProcessInput) =>
         Effect.sync(() => {
-          const line = args.join(" ");
+          const line = args.filter((one) => !one.startsWith("--events-backend=")).join(" ");
           asked.push(line);
           const answer = (stdout: string, code = 0) => ({ code, stdout, stderr: "" });
           if (line.startsWith("info")) return answer(known.runtime);

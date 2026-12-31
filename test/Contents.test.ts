@@ -27,7 +27,7 @@ it.live("says what a machine without btrfs needs, and leaves nothing behind", ()
   withContents((contents, root) =>
     Effect.gen(function* () {
       for (const attempt of [contents.create(`${root}/one`), contents.canCreate(root)])
-        assert.include((yield* Effect.flip(attempt)).message, "add `--disk 100G` to it");
+        assert.include((yield* Effect.flip(attempt)).message, "Workspaces need a disk with btrfs.");
       assert.deepStrictEqual(yield* (yield* FileSystem.FileSystem).readDirectory(root), []);
     }),
     ProcessRunner.layer,

@@ -172,8 +172,13 @@ Set up roamspace on this machine by following https://raw.githubusercontent.com/
 
 It follows [these instructions](docs/agent-setup.md). Your existing T3 Code and its threads stay as they are.
 
-**By hand:** you need Podman with `crun`, and `btrfs-progs`. A machine that only lends can have Docker instead. The first
+**By hand:** you need Podman 4.3 or newer with `crun`, and `btrfs-progs`. A machine that only lends can have Docker instead. The first
 machine keeps the saves of all your workspaces, so nothing leaves your machines. You can also [use an S3 bucket](docs/guide.md#your-own-storage).
+
+```sh
+# The program does not start without it
+sudo apt-get update && sudo apt-get install -y libatomic1
+```
 
 ```sh
 base=https://github.com/rhernaus/roamspace/releases/latest/download
@@ -189,7 +194,8 @@ roamspace doctor
 ```
 
 ```sh
-# Makes a disk for your workspaces, in a file of this size. agents.env has your API keys. With a subscription, leave out --login
+# Makes a disk for your workspaces, in a file of this size. 15 GB more has to be free: the doctor names a size that fits.
+# agents.env has your API keys. With a subscription, leave out --login
 roamspace setup --disk 100G --login ~/agents.env
 ```
 

@@ -282,8 +282,12 @@ const make = Effect.fn("WorkspaceContainers.make")(function* (options: Container
   const runner = yield* ProcessRunner.ProcessRunner;
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
-  const [command, ...prefix] = options.engine;
   const podman = options.engine.at(-1) === "podman";
+  // Podman's events, and what a container prints, would else be in the journal, between the lines of the service. Not without any
+  // events: `exec` can need them for an exit code.
+  const engine = podman ? [...options.engine, "--events-backend=file"] : options.engine;
+  const [command, ...prefix] = engine;
+  const ownLog = [`--log-driver=${podman ? "k8s-file" : "json-file"}`, "--log-opt=max-size=10m"];
 
   const call = Effect.fn("WorkspaceContainers.call")(function* (
     operation: string,
@@ -393,6 +397,11 @@ const make = Effect.fn("WorkspaceContainers.make")(function* (options: Container
   });
   const stop = Effect.fn("WorkspaceContainers.stop")(function* (id: string) {
     const { workspace, helper } = yield* both(id);
+    // Their logs go with them.
+    for (const [state, name] of [[workspace, containerName(id)], [helper, helperName(id)]] as const) {
+      const log = state === "stopped" ? yield* logOf(name) : "";
+      if (log !== "") yield* Effect.logInfo("A container had stopped", { container: name, log });
+    }
     // The agents first, so that none asks something while the helper stops. That can take half a minute.
     if (helper !== "absent" && workspace === "running")
       yield* Effect.ignore(call("stop the workspace", ["stop", "-t", "30", containerName(id)]));
@@ -459,7 +468,7 @@ const make = Effect.fn("WorkspaceContainers.make")(function* (options: Container
       const { count, until = now + Math.min(LOOK_AGAIN_MS, 10_000 * 2 ** count) } = pauses.get(id) ?? { count: 0 };
       if (now < until) {
         pauses.set(id, { count, until });
-        return yield* failed(`it stopped. ${(yield* logOf(name)).split("\n").filter((line) => !line.includes("[rootlesskit:")).join("\n")}`);
+        return yield* failed(`it stopped. ${yield* logOf(name)}`);
       }
       pauses.set(id, { count: count + 1 });
     } else pauses.delete(id);
@@ -476,6 +485,7 @@ const make = Effect.fn("WorkspaceContainers.make")(function* (options: Container
       "--label",
       `roamspace=${id}`,
       "--restart=no",
+      ...ownLog,
       "--network",
       `container:${containerName(id)}`,
       ...flags,
@@ -693,6 +703,7 @@ const make = Effect.fn("WorkspaceContainers.make")(function* (options: Container
           `roamspace=${spec.id}`,
           // Only the workspace host may start it again, after checking who owns it.
           "--restart=no",
+          ...ownLog,
           AS_INSIDE,
           `--user=${INSIDE}`,
           ...options.dns.map((server) => `--dns=${server}`),
@@ -744,11 +755,14 @@ const make = Effect.fn("WorkspaceContainers.make")(function* (options: Container
         );
     for (let attempt = 0; attempt < UNTIL_READY; attempt += 1) {
       if (yield* fs.exists(runtime).pipe(Effect.orElseSucceed(() => false))) return;
-      if (attempt % 8 === 7 && (yield* status(spec.id)) !== "running")
+      if (attempt % 8 === 7 && (yield* status(spec.id)) !== "running") {
+        const log = yield* logOf(containerName(spec.id));
+        yield* Effect.ignore(removeOne(spec.id, "workspace"));
         return yield* new ContainerError({
           operation: "start the workspace",
-          detail: `it stopped during startup. See the log of container ${containerName(spec.id)}`,
+          detail: `it stopped during startup. ${log.replaceAll("\n", " ")}`,
         });
+      }
       yield* Effect.sleep("250 millis");
     }
     return yield* new ContainerError({
@@ -777,8 +791,8 @@ const make = Effect.fn("WorkspaceContainers.make")(function* (options: Container
     return {
       tag,
       present: yield* isPresent(tag),
-      save: [...options.engine, "save", tag],
-      load: [...options.engine, "load"],
+      save: [...engine, "save", tag],
+      load: [...engine, "load"],
     };
   });
   const loaded = Effect.fn("WorkspaceContainers.loaded")(function* (tag: string) {
@@ -929,7 +943,7 @@ const make = Effect.fn("WorkspaceContainers.make")(function* (options: Container
     runner
       .run({ command: command!, args: [...prefix, "logs", "--tail=5", name], timeout: "20 seconds" })
       .pipe(
-        Effect.map(({ stdout, stderr }) => `${stdout}${stderr}`.trim().slice(-600)),
+        Effect.map(({ stdout, stderr }) => `${stdout}${stderr}`.split("\n").filter((line) => !line.includes("[rootlesskit:")).join("\n").trim().slice(-600)),
         Effect.orElseSucceed(() => ""),
       );
   const lend: WorkspaceContainers["Service"]["lend"] = Effect.fn("WorkspaceContainers.lend")(
@@ -970,8 +984,7 @@ const make = Effect.fn("WorkspaceContainers.make")(function* (options: Container
         `--memory=${memoryBytes}`,
         `--memory-swap=${memoryBytes}`,
         // What it writes to its log is on this machine's disk too.
-        `--log-driver=${podman ? "k8s-file" : "json-file"}`,
-        "--log-opt=max-size=10m",
+        ...ownLog,
         "--shm-size=1g",
         "-e",
         `LENT_TO=${publicKey}`,
