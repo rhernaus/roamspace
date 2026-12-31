@@ -1498,6 +1498,7 @@ const runCommand = async (args) => {
         ? `${place} takes no packages of this workspace, because its roamspace is older or the list did not get there. It only has the tools of the workspace image, and those from \`mise use -g\` here. If the command needs a package: \`${again} sudo apt-get install -y <package>\`.`
         : `${place} has the tools of the workspace image, and what you install here with \`apt-get install\` or \`mise use -g\`. Nothing else comes along, such as from npm, pip or uv.`,
     );
+  if (code === 137) say(`the command was killed, which mostly means that the memory of ${place} was full. Try again, or on another machine.`);
   const at = `on ${place} for ${Math.round((Date.now() - started) / 1000)} s`;
   return conclude(code === 0 && (left.stayed !== 0 || left.beside > 0) ? "worked" : "ended", { at, code, ...left });
 };
