@@ -135,8 +135,13 @@ const ask = async (screen) => {
 /** Chrome puts the length before each message, and wants the same back. */
 const serve = () => {
   const screen = Number(/^:1(\d\d)(?:\.0)?$/u.exec(process.env.DISPLAY ?? "")?.[1]);
-  // Not on a screen of an agent. Chrome would start it again and again.
-  if (!fs.existsSync(path.dirname(socketOf(screen)))) return void process.stdin.resume().on("end", () => process.exit(0));
+  // Each Chrome in the workspace has the extension. Only the one that `browser.sh` starts on a screen is for signing in, and not the one of a
+  // test, or without a window. That one keeps this program, because its extension would start it again and again.
+  // Chrome writes it anew, with spaces.
+  const started = fs.readFileSync(`/proc/${process.ppid}/cmdline`, "utf8").split(/[\0 ]/u);
+  const profiles = [process.env.SCREENS_BROWSER ?? "/state/browser", `${process.env.SCREENS_CACHE ?? "/tmp/cache"}/screens/${screen}`];
+  const isOurs = profiles.some((one) => started.includes(`--user-data-dir=${one}`)) && !started.some((one) => one.startsWith("--headless"));
+  if (!isOurs || !fs.existsSync(path.dirname(socketOf(screen)))) return void process.stdin.resume().on("end", () => process.exit(0));
   const waiting = new Map();
   let [last, heard] = [0, Buffer.alloc(0)];
   const server = net.createServer({ allowHalfOpen: true }, (line) => {

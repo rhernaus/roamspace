@@ -31,6 +31,9 @@ const inPage = async (values) => {
     one.dispatchEvent(new InputEvent("input", { bubbles: true, inputType: "insertText", data: value }));
     one.dispatchEvent(new Event("change", { bubbles: true }));
   };
+  // Some pages send themselves once a code is in. A second time, that code would be refused.
+  let itself = false;
+  const sends = new Promise((resolve) => document.addEventListener("submit", () => resolve((itself = true)), { capture: true, once: true }));
   const filled = [];
   for (const name of ["account", "user", "password"]) if (found[name] && values[name]) put(found[name], values[name]), filled.push(name);
   if (code.length && values.code) {
@@ -45,7 +48,8 @@ const inPage = async (values) => {
   const isWide = (one) => one.getBoundingClientRect().width > last.getBoundingClientRect().width / 2;
   // Many pages only make the button work once they have looked at the fields.
   for (const end = Date.now() + 2000; Date.now() < end; ) {
-    await new Promise((resolve) => setTimeout(resolve, 100));
+    await Promise.race([sends, new Promise((resolve) => setTimeout(resolve, 100))]);
+    if (itself) return { has, filled, sent: true };
     const all = [...(form ?? document).querySelectorAll("button, input[type=submit]")];
     const send = all.filter((one) => one.type === "submit" && (form !== null || isAfter(one)));
     const button = (send.length > 0 ? send : all.filter((one) => isAfter(one) && isWide(one))).find((one) => visible(one) && one.getAttribute("aria-disabled") !== "true");
@@ -67,8 +71,15 @@ const answer = async ({ op, document: known, origin, values }) => {
   }
   if (new URL(tab.url).origin !== origin) return { error: "Another page is in front now." };
   // Fails if this page is gone, also if a new one has the same address.
-  const [{ result }] = await chrome.scripting.executeScript({ target: { tabId: tab.id, documentIds: [known] }, func: inPage, args: [values] });
-  return result;
+  const target = { tabId: tab.id, documentIds: [known] };
+  return chrome.scripting.executeScript({ target, func: inPage, args: [values] }).then(
+    ([{ result }]) => result,
+    (error) => {
+      // It went on to the next page before it could answer.
+      if (/was removed/u.test(error.message)) return { filled: Object.keys(values), sent: true };
+      throw error;
+    },
+  );
 };
 
 let port;
