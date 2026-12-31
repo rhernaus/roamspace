@@ -118,8 +118,9 @@ COPY --chmod=755 lent.sh /opt/roamspace/bin/start-lent
 COPY --chmod=755 tailscale.sh /opt/roamspace/bin/tailscale
 COPY --chmod=755 away.mjs /opt/roamspace/bin/away
 COPY --chmod=755 saves.mjs /opt/roamspace/bin/workspace-save
-# The same program. Not a link, because an update brings no links to the workspaces that run.
+# The same program for the next two. Not a link, because an update brings no links to the workspaces that run.
 COPY --chmod=755 saves.mjs /opt/roamspace/bin/workspace-sign-in
+COPY --chmod=755 saves.mjs /opt/roamspace/bin/workspace-secret
 COPY --chmod=755 screens.py /opt/roamspace/bin/screens
 COPY --chmod=755 doctor.sh /opt/roamspace/bin/workspace-doctor
 COPY --chmod=755 docker.sh /opt/roamspace/bin/docker

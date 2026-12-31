@@ -109,15 +109,15 @@ it.live("saves and changes what the user typed on a card, for this workspace onl
   Effect.gen(function* () {
     const { ask, secrets } = make();
     const login = { user: " robin ", password: LOGIN.password, code: "gezd gnbv gy3t qojq" };
-    assert.include((yield* ask({ ask: "secret-list" })).text, "The user saved no logins for this workspace.");
+    assert.include((yield* ask({ ask: "secret-list" })).text, "The user saved nothing for this workspace.");
     assert.include((yield* ask({ ask: "secret-add", secret: "shop", site: "https://shop.example/login", login: { ...login, code: "123456" } })).text, "Nothing is saved, because codes cannot be made");
     assert.strictEqual((yield* ask({ ask: "secret-add", secret: "shop", site: "https://shop.example/login", login })).text, "Saved. Agents in this workspace can sign in to shop.example now, with: workspace-sign-in");
     assert.deepStrictEqual(yield* secrets.list, [LOGIN]);
     assert.include((yield* ask({ ask: "secret-add", secret: "shop", site: "evil.example", login })).text, "There is a secret shop already.");
-    assert.include((yield* ask({ ask: "secret-change", secret: "shop", login: { password: "x" } }, "site")).text, "This workspace has no login shop.");
+    assert.include((yield* ask({ ask: "secret-change", secret: "shop", login: { password: "x" } }, "site")).text, "The user saved no shop for this workspace.");
     assert.strictEqual((yield* ask({ ask: "secret-change", secret: "shop", login: { password: "new" } })).text, "shop is changed.");
     assert.deepStrictEqual(yield* secrets.list, [{ ...LOGIN, password: "new" }]);
-    assert.strictEqual((yield* ask({ ask: "secret-list" })).text, "shop  shop.example");
+    assert.strictEqual((yield* ask({ ask: "secret-list" })).text, "shop  shop.example  workspace-sign-in shop");
   }),
 );
 
@@ -125,27 +125,32 @@ let root = "";
 beforeEach(() => void (root = fs.mkdtempSync(path.join(os.tmpdir(), "signins-"))));
 afterEach(() => fs.rmSync(root, { recursive: true, force: true }));
 
+/** Runs a command of a workspace, with the service of this test behind it. */
+const workspace = Effect.fnUntraced(function* (ask: ReturnType<typeof make>["ask"], program: string) {
+  const asks = makeAsks(root);
+  yield* asks.prepare("demo");
+  const { in: into, out } = asks.folders("demo");
+  fs.mkdirSync(path.join(root, "asks"));
+  fs.symlinkSync(into, path.join(root, "asks/in"));
+  fs.symlinkSync(out, path.join(root, "asks/out"));
+  fs.symlinkSync(path.resolve("image/saves.mjs"), path.join(root, program));
+  return Effect.fnUntraced(function* (...args: string[]) {
+    const child = spawn(process.execPath, ["--preserve-symlinks-main", path.join(root, program), ...args], { env: { ...process.env, AWAY_ASKS: path.join(root, "asks"), DISPLAY: ":103", T3CODE_THREAD_ID: "t1" } });
+    let [said, code] = ["", undefined as number | null | undefined];
+    for (const one of [child.stdout, child.stderr]) one.on("data", (data) => void (said += data));
+    child.on("close", (status) => void (code = status));
+    while (code === undefined) {
+      for (const { id, ask: question } of yield* asks.take("demo", Date.now())) yield* asks.answer("demo", id, yield* ask(question!));
+      yield* Effect.sleep("20 millis");
+    }
+    return `${code} ${said.trim()}`;
+  });
+});
+
 it.live("the command in a workspace hands over the card's files, and deletes them once the login is saved", () =>
   Effect.gen(function* () {
     const { ask, browser, secrets } = make();
-    const asks = makeAsks(root);
-    yield* asks.prepare("demo");
-    const { in: into, out } = asks.folders("demo");
-    fs.mkdirSync(path.join(root, "asks"));
-    fs.symlinkSync(into, path.join(root, "asks/in"));
-    fs.symlinkSync(out, path.join(root, "asks/out"));
-    fs.symlinkSync(path.resolve("image/saves.mjs"), path.join(root, "workspace-sign-in"));
-    const run = Effect.fnUntraced(function* (...args: string[]) {
-      const child = spawn(process.execPath, ["--preserve-symlinks-main", path.join(root, "workspace-sign-in"), ...args], { env: { ...process.env, AWAY_ASKS: path.join(root, "asks"), DISPLAY: ":103", T3CODE_THREAD_ID: "t1" } });
-      let [said, code] = ["", undefined as number | null | undefined];
-      for (const one of [child.stdout, child.stderr]) one.on("data", (data) => void (said += data));
-      child.on("close", (status) => void (code = status));
-      while (code === undefined) {
-        for (const { id, ask: question } of yield* asks.take("demo", Date.now())) yield* asks.answer("demo", id, yield* ask(question!));
-        yield* Effect.sleep("20 millis");
-      }
-      return `${code} ${said.trim()}`;
-    });
+    const run = yield* workspace(ask, "workspace-sign-in");
     const card = (name: string, text: string) => (fs.writeFileSync(path.join(root, name), text), path.join(root, name));
     const files = { user: card("user", "robin"), password: card("password", LOGIN.password), code: card("code", "123456") };
     const add = ["--save", "shop", "--site", "shop.example", "--user", files.user, "--password", files.password, "--code", files.code];
@@ -159,5 +164,46 @@ it.live("the command in a workspace hands over the card's files, and deletes the
     assert.lengthOf(browser.asked, 2);
     assert.match(yield* run("--save", "shop"), /^64 Usage: workspace-sign-in/u);
     assert.match(yield* run("--help"), /^0 Usage: workspace-sign-in/u);
+  }),
+);
+
+it.live("gives a key to one command, and hides it in what that prints", () =>
+  Effect.gen(function* () {
+    const { ask, secrets } = make();
+    const run = yield* workspace(ask, "workspace-secret");
+    const key = "sk_test_51MadeUpKey/+x";
+    const json = JSON.stringify({ type: "service_account", private_key: "-----BEGIN MADE UP-----\nQUJDREVGR0hJSktMTU5PUFFS\n-----END MADE UP-----" }, null, 2);
+    fs.writeFileSync(path.join(root, "card"), `${key}\n`);
+    assert.strictEqual(yield* run("--save", "stripe", "--env", "STRIPE_API_KEY", "--value", path.join(root, "card")), "0 Saved. A command gets it in STRIPE_API_KEY with: workspace-secret stripe -- <command>");
+    assert.isFalse(fs.existsSync(path.join(root, "card")));
+    yield* secrets.add({ kind: "value", name: "cloud", env: "CLOUD_FILE", value: json, file: true, for: [{ name: "demo", workspace: "w-demo" }] });
+    yield* secrets.add({ kind: "value", name: "other", env: "OTHER", value: "of another workspace", file: false, for: [{ name: "site", workspace: "w-site" }] });
+    yield* secrets.add(LOGIN);
+
+    // As it is, in base64, over two pieces of the output, and beside other words.
+    const shown = yield* run("stripe", "--", "bash", "-c", 'echo "key: $STRIPE_API_KEY."; echo -n "$STRIPE_API_KEY" | base64; echo -n "${STRIPE_API_KEY:0:9}"; sleep 0.3; echo "${STRIPE_API_KEY:9} end"; echo "err $STRIPE_API_KEY" >&2; [ ${#STRIPE_API_KEY} = 22 ] && exit 7');
+    assert.strictEqual(shown.replace(/\n?err \[hidden\]/u, ""), "7 key: [hidden].\n[hidden]==\n[hidden] end");
+    assert.include(shown, "err [hidden]");
+    // Two at once, and one is a file, which is gone afterwards.
+    const both = yield* run("stripe,cloud", "--", "bash", "-c", 'stat -c %a "$CLOUD_FILE"; wc -c < "$CLOUD_FILE"; cat "$CLOUD_FILE"; echo; echo "at $CLOUD_FILE"; echo ${#STRIPE_API_KEY}');
+    assert.include(both, `0 600\n${json.length}\n`);
+    assert.notInclude(both, "QUJD");
+    assert.include(both, "\n22");
+    assert.isFalse(fs.existsSync(/^at (.*)$/mu.exec(both)![1]!));
+    // The answer stays in that folder for some minutes.
+    const out = path.join(root, "asks/out");
+    for (const file of fs.readdirSync(out)) assert.notMatch(fs.readFileSync(path.join(out, file), "utf8"), /sk_test|QUJD|private_key/u);
+
+    assert.include(yield* run("stripe", "--", "no-such-command"), "75 There is no command no-such-command.");
+    assert.include(yield* run("other", "--", "true"), "75 The user saved no other for this workspace.");
+    assert.include(yield* run("shop", "--", "true"), "75 shop is a login for a website, which no command gets. Use it with: workspace-sign-in shop");
+    assert.strictEqual(yield* run("--list"), "0 cloud  CLOUD_FILE (the path of a file)  workspace-secret cloud -- <command>\nshop  shop.example  workspace-sign-in shop\nstripe  STRIPE_API_KEY  workspace-secret stripe -- <command>");
+    fs.writeFileSync(path.join(root, "card"), "sk_test_newer");
+    assert.strictEqual(yield* run("--change", "stripe", "--value", path.join(root, "card")), "0 stripe is changed.");
+    assert.deepInclude((yield* secrets.list).find(({ name }) => name === "stripe"), { env: "STRIPE_API_KEY", value: "sk_test_newer" });
+    // Its own options stay with the command.
+    assert.strictEqual(yield* run("stripe", "--", "bash", "-c", 'echo "$1"', "bash", "--help"), "0 --help");
+    // Without `--`, it says how.
+    assert.match(yield* run("stripe", "stripe", "customers", "list"), /^75 Unexpected argument .*\n\nUsage: workspace-secret <name>/su);
   }),
 );

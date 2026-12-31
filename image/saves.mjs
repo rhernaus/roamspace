@@ -1,15 +1,15 @@
 #!/opt/roamspace/lib/node
 // `workspace-save`, `workspace-restore` and `workspace-restart`: an agent makes a save, gets a file or folder back from one, or
-// restarts its workspace. `workspace-sign-in`, to use a login that the user saved. And `roamspace`, for if the user asks whether all is well, or wants the newest version.
+// restarts its workspace. `workspace-sign-in` and `workspace-secret`, to use what the user saved. And `roamspace`, for if the user asks whether all is well, or wants the newest version.
 //
 // Only the service on the owner's machine can read and make saves. It puts what this asks for in a folder that the
 // workspace can only read, and this copies it from there. So nothing in a workspace decides where the service writes.
 //
 // It has a Node of its own, which nobody here can delete: the one in /usr/local can be what has to come back.
-import { spawnSync } from "node:child_process";
-import { randomUUID } from "node:crypto";
+import { spawn, spawnSync } from "node:child_process";
+import { createDecipheriv, createHmac, randomBytes, randomUUID } from "node:crypto";
 import * as fs from "node:fs";
-import { hostname } from "node:os";
+import * as os from "node:os";
 import * as path from "node:path";
 import { createInterface } from "node:readline";
 import { parseArgs } from "node:util";
@@ -22,7 +22,7 @@ const SILENT_MS = Number(process.env.SAVES_SILENT_MS ?? 45_000);
 const TELL_MS = 60_000;
 const NOT_DONE = 75;
 const called = path.basename(process.argv[1]);
-const [isSave, isRestart, isSignIn, isRoamspace] = ["workspace-save", "workspace-restart", "workspace-sign-in", "roamspace"].map((name) => called.startsWith(name));
+const [isSave, isRestart, isSignIn, isSecret, isRoamspace] = ["workspace-save", "workspace-restart", "workspace-sign-in", "workspace-secret", "roamspace"].map((name) => called.startsWith(name));
 const USAGE = isRoamspace
   ? `Usage: roamspace status
        roamspace update --all [--restart]
@@ -53,7 +53,29 @@ password, and nobody can read it back. Run it again if the next page asks for mo
   --ask             the user approves each sign-in, on a card. Use it if they want that
   --change <name>   saves another password, user name or secret for codes, from a card like that
 
-The user can let other workspaces use a login, and remove it, on a machine: \`roamspace secret\``
+The user can let other workspaces use a login, and remove it, on a machine: \`roamspace secret\`. Keys for commands: \`workspace-secret --help\``
+  : isSecret
+  ? `Usage: workspace-secret <name>[,<name>] -- <command>
+       workspace-secret --list
+       workspace-secret --save <name> --env <variable> --value <file> [--file]
+       workspace-secret --change <name> --value <file>
+
+Gives one command a key, token or file that the user saved, in the variable that it is saved with. It is then in no file of the project, no
+save and not in the chat: what the command prints goes through a filter that hides it. So never print it another way, or write it down.
+
+  workspace-secret stripe -- stripe customers list
+  workspace-secret github -- git push
+  workspace-secret github -- sh -c 'curl -H "Authorization: Bearer $GH_TOKEN" https://api.github.com/user'
+  workspace-secret stripe -- away --env STRIPE_API_KEY pnpm test
+
+  --list            what there is for this workspace, also logins for websites
+  --save <name>     saves one for the next time. Ask the user for it with \`request_secret\` and \`delivery: "file"\`, and never in the chat.
+                    Give the file of that card to this. It deletes it once the secret is saved
+  --env <variable>  what the command wants it in, such as STRIPE_API_KEY
+  --file            the variable gets the path of a file with it, such as for GOOGLE_APPLICATION_CREDENTIALS. That file is gone after the command
+  --change <name>   saves another value
+
+The user can let other workspaces use one, and remove it, on a machine: \`roamspace secret\``
   : isRestart
   ? `Usage: workspace-restart [--all | --cancel]
 
@@ -205,7 +227,7 @@ const save = async (args) => {
   console.log(`Saved, with all work until ${time(saved.until)}.${saved.save === undefined ? "" : ` This is save ${saved.save}${called}.`}${text === undefined ? "" : ` ${text}`}`);
   if (given === undefined) return;
   if (saved.note === undefined) console.log("The save has no note: roamspace on the user's machine is older than this. The user can update it.");
-  else console.log(`If it goes wrong, the user can take the whole workspace back to it, on the machine: roamspace start ${hostname()} --save ${saved.save}`);
+  else console.log(`If it goes wrong, the user can take the whole workspace back to it, on the machine: roamspace start ${os.hostname()} --save ${saved.save}`);
 };
 
 const restart = async (args) => {
@@ -245,6 +267,99 @@ const signIn = async (args) => {
   const { text: said } = await ask({ ask: save === undefined ? "secret-change" : "secret-add", secret: name, login: { ...login, ...(account && { account }) }, ...(site && { site }), ...(approve && { approve }) }, "Still busy.");
   for (const file of Object.values(files)) fs.rmSync(file, { force: true });
   console.log(said);
+};
+
+/** Only whoever has this key can read the answer, which stays in a folder for some minutes. As `seal` in src/secrets.ts. */
+const opened = (key, sealed) => {
+  const all = Buffer.from(JSON.parse(sealed).sealed, "base64");
+  const cipher = createDecipheriv("aes-256-gcm", createHmac("sha256", key).update("secrets").digest(), all.subarray(0, 12), { authTagLength: 16 });
+  cipher.setAAD(Buffer.from("roamspace secrets 1")).setAuthTag(all.subarray(12, 28));
+  return JSON.parse(cipher.update(all.subarray(28), undefined, "utf8") + cipher.final("utf8"));
+};
+/** Passes on what a command prints, without these words. It only holds back what can be the start of one. */
+const hiding = (words, to) => {
+  const all = words.map((word) => Buffer.from(word).toString("latin1")).sort((a, b) => b.length - a.length);
+  let kept = "";
+  const write = (text) => text === "" || to.write(Buffer.from(text, "latin1"));
+  return {
+    add: (data) => {
+      kept += data.toString("latin1");
+      for (const word of all) kept = kept.replaceAll(word, "[hidden]");
+      let hold = 0;
+      for (const word of all) for (let n = Math.min(word.length - 1, kept.length); n > hold; n -= 1) if (kept.endsWith(word.slice(0, n))) hold = n;
+      const free = write(kept.slice(0, kept.length - hold));
+      kept = kept.slice(kept.length - hold);
+      return free;
+    },
+    end: () => write(kept),
+  };
+};
+/** Shorter ones are also in other words. */
+const LEAST = 8;
+const secret = async (args) => {
+  const at = args.indexOf("--");
+  if (at === -1) {
+    const [text, is] = [{ type: "string" }, { type: "boolean" }];
+    let values;
+    try {
+      ({ values } = parseArgs({ args, options: { list: is, save: text, change: text, env: text, value: text, file: is } }));
+    } catch (error) {
+      throw new Failure(`${error.message}\n\n${USAGE}`);
+    }
+    const { list, save, change, env, value, file } = values;
+    if (list && Object.keys(values).length === 1) return console.log((await ask({ ask: "secret-list" }, "Still looking.")).text);
+    if (list || !value || (save === undefined) === (change === undefined) || (save === undefined) !== (env === undefined) || (file && !save)) throw new Failure(USAGE);
+    const name = save ?? change;
+    if (!/^[a-z0-9](?:[a-z0-9-]{0,38}[a-z0-9])?$/u.test(name)) throw new Failure("Use 1 to 40 lowercase letters, digits and dashes for the name.");
+    if (env !== undefined && !/^[A-Za-z_][A-Za-z0-9_]{0,99}$/u.test(env)) throw new Failure(`${env} is not the name of a variable. Use one such as STRIPE_API_KEY.`);
+    const { text: said } = await ask({ ask: save === undefined ? "secret-change" : "secret-add", secret: name, value: fs.readFileSync(value, "utf8").trim(), ...(env && { env }), ...(file && { file }) }, "Still busy.");
+    fs.rmSync(value, { force: true });
+    return console.log(said);
+  }
+  const [names, more] = args.slice(0, at);
+  const [command, ...rest] = args.slice(at + 1);
+  if (names === undefined || more !== undefined || command === undefined) throw new Failure(USAGE);
+  const key = randomBytes(32).toString("hex");
+  const { sealed } = await ask({ ask: "secret-use", names: names.split(","), key }, "Still busy.");
+  const env = { ...process.env };
+  const words = new Set();
+  let folder;
+  for (const { env: name, value, file } of opened(key, sealed)) {
+    env[name] = value;
+    // Of a file, programs print lines, such as those of a key.
+    for (const one of file ? value.split(/\r?\n/u).flatMap((line) => [line.trim(), ...line.matchAll(/"([^"]{20,})"/gu).map(([, text]) => text)]).filter((line) => line.length >= 20) : [value])
+      if (one.length >= LEAST) for (const form of [one, Buffer.from(one).toString("base64").replace(/=+$/u, ""), encodeURIComponent(one)]) words.add(form);
+    if (!file) continue;
+    folder ??= fs.mkdtempSync("/dev/shm/workspace-secret-");
+    env[name] = path.join(folder, name);
+    fs.writeFileSync(env[name], value, { mode: 0o600 });
+  }
+  const tidy = () => folder && fs.rmSync(folder, { recursive: true, force: true });
+  try {
+    // A person in a terminal can be asked something by the command, and sees all of it.
+    const isTerminal = process.stdout.isTTY === true;
+    const child = spawn(command, rest, { env, stdio: ["inherit", ...(isTerminal ? ["inherit", "inherit"] : ["pipe", "pipe"])] });
+    for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"]) process.on(signal, () => child.kill(signal));
+    const outputs = isTerminal ? [] : [[child.stdout, process.stdout], [child.stderr, process.stderr]].map(([from, to]) => {
+      const output = hiding([...words], to);
+      // Nobody reads on, such as after `| head`.
+      to.on("error", () => from.destroy());
+      from.on("data", (data) => {
+        if (output.add(data)) return;
+        from.pause();
+        to.once("drain", () => from.resume());
+      });
+      return output;
+    });
+    const [code, signal] = await new Promise((resolve, reject) => {
+      child.on("error", (error) => reject(new Failure(error.code === "ENOENT" ? `There is no command ${command}.` : `${command} did not start (${error.code}).`)));
+      child.on("close", (...how) => resolve(how));
+    });
+    for (const output of outputs) output.end();
+    process.exitCode = code ?? 128 + os.constants.signals[signal];
+  } finally {
+    tidy();
+  }
 };
 
 const roamspace = async (args) => {
@@ -389,13 +504,15 @@ const restore = async (args) => {
 
 // The files of a system belong to root and to other users.
 const root = ["-n", "SAVES_ROOT=1", process.execPath, ...process.argv.slice(1)];
-if (!isSave && !isRestart && !isSignIn && !isRoamspace && process.getuid() !== 0 && process.env.SAVES_ROOT === undefined && spawnSync("sudo", ["-n", "true"]).status === 0)
+if (!isSave && !isRestart && !isSignIn && !isSecret && !isRoamspace && process.getuid() !== 0 && process.env.SAVES_ROOT === undefined && spawnSync("sudo", ["-n", "true"]).status === 0)
   process.exit(spawnSync("sudo", root, { stdio: "inherit" }).status ?? NOT_DONE);
 
 try {
   const args = process.argv.slice(2);
-  if (args.includes("--help") || args.includes("-h")) console.log(USAGE);
-  else await (isRoamspace ? roamspace : isRestart ? restart : isSignIn ? signIn : isSave ? save : restore)(args);
+  // What comes after `--` is for another command.
+  const own = isSecret && args.includes("--") ? args.slice(0, args.indexOf("--")) : args;
+  if (own.includes("--help") || own.includes("-h")) console.log(USAGE);
+  else await (isRoamspace ? roamspace : isRestart ? restart : isSignIn ? signIn : isSecret ? secret : isSave ? save : restore)(args);
 } catch (error) {
   // Such as a folder in the path that is a file now.
   if (!(error instanceof Failure) && error.code === undefined) throw error;

@@ -10,6 +10,7 @@ import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 
 import type { Offer } from "./clouds.ts";
+import { ENV_NAME } from "./secrets.ts";
 import { THREAD_ID } from "./t3.ts";
 
 /** Where the container finds the folders. */
@@ -30,11 +31,18 @@ const Login = Schema.optionalKey(Schema.String.check(Schema.isMaxLength(4000)));
 const Ask = Schema.Struct({
   at: Schema.Finite,
   /** `borrow` is for a free machine of the owner. It never rents. `overview` is what `roamspace status` says in a workspace, and `update` is its `roamspace update --all`. `restart` names the thread that asks, whose turn ends. */
-  ask: Schema.Literals(["status", "rent", "borrow", "stop", "relay", "save", "saves", "missing", "restore", "restored", "restart", "cancel-restart", "overview", "update", "sign-in", "secret-list", "secret-add", "secret-change"]),
+  ask: Schema.Literals(["status", "rent", "borrow", "stop", "relay", "save", "saves", "missing", "restore", "restored", "restart", "cancel-restart", "overview", "update", "sign-in", "secret-list", "secret-add", "secret-change", "secret-use"]),
   /** For `sign-in`: the number of the screen of the agent. */
   screen: Schema.optionalKey(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 99 }))),
   /** For `sign-in` and the next ones: the name of a login. */
   secret: Schema.optionalKey(Schema.String.check(Schema.isPattern(/^[a-z0-9](?:[a-z0-9-]{0,38}[a-z0-9])?$/u))),
+  /** For `secret-use`: what one command gets, and what only the one who asked can open the answer with. */
+  names: Schema.optionalKey(Schema.Array(Schema.String.check(Schema.isMaxLength(40)))),
+  key: Schema.optionalKey(Schema.String.check(Schema.isPattern(/^[0-9a-f]{64}$/u))),
+  /** For `secret-add` and `secret-change` of what a command needs: its variable, and if that has the path of a file with it. */
+  env: Schema.optionalKey(Schema.String.check(Schema.isPattern(ENV_NAME))),
+  file: Schema.optionalKey(Schema.Boolean),
+  value: Schema.optionalKey(Schema.String.check(Schema.isMaxLength(100_000))),
   /** For `secret-add`: where it is filled in, and if the user approves that each time. */
   site: Schema.optionalKey(Schema.String.check(Schema.isMaxLength(2000))),
   approve: Schema.optionalKey(Schema.Boolean),
@@ -86,6 +94,8 @@ export interface Answer {
   /** `working` is followed by one of the others. */
   readonly state: "done" | "working" | "ready" | "refused" | "failed";
   readonly text?: string;
+  /** For `secret-use`: the variables, sealed with the key of the question. */
+  readonly sealed?: string;
   /** What a command printed on the machine that only the owner can reach, in base64. */
   readonly relay?: { readonly command: string; readonly code: number; readonly output: string };
   /** With `refused`: there is no answer yet, and this is what to ask for. */

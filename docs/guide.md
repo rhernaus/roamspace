@@ -894,6 +894,30 @@ and sends it. Does the next page want a code? It makes that too.
 your machine, which only gives each code. If you use a card, what you typed is in files in the workspace until the login is saved, some seconds later. But agents are root there, so one that sets out to steal a password can, at the moment that it is filled in. And once signed in, all
 agents of the workspace can use that account. An account with few rights is the best protection.
 
+## Give agents a key for one command
+
+For an API key, a token or a small file that commands need, such as `stripe`, `git push` or a test. Save it once, in the chat with "Save my key for
+Stripe", or in a terminal on any of your machines:
+
+```sh
+roamspace secret add stripe --env STRIPE_API_KEY --for demo
+roamspace secret add cloud --env GOOGLE_APPLICATION_CREDENTIALS --file key.json --for demo
+```
+
+An agent then gives it to one command at a time:
+
+```sh
+workspace-secret stripe -- stripe customers list
+```
+
+- **It is in no file of your project,** no `.env`, no save and no chat. What the command prints goes through a filter that hides it. A bad package that
+  searches your files does not find it.
+- **To replace it,** `roamspace secret change stripe`. That is once, for all workspaces that have it.
+- **It does not stop an agent that was misled:** a command can send the key somewhere else. So make a key that can do little, such as a restricted key of
+  Stripe, or a token for one repository.
+- **`gh`, `glab`, `aws` and `gcloud`** can also sign in by themselves, on the screen of the agent. For AWS and Google Cloud, that is better: those
+  sign-ins end by themselves.
+
 ## What agents can change
 
 Agents have a workspace for themselves. They are root in it, with `sudo` and without a password. They install
