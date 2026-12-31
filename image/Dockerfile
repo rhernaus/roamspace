@@ -66,7 +66,7 @@ ARG T3_VERSION
 ARG T3_SHA256=
 RUN curl -fsSLo /tmp/t3.tgz "https://github.com/pingdotgg/t3code/releases/download/v${T3_VERSION}/t3-${T3_VERSION}-linux-x64.tar.gz" \
     && { [ -z "$T3_SHA256" ] || echo "$T3_SHA256  /tmp/t3.tgz" | sha256sum -c -; } \
-    && tar xzf /tmp/t3.tgz -C /tmp && rm /tmp/t3.tgz && mkdir -p /opt/roamspace/bin && mv /tmp/t3-* /opt/roamspace/t3 && ln -s ../t3/t3 /opt/roamspace/bin/t3
+    && tar xzf /tmp/t3.tgz -C /tmp && rm /tmp/t3.tgz && mkdir -p /opt/roamspace/bin && mv /tmp/t3-* /opt/roamspace/t3
 # Only the commands. What they talk to runs beside the workspace, in the same version: see HELPER_RECIPE. A workspace from before
 # 0.20.0 has older ones in /usr/local. Those come later in PATH, and as-root.sh puts these plugins before the older ones.
 COPY --from=docker.io/library/docker:29.10.2-cli@sha256:cc8dfc3346c62e18fef4a763004e6a4a09edbe23c2796b5a531bc416fea27439 \
@@ -113,6 +113,7 @@ ENV HOME=/state/home SHELL=/bin/bash LANG=C.UTF-8 GIT_TERMINAL_PROMPT=0 \
     CLAUDE_CONFIG_DIR=/state/claude CODEX_HOME=/state/codex CODEX_SQLITE_HOME=/state/codex/sqlite \
     DISABLE_AUTOUPDATER=1 DOCKER_HOST=unix:///tmp/docker.sock
 COPY --chmod=755 start.sh /opt/roamspace/bin/start-workspace
+COPY --chmod=755 t3.sh /opt/roamspace/bin/t3
 COPY --chmod=755 lent.sh /opt/roamspace/bin/start-lent
 COPY --chmod=755 tailscale.sh /opt/roamspace/bin/tailscale
 COPY --chmod=755 away.mjs /opt/roamspace/bin/away

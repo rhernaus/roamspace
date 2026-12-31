@@ -30,6 +30,8 @@ const Ask = Schema.Struct({
   at: Schema.Finite,
   /** `borrow` is for a free machine of the owner. It never rents. `overview` is what `roamspace status` says in a workspace, and `update` is its `roamspace update --all`. `restart` names the thread that asks, whose turn ends. */
   ask: Schema.Literals(["status", "rent", "borrow", "stop", "relay", "save", "saves", "missing", "restore", "restored", "restart", "cancel-restart", "overview", "update"]),
+  /** For `restart`: the whole workspace, and not only T3 Code. */
+  all: Schema.optionalKey(Schema.Boolean),
   /** For `update`: then also restart all workspaces. */
   restart: Schema.optionalKey(Schema.Boolean),
   /** For `status`: without sizes and prices, so that nobody waits for a provider. An older `away` does not ask for this. */
@@ -82,6 +84,8 @@ export interface Answer {
     /** The user has to hear that this needs their approval, so nobody waits before they do. */
     readonly tellUser: boolean;
   };
+  /** For `restart`: the whole workspace does, also if someone only asked for T3 Code. */
+  readonly whole?: boolean;
   /** With `refused`: nothing was sent, because another thread was first. The same question can be asked again. */
   readonly again?: boolean;
   readonly saved?: { readonly until: number; readonly save?: string; readonly note?: string };
@@ -206,9 +210,9 @@ export const makeAsks = (root: string) => {
     /**
      * Which roamspace runs this workspace, for `image/news.sh`, how its last save went, and what is wrong with the second copy, for
      * `image/health.sh`, and how its Docker is, for `image/doctor.sh` and `image/docker.sh`: `off`, `starting`, `ready`, or else
-     * what is wrong.
+     * what is wrong. And in which folder T3 Code is, for `image/t3.sh`: empty for the one that the workspace started with.
      */
-    tell: (name: string, what: "version" | "save" | "copy" | "docker", text: string) =>
+    tell: (name: string, what: "version" | "save" | "copy" | "docker" | "t3", text: string) =>
       Effect.sync(() => {
         const file = NodePath.join(at(name, "out"), what);
         if (!NodeFS.existsSync(at(name, "out"))) return;

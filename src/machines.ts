@@ -25,10 +25,11 @@ export const SAYS = {
   record: "Its record is missing from the storage",
   extra: "Something is wrong with this extra machine",
   waits: "It restarts once no agent is busy",
+  waitsT3: "T3 Code in it restarts once no agent is busy",
 } as const;
 
 /** With how many threads hold it up, if that is known. */
-export const waitsNow = (brief: string | undefined) => `${SAYS.waits}${brief === undefined ? "" : `. Now ${brief}`}`;
+export const waitsNow = (brief: string | undefined, onlyT3 = false) => `${onlyT3 ? SAYS.waitsT3 : SAYS.waits}${brief === undefined ? "" : `. Now ${brief}`}`;
 /** What of that is news, in the storage and in a terminal. Agents start and end all day, so how many they are is none. */
 export const kindOf = (what: string) => /your answer|at work|background|job/u.exec(what)?.[0] ?? what;
 

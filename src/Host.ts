@@ -110,6 +110,8 @@ export interface StartInput {
   readonly timeZone?: string | undefined;
   /** Also if it runs here already, with nothing to change. */
   readonly restart?: boolean | undefined;
+  /** The same for only T3 Code, if `canRestartT3` says that this works. Then all else in it goes on. */
+  readonly onlyT3?: boolean | undefined;
   /** Also if an agent is busy. T3 Code then tries to continue its turn after the start. */
   readonly interrupt?: boolean | undefined;
   /** The owner's explicit decision after losing the machine that has it. */
@@ -148,6 +150,8 @@ export interface StartResult {
   readonly continuedFrom: string | null;
   /** After it went back to an older save: the one with how it was until then. */
   readonly before?: string;
+  /** It ran already, and only T3 Code in it restarted. */
+  readonly onlyT3?: boolean;
 }
 
 export interface Saved {
@@ -321,8 +325,13 @@ export class WorkspaceHost extends Context.Service<
     readonly removeCopies: (name: string, planned: ReadonlyArray<OldCopy>) => Effect.Effect<void, WorkspaceHostError>;
     /** One supervision step. Safe to repeat after any interruption. */
     readonly supervise: (name: string) => Effect.Effect<SupervisedState, WorkspaceHostError>;
-    /** What agents do here that a stop would cut short. Null if there is nothing. Without the turn that runs in the thread `but`. */
-    readonly busy: (name: string, but?: string) => Effect.Effect<Busy | null, WorkspaceHostError>;
+    /**
+     * What agents do here that a stop would cut short, or with `onlyT3` a restart of T3 Code. Null if there is nothing. Without the turn
+     * that runs in the thread `but`.
+     */
+    readonly busy: (name: string, options?: { readonly but?: string | undefined; readonly onlyT3?: boolean }) => Effect.Effect<Busy | null, WorkspaceHostError>;
+    /** Whether T3 Code can restart in it while all else goes on: the same one, or the one of `image` after `prepare`. */
+    readonly canRestartT3: (name: string, image?: string) => Effect.Effect<boolean, WorkspaceHostError>;
     readonly runs: (
       name: string,
     ) => Effect.Effect<WorkspaceWork, WorkspaceHostError>;
@@ -703,7 +712,7 @@ const make = Effect.fn("WorkspaceHost.make")(function* (options: {
     yield* containers.erase(directory);
   });
 
-  const workIn = Effect.fn("WorkspaceHost.workIn")(function* (name: string, lease: Lease, but?: string) {
+  const workIn = Effect.fn("WorkspaceHost.workIn")(function* (name: string, lease: Lease, { but, onlyT3 = false }: { readonly but?: string | undefined; readonly onlyT3?: boolean } = {}) {
     const directory = homeDir(name, lease.current!);
     const runs = yield* contents.runs(directory);
     const work = yield* contents.work(directory, but);
@@ -717,26 +726,33 @@ const make = Effect.fn("WorkspaceHost.make")(function* (options: {
           how: " Finish or stop that first.",
         },
       };
-    const jobs = yield* containers.jobs(lease.id);
+    const jobs = onlyT3 ? [] : yield* containers.jobs(lease.id);
     if (jobs.length === 0) return { runs, busy: null };
     const [what, it, brief] = jobs.length === 1 ? ["job", "is running. Let it finish, or stop it", "1 job runs"] : ["jobs", "are running. Let them finish, or stop them", `${jobs.length} jobs run`];
     const text = `The ${what} ${jobs.join(", ")} in ${name} ${it} first: \`roamspace exec ${name} -- systemctl --user stop ${jobs.join(" ")}\`.`;
     return { runs, busy: { with: "job" as const, text, brief, how: "" } };
   });
-  const busy: WorkspaceHost["Service"]["busy"] = Effect.fn("WorkspaceHost.busy")(function* (name, but) {
+  const busy: WorkspaceHost["Service"]["busy"] = Effect.fn("WorkspaceHost.busy")(function* (name, options) {
     const lease = yield* readLease(name);
     // What a dead container left behind never ends by itself.
     if (lease?.phase !== "running" || lease.current === null || (yield* containers.status(lease.id)) !== "running") return null;
-    const { busy } = yield* workIn(name, lease, but);
+    const { busy } = yield* workIn(name, lease, options);
     return busy === null ? null : { text: busy.text, brief: busy.brief };
+  });
+  const canRestartT3 = Effect.fn("WorkspaceHost.canRestartT3")(function* (name: string, image?: string) {
+    const lease = yield* readLease(name);
+    return lease?.phase === "running" && (yield* containers.status(lease.id)) === "running" && (yield* containers.canRestartT3(lease.id, image));
   });
 
   /** What else someone can do, about a turn and about a job. */
   type Hints = Readonly<Record<"turn" | "job", string>>;
+  const mustBeIdle = Effect.fn("WorkspaceHost.mustBeIdle")(function* (name: string, lease: Lease, hints: Hints, onlyT3 = false) {
+    const { runs, busy } = yield* workIn(name, lease, { onlyT3 });
+    return busy === null ? runs : yield* refuse("busy", `${name} is busy. ${busy.text}${busy.how}${hints[busy.with]}`);
+  });
   const stopIdle = Effect.fn("WorkspaceHost.stopIdle")(function* (name: string, lease: Lease, hints: Hints = { turn: "", job: "" }) {
     const directory = homeDir(name, lease.current!);
-    const { runs: before, busy } = yield* workIn(name, lease);
-    if (busy !== null) return yield* refuse("busy", `${name} is busy. ${busy.text}${busy.how}${hints[busy.with]}`);
+    const before = yield* mustBeIdle(name, lease, hints);
     yield* containers.stop(lease.id);
     const after = yield* contents.runs(directory);
     if (after.busy > 0 || after.total !== before.total)
@@ -747,19 +763,18 @@ const make = Effect.fn("WorkspaceHost.make")(function* (options: {
   });
 
   /** Only for a start right after it, on the same machine. */
-  const stopBusy = Effect.fn("WorkspaceHost.stopBusy")(function* (name: string, lease: Lease) {
+  const mustNotAsk = Effect.fn("WorkspaceHost.mustNotAsk")(function* (name: string, lease: Lease) {
     if ((yield* contents.asking(homeDir(name, lease.current!))) > 0)
       return yield* refuse(
         "busy",
         `An agent in ${name} waits for your answer, and would not continue after a restart. Answer it first, or stop that turn.`,
       );
-    yield* containers.stop(lease.id);
   });
 
   const WAITS = " Or add --wait: this then happens as soon as no agent is busy.";
   const CONTINUES: Hints = {
-    turn: " Or add --interrupt, if none waits for you: T3 Code then tries to continue it after the restart.",
-    job: " Or add --interrupt, which cuts it off.",
+    turn: `${WAITS} Or add --interrupt, if none waits for you: T3 Code then tries to continue it after the restart.`,
+    job: `${WAITS} Or add --interrupt, which cuts it off.`,
   };
   /** Stops it, and makes a save that has all its work. */
   const saveStopped = Effect.fn("WorkspaceHost.saveStopped")(function* (
@@ -888,21 +903,28 @@ const make = Effect.fn("WorkspaceHost.make")(function* (options: {
             if (container === "paused") yield* containers.unpause(lease.id);
             let ready: string | undefined;
             if (container === "paused" || container === "running") {
-              if (
-                input.restart !== true &&
-                record.image === stored.record.image &&
-                record.docker === (stored.record.docker !== false) &&
-                record.devices === (stored.record.devices === true) &&
-                record.timeZone === stored.record.timeZone
-              )
-                return { continuedFrom: null };
-              yield* prepare(record.image);
+              const image = record.image === stored.record.image ? undefined : record.image;
+              const isWhole =
+                input.restart === true ||
+                record.docker !== (stored.record.docker !== false) ||
+                record.devices !== (stored.record.devices === true) ||
+                record.timeZone !== stored.record.timeZone;
+              if (!isWhole && image === undefined && input.onlyT3 !== true) return { continuedFrom: null };
+              if (isWhole || image !== undefined) yield* prepare(record.image);
+              if (!isWhole && (yield* containers.canRestartT3(lease.id, image))) {
+                yield* input.interrupt === true ? mustNotAsk(name, lease) : Effect.asVoid(mustBeIdle(name, lease, CONTINUES, true));
+                // The claim and its number stay, because it is the same start for all else, such as a relay.
+                if (image !== undefined && !(yield* records.write(name, { ...stored.record, image }, stored.etag)))
+                  return yield* refuse("claimed-first", `${name} changed hands before its T3 Code restarted.`);
+                yield* containers.restartT3(specOf(name, lease, record), image);
+                return { continuedFrom: null, onlyT3: true };
+              }
               // Most of the work, while the workspace still runs.
               if (lease.current!.disk !== true) ready = yield* furnish(name, lease, record.image);
               yield* (
                 input.interrupt === true
-                  ? stopBusy(name, lease)
-                  : stopIdle(name, lease, input.restart === true ? { turn: WAITS + CONTINUES.turn, job: WAITS + CONTINUES.job } : CONTINUES)
+                  ? Effect.andThen(mustNotAsk(name, lease), containers.stop(lease.id))
+                  : stopIdle(name, lease, CONTINUES)
               ).pipe(Effect.onError(() => (ready === undefined ? Effect.void : forget(name, ready))));
             }
             yield* claim(name, lease, lease.current!, stored, record, { ready });
@@ -1615,6 +1637,7 @@ const make = Effect.fn("WorkspaceHost.make")(function* (options: {
     removeCopies,
     supervise,
     busy,
+    canRestartT3,
     runs,
     chat,
     status,

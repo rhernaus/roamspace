@@ -97,6 +97,7 @@ beforeEach(async () => {
         }),
       erase,
       busy: () => Effect.succeed(null),
+      canRestartT3: () => Effect.succeed(true),
     },
     save: () => Effect.succeed({ until: AT, problem: null, save: SAVE }),
     restart: () => Effect.die("not asked for"),
@@ -126,15 +127,22 @@ const leftovers = () => fs.readdirSync(path.join(root, "asks/demo/out/restored")
 
 it("an agent asks for a restart, and hears that its turn has to end first", async () => {
   const asked: Array<unknown> = [];
-  ports = { ...ports, restart: (...of) => Effect.sync(() => void asked.push(of)) };
+  let canOnly = true;
+  ports = { ...ports, workspaces: { ...ports.workspaces, canRestartT3: () => Effect.sync(() => canOnly) }, restart: (...of) => Effect.sync(() => (asked.push(of), of[2])) };
   const { code, out } = await run("workspace-restart", []);
   assert.strictEqual(code, 0);
-  assert.include(out, "your turn counts too. So finish your work and end your turn");
+  assert.match(out, /^T3 Code restarts as soon as no turn runs in this workspace, and your turn counts too\. So finish your work and end your turn/u);
   assert.include(out, "goes on after the restart with the next message");
-  assert.deepStrictEqual(asked, [["demo", 7]]);
+  assert.include(out, "\nIt ends what agents started, also with & or nohup. Services, jobs of systemd-run, Docker, screens and /tmp go on.\n");
   assert.notInclude(out, "It does not only wait for your turn");
-  assert.strictEqual((await run("workspace-restart", ["now"])).code, 64);
-  assert.lengthOf(asked, 1);
+  // The user asks for all of it, or the container is of an older version.
+  const all = await run("workspace-restart", ["--all"]);
+  assert.match(all.out, /^This whole workspace restarts as soon as no turn and no job runs in it, .*\nIt ends all that runs, such as dev servers, and empties \/tmp\./u);
+  canOnly = false;
+  assert.strictEqual((await run("workspace-restart", [])).out, all.out);
+  assert.deepStrictEqual(asked, [["demo", 7, true], ["demo", 7, false], ["demo", 7, false]]);
+  for (const args of [["now"], ["--all", "--cancel"]]) assert.strictEqual((await run("workspace-restart", args)).code, 64);
+  assert.lengthOf(asked, 3);
 });
 
 it("an agent hears what else a restart waits for, and can take it back", async () => {
@@ -144,14 +152,14 @@ it("an agent hears what else a restart waits for, and can take it back", async (
   ports = {
     ...ports,
     workspaces: { ...ports.workspaces, busy: (...of) => Effect.sync(() => (left.push(of), { text, brief: "" })) },
-    restart: () => Effect.void,
+    restart: () => Effect.succeed(true),
     cancel: (...of) => Effect.sync(() => (left.push(of), how)),
   };
   const asked = await run("workspace-restart", []);
   assert.include(asked.out, `\nIt does not only wait for your turn. Tell the user what else it waits for: ${text}\nTo take it back before that: workspace-restart --cancel\n`);
   assert.deepInclude(await run("workspace-restart", ["--cancel"]), { code: 0, out: "✓ demo does not restart by itself anymore.\n" });
   // Its own turn is over by then.
-  assert.deepStrictEqual(left, [["demo", "t1"], ["demo", 7]]);
+  assert.deepStrictEqual(left, [["demo", { but: "t1", onlyT3: true }], ["demo", 7]]);
   how = "none";
   assert.deepInclude(await run("workspace-restart", ["--cancel"]), { code: 0, out: "No restart of demo waits.\n" });
   how = "begun";

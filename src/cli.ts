@@ -303,8 +303,8 @@ const waitFlag = Flag.Boolean("wait").pipe(
   Flag.withDefault(false),
 );
 /** With `--wait`, does it as soon as no agent is busy, and says what it waits for. Not each time that one of many agents starts or ends. */
-const orWait = <A, E>(wait: boolean, host: Pick<WorkspaceHost["Service"], "busy">, name: string, act: Effect.Effect<A, E>) =>
-  wait ? whenQuiet(host, name, act, tellNews((text, isFirst) => Console.log(`${isFirst ? `Waiting until no agent in ${name} is busy. Ctrl-C ends that, and changes nothing.\n` : ""}  ${text}`))) : act;
+const orWait = <A, E>(wait: boolean, host: Pick<WorkspaceHost["Service"], "busy">, name: string, act: Effect.Effect<A, E>, onlyT3 = false) =>
+  wait ? whenQuiet({ busy: (one) => host.busy(one, { onlyT3 }) }, name, act, tellNews((text, isFirst) => Console.log(`${isFirst ? `Waiting until no agent in ${name} is busy. Ctrl-C ends that, and changes nothing.\n` : ""}  ${text}`))) : act;
 
 /** Says what going back changes, and asks. */
 const agreesToGoBack = Effect.fn("cli.agreesToGoBack")(function* (name: string, to: Save, { record }: WorkspaceStatus, yes: boolean) {
@@ -333,7 +333,7 @@ const startCommand = Command.make("start", {
     Flag.optional,
   ),
   t3: t3Flag.pipe(
-    Flag.withDescription("Switch to another T3 Code release, for example to update it."),
+    Flag.withDescription("Switch to another T3 Code release, for example to update it. T3 Code is then away for some seconds, and all else in the workspace goes on."),
     Flag.optional,
   ),
   docker: dockerFlag.pipe(
@@ -359,6 +359,7 @@ const startCommand = Command.make("start", {
     Flag.optional,
   ),
   yes: Flag.Boolean("yes").pipe(Flag.withDescription("Go back without asking first. Required from a script."), Flag.withDefault(false)),
+  wait: waitFlag,
   interrupt: interruptFlag,
 }).pipe(
   Command.withDescription("Run a saved workspace on this machine, or take one back to an older save. Or change the T3 Code version, image, Docker, devices or time zone of one that runs here."),
@@ -369,32 +370,37 @@ const startCommand = Command.make("start", {
         yield* checkName(flags.name);
         const timeZone = yield* timeZoneIn(flags.timeZone);
         const which = yield* saveIn(flags);
+        if (flags.wait && flags.interrupt) return yield* usage("Use --wait or --interrupt, not both.");
         if (which !== undefined && flags.continueFromLastSave) return yield* usage(`First continue it with --${CONTINUE_FLAG}, and then go back.`);
         yield* machine.ensureService;
         const host = yield* machine.host;
         const before = yield* host.status(flags.name);
         const back = which === undefined ? undefined : yield* host.pick(flags.name, which);
-        const isSame =
-          Option.isNone(flags.image) && Option.isNone(flags.t3) && Option.isNone(flags.docker) && Option.isNone(flags.devices) && Option.isNone(flags.timeZone);
-        if (back === undefined && isSame && before.owned && before.container === "running")
+        const image = Option.getOrUndefined(Option.orElse(flags.image, () => Option.map(flags.t3, imageForT3)));
+        const isSame = Option.isNone(flags.docker) && Option.isNone(flags.devices) && Option.isNone(flags.timeZone);
+        if (back === undefined && image === undefined && isSame && before.owned && before.container === "running")
           return yield* Console.log(
             `${flags.name} runs here already. To restart it:\n  roamspace restart ${flags.name}`,
           );
         yield* mustHaveDocker(host, flags.docker);
         if (back !== undefined && !(yield* agreesToGoBack(flags.name, back, before, flags.yes))) return;
-        const started = yield* host.start({
+        const start = host.start({
           name: flags.name,
           save: back?.id,
           continueFromLastSave: flags.continueFromLastSave,
-          image: Option.getOrUndefined(
-            Option.orElse(flags.image, () => Option.map(flags.t3, imageForT3)),
-          ),
+          image,
           docker: Option.getOrUndefined(flags.docker),
           devices: Option.getOrUndefined(flags.devices),
           timeZone,
           interrupt: flags.interrupt,
         });
+        // Building an image takes minutes. Then nobody has to wait for that once it is quiet.
+        const isHere = flags.wait && before.owned && before.record?.state === "active";
+        if (isHere) yield* host.prepare(image ?? before.record.image);
+        const onlyT3 = isHere && back === undefined && isSame && (yield* host.canRestartT3(flags.name, image));
+        const started = yield* orWait(flags.wait, host, flags.name, start, onlyT3);
         yield* tellRunning(host, flags.name);
+        if (started.onlyT3 === true) yield* Console.log("  Only T3 Code restarted, and all else in it went on.");
         if (back !== undefined && started.before !== undefined) {
           const until = shortId(started.before);
           yield* Console.log(

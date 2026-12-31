@@ -67,6 +67,10 @@ const makeWorld = Effect.gen(function* () {
   let awaited = 0;
   /** What `systemd-run` started in the workspace. */
   let jobs: ReadonlyArray<string> = [];
+  /** Each restart of only T3 Code, with the image that it is from if that is another one. */
+  const restartedT3: Array<string | undefined> = [];
+  /** Whether the containers are of 0.27.0 or older. */
+  let isOld = false;
   const entered: string[] = [];
   /** What happens just before old saves are looked for. */
   let meanwhile = () => {};
@@ -204,6 +208,17 @@ const makeWorld = Effect.gen(function* () {
                 return yield* Effect.fail(new WorkspaceContainers.ContainerError({ operation: "start the workspace", detail: "it is broken" }));
               yield* Effect.orDie(fs.makeDirectory(path.join(spec.directory, "state/t3"), { recursive: true }));
               containers.set(spec.id, { directory: spec.directory, status: "running", devices: spec.devices, timeZone: spec.timeZone });
+            }),
+          ),
+        canRestartT3: (_id, image) => engine(Effect.sync(() => !isOld && image !== "with:variables")),
+        restartT3: (spec, image) =>
+          engine(
+            Effect.suspend(() => {
+              restartedT3.push(image);
+              if (image !== "broken:1") return Effect.void;
+              // It ends with the container.
+              containers.delete(spec.id);
+              return Effect.fail(new WorkspaceContainers.ContainerError({ operation: "restart T3 Code", detail: "it stopped during startup" }));
             }),
           ),
         unpause: (id) =>
@@ -477,6 +492,7 @@ const makeWorld = Effect.gen(function* () {
       removeCopies: (planned: ReadonlyArray<WorkspaceHost.OldCopy>) => use((host) => host.removeCopies(NAME, planned)),
       supervise: use((host) => host.supervise(NAME)),
       busy: use((host) => host.busy(NAME)),
+      busyForT3: use((host) => host.busy(NAME, { onlyT3: true })),
       docker: use((host) => host.docker(NAME)),
       status: use((host) => host.status(NAME)),
       one: (name = NAME) => use((host) => host.one(name)),
@@ -521,6 +537,10 @@ const makeWorld = Effect.gen(function* () {
     engineDown,
     snapshots,
     containers,
+    restartedT3,
+    setOld: (is: boolean) => {
+      isOld = is;
+    },
     entered,
     searched,
     checks,
@@ -1337,14 +1357,81 @@ it.effect("a busy workspace restarts only if the user says so, and never if an a
         yield* a.supervise;
         assert.lengthOf(yield* a.running, 1, `step ${at} ${when}`);
         assert.strictEqual(yield* a.work, "one\n", `step ${at} ${when}`);
-        const before = claim();
         yield* a.start({ image: "image:2", interrupt: true });
-        assert.notStrictEqual(claim(), before);
+        assert.deepStrictEqual(world.restartedT3, ["image:2"]);
         assert.strictEqual(world.objects.get(NAME)!.record.image, "image:2");
         return crashed;
       }),
     ),
   ).pipe(provide),
+);
+
+it.effect("only T3 Code restarts, also with another one, and all else goes on, whenever that breaks off", () =>
+  atEveryStep((at, when) =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const world = yield* makeWorld;
+        const a = world.machine("a");
+        yield* a.start({ create: { image } });
+        yield* a.write("one");
+        yield* a.save;
+        const { claim, epoch } = world.objects.get(NAME)!.record;
+        const [container] = yield* a.running;
+        /** The same start of the same container, for a relay and all that runs in it. */
+        const goesOn = Effect.fnUntraced(function* (what: string) {
+          const { record } = world.objects.get(NAME)!;
+          assert.deepStrictEqual([record.claim, record.epoch, record.snapshot !== null, (yield* a.running)[0] === container], [claim, epoch, true, true], `${what}, step ${at} ${when}`);
+        });
+        // What `systemd-run` started does not hold it up, because it goes on.
+        world.setJobs(["convert"]);
+        assert.isNull(yield* a.busyForT3);
+        const crashed = yield* world.crashing(at, when, a.start({ image: "image:2" }));
+        assert.strictEqual(yield* a.supervise, "running");
+        yield* goesOn("another one");
+        assert.include([image, "image:2"], world.objects.get(NAME)!.record.image);
+        if (!crashed) assert.deepStrictEqual([world.restartedT3, world.objects.get(NAME)!.record.image], [["image:2"], "image:2"]);
+        assert.deepStrictEqual(yield* a.start({ onlyT3: true }), { continuedFrom: null, onlyT3: true });
+        assert.isUndefined(world.restartedT3.at(-1), "the one that it has");
+        yield* a.save;
+        yield* goesOn("the same one");
+        return crashed;
+      }),
+    ),
+  ).pipe(provide),
+);
+
+it.effect("a restart of only T3 Code waits for agents, and is one of the whole workspace if it has to be", () =>
+  Effect.gen(function* () {
+    const world = yield* makeWorld;
+    const a = world.machine("a");
+    yield* a.start({ create: { image } });
+    const epoch = () => world.objects.get(NAME)!.record.epoch;
+    world.setBusy(1);
+    for (const change of [{ onlyT3: true }, { image: "image:2" }])
+      assert.include((yield* Effect.flip(a.start(change))).message, 'demo is busy. 1 thread is at work ("Title 1"). Finish or stop that first. Or add --wait: this then happens as soon as no agent is busy. Or add --interrupt');
+    world.setAsking(1);
+    assert.include((yield* Effect.flip(a.start({ onlyT3: true, interrupt: true }))).message, "waits for your answer");
+    world.setAsking(0);
+    yield* a.start({ onlyT3: true, interrupt: true });
+    world.setBusy(0);
+    assert.deepStrictEqual([world.restartedT3, epoch()], [[undefined], 1]);
+    // Someone asks for all of it, something else changes too, the image has other variables, or the container is of an older version.
+    yield* a.start({ restart: true });
+    yield* a.start({ image: "image:2", devices: true });
+    yield* a.start({ image: "with:variables" });
+    world.setOld(true);
+    yield* a.start({ image: "image:3" });
+    world.setJobs(["convert"]);
+    assert.include((yield* Effect.flip(a.start({ onlyT3: true }))).message, "The job convert in demo is running.");
+    world.setJobs([]);
+    yield* a.start({ onlyT3: true });
+    assert.deepStrictEqual([world.restartedT3, epoch()], [[undefined], 6]);
+    // One that does not start stays the choice of the user: it can have changed the database already.
+    world.setOld(false);
+    assert.include((yield* Effect.flip(a.start({ image: "broken:1" }))).message, "could not restart T3 Code: it stopped during startup");
+    assert.strictEqual(world.objects.get(NAME)!.record.image, "broken:1");
+    assert.lengthOf(yield* a.running, 1);
+  }).pipe(Effect.scoped, provide),
 );
 
 it.effect("a job counts as work, and after it a restart or release that breaks off anywhere loses nothing", () =>

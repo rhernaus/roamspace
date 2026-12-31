@@ -13,11 +13,14 @@ import { type Save, shortId } from "./Saves.ts";
 type Trouble = { readonly message: string };
 
 export interface SavedPorts {
-  readonly workspaces: Pick<WorkspaceHost["Service"], "status" | "history" | "names" | "bring" | "erase" | "busy">;
+  readonly workspaces: Pick<WorkspaceHost["Service"], "status" | "history" | "names" | "bring" | "erase" | "busy" | "canRestartT3">;
   /** Makes a save that has all work until now, and waits for it. */
   readonly save: (name: string, note?: string) => Effect.Effect<SaveAnswer, Trouble>;
-  /** Restarts it as soon as no agent in it is busy, if it still runs since its start number `epoch`. */
-  readonly restart: (name: string, epoch: number) => Effect.Effect<void, Trouble>;
+  /**
+   * Restarts it, or only T3 Code in it, as soon as no agent in it is busy, if it still runs since its start number `epoch`. Says whether
+   * it is only T3 Code: not if all of it waits for a restart already.
+   */
+  readonly restart: (name: string, epoch: number, onlyT3: boolean) => Effect.Effect<boolean, Trouble>;
   /** Takes back the one that waits. */
   readonly cancel: (name: string, epoch: number) => Effect.Effect<Cancelled, Trouble>;
   /** A folder that the workspace can only read. So nothing in it decides where the service writes. */
@@ -83,10 +86,10 @@ export const answerSaved = Effect.fn("saved.answerSaved")(
     if (record?.state !== "active" || !owned) return yield* refuse("This workspace is not active here.");
 
     if (question.ask === "restart") {
-      yield* ports.restart(name, record.epoch);
-      yield* Effect.logInfo("An agent asks to restart its workspace, which waits until none is busy", { name });
-      const rest = yield* Effect.orElseSucceed(ports.workspaces.busy(name, question.thread), () => null).pipe(patiently);
-      return yield* reply({ state: "done", ...(rest === null ? {} : { text: rest.text }) });
+      const onlyT3 = yield* ports.restart(name, record.epoch, question.all !== true && (yield* ports.workspaces.canRestartT3(name)));
+      yield* Effect.logInfo(`An agent asks to restart ${onlyT3 ? "T3 Code in " : ""}its workspace, which waits until none is busy`, { name });
+      const rest = yield* Effect.orElseSucceed(ports.workspaces.busy(name, { but: question.thread, onlyT3 }), () => null).pipe(patiently);
+      return yield* reply({ state: "done", whole: !onlyT3, ...(rest === null ? {} : { text: rest.text }) });
     }
     if (question.ask === "cancel-restart") {
       const how = yield* ports.cancel(name, record.epoch);

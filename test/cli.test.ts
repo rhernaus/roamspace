@@ -633,7 +633,32 @@ it.live("--wait does it once no agent is busy, says what it waits for, and Ctrl-
       assert.isTrue(Option.isNone(yield* Effect.timeoutOption(run([...args, "--wait"]), "1 second")));
       assert.deepStrictEqual(did.filter((one) => one !== "prepare"), []);
     }
-    assert.include(yield* run(["restart", "demo", "--wait", "--interrupt"]), "refused: Use --wait or --interrupt, not both.");
+    for (const what of [["restart", "demo"], ["start", "demo", "--t3", "9.0.0"]])
+      assert.include(yield* run([...what, "--wait", "--interrupt"]), "refused: Use --wait or --interrupt, not both.");
+  }),
+);
+
+it.live("another T3 Code waits for agents, but not for a job if all but T3 Code goes on", () =>
+  Effect.gen(function* () {
+    for (const [args, onlyT3] of [[[], true], [[], false], [["--devices"], false]] as const) {
+      const did: string[] = [];
+      const hows: Array<object | undefined> = [];
+      const quiet = quietAfter(1, did);
+      stand.host = {
+        ...quiet,
+        status: () => Effect.succeed({ name: "demo", owned: true, container: "running", record: RECORD }),
+        busy: (_name: string, how?: object) => (hows.push(how), (quiet as { busy: () => Effect.Effect<unknown> }).busy()),
+        canRestartT3: (_name: string, image: string) => Effect.sync(() => (did.push(image), onlyT3)),
+        start: ({ image }: { image: string }) => Effect.sync(() => (did.push(`start ${image}`), { continuedFrom: null, ...(onlyT3 ? { onlyT3 } : {}) })),
+        devices: Effect.succeed({ flags: [], found: [], problems: [] }),
+      };
+      const shown = yield* run(["start", "demo", "--t3", "9.0.0", "--wait", ...args]);
+      assert.include(shown, "Waiting until no agent in demo is busy.");
+      assert.strictEqual(shown.includes("\n  Only T3 Code restarted, and all else in it went on."), onlyT3);
+      // The image is ready before it waits.
+      assert.deepStrictEqual(did, ["prepare", ...(args.length === 0 ? ["t3code:9.0.0"] : []), "start t3code:9.0.0"]);
+      assert.deepStrictEqual(hows, hows.map(() => ({ onlyT3 })));
+    }
   }),
 );
 

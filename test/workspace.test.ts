@@ -228,6 +228,7 @@ describe.skipIf(IMAGE === undefined || DISK === undefined)("a workspace", () => 
           }),
         erase: (directory) => Effect.promise(() => use((containers) => containers.erase(directory))),
         busy: () => Effect.succeed(null),
+        canRestartT3: () => Effect.die("not asked for"),
       },
       save: () => Effect.succeed({ until: Date.now(), problem: null, save: save.id }),
       restart: () => Effect.die("not asked for"),

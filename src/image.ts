@@ -29,6 +29,7 @@ import session from "../image/session.sh" with { type: "text" };
 import start from "../image/start.sh" with { type: "text" };
 import sudoers from "../image/sudoers" with { type: "text" };
 import systemctl from "../image/systemctl.sh" with { type: "text" };
+import t3 from "../image/t3.sh" with { type: "text" };
 import tailscale from "../image/tailscale.sh" with { type: "text" };
 import tint2rc from "../image/tint2rc" with { type: "text" };
 import upkeep from "../image/upkeep.sh" with { type: "text" };
@@ -74,6 +75,7 @@ export const RECIPE: Readonly<Record<string, string>> = {
   "start.sh": start,
   sudoers,
   "systemctl.sh": systemctl,
+  "t3.sh": t3,
   "tailscale.sh": tailscale,
   tint2rc,
   "upkeep.sh": upkeep,
@@ -94,6 +96,8 @@ const hash = (what: object) => NodeCrypto.createHash("sha256").update(JSON.strin
 
 /** Where a workspace has the programs of roamspace. It can only read them, so they work whatever an agent changes. */
 export const PROGRAMS = "/opt/roamspace";
+/** Where it has the folder with those of all versions on this machine. T3 Code can start again from another one than the rest: see image/t3.sh. */
+export const ALL_PROGRAMS = "/run/roamspace-programs";
 /** Beside those on this machine: the scripts for a container that is lent or rented. */
 export const FOR_AWAY = "scripts";
 /** Which file goes where. The Dockerfile says that, so there is no second list. */

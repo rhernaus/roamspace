@@ -216,7 +216,7 @@ const COPY_RETRY_MS = 60 * 60_000;
 interface Looked {
   readonly wrong: ReadonlyArray<Wrong>;
   /** The restart that waits: what `status` says here, with the titles of threads, and what the other machines hear. */
-  readonly waits: { readonly here: string; readonly there: string } | undefined;
+  readonly waits: { readonly here: string; readonly there: string; readonly onlyT3: boolean } | undefined;
   /** Someone took back the one of an update. */
   readonly isTakenBack: boolean;
 }
@@ -1868,7 +1868,11 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
     // Someone can have restarted it meanwhile.
     const restart = asked?.epoch === record?.epoch ? asked : undefined;
     const wrong = wrongWith(workspace, { ...(yield* problem(name)), restart: restart?.problem }, yield* Clock.currentTimeMillis);
-    const waits = restart !== undefined && isOpen(restart) ? { here: `${SAYS.waits}.${restart.waits === undefined ? "" : ` Now: ${restart.waits}`}`, there: waitsNow(restart.brief) } : undefined;
+    const onlyT3 = restart?.onlyT3 === true;
+    const waits =
+      restart !== undefined && isOpen(restart)
+        ? { here: `${waitsNow(undefined, onlyT3)}.${restart.waits === undefined ? "" : ` Now: ${restart.waits}`}`, there: waitsNow(restart.brief, onlyT3), onlyT3 }
+        : undefined;
     return { wrong, waits, isTakenBack: restart?.cancelled === true && restart.at !== undefined };
   });
   type Updating = Omit<NonNullable<Said["update"]>, "left" | "failed">;
@@ -1889,7 +1893,8 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
         : {
             update: {
               ...update,
-              left: looked.flatMap(({ about, waits }) => (waits === undefined ? [] : [about])),
+              // A restart of only T3 Code is never for an update.
+              left: looked.flatMap(({ about, waits }) => (waits === undefined || waits.onlyT3 ? [] : [about])),
               failed: looked.flatMap(({ about, wrong, isTakenBack }) => (isTakenBack || wrong.some(({ what }) => what === SAYS.restart) ? [about] : [])),
             },
           }),
@@ -1906,7 +1911,7 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
     if (!record || !(yield* workspaces.isOutdated(status))) return;
     const asked = yield* restartAsks.read(name);
     if (at !== undefined && asked?.at === at && asked.epoch === record.epoch) return;
-    yield* restartAsks.ask(name, record.epoch, "update", at).pipe(Effect.mapError(failed("")));
+    yield* restartAsks.ask(name, record.epoch, "update", { at }).pipe(Effect.mapError(failed("")));
   });
 
   /** Its answer has to say that it took the message. */
@@ -1958,7 +1963,8 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
       if (record === undefined) return yield* new WorkspaceSetupError({ detail: silence ?? "The storage does not answer." });
       if (!owned || record?.state !== "active") continue;
       if (isNew) yield* askRestart(workspaces, status);
-      const restart = yield* restartAsks.read(name);
+      const asked = yield* restartAsks.read(name);
+      const restart = asked?.onlyT3 === true ? undefined : asked;
       if (isNew && !isOpen(restart)) continue;
       const problem = restart?.cancelled === true ? TAKEN_BACK : restart?.problem;
       found.push({ name, isDone: restart === undefined, ...(restart?.waits === undefined ? {} : { waits: restart.waits }), ...(problem === undefined ? {} : { problem }) });
@@ -2453,7 +2459,7 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
           }
         }).pipe(Effect.ensuring(saveAsks.forget(name, id)));
       }),
-      restart: (name, epoch) => restartAsks.ask(name, epoch, "agent"),
+      restart: (name, epoch, onlyT3) => restartAsks.ask(name, epoch, "agent", { onlyT3 }),
       cancel: restartAsks.cancel,
       out: (name) => asks.folders(name).out,
     };

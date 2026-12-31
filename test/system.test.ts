@@ -522,6 +522,45 @@ it("gives Codex the current note at each start and in each round, and leaves wha
   assert.isTrue(fs.lstatSync(at(file)).isSymbolicLink());
 });
 
+it("T3 Code restarts apart from the rest, also after it ended by itself, and a stop waits for it", async () => {
+  const script = fs.readFileSync("image/start.sh", "utf8");
+  // Only this part of it: the rest starts the workspace.
+  const part = script.slice(script.indexOf("\nwhy='' SECONDS=0")).replace("/opt/roamspace/bin/start-workspace", at("again"));
+  write("again", `#!/bin/bash\necho "again: $*" >> "${home}/did"`, 0o755);
+  // It needs a moment to stop, as the real one does. Bash lets what runs in the background ignore the signals 2 and 3, also in what that starts.
+  const goesOn = `[ $((0x$(sed -n 's/^SigIgn:\\t//p' /proc/self/status) & 6)) = 0 ] || exit 9; trap 'sleep 0.3; echo stopped >> "${home}/did"; exit 3' TERM; echo up >> "${home}/did"; while :; do sleep 0.05; done`;
+  const did = () => (fs.existsSync(at("did")) ? fs.readFileSync(at("did"), "utf8").trim().split("\n") : []);
+  const during = async (t3: string, signals: ReadonlyArray<NodeJS.Signals> = [], after = part) => {
+    fs.rmSync(at("did"), { force: true });
+    program("t3", t3);
+    const child = spawn("bash", ["-c", `set -euo pipefail${after}`], { env: settings(), stdio: "inherit" });
+    const code = new Promise((resolve) => child.on("close", resolve));
+    if (signals.length > 0) while (!did().includes("up") && child.exitCode === null) await new Promise((resolve) => setTimeout(resolve, 20));
+    for (const signal of signals) child.kill(signal);
+    return [await code, ...did()];
+  };
+  assert.deepStrictEqual(await during(goesOn, ["SIGTERM"]), [3, "up", "stopped"]);
+  assert.deepStrictEqual(await during(goesOn, ["SIGHUP"]), [0, "up", "stopped", "again: again"]);
+  assert.deepStrictEqual(await during("exit 5"), [5], "within a minute, the service on the machine says what is wrong");
+  assert.include(part, "-ge 60");
+  assert.deepStrictEqual(await during("exit 5", [], part.replace("-ge 60", "-ge 0")), [0, "again: again"]);
+});
+
+it("T3 Code comes from the folder that the service names, or else from that of the workspace", () => {
+  const script = fs.readFileSync("image/t3.sh", "utf8").replaceAll("/run/", at("run/")).replaceAll("/opt/roamspace/", at("opt/"));
+  const [mine, other] = ["opt/t3/t3", "run/roamspace-programs/0123456789abcdef/t3/t3"];
+  for (const file of [mine, other]) write(file, '#!/bin/bash\necho "$0 $*"', 0o755);
+  const t3 = (told?: string) => {
+    if (told !== undefined) write("run/away/out/t3", told);
+    return spawnSync("bash", ["-c", script, "t3", "serve", "a b"], { encoding: "utf8" });
+  };
+  const from = (file: string) => ({ stdout: `${at(file)} serve a b\n`, stderr: "" });
+  assert.deepInclude(t3(), from(mine));
+  assert.deepInclude(t3("\n"), from(mine));
+  assert.deepInclude(t3("0123456789abcdef\n"), from(other));
+  assert.deepInclude(t3("fedcba9876543210\n"), from(mine));
+});
+
 it("tells the relay's reviewer nothing, and keeps the news for an agent", () => {
   health(`${minutesAgo(50)}\n\n`, 50);
   write("state/system-note", "Something is gone.");

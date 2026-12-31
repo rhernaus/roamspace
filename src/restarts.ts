@@ -54,6 +54,8 @@ const Restart = Schema.Struct({
   /** The number of its start when someone asked. With another one, it has restarted. */
   epoch: Schema.Int,
   by: Schema.Literals(["agent", "update"]),
+  /** Only T3 Code, and all else in the workspace goes on. */
+  onlyT3: Schema.optionalKey(Schema.Boolean),
   /** The update of all machines that asked for it. */
   at: Schema.optionalKey(Schema.Finite),
   /** What it waits for, and the same without the titles of threads. */
@@ -101,12 +103,15 @@ export const makeRestarts = (root: string) => {
     NodeFS.renameSync(`${file(name)}.next`, file(name));
   };
   return {
-    ask: (name: string, epoch: number, by: Restart["by"], at?: number) =>
+    /** If someone also asked for all of the workspace, that counts. */
+    ask: (name: string, epoch: number, by: Restart["by"], { at, onlyT3 = false }: { readonly at?: number | undefined; readonly onlyT3?: boolean } = {}) =>
       Effect.try({
         try: () => {
           const before = read(name);
           const same = before?.epoch === epoch ? before : undefined;
-          write(name, { ...same, epoch, by, at: at ?? same?.at, problem: undefined, cancelled: undefined });
+          const isOnly = onlyT3 && (!isOpen(same) || same?.onlyT3 === true);
+          write(name, { ...same, epoch, by, onlyT3: isOnly || undefined, at: at ?? same?.at, problem: undefined, cancelled: undefined });
+          return isOnly;
         },
         catch: (cause) => new Error(`Could not ask for a restart. ${(cause as Error).message}`),
       }),
@@ -128,11 +133,11 @@ export const makeRestarts = (root: string) => {
     carryOut: Effect.fn("restarts.carryOut")(function* (host: Pick<Host, "busy" | "status" | "prepare" | "start">, name: string, alone: <A, E>(act: Effect.Effect<A, E>) => Effect.Effect<A, E>) {
       const asked = read(name);
       if (asked === undefined) return;
-      const { epoch, by } = asked;
-      /** Not after a newer question, or once someone took it back. */
+      const { epoch, by, onlyT3 = false } = asked;
+      /** Not after a newer question, such as for all of the workspace, or once someone took it back. */
       const now = () => {
         const restart = read(name);
-        return restart?.epoch === epoch && restart.cancelled !== true ? restart : undefined;
+        return restart?.epoch === epoch && (restart.onlyT3 ?? false) === onlyT3 && restart.cancelled !== true ? restart : undefined;
       };
       /** Whether it still had to be carried out. */
       const change = (to: Change | null) =>
@@ -151,16 +156,16 @@ export const makeRestarts = (root: string) => {
       });
       const restart = Effect.gen(function* () {
         if ((yield* image) === undefined || !(yield* change({ begun: true }))) return;
-        yield* host.start({ name, restart: true });
-        yield* Effect.logInfo(by === "agent" ? "Workspace restarted, because an agent in it asked for that" : "Workspace restarted after an update", { name });
+        yield* host.start(onlyT3 ? { name, onlyT3 } : { name, restart: true });
+        yield* Effect.logInfo(`${onlyT3 ? "T3 Code" : "Workspace"} restarted${by === "agent" ? ", because an agent in it asked for that" : " after an update"}`, { name });
       });
       yield* Effect.gen(function* () {
         const first = yield* image;
         // It can take minutes. Then nobody waits for that once it is quiet.
         if (first !== undefined) {
-          yield* alone(host.prepare(first));
+          if (!onlyT3) yield* alone(host.prepare(first));
           // One that someone took back has nothing to wait for.
-          const busy = (one: string) => Effect.suspend(() => (now() === undefined ? Effect.succeed(null) : host.busy(one)));
+          const busy = (one: string) => Effect.suspend(() => (now() === undefined ? Effect.succeed(null) : host.busy(one, { onlyT3 })));
           yield* whenQuiet({ busy }, name, alone(restart), ({ text, brief }) => change({ waits: text, brief, begun: undefined }));
         }
         yield* change(null);

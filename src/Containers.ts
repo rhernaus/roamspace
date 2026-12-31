@@ -12,7 +12,7 @@ import * as Schema from "effect/Schema";
 import packageJson from "../package.json" with { type: "json" };
 import { ASKS, type Asks, RESTORED } from "./asks.ts";
 import { staysInside } from "./Contents.ts";
-import { FOR_AWAY, HELPER_IMAGE, HELPER_RECIPE, localImage, NEWEST, PROGRAMS, programsFor, RECIPE, SCRIPTS } from "./image.ts";
+import { ALL_PROGRAMS, FOR_AWAY, HELPER_IMAGE, HELPER_RECIPE, localImage, NEWEST, PROGRAMS, programsFor, RECIPE, SCRIPTS } from "./image.ts";
 import * as ProcessRunner from "./ProcessRunner.ts";
 import { stepOrLog } from "./steps.ts";
 import * as T3 from "./t3.ts";
@@ -133,6 +133,13 @@ export class WorkspaceContainers extends Context.Service<
     readonly adopt: (from: string, state: string) => Effect.Effect<void, ContainerError>;
     /** Returns once T3 inside serves requests. Docker comes after that, with `attachDocker`. */
     readonly launch: (spec: ContainerSpec) => Effect.Effect<void, ContainerError>;
+    /**
+     * Whether T3 Code in it can start again while all else goes on: the same one, or the one of `image` after `prepare`. Not in a
+     * container of 0.27.0 or older, which ends with T3 Code, and not if that image has other variables.
+     */
+    readonly canRestartT3: (id: string, image?: string) => Effect.Effect<boolean, ContainerError>;
+    /** Does that, and returns once it serves requests. */
+    readonly restartT3: (spec: Pick<ContainerSpec, "id" | "name" | "directory">, image?: string) => Effect.Effect<void, ContainerError>;
     /** What a workspace with `devices` gets on this machine. */
     readonly devices: Effect.Effect<Devices, ContainerError>;
     /** Starts the Docker helper of a running workspace, unless it runs. Never waits for it. Fails with why it stopped. */
@@ -214,7 +221,7 @@ export interface ContainerOptions {
 const containerName = (id: string) => `roamspace-${id}`;
 const helperName = (id: string) => `${containerName(id)}-docker`;
 /** Of all that `launch` and `attachDocker` give the engine, so that nobody changes that without a look at `NEEDS`. test/tidy.test.ts says what goes here. */
-export const OPTIONS = "2ab879043d";
+export const OPTIONS = "05167e7a6a";
 /**
  * What a container has to be made with for this version to work in it. Each has the number that it was made with as a label. One without
  * the label is of 0.27.0 or older. With another number, a workspace has to restart, and keeps its older scripts until then. So only raise it
@@ -705,6 +712,45 @@ const make = Effect.fn("WorkspaceContainers.make")(function* (options: Container
     return { flags, found: [...found], problems };
   });
 
+  /** T3 Code writes it once it is ready. A crash, a restore or the one before leaves an older one, so this deletes it. */
+  const forgetRuntime = Effect.fn("WorkspaceContainers.forgetRuntime")(function* (operation: string, directory: string) {
+    const state = path.join(directory, "state");
+    const runtime = path.join(state, ...T3.RUNTIME);
+    if (!staysInside(state, runtime))
+      return yield* new ContainerError({ operation, detail: `a link in ${state} leads out of the workspace, where T3 Code keeps its data` });
+    yield* fs.remove(runtime, { force: true }).pipe(Effect.mapError((cause) => new ContainerError({ operation, detail: cause.message, cause })));
+    return runtime;
+  });
+  const untilReady = Effect.fn("WorkspaceContainers.untilReady")(function* (operation: string, id: string, runtime: string) {
+    for (let attempt = 0; attempt < UNTIL_READY; attempt += 1) {
+      if (yield* fs.exists(runtime).pipe(Effect.orElseSucceed(() => false))) return;
+      if (attempt % 8 === 7 && (yield* status(id)) !== "running") {
+        const log = yield* logOf(containerName(id));
+        yield* Effect.ignore(removeOne(id, "workspace"));
+        return yield* new ContainerError({ operation, detail: `it stopped during startup. ${log.replaceAll("\n", " ")}` });
+      }
+      yield* Effect.sleep("250 millis");
+    }
+    return yield* new ContainerError({ operation, detail: "T3 Code inside it was not ready in time" });
+  });
+
+  const canRestartT3 = Effect.fn("WorkspaceContainers.canRestartT3")(function* (id: string, image?: string) {
+    const format = `{{index .Config.Labels "${NEEDS_LABEL}"}} {{range .Mounts}}{{if eq .Destination "${PROGRAMS}"}}{{.Source}}{{end}}{{end}}`;
+    const [, needs, mounted] = /^(\d+) (.*)$/u.exec(yield* call("look at the workspace's container", ["inspect", "--format", format, containerName(id)])) ?? [];
+    if (needs === undefined || image === undefined) return needs !== undefined;
+    const env = (folder: string) => Effect.option(fs.readFileString(path.join(folder, "env")));
+    const [now, next] = [yield* env(mounted!), yield* env(programsOf(image))];
+    return now._tag === "Some" && next._tag === "Some" && now.value === next.value;
+  });
+  const restartT3: WorkspaceContainers["Service"]["restartT3"] = Effect.fn("WorkspaceContainers.restartT3")(function* ({ id, name, directory }, image) {
+    const operation = "restart T3 Code";
+    const runtime = yield* forgetRuntime(operation, directory);
+    if (image !== undefined) yield* options.asks.tell(name, "t3", path.basename(programsOf(image)));
+    // See image/start.sh.
+    yield* call(operation, ["kill", "--signal=HUP", containerName(id)]);
+    yield* untilReady(operation, id, runtime);
+  });
+
   const launch = Effect.fn("WorkspaceContainers.launch")(function* (spec: ContainerSpec) {
     yield* stop(spec.id);
     yield* canRun;
@@ -713,25 +759,17 @@ const make = Effect.fn("WorkspaceContainers.make")(function* (options: Container
     const programs = programsOf(spec.image);
     const groups = [...(yield* rights), ...(yield* inSlice)];
     const extra = spec.devices === true ? yield* devices : undefined;
-    // Written again once this start is ready. A crash or a restore leaves an older one.
     const state = path.join(spec.directory, "state");
-    const runtime = path.join(state, ...T3.RUNTIME);
-    if (!staysInside(state, runtime))
-      return yield* new ContainerError({
-        operation: "start the workspace",
-        detail: `a link in ${state} leads out of the workspace, where T3 Code keeps its data`,
-      });
-    yield* fs
-      .remove(runtime, { force: true })
-      .pipe(
-        Effect.mapError(
-          (cause) =>
-            new ContainerError({ operation: "start the workspace", detail: cause.message, cause }),
-        ),
-      );
+    const runtime = yield* forgetRuntime("start the workspace", spec.directory);
+    // All users in the workspace go through it. Nothing in it is secret.
+    yield* fs.makeDirectory(options.programsDir, { recursive: true }).pipe(
+      Effect.andThen(fs.chmod(options.programsDir, 0o755)),
+      Effect.mapError((cause) => new ContainerError({ operation: "start the workspace", detail: cause.message, cause })),
+    );
     yield* options.asks.prepare(spec.name);
     yield* options.asks.tell(spec.name, "version", packageJson.version);
     yield* options.asks.tell(spec.name, "docker", spec.docker ? "starting" : "off");
+    yield* options.asks.tell(spec.name, "t3", "");
     const asks = options.asks.folders(spec.name);
     yield* erase(path.join(asks.out, RESTORED));
     // Created first: that can take a while, and a created container does not run.
@@ -775,6 +813,7 @@ const make = Effect.fn("WorkspaceContainers.make")(function* (options: Container
             // On the disk of this machine, because agents put large files there.
             `${spec.tmp}:/tmp`,
             `${programs}:${PROGRAMS}:ro`,
+            `${options.programsDir}:${ALL_PROGRAMS}:ro`,
             // `away` asks the service here. It can only read the answers.
             `${asks.in}:${ASKS}/in`,
             `${asks.out}:${ASKS}/out:ro`,
@@ -800,22 +839,7 @@ const make = Effect.fn("WorkspaceContainers.make")(function* (options: Container
             ),
           ),
         );
-    for (let attempt = 0; attempt < UNTIL_READY; attempt += 1) {
-      if (yield* fs.exists(runtime).pipe(Effect.orElseSucceed(() => false))) return;
-      if (attempt % 8 === 7 && (yield* status(spec.id)) !== "running") {
-        const log = yield* logOf(containerName(spec.id));
-        yield* Effect.ignore(removeOne(spec.id, "workspace"));
-        return yield* new ContainerError({
-          operation: "start the workspace",
-          detail: `it stopped during startup. ${log.replaceAll("\n", " ")}`,
-        });
-      }
-      yield* Effect.sleep("250 millis");
-    }
-    return yield* new ContainerError({
-      operation: "start the workspace",
-      detail: "T3 Code inside it was not ready in time",
-    });
+    yield* untilReady("start the workspace", spec.id, runtime);
   });
 
   /** Podman copies an image for this user on first use. Not while a workspace waits to start. */
@@ -915,10 +939,13 @@ const make = Effect.fn("WorkspaceContainers.make")(function* (options: Container
         // The engine refuses that for one that a lent container uses. A later look gets it.
         if (!stays.has(tag) && (yield* Effect.result(call("delete an old image", ["rmi", tag], "30 minutes")))._tag === "Success") gone.push(tag);
     }
-    // A workspace that was not restarted since an update still has the programs of an older image.
+    // A workspace that was not restarted since an update still has the programs of an older image, and T3 Code can come from another folder.
     const names = (yield* call("list containers", ["ps", "-a", "--filter", "label=roamspace", "--format", "{{.Names}}"])).split("\n").filter((name) => name !== "");
-    const mounts = names.length === 0 ? "" : yield* call("look at its containers", ["inspect", "--format", "{{range .Mounts}}{{println .Source}}{{end}}", ...names]);
-    const used = new Set([...mounts.split("\n").map((source) => path.basename(source)), ...[...stays].map((tag) => programsFor(tag, NEEDS))]);
+    const mounts = names.length === 0 ? "" : yield* call("look at its containers", ["inspect", "--format", "{{range .Mounts}}{{println .Destination .Source}}{{end}}", ...names]);
+    const used = new Set([...stays].map((tag) => programsFor(tag, NEEDS)));
+    for (const [, at, source = ""] of mounts.matchAll(/^(\S+) (.+)$/gmu))
+      if (at === PROGRAMS) used.add(path.basename(source));
+      else if (at === `${ASKS}/out`) used.add((yield* Effect.orElseSucceed(fs.readFileString(path.join(source, "t3")), () => "")).trim());
     for (const entry of yield* Effect.orElseSucceed(fs.readDirectory(options.programsDir), (): Array<string> => []))
       // Another name is of one that is being made.
       if (/^[0-9a-f]{16}$/u.test(entry) && !used.has(entry)) yield* erase(path.join(options.programsDir, entry));
@@ -1091,6 +1118,8 @@ const make = Effect.fn("WorkspaceContainers.make")(function* (options: Container
     refresh,
     prepareDocker,
     launch,
+    canRestartT3,
+    restartT3,
     devices,
     attachDocker,
     forgetDocker,
