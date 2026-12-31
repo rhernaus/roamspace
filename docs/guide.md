@@ -15,7 +15,7 @@
 
 ![Three steps: roamspace setup, roamspace create, and roamspace connect.](images/setup.svg)
 
-**You need** Linux x64 with Podman and `crun`, `btrfs-progs`, a systemd user session, `libatomic1`, and 15 GB of free disk beside what
+**You need** Linux x64 with Podman 4.3 or newer and `crun`, `btrfs-progs`, a systemd user session, `libatomic1`, and 15 GB of free disk beside what
 your workspaces take. **`roamspace doctor` says what is missing,** with the command for it. The first start builds the workspace image of
 about 4.5 GB, which takes several minutes. A machine that only [lends](#run-commands-on-other-machines) needs no btrfs, and can have
 Docker instead.
@@ -1021,6 +1021,9 @@ workspace, use [`--old-copies`](#make-room-on-a-machine).
 
 ## Remove roamspace
 
+**Does this machine keep the storage?** Then this deletes the saves of all your workspaces, on all machines. To keep them, first
+[move the storage](#move-the-storage). An S3 bucket is not touched.
+
 **This also deletes the workspaces on this machine and its copy of the save key.** So first copy that key, end what you
 rented, and run `roamspace release` for each workspace here. That saves it, and `roamspace list` shows any problem.
 
@@ -1028,11 +1031,10 @@ If you made [a file or disk with btrfs](#a-disk-with-btrfs) for them, first unmo
 run `sudo rm -f /etc/udev/rules.d/60-roamspace.rules`.
 Otherwise, first run `podman unshare rm -rf ~/.roamspace/workspaces`, because its files belong to several users.
 
+If this machine kept the storage, also first run `systemctl --user disable --now roamspace-storage` and
+`sudo tailscale serve --https=8443 off`, and remove `~/.config/systemd/user/roamspace-storage.service`.
+
 ```sh
 systemctl --user disable --now roamspace
 rm -r ~/.roamspace ~/.local/bin/roamspace ~/.config/systemd/user/roamspace.{service,slice}
 ```
-
-**Does this machine keep the storage?** Then this also deletes the saves of all your workspaces, so first
-[move it](#move-the-storage). Also run `systemctl --user disable --now roamspace-storage` and
-`sudo tailscale serve --https=8443 off`, and remove `~/.config/systemd/user/roamspace-storage.service`. An S3 bucket is not touched.
