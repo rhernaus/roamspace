@@ -1558,7 +1558,7 @@ const make = Effect.fn("WorkspaceHost.make")(function* (options: {
 
   const isOutdated: WorkspaceHost["Service"]["isOutdated"] = Effect.fn("WorkspaceHost.isOutdated")(function* ({ name, record, owned }) {
     const lease = owned && record?.state === "active" ? yield* readLease(name) : undefined;
-    return lease !== undefined && (yield* containers.isOutdated(lease.id, record!.image));
+    return lease !== undefined && (yield* containers.isOutdated(lease.id));
   });
 
   const localNames = Effect.gen(function* () {
