@@ -505,7 +505,7 @@ rented machine by itself.
 | **Your own work goes first** | Your programs keep about half of the CPUs or more. If you do nothing there, the containers get all |
 | **Memory** | A container gets at most half, and at most what is free when it starts. Together, they can want more than there is. If it runs out, the system normally ends programs in the containers first, and `away` says that the command was killed |
 | **Not lent** | While it is overloaded, has less than 3 GB of free memory, or less than 20 GB of free disk |
-| **It ends** | For agents: after an hour without a command, and after 12 hours at the latest. They can also end it with `away --stop my-server`, and then `away` gets none by itself for 12 hours. For your own `burst`: [as if rented](#rent-a-machine). For both, also if less than 5 GB of disk is free |
+| **It ends** | For agents: after 12 hours. Until then it stays ready, also if nothing runs there. They can end it earlier with `away --stop my-server`, and then `away` gets none by itself for 12 hours. For your own `burst`: [as if rented](#rent-a-machine). For both, also if less than 5 GB of disk is free |
 | **They must reach each other** | Through Tailscale, or an address that you name with `--address` |
 
 All machines need the same roamspace version. `roamspace status` shows who uses a machine. Lending costs about 300,000
