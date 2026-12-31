@@ -50,6 +50,8 @@ let review: (input: string) => Effect.Effect<string, { readonly message: string 
 /** What was said in each thread. */
 let threads: Record<string, ReadonlyArray<Said>>;
 let running: string | undefined;
+/** The next look at whether the workspace runs waits for this. */
+let held: Promise<void> | undefined;
 /** How long the bucket takes to read and to write. */
 let slow = 0;
 /** Whether it goes down at the next write. */
@@ -75,14 +77,20 @@ const bucketPorts: RelayPorts["objects"] = {
     ),
   remove: (key) => reach(() => void objects.delete(key)),
 };
-const makeService = (waitMs = 20_000, tellAfterMs = 20_000) =>
+const makeService = (waitMs = 20_000, tellAfterMs = 20_000, lineMs = waitMs) =>
   makeRelay({
     root,
     machine: "dev",
     waitMs,
     tellAfterMs,
+    lineMs,
     objects: bucketPorts,
-    workspace: () => (down ? startOf({ record: undefined, owned: false }) : Effect.succeed(running)),
+    workspace: () => {
+      const wait = held;
+      held = undefined;
+      const look = Effect.suspend(() => (down ? startOf({ record: undefined, owned: false }) : Effect.succeed(running)));
+      return wait === undefined ? look : Effect.andThen(Effect.promise(() => wait), look);
+    },
     review: (_, input) => review(input),
     chat: (_, thread) => (threads[thread] ? Effect.succeed(threads[thread]) : Effect.fail({ message: "no such thread" })),
   });
@@ -109,7 +117,7 @@ beforeEach(() => {
   objects.clear();
   seen.length = 0;
   [down, cut] = [false, false];
-  running = "w1";
+  [running, held] = ["w1", undefined];
   [slow, breaks] = [0, false];
   review = () => Effect.succeed(LOW);
   threads = { one: [{ at: 0, from: "user", text: "find out why the disk is full" }] };
@@ -121,9 +129,10 @@ beforeEach(() => {
 
 const base64 = (text: string) => Buffer.from(text).toString("base64");
 /** Without the program in the workspace. Gives the last answer. */
-const answer = async (question: { why?: string; command?: string; thread?: string; step?: string }) => {
+const answer = async (question: { why?: string; command?: string; thread?: string | undefined; step?: string }) => {
   let last: Answer | undefined;
-  await Effect.runPromise(relay.answer("demo", { thread: "one", ...question }, (one) => Effect.sync(() => void (last = one))));
+  const { thread, ...asked } = { thread: "one", ...question };
+  await Effect.runPromise(relay.answer("demo", { ...asked, ...(thread === undefined ? {} : { thread }) }, (one) => Effect.sync(() => void (last = one))));
   return last!;
 };
 
@@ -173,7 +182,7 @@ it("starts only for a workspace that runs here, and keeps the code out of what o
   const { secret } = keysOf(code);
   assert.isFalse(JSON.stringify(await Effect.runPromise(relay.history("demo"))).includes(secret));
   assert.match((await answer({ command: "id", why: "x" })).text!, /The user is not there yet\. They first paste the line/u);
-  assert.match((await answer({})).text!, /Nothing was asked/u);
+  assert.match((await answer({})).text!, /asked nothing in this session/u);
   assert.match((await Effect.runPromise(relay.about("demo")))!, /they still have to type the code/u);
 
   // Another workspace that got the same name later.
@@ -400,25 +409,74 @@ it("needs approval for what the user may have refused when nobody could read it"
   assert.isTrue(await isAsked());
 });
 
-it("does not send a command that was checked before the user decided about another one", async () => {
+it("checks a command only once the user decided about the one before, so that the reviewer hears of that", async () => {
+  relay = makeService(100, 20_000, 60_000);
+  await start();
+  const keys = greet();
+  const heard: Array<{ command: string; earlier: ReadonlyArray<{ command: string; decision: string }> }> = [];
+  const finish: Array<() => void> = [];
+  review = (input) =>
+    Effect.promise(() => new Promise<string>((resolve) => (heard.push(JSON.parse(input)), finish.push(() => resolve(LOW)))));
+  const first = answer({ command: "echo one", why: "x" });
+  await until(() => heard.length === 1, () => "the first is not being checked");
+  // The first is written down while the second looks whether it can go.
+  let go = () => {};
+  held = new Promise((resolve) => (go = resolve));
+  const second = answer({ command: "echo two", why: "x", thread: "two" });
+  await until(() => held === undefined, () => "the second does not look");
+  finish[0]!();
+  // Its thread does not look for the answer anymore.
+  assert.match((await first).text!, /No answer yet/u);
+  go();
+  await sleep(3000);
+  assert.strictEqual(heard.length, 1);
+  objects.set(`relay/${keys.id}/out`, answerOf(keys, 1, "refused\nnot now"));
+  await until(() => heard.length === 2, () => "the second is not being checked");
+  assert.deepStrictEqual(heard[1]!.earlier.map(({ command, decision }) => [command, decision]), [["echo one", "refused"]]);
+  finish[1]!();
+  await second;
+  assert.isTrue(messageOf(`relay/${keys.id}/in`)!.startsWith("2 "));
+  assert.match((await answer({})).text!, /`echo one`: The user refused this/u);
+});
+
+it("a thread only gets the answers to its own commands, and hears that another one is first", async () => {
   relay = makeService(100);
-  for (const decided of ["refused\n", "ran 0 auto\n"]) {
-    await start();
-    const keys = greet();
-    // Both are being checked before either is sent, and the second until the user decided about the first.
-    const checked: Array<() => void> = [];
-    review = () => Effect.promise(() => new Promise<void>((resolve) => checked.push(resolve))).pipe(Effect.as(LOW));
-    const both = [1, 2].map(() => answer({ command: "systemctl restart shop", why: "x" }));
-    await until(() => checked.length === 2, () => "not both are being checked");
-    checked[0]!();
-    await Promise.race(both);
-    objects.set(`relay/${keys.id}/out`, answerOf(keys, 1, decided));
-    await answer({});
-    checked[1]!();
-    assert.strictEqual((await Promise.all(both)).filter(({ text }) => /Another command was asked .* was not sent/u.test(text!)).length, 1);
-    assert.isTrue(messageOf(`relay/${keys.id}/in`)!.startsWith("1 "));
-    assert.strictEqual((await Effect.runPromise(relay.history("demo")))!.steps.length, 1);
-  }
+  const two = (question: { command?: string; why?: string }) => answer({ ...question, thread: "two" });
+  await start();
+  const keys = greet();
+  await answer({ command: "echo one", why: "x" });
+  const { state, text, again } = await two({ command: "echo two", why: "x" });
+  assert.deepStrictEqual([state, again], ["refused", true]);
+  assert.match(text!, /^Another thread uses the relay now, .* yours was not sent/u);
+  assert.match((await two({})).text!, /^This thread asked nothing in this session/u);
+  // Its own is something else: then it can wait.
+  const own = await answer({ command: "echo more", why: "x" });
+  assert.match(own.text!, /^Your last command has no answer yet, .* `away --relay --wait`/u);
+  assert.isUndefined(own.again);
+  objects.set(`relay/${keys.id}/out`, answerOf(keys, 1, "ran 0\none"));
+  assert.match((await two({ command: "echo two", why: "x" })).text!, /^No answer yet/u);
+  objects.set(`relay/${keys.id}/out`, answerOf(keys, 2, "ran 0\ntwo"));
+  assert.strictEqual((await two({})).relay!.output, base64("two"));
+  // Also if nobody looked for it before the next command.
+  assert.strictEqual((await answer({})).relay!.output, base64("one"));
+  // An `away` from before the update does not say which thread waits.
+  assert.strictEqual((await answer({ thread: undefined })).relay!.output, base64("two"));
+  await start();
+  assert.strictEqual((await two({})).relay!.output, base64("two"));
+  assert.match((await answer({})).text!, /^This thread asked nothing in this session\. .* ask the user whether it ran/u);
+});
+
+it("a thread still gets the answer to what it asked before the update", async () => {
+  relay = makeService(100);
+  await start();
+  const keys = greet();
+  await answer({ command: "id", why: "x" });
+  const file = path.join(session().folder, "1.asked.json");
+  const { thread, ...older } = JSON.parse(fs.readFileSync(file, "utf8"));
+  assert.strictEqual(thread, "one");
+  fs.writeFileSync(file, JSON.stringify(older));
+  objects.set(`relay/${keys.id}/out`, answerOf(keys, 1, "ran 0\nyes"));
+  assert.strictEqual((await answer({})).relay!.output, base64("yes"));
 });
 
 it("never gives the answer to a command of a newer session", async () => {
@@ -739,7 +797,7 @@ it("a new workspace of the same name hears nothing of the one before", async () 
   objects.set(`relay/${keys.id}/out`, answerOf(keys, 1, "ran 0\nsecret"));
   running = "w2 1";
   assert.isUndefined((await start()).unknown);
-  assert.match((await answer({})).text!, /^Nothing was asked in this session/u);
+  assert.match((await answer({})).text!, /^This thread asked nothing in this session/u);
 });
 
 it("does not send a command again after the workspace restarted", async () => {
@@ -1715,6 +1773,30 @@ describe.skipIf(process.platform !== "linux")("with the other machine", () => {
       ['echo ${a:-"b"} "$(look)"', "look"],
     ] as const)
       assert.strictEqual(await styles(command, what), "", command);
+  });
+
+  it("two threads each get their own output, one after the other", async () => {
+    relay = makeService(700);
+    threads.two = threads.one!;
+    const as = (thread: string, ...args: string[]) => {
+      env.T3CODE_THREAD_ID = thread;
+      return away(...args);
+    };
+    const first = await as("one", "--why", "x", "echo first");
+    assert.match(first.said, /No answer yet/u);
+    // It does not see that of the other, and is not sent to it.
+    const { code, out, said } = await as("two", "--why", "y", "echo second");
+    assert.deepStrictEqual([code, out], [75, ""]);
+    assert.match(said, /Another thread uses the relay now/u);
+    assert.match((await as("two", "--wait")).said, /This thread asked nothing in this session/u);
+    // With more time, it goes by itself once the other is done, which nobody looks for now.
+    const second = as("two", "--minutes", "1", "--why", "y", "echo second");
+    await sleep(3000);
+    for (const [text, key] of [...RUN, ...RUN]) await press(text, key);
+    assert.deepStrictEqual([(await second).code, (await second).out], [0, "second\n"]);
+    const late = await as("one", "--wait");
+    assert.deepStrictEqual([late.code, late.out], [0, "first\n"]);
+    assert.include(late.said, "this is the answer to: echo first");
   });
 
   it("waits as long as the agent wants, for its own command", async () => {

@@ -41,10 +41,13 @@ const Ask = Schema.Struct({
   ),
   /** Only one that has more CPUs left than this. */
   above: Schema.optionalKey(Schema.Int),
-  /** For `relay`. Without `command`, it waits on for the answer to the last one. */
+  /** For `relay`. Without `command`, it waits on for the answer to the last one of `thread`. */
   why: Schema.optionalKey(Schema.String.check(Schema.isPattern(/^(?=.*\S).{1,500}$/su))),
   command: Schema.optionalKey(Command),
-  /** The thread of T3 Code that it is for. What the user wrote there says what they want, and what they approved. */
+  /**
+   * The thread of T3 Code that it is for. What the user wrote there says what they want, and what they approved.
+   * An older `away` leaves it out when it only waits for an answer.
+   */
   thread: Schema.optionalKey(Schema.String.check(Schema.isPattern(THREAD_ID))),
   /** Waits on for this command, as an earlier answer named it. */
   step: Schema.optionalKey(Schema.String.check(Schema.isPattern(/^[0-9a-f]{16}\/[1-9]\d{0,5}$/u))),
@@ -77,6 +80,8 @@ export interface Answer {
     /** The user has to hear that this needs their approval, so nobody waits before they do. */
     readonly tellUser: boolean;
   };
+  /** With `refused`: nothing was sent, because another thread was first. The same question can be asked again. */
+  readonly again?: boolean;
   readonly saved?: { readonly until: number; readonly save?: string; readonly note?: string };
   /** `id` is the folder in `RESTORED`, and `name` what is in it. Empty for `paths`: then it has the folders of the save itself. */
   readonly restored?: {

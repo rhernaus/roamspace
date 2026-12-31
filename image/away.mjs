@@ -79,10 +79,12 @@ If there is none, or packages change, install them there with: away <install com
                  They read all of it on a small screen. So put what belongs together in one short command, and keep what it
                  prints short, such as with \`tail -n 20\`.
                  Such as: away --relay --why "see which disk is full" 'df -h'
+                 All threads share it, for one command at a time. If another thread is first, yours waits up to 40 seconds,
+                 or longer with --minutes. If it still was not sent, this says so: then send it again
   --minutes <n>  wait so long for the answer, from 1 to 60, if your own tool lets a command run that long. Without it,
                  this waits for a minute and a half
-  --wait         wait on for the answer to the last one, or see it again. The exit code is that of the command, or
-                 75 if there is no answer`;
+  --wait         wait on for the answer to the last one of this thread, or see it again. The exit code is that of the
+                 command, or 75 if there is no answer`;
 
 /** Where the service on the owner's machine answers questions. */
 const ASKS = process.env.AWAY_ASKS ?? "/run/away";
@@ -216,7 +218,7 @@ const parseRelay = ([flag, ...rest]) => {
   }
   const { wait, why, minutes } = given;
   const patience = patienceOf(minutes);
-  if (wait && why === undefined && rest.length === 0) return { patience };
+  if (wait && why === undefined && rest.length === 0) return { patience, question: THREAD && { thread: THREAD } };
   if (wait || !why || rest.length !== 1) throw new Failure(USAGE);
   const command = rest[0].replace(/\n+$/u, "");
   // Only what the user sees exactly as it is.
@@ -518,11 +520,13 @@ const relay = async ({ patience, question }) => {
   const once = async (asked) => {
     const read = await ask({ ask: "relay", ...asked });
     for (const end = Date.now() + RELAY_MS; ; await sleep(300)) {
-      const { state, text, waits, relay: result } = read();
+      const { state, text, waits, again, relay: result } = read();
       if (state === "done" && result) return { result };
       if (state !== "working") {
         // The user has to hear about it first. Whoever waits for that says nothing.
-        if (waits && !waits.tellUser && Date.now() < until) return { waits };
+        if (waits && !waits.tellUser && Date.now() < until) return { next: { step: waits.step } };
+        // Another thread was first.
+        if (again && Date.now() < until) return { next: asked };
         throw new Failure(text ?? "that did not work.");
       }
       if (text && text !== told) say(text);
@@ -531,13 +535,13 @@ const relay = async ({ patience, question }) => {
     }
   };
   for (let asked = question ?? {}; ; ) {
-    const { result, waits } = await once(asked);
+    const { result, next } = await once(asked);
     if (result) {
-      if (question === undefined) say(`this is the answer to: ${result.command}`);
+      if (question?.command === undefined) say(`this is the answer to: ${result.command}`);
       await new Promise((resolve) => process.stdout.write(Buffer.from(result.output, "base64"), resolve));
       return result.code === 0 ? 0 : conclude("ended", { at: "on the user's machine", code: result.code });
     }
-    asked = { step: waits.step };
+    asked = next;
   }
 };
 
