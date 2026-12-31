@@ -912,7 +912,7 @@ workspace-secret stripe -- stripe customers list
 
 - **It is in no file of your project,** no `.env`, no save and no chat. What the command prints goes through a filter that hides it. A bad package that
   searches your files does not find it.
-- **To replace it,** `roamspace secret change stripe`. That is once, for all workspaces that have it.
+- **To replace it,** `roamspace secret change stripe`, or `roamspace secret change cloud --file key.json` for a file. That is once, for all workspaces that have it.
 - **It does not stop an agent that was misled:** a command can send the key somewhere else. So make a key that can do little, such as a restricted key of
   Stripe, or a token for one repository.
 - **`gh`, `glab`, `aws` and `gcloud`** can also sign in by themselves, on the screen of the agent. For AWS and Google Cloud, that is better: those

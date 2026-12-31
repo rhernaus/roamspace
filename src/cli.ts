@@ -1685,6 +1685,7 @@ const secretChangeCommand = Command.make("change", { ...homeFlag, name: secretNa
           const whose = Option.isNone(flags.for) ? known.for : yield* machine.whose(listOf(flags.for.value));
           if (whose.length === 0) return yield* usage(`Name at least one workspace. To end it for all: roamspace secret remove ${flags.name}`);
           const isNew = Option.isSome(flags.file) || (Option.isNone(flags.env) && Option.isNone(flags.for));
+          if (known.file && isNew && Option.isNone(flags.file)) return yield* usage(`${flags.name} is a file. Name the new one: roamspace secret change ${flags.name} --file <file>`);
           const value = isNew ? yield* askValue(flags.file, `What goes in ${known.env}`) : known.value;
           if (value === "") return yield* usage("Nothing changed, because it is empty.");
           const next: Value = { ...known, value, for: whose, env: Option.getOrElse(flags.env, () => known.env), file: isNew ? Option.isSome(flags.file) : known.file };
