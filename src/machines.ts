@@ -134,6 +134,7 @@ export const whereIs = ({ name, record, owned, container }: WorkspaceStatus) =>
                 ? `here (${container}), with ${describeImage(record.image)}`
                 : `on ${record.machine}, with ${describeImage(record.image)}`;
 
+const DAY_MS = 24 * 60 * 60_000;
 const howLong = (ms: number) => {
   const minutes = Math.floor(ms / 60_000);
   return minutes < 120 ? `${minutes} minutes` : minutes < 48 * 60 ? `${Math.floor(minutes / 60)} hours` : `${Math.floor(minutes / 1440)} days`;
@@ -186,7 +187,10 @@ export const hear = ({ here, all, workspaces, lenders, keeper, now }: {
     others: recent.flatMap(([machine, { problems }]) =>
       problems.flatMap(({ about, what }) => (shown.has(about) ? [] : [{ about, line: `${about}: ${what}. ${moreOn(machine)}` }])),
     ),
-    silence: silent.map((name) => `Nothing was heard of ${name} for ${howLong(now - said.get(name)!.at)}. Is it on?`),
+    silence: silent.map((name) => {
+      const ms = now - said.get(name)!.at;
+      return `Nothing was heard of ${name} for ${howLong(ms)}. Is it on?${ms < DAY_MS ? "" : ` If you do not use it anymore: roamspace machine remove ${name}`}`;
+    }),
     versions:
       versions.size < 2 ? [] : [`Versions of roamspace: ${[...versions].map(([version, which]) => `${version} on ${which.map(([name]) => name).join(", ")}`).join("; ")}`],
     /** The end of `status`. */

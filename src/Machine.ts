@@ -79,7 +79,7 @@ import {
   storageOf,
   withNewKey,
 } from "./ownStorage.ts";
-import { ASKED_WITHIN_MS, FORGET_MS, type Heard, type Lender, makeOwn, makePool, OWN } from "./pool.ts";
+import { ASKED_WITHIN_MS, type Heard, type Lender, makeOwn, makePool, OWN } from "./pool.ts";
 import { CLOUDS, forAgents } from "./providers.ts";
 import { type Access, bootScript, enter, imagesOnly, sshFiles } from "./rented.ts";
 import { answerSaved, patient, type SavedPorts } from "./saved.ts";
@@ -1804,8 +1804,8 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
   });
   const lenders: WorkspaceMachine["Service"]["lenders"] = Effect.gen(function* () {
     const known = yield* Effect.orElseSucceed(poolOf(yield* built).read, () => ({ lenders: {} as Record<string, Lender> }));
-    const now = yield* Clock.currentTimeMillis;
-    const all = Object.entries(known.lenders).filter(([, { at }]) => now - at < FORGET_MS);
+    // Also one that is off for days: `status` has to say that. One that stops lending takes itself out.
+    const all = Object.entries(known.lenders);
     const here = NodeOS.hostname();
     return (yield* lending) === undefined || all.some(([name]) => name === here) ? all : [...all, [here, undefined]];
   });

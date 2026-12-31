@@ -345,8 +345,15 @@ it.live("status knows the problems on all machines, and never says that all is w
     saying(objects, { "office-pc": { minutes: 60 * 72, problems: [["lab", SAYS.docker]] }, "attic-pc": {}, "my-server": {} });
     // What it said last can be over.
     const silent = yield* status("lab");
-    assert.match(silent, /\nNothing was heard of office-pc for 3 days\. Is it on\?$/u);
+    assert.match(silent, /\nNothing was heard of office-pc for 3 days\. Is it on\? If you do not use it anymore: roamspace machine remove office-pc$/u);
     assert.notInclude(silent, "problem");
+
+    // One that only lends, and is off for days.
+    const { lenders } = JSON.parse(objects.get("/b/p/lenders.json")!);
+    objects.set("/b/p/lenders.json", JSON.stringify({ lenders: { ...lenders, "my-server": { ...lenders["my-server"], at: Date.now() - 72 * 3_600_000 } } }));
+    saying(objects, { "office-pc": {}, "attic-pc": {}, "my-server": { minutes: 60 * 72 } });
+    const off = yield* status();
+    assert.include(off, "\nNothing was heard of my-server for 3 days. Is it on? If you do not use it anymore: roamspace machine remove my-server\n✗ Not all is well. Look above at: my-server.\n");
   }),
 );
 

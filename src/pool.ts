@@ -60,7 +60,7 @@ export type Pool = typeof Pool.Type;
 
 /** A lender writes every minute. After this, it is off, or cannot reach the bucket. */
 export const SILENT_MS = 4 * 60_000;
-/** After this, a machine that does not lend anymore is not worth mentioning. */
+/** After this, one that is off is not worth offering to an agent. */
 export const FORGET_MS = 24 * 60 * 60_000;
 /** Without an answer to the question for a container, it can still have got through. Not after this. A lender tries for five minutes. */
 export const ASKED_WITHIN_MS = 6 * 60_000;
