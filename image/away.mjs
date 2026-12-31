@@ -372,10 +372,10 @@ const loadThere = async (machine) => {
 };
 
 const print = (text) => console.log(text);
-/** What the service knows, or why it does not say so. */
-const askStatus = async () => {
+/** What the service knows, or why it does not say so. With `brief`, without sizes and prices: it can wait long for those. */
+const askStatus = async (brief) => {
   try {
-    const { state, text, status } = (await ask({ ask: "status" }))();
+    const { state, text, status } = (await ask({ ask: "status", ...(brief && { brief }) }))();
     if (state !== "done") return { trouble: text ?? "the service could not answer.", status: {} };
     return { status };
   } catch (error) {
@@ -389,7 +389,7 @@ const silent = ({ cloud, problem }) => `${cloud} cannot be used now${problem ? `
 
 const showStatus = async () => {
   const { overloaded, share, ...load } = loadHere();
-  const { trouble, status } = await askStatus();
+  const { trouble, status } = await askStatus(true);
   const { machine = "here", used = [], closed, own = [], relay: relayed, total, providers = [] } = status;
   let open = [];
   try {
@@ -438,11 +438,10 @@ const showStatus = async () => {
     return 0;
   }
   const mayRent = providers.filter(({ month }) => month !== undefined);
-  const answering = mayRent.filter(({ currency }) => currency !== undefined);
-  const budget = (total ? [total] : answering).map((one) => `${one.cloud === undefined ? "" : `${one.cloud} `}${shareOf(one)}`).join(", ");
+  const budget = (total ? [total] : mayRent).map((one) => `${one.cloud === undefined ? "" : `${one.cloud} `}${shareOf(one)}`).join(", ");
   const more = "Sizes and prices: away --rent";
-  if (closed !== null) print([closed, ...(providers.some(({ offers }) => offers.length > 0) ? [more] : [])].join(" "));
-  else print([`You can rent one. Left this month: ${budget}.`, ...mayRent.filter((one) => !answering.includes(one)).map(silent), more].join(" "));
+  if (closed !== null) print([closed, ...(providers.length > 0 ? [more] : [])].join(" "));
+  else print(`You can rent one. Left this month: ${budget}. ${more}`);
   return 0;
 };
 
@@ -546,7 +545,7 @@ const rent = async ({ size, hours, another }) => {
     return 0;
   }
   // The service forgets who asked when it restarts, and then also ends what was not ready.
-  const { status } = (await ask({ ask: "status" }))();
+  const { status } = (await ask({ ask: "status", brief: true }))();
   if (status && !status.used.some(({ label }) => label === size || label.startsWith(`rented-${size}`)))
     throw new Failure("the machine did not get ready, and is gone. Try again.");
   say("this takes longer than usual. You can go on, and use it when `away --status` says that it is ready.");

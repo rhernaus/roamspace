@@ -293,10 +293,12 @@ export const answerAsk = Effect.fn("agents.answerAsk")(function* (
     const coming = getting().filter((one) => !one.another);
     const rentals = yield* all;
     const relay = yield* ports.relay(name);
+    // Agents only rent from providers with their prices in this currency.
+    const unasked: Offers = { currency: CAP_CURRENCY, left: null, offers: [] };
     const markets = yield* Effect.forEach(
       known,
       ({ cloud, budget }) =>
-        Effect.map(marketOf(cloud, STATUS_WITHIN), (market) => {
+        Effect.map(question.brief === true ? Effect.succeed(unasked) : marketOf(cloud, STATUS_WITHIN), (market) => {
           const policy = budget.policies.find((entry) => entry.workspace === workspace);
           const offers = market?.offers ?? [];
           const about: { cloud: string; currency?: string; note?: string | null; problem?: string } =
