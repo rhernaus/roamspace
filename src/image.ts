@@ -10,6 +10,7 @@ import chrome from "../image/chrome.desktop" with { type: "text" };
 import docker from "../image/docker.sh" with { type: "text" };
 import doctor from "../image/doctor.sh" with { type: "text" };
 import dockerfile from "../image/Dockerfile" with { type: "text" };
+import fill from "../image/fill.mjs" with { type: "text" };
 import gitconfig from "../image/gitconfig" with { type: "text" };
 import health from "../image/health.sh" with { type: "text" };
 import hooks from "../image/hooks" with { type: "text" };
@@ -26,6 +27,7 @@ import saves from "../image/saves.mjs" with { type: "text" };
 import screen from "../image/screen.html" with { type: "text" };
 import screens from "../image/screens.py" with { type: "text" };
 import session from "../image/session.sh" with { type: "text" };
+import signIn from "../image/sign-in.js" with { type: "text" };
 import start from "../image/start.sh" with { type: "text" };
 import sudoers from "../image/sudoers" with { type: "text" };
 import systemctl from "../image/systemctl.sh" with { type: "text" };
@@ -56,6 +58,7 @@ export const RECIPE: Readonly<Record<string, string>> = {
   "chrome.desktop": chrome,
   "docker.sh": docker,
   "doctor.sh": doctor,
+  "fill.mjs": fill,
   gitconfig,
   "health.sh": health,
   hooks,
@@ -72,6 +75,7 @@ export const RECIPE: Readonly<Record<string, string>> = {
   "screen.html": screen,
   "screens.py": screens,
   "session.sh": session,
+  "sign-in.js": signIn,
   "start.sh": start,
   sudoers,
   "systemctl.sh": systemctl,

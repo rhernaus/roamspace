@@ -26,10 +26,20 @@ const NOTE = /^(?=.*\S)[^\p{C}\p{Zl}\p{Zp}]{1,200}$/u;
 /** The owner has to see exactly what it is, so nothing in it can hide or move something on a screen. */
 const Command = Schema.String.check(Schema.isPattern(/^(?=\s*\S)[\n\x20-\x7e]{1,16000}$/u));
 
+const Login = Schema.optionalKey(Schema.String.check(Schema.isMaxLength(4000)));
 const Ask = Schema.Struct({
   at: Schema.Finite,
   /** `borrow` is for a free machine of the owner. It never rents. `overview` is what `roamspace status` says in a workspace, and `update` is its `roamspace update --all`. `restart` names the thread that asks, whose turn ends. */
-  ask: Schema.Literals(["status", "rent", "borrow", "stop", "relay", "save", "saves", "missing", "restore", "restored", "restart", "cancel-restart", "overview", "update"]),
+  ask: Schema.Literals(["status", "rent", "borrow", "stop", "relay", "save", "saves", "missing", "restore", "restored", "restart", "cancel-restart", "overview", "update", "sign-in", "secret-list", "secret-add", "secret-change"]),
+  /** For `sign-in`: the number of the screen of the agent. */
+  screen: Schema.optionalKey(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 99 }))),
+  /** For `sign-in` and the next ones: the name of a login. */
+  secret: Schema.optionalKey(Schema.String.check(Schema.isPattern(/^[a-z0-9](?:[a-z0-9-]{0,38}[a-z0-9])?$/u))),
+  /** For `secret-add`: where it is filled in, and if the user approves that each time. */
+  site: Schema.optionalKey(Schema.String.check(Schema.isMaxLength(2000))),
+  approve: Schema.optionalKey(Schema.Boolean),
+  /** What the user typed on a card. This file is gone within a second or two, and never was on the disk of the workspace. */
+  login: Schema.optionalKey(Schema.Struct({ user: Login, password: Login, code: Login, account: Login })),
   /** For `restart`: the whole workspace, and not only T3 Code. */
   all: Schema.optionalKey(Schema.Boolean),
   /** For `update`: then also restart all workspaces. */

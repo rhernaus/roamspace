@@ -5,7 +5,8 @@ import { programsFor, RECIPE, SCRIPTS, SYSTEM } from "../src/image.ts";
 
 it("each file goes to /opt/roamspace, or makes a new image", () => {
   assert.deepStrictEqual(Object.keys(SYSTEM), ["Dockerfile", "gitconfig", "known_hosts", "sudoers", "tint2rc"]);
-  assert.lengthOf(Object.keys(SCRIPTS), Object.keys(RECIPE).length - Object.keys(SYSTEM).length);
+  // `saves.mjs` goes to two places.
+  assert.lengthOf(Object.keys(SCRIPTS), Object.keys(RECIPE).length - Object.keys(SYSTEM).length + 1);
   const of = (name: string) => ({ ...SCRIPTS[name], text: undefined });
   assert.deepStrictEqual(of("bin/away"), { text: undefined, mode: 0o755 });
   assert.deepStrictEqual(of("docs/guide.md"), { text: undefined, mode: 0o644 });

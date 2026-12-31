@@ -347,6 +347,13 @@ Agents are root in the container, and nothing on your machine:
 - **OpenCode has one server with tools for all its sessions** in a folder. It says with each call which session asks, so each still
   gets a screen of its own. [A plugin](https://github.com/rhernaus/roamspace/blob/main/image/opencode.js), linked in `/etc/opencode/plugins`, gives OpenCode these tools, the note
   for agents and the news. It also says when a session stops, so that its screen begins to wait.
+- **A saved login** is in one object in the storage, `secrets.json`, which is encrypted as a whole with a key made from the save key. So only your
+  machines can read it. From a card, it first is in files of the workspace, which `workspace-sign-in` deletes once the login is saved.
+- **To sign in,** the service asks a small extension in the browser on that screen which site is in front. The agent does not say that. If the login is
+  for that site, the extension gets it on its standard input, looks once more if the page is still the same, and fills it in. Codes are made on the machine.
+- **The extension comes at the first sign-in,** with a policy of Chrome in `/etc/opt/chrome`, also in a browser that is open. Chrome then says that it is
+  managed by your organization, and does not offer to keep passwords itself: each program in the workspace could read those. It talks over a
+  socket, because Tailscale would pass on a port.
 - **The main screen** is a page of the same service, with a password of its own. It gets the passwords of all others, so whoever has its
   address can open all of them.
 - **The page to watch it** has [noVNC](https://novnc.com), and comes from the same service, on port 5910. It passes
@@ -384,7 +391,7 @@ Agents are root in the container, and nothing on your machine:
 | Who | Can | Cannot |
 | --- | --- | --- |
 | **A machine that you add** | Read, change and delete every workspace: it has the bucket's keys and the save key | Nothing is out of its reach |
-| **An agent in a workspace** | Use its agent sign-in, the network, and machines that lend. Get files of its own workspace back from saves. Send any project of the workspace to a provider, if you rented a machine or gave it a budget | Get the bucket's keys, the save key or the provider's key |
+| **An agent in a workspace** | Sign in with the logins that you saved for it, and use those accounts. Use its agent sign-in, the network, and machines that lend. Get files of its own workspace back from saves. Send any project of the workspace to a provider, if you rented a machine or gave it a budget | Get the bucket's keys, the save key, the provider's key, or, once it is saved, what codes are made from |
 | **A container on a machine that lends** | Run any command, and use that machine's network | See that machine's own files, or reach other containers directly |
 | **A rented machine and its provider** | See the projects sent there, with their Git history, and what commands print | Open your saves, or get your sign-ins |
 | **An agent, with `roamspace relay`** | Ask for commands on the machine where you started it. They have all the rights of your account there. [What you asked for can run by itself](#commands-where-only-you-can-log-in), if you chose that | Run anything else without your approval, or see output that you keep |

@@ -1,0 +1,157 @@
+/**
+ * The logins that the owner saved for agents. One object in the bucket for all machines, which is encrypted as a whole: also names and
+ * sites are nobody's business there. It is never a file in a workspace, so it is not in saves either. A login only goes to the
+ * extension that fills it in (image/fill), and no command or answer has its password.
+ */
+import * as NodeCrypto from "node:crypto";
+
+import * as Effect from "effect/Effect";
+import * as Schema from "effect/Schema";
+
+import { makeShared, type SharedRecords } from "./shared.ts";
+
+/** A new workspace with an old name is another one. */
+const Whose = Schema.Struct({ name: Schema.NonEmptyString, workspace: Schema.NonEmptyString });
+
+const Login = Schema.Struct({
+  kind: Schema.Literal("login"),
+  name: Schema.NonEmptyString,
+  /** Hosts, such as `github.com`. Those below it fit too. */
+  sites: Schema.Array(Schema.NonEmptyString),
+  user: Schema.String,
+  password: Schema.NonEmptyString,
+  /** What an app makes codes from, in base32. */
+  code: Schema.optionalKey(Schema.NonEmptyString),
+  /** A third field that some sites have, such as AWS. */
+  account: Schema.optionalKey(Schema.NonEmptyString),
+  /** The user approves each time. */
+  ask: Schema.Boolean,
+  for: Schema.Array(Whose),
+  /** In milliseconds since 1970. */
+  used: Schema.optionalKey(Schema.Finite),
+});
+export type Login = typeof Login.Type;
+const Store = Schema.Struct({ secrets: Schema.Array(Login) });
+
+export class SecretsError extends Schema.TaggedError<SecretsError>()("SecretsError", {
+  detail: Schema.String,
+  /** The answer is no. Otherwise it is not known whether the change was made. */
+  refused: Schema.Boolean,
+  cause: Schema.optional(Schema.Defect()),
+}) {
+  override get message(): string {
+    return this.detail;
+  }
+}
+const refuse = (detail: string) => new SecretsError({ detail, refused: true });
+
+/** So that nobody can put something here that the same key encrypted for another purpose. */
+const PURPOSE = Buffer.from("roamspace secrets 1");
+const keyFrom = (saveKey: string) => NodeCrypto.createHmac("sha256", saveKey.trim()).update("secrets").digest();
+
+export const seal = (saveKey: string, text: string) => {
+  const nonce = NodeCrypto.randomBytes(12);
+  const cipher = NodeCrypto.createCipheriv("aes-256-gcm", keyFrom(saveKey), nonce).setAAD(PURPOSE);
+  const sealed = Buffer.concat([cipher.update(text, "utf8"), cipher.final()]);
+  return JSON.stringify({ sealed: Buffer.concat([nonce, cipher.getAuthTag(), sealed]).toString("base64") });
+};
+/** Undefined if it was made with another key, or changed since. */
+export const unseal = (saveKey: string, text: string): string | undefined => {
+  try {
+    const all = Buffer.from(JSON.parse(text).sealed, "base64");
+    const decipher = NodeCrypto.createDecipheriv("aes-256-gcm", keyFrom(saveKey), all.subarray(0, 12), { authTagLength: 16 });
+    decipher.setAAD(PURPOSE).setAuthTag(all.subarray(12, 28));
+    return decipher.update(all.subarray(28), undefined, "utf8") + decipher.final("utf8");
+  } catch {
+    return undefined;
+  }
+};
+
+/** The host of what someone typed or copied, such as `https://github.com/login`. Undefined if it is none. */
+export const siteFrom = (text: string): string | undefined => {
+  try {
+    const { protocol, hostname, port } = new URL(/^[a-z]+:\/\//iu.test(text.trim()) ? text.trim() : `https://${text.trim()}`);
+    // Not an address of numbers, and not a whole ending such as `com`.
+    return protocol === "https:" && port === "" && /^(?=.*[a-z])[a-z0-9-]+(?:\.[a-z0-9-]+)+$/u.test(hostname) ? hostname : undefined;
+  } catch {
+    return undefined;
+  }
+};
+/** `origin` is what the browser says, such as `https://gist.github.com`. */
+export const fits = (origin: string, { sites }: Pick<Login, "sites">) => {
+  const host = siteFrom(origin);
+  return host !== undefined && sites.some((site) => host === site || host.endsWith(`.${site}`));
+};
+
+const BASE32 = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
+/** The secret from what a site shows beside its QR code, or from the address in that code. Undefined if codes cannot be made from it. */
+export const codeSecretFrom = (text: string): string | undefined => {
+  let secret = text;
+  if (/^otpauth:/iu.test(text.trim())) {
+    try {
+      const { host, searchParams } = new URL(text.trim());
+      // Others are rare, and would give codes that never work.
+      if (host !== "totp" || !["SHA1", null].includes(searchParams.get("algorithm")) || !["6", null].includes(searchParams.get("digits")) || !["30", null].includes(searchParams.get("period"))) return undefined;
+      secret = searchParams.get("secret") ?? "";
+    } catch {
+      return undefined;
+    }
+  }
+  secret = secret.replace(/[\s-]/gu, "").replace(/=+$/u, "").toUpperCase();
+  return /^[A-Z2-7]{16,}$/u.test(secret) ? secret : undefined;
+};
+/** RFC 6238, as every app for codes. */
+export const codeAt = (secret: string, now: number): string => {
+  const bits = [...secret].map((sign) => BASE32.indexOf(sign).toString(2).padStart(5, "0")).join("");
+  const key = Buffer.from(bits.match(/.{8}/gu)!.map((byte) => Number.parseInt(byte, 2)));
+  const count = Buffer.alloc(8);
+  count.writeBigUInt64BE(BigInt(Math.floor(now / 30_000)));
+  const hash = NodeCrypto.createHmac("sha1", key).update(count).digest();
+  return String((hash.readUInt32BE(hash.at(-1)! & 15) & 0x7fffffff) % 1_000_000).padStart(6, "0");
+};
+
+const isSame = (one: Login, other: Login) => JSON.stringify(one) === JSON.stringify(other);
+/** In the order of the schema, so that two can be compared. */
+const tidy = (login: Login) => Schema.decodeUnknownSync(Login)(login);
+
+export const makeSecrets = (records: SharedRecords, saveKey: string) => {
+  const store = makeShared({
+    records: {
+      // What cannot be opened is no JSON, so nobody writes over it.
+      readShared: (key) => Effect.map(records.readShared(key), (stored) => stored && { ...stored, text: unseal(saveKey, stored.text) ?? "" }),
+      writeShared: (key, text, etag) => records.writeShared(key, seal(saveKey, text), etag),
+    },
+    key: "secrets",
+    what: "list of secrets",
+    schema: Store,
+    empty: { secrets: [] },
+    failed: (detail, refused, cause) => new SecretsError({ detail, refused, cause }),
+  });
+  const list = Effect.map(store.read, ({ secrets }) => secrets);
+  const unknown = (name: string) => refuse(`There is no secret ${name}. See \`roamspace secret list\`.`);
+  return {
+    list,
+    /** Those that agents in this workspace may use. */
+    of: (workspace: string) => Effect.map(list, (all) => all.filter((one) => one.for.some((whose) => whose.workspace === workspace))),
+    add: (given: Login) => {
+      const login = tidy(given);
+      return store.change((value) => {
+        const known = value.secrets.find(({ name }) => name === login.name);
+        if (known === undefined) return Effect.succeed({ secrets: [...value.secrets, login].sort((a, b) => a.name.localeCompare(b.name)) });
+        // An earlier try got through.
+        return isSame(known, login) ? Effect.succeed(value) : Effect.fail(refuse(`There is a secret ${login.name} already. Use \`roamspace secret change ${login.name}\`, or choose another name.`));
+      });
+    },
+    change: (name: string, next: (login: Login) => Login) =>
+      store.change((value) => {
+        const known = value.secrets.find((one) => one.name === name);
+        if (known === undefined) return Effect.fail(unknown(name));
+        const changed = tidy(next(known));
+        return Effect.succeed(isSame(known, changed) ? value : { secrets: value.secrets.map((one) => (one === known ? changed : one)) });
+      }),
+    /** The same if it is gone already: an earlier try can have got through. */
+    remove: (name: string) =>
+      store.change((value) => Effect.succeed(value.secrets.some((one) => one.name === name) ? { secrets: value.secrets.filter((one) => one.name !== name) } : value)),
+  };
+};
+export type Secrets = ReturnType<typeof makeSecrets>;

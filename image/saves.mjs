@@ -1,6 +1,6 @@
 #!/opt/roamspace/lib/node
 // `workspace-save`, `workspace-restore` and `workspace-restart`: an agent makes a save, gets a file or folder back from one, or
-// restarts its workspace. And `roamspace`, for if the user asks whether all is well, or wants the newest version.
+// restarts its workspace. `workspace-sign-in`, to use a login that the user saved. And `roamspace`, for if the user asks whether all is well, or wants the newest version.
 //
 // Only the service on the owner's machine can read and make saves. It puts what this asks for in a folder that the
 // workspace can only read, and this copies it from there. So nothing in a workspace decides where the service writes.
@@ -22,7 +22,7 @@ const SILENT_MS = Number(process.env.SAVES_SILENT_MS ?? 45_000);
 const TELL_MS = 60_000;
 const NOT_DONE = 75;
 const called = path.basename(process.argv[1]);
-const [isSave, isRestart, isRoamspace] = ["workspace-save", "workspace-restart", "roamspace"].map((name) => called.startsWith(name));
+const [isSave, isRestart, isSignIn, isRoamspace] = ["workspace-save", "workspace-restart", "workspace-sign-in", "roamspace"].map((name) => called.startsWith(name));
 const USAGE = isRoamspace
   ? `Usage: roamspace status
        roamspace update --all [--restart]
@@ -33,6 +33,27 @@ update   gives all machines of the user the newest roamspace, and with --restart
          no agent in it is busy. It needs their yes in this chat, and says how to ask for that
 
 All other commands of roamspace run on the user's machine itself, and not in a workspace.`
+  : isSignIn
+  ? `Usage: workspace-sign-in [<name>]
+       workspace-sign-in --list
+       workspace-sign-in --save <name> --site <website> --user <file> --password <file> [--code <file>] [--account <text>] [--ask]
+       workspace-sign-in --change <name> [--user <file>] [--password <file>] [--code <file>]
+
+Fills in a login that the user saved, on the page that is in front in the browser on your screen, and sends it. You do not see the
+password, and nobody can read it back. Run it again if the next page asks for more, such as a code. With a name, it takes that login.
+
+  --list            the logins for this workspace
+  --save <name>     saves one for the next time. Ask the user for it on one card, and never in the chat: \`request_secret\` with
+                    \`delivery: "file"\`, a label that names the website, and three fields: user (User name or email address, with
+                    \`secret: false\`), password (Password), and code (Secret for codes, with \`optional: true\`: the text beside the QR code
+                    of an app for codes, and not a code of six digits). Give the files of that card to this. It deletes them once
+                    the login is saved
+  --site <website>  where it is filled in, and nowhere else, such as github.com. Sites below it are fine too
+  --account <text>  for a site with a third field, such as the account ID or alias of AWS
+  --ask             the user approves each sign-in, on a card. Use it if they want that
+  --change <name>   saves another password, user name or secret for codes, from a card like that
+
+The user can let other workspaces use a login, and remove it, on a machine: \`roamspace secret\``
   : isRestart
   ? `Usage: workspace-restart [--all | --cancel]
 
@@ -199,6 +220,33 @@ const restart = async (args) => {
   console.log("To take it back before that: workspace-restart --cancel");
 };
 
+/** What the user typed on a card is in files, so that it is in no command and no chat. */
+const signIn = async (args) => {
+  const [text, is] = [{ type: "string" }, { type: "boolean" }];
+  let given;
+  try {
+    given = parseArgs({ args, allowPositionals: true, options: { list: is, save: text, change: text, site: text, user: text, password: text, code: text, account: text, ask: is } });
+  } catch (error) {
+    throw new Failure(`${error.message}\n\n${USAGE}`);
+  }
+  const { positionals, values: { list, save, change, site, ask: approve, account, ...files } } = given;
+  const name = save ?? change ?? positionals[0];
+  if (name !== undefined && !/^[a-z0-9](?:[a-z0-9-]{0,38}[a-z0-9])?$/u.test(name)) throw new Failure("Use 1 to 40 lowercase letters, digits and dashes for the name.");
+  const isBare = !site && !approve && !account && Object.keys(files).length === 0;
+  if (list && isBare && name === undefined) return console.log((await ask({ ask: "secret-list" }, "Still looking.")).text);
+  if (!list && isBare && positionals.length < 2 && save === undefined && change === undefined) {
+    const thread = process.env.T3CODE_THREAD_ID;
+    const screen = Number(/^:1(\d\d)(?:\.0)?$/u.exec(process.env.DISPLAY ?? "")?.[1]);
+    return console.log((await ask({ ask: "sign-in", ...(name && { secret: name }), ...(screen && { screen }), ...(thread && { thread }) }, "Still busy.")).text);
+  }
+  const isWhole = save === undefined ? change !== undefined && !site && !approve && !account && Object.keys(files).length > 0 : change === undefined && site && files.password;
+  if (list || positionals.length > 0 || !isWhole) throw new Failure(USAGE);
+  const login = Object.fromEntries(Object.entries(files).map(([field, file]) => [field, fs.readFileSync(file, "utf8").replace(/[\r\n]+$/u, "")]).filter(([, value]) => value !== ""));
+  const { text: said } = await ask({ ask: save === undefined ? "secret-change" : "secret-add", secret: name, login: { ...login, ...(account && { account }) }, ...(site && { site }), ...(approve && { approve }) }, "Still busy.");
+  for (const file of Object.values(files)) fs.rmSync(file, { force: true });
+  console.log(said);
+};
+
 const roamspace = async (args) => {
   if (args.length === 0) throw new Failure(USAGE);
   if (args[0] === "update") {
@@ -341,13 +389,13 @@ const restore = async (args) => {
 
 // The files of a system belong to root and to other users.
 const root = ["-n", "SAVES_ROOT=1", process.execPath, ...process.argv.slice(1)];
-if (!isSave && !isRestart && !isRoamspace && process.getuid() !== 0 && process.env.SAVES_ROOT === undefined && spawnSync("sudo", ["-n", "true"]).status === 0)
+if (!isSave && !isRestart && !isSignIn && !isRoamspace && process.getuid() !== 0 && process.env.SAVES_ROOT === undefined && spawnSync("sudo", ["-n", "true"]).status === 0)
   process.exit(spawnSync("sudo", root, { stdio: "inherit" }).status ?? NOT_DONE);
 
 try {
   const args = process.argv.slice(2);
   if (args.includes("--help") || args.includes("-h")) console.log(USAGE);
-  else await (isRoamspace ? roamspace : isRestart ? restart : isSave ? save : restore)(args);
+  else await (isRoamspace ? roamspace : isRestart ? restart : isSignIn ? signIn : isSave ? save : restore)(args);
 } catch (error) {
   // Such as a folder in the path that is a file now.
   if (!(error instanceof Failure) && error.code === undefined) throw error;

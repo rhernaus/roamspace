@@ -14,6 +14,14 @@ declare module "*/away.mjs" {
   const text: string;
   export default text;
 }
+declare module "*/fill.mjs" {
+  const text: string;
+  export default text;
+}
+declare module "*/sign-in.js" {
+  const text: string;
+  export default text;
+}
 declare module "*/saves.mjs" {
   const text: string;
   export default text;

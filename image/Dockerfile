@@ -118,12 +118,14 @@ COPY --chmod=755 lent.sh /opt/roamspace/bin/start-lent
 COPY --chmod=755 tailscale.sh /opt/roamspace/bin/tailscale
 COPY --chmod=755 away.mjs /opt/roamspace/bin/away
 COPY --chmod=755 saves.mjs /opt/roamspace/bin/workspace-save
+# The same program. Not a link, because an update brings no links to the workspaces that run.
+COPY --chmod=755 saves.mjs /opt/roamspace/bin/workspace-sign-in
 COPY --chmod=755 screens.py /opt/roamspace/bin/screens
 COPY --chmod=755 doctor.sh /opt/roamspace/bin/workspace-doctor
 COPY --chmod=755 docker.sh /opt/roamspace/bin/docker
 COPY --chmod=755 apt.sh /opt/roamspace/bin/apt-get
 COPY --chmod=755 systemctl.sh /opt/roamspace/bin/systemctl
-COPY screen.html main.html /opt/roamspace/share/
+COPY screen.html main.html sign-in.js /opt/roamspace/share/
 COPY chrome.desktop /opt/roamspace/share/applications/google-chrome.desktop
 COPY mimeapps.list /opt/roamspace/share/applications/
 COPY agents.md hooks opencode.js profile.sh /opt/roamspace/lib/
@@ -134,6 +136,7 @@ COPY --chmod=755 health.sh /opt/roamspace/lib/health
 COPY --chmod=755 news.sh /opt/roamspace/lib/news
 COPY --chmod=755 load.sh /opt/roamspace/lib/load
 COPY --chmod=755 as-root.sh /opt/roamspace/lib/as-root
+COPY --chmod=755 fill.mjs /opt/roamspace/lib/fill
 COPY --chmod=755 session.sh /opt/roamspace/lib/session
 COPY --chmod=440 sudoers /etc/sudoers.d/roamspace
 # Links, so that a workspace gets the newest ones too. Claude Code reads the note besides the user's own file, and start.sh

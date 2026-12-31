@@ -787,8 +787,9 @@ def serve() -> None:
 
 ABOUT = """You have a private screen, with its own mouse, keyboard and browser. It starts when you first use one of these
 tools. Use it for programs with a window, and for every website where the user signs in or wants to watch. Its browser keeps the
-sign-ins for all agents, and T3 Code's preview (`preview_*`) has other ones. Does a site ask for a password or a code? Ask the user
-for it with `request_secret` and `delivery: "file"`, and give type_text that file. Only for the rest, such as a passkey, they have to
+sign-ins for all agents, and T3 Code's preview (`preview_*`) has other ones. Does a site ask for a password or a code? Run
+`workspace-sign-in` in your shell: it fills in the login that the user saved. If there is none, ask them for it with `request_secret` and
+`delivery: "file"`, and give type_text that file, or save it for the next time: `workspace-sign-in --help`. Only for the rest, such as a passkey, they have to
 take control. For your own tests of a web page, a headless browser is faster, such as `google-chrome --headless`. When you end your
 turn, the screen and its programs stay for up to 30 minutes, so the user can go on there, and your next use of a tool gives it back to you.
 Before you start on it, show it to the user: screen_info says how. They can take control of that tab, as its status says. Then wait until they give it back."""

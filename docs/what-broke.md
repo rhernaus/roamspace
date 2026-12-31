@@ -172,6 +172,7 @@ and [remove roamspace](guide.md#remove-roamspace). Then do step 2, and erase its
 | What | Where |
 | --- | --- |
 | Sign-ins and API keys of your agents | At their provider. Then `roamspace setup --login agents.env` on each machine, and `roamspace restart demo --wait` for each workspace that runs there. Or sign in again in the workspace |
+| All that `roamspace secret list` shows, also for other workspaces | At each website. Then `roamspace secret change shop` |
 | All other sign-ins in its workspaces, such as GitHub and websites | At each of them |
 | Devices of T3 Code | **Settings → Sharing & access** |
 | Its SSH key | Take it out of `~/.ssh/authorized_keys` on your other machines |

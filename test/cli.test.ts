@@ -40,6 +40,7 @@ const { SERVER_VERSION } = await import("../src/ownStorage.ts");
 const { CLOUDS } = await import("../src/providers.ts");
 const { makeSaveNow } = await import("../src/saveNow.ts");
 const { RESTIC_VERSION } = await import("../src/Saves.ts");
+const { unseal } = await import("../src/secrets.ts");
 
 const before = { path: process.env.PATH, home: process.env.HOME, execPath: process.execPath, argv: process.argv };
 let root = "";
@@ -112,6 +113,26 @@ const pressing = (key?: string) =>
         const queue = yield* Queue.unbounded<Terminal.UserInput, any>();
         if (key === undefined) yield* Queue.end(queue);
         else yield* Queue.offer(queue, { input: Option.some(key), key: { name: key, ctrl: false, meta: false, shift: false } });
+        return queue;
+      }),
+    }),
+  );
+/** Someone who types these, one for each question. `shown` gets what is on their screen. */
+const typing = (answers: string[], shown: string[] = []) =>
+  Layer.succeed(
+    Terminal.Terminal,
+    Terminal.make({
+      ...{ columns: Effect.succeed(80), rows: Effect.succeed(24), readLine: Effect.fail(new Terminal.QuitError({})), display: (text) => Effect.sync(() => void shown.push(text)) },
+      size: Effect.gen(function* () {
+        const queue = yield* Queue.unbounded<Terminal.Size, any>();
+        yield* Queue.offer(queue, { columns: 80, rows: 24 });
+        return queue;
+      }),
+      readInput: Effect.gen(function* () {
+        const queue = yield* Queue.unbounded<Terminal.UserInput, any>();
+        const answer = answers.shift();
+        if (answer === undefined) yield* Queue.end(queue);
+        else for (const key of [...answer, "enter"]) yield* Queue.offer(queue, { input: key === "enter" ? Option.none() : Option.some(key), key: { name: key, ctrl: false, meta: false, shift: false } });
         return queue;
       }),
     }),
@@ -1354,5 +1375,36 @@ it.live("a second copy says what it has and how to use it, and status says how i
     assert.strictEqual(yield* copy("--off"), "✓ This machine makes no second copy anymore. The files stay in second at s3.example.com.");
     assert.notInclude(yield* status(), "copy");
     assert.include(yield* run(["status"]), "Run `roamspace status` on the machine that makes that.");
+  }),
+);
+
+it.live("secret keeps a login that someone typed, and never shows its password", () =>
+  Effect.gen(function* () {
+    const objects = new Map([["/b/p/workspaces/demo.json", JSON.stringify(RECORD)]]);
+    const shown: string[] = [];
+    const secret = (args: string[], answers: string[] = []) => run(["secret", ...args], { bucket: bucketOf(objects), platform: Layer.mergeAll(NodeServices.layer, typing(answers, shown)) });
+    const add = ["add", "shop", "--site", "https://shop.example/login", "--for", "demo"];
+    assert.include(yield* secret(["list"]), "Nothing is saved. Add a login with:");
+    // An agent that runs this gets no question that it could answer.
+    assert.include(yield* secret(add), "refused: Run this in a terminal of your own");
+    terminal(true);
+    assert.include(yield* secret(["add", "shop", "--site", "shop", "--for", "demo"]), "refused: shop is not a site. Use a name such as github.com.");
+    assert.include(yield* secret(["add", "shop", "--site", "shop.example", "--for", "other"]), "refused: There is no workspace other.");
+    assert.include(yield* secret(add, ["robin", "p@ß w0rd", "123456"]), "refused: Codes cannot be made from that");
+    assert.include(yield* secret(add, ["robin"]), "refused: Nothing is saved.");
+    assert.include(yield* secret(["list"]), "Nothing is saved.");
+    assert.strictEqual(yield* secret(add, ["robin", "p@ß w0rd", "gezd gnbv gy3t qojq"]), "✓ Agents in demo can sign in to shop.example.");
+    assert.strictEqual(yield* secret(["list"]), "shop  shop.example  robin  for demo  with codes, never used");
+    assert.include(yield* secret(add), "refused: There is a secret shop already.");
+    assert.strictEqual(yield* secret(["change", "shop", "--ask"]), "✓ shop is changed.");
+    assert.strictEqual(yield* secret(["list"]), "shop  shop.example  robin  for demo  with codes, asks you each time, never used");
+    // Only a new password.
+    assert.strictEqual(yield* secret(["change", "shop"], ["", "n3w", ""]), "✓ shop is changed.");
+    const kept = JSON.parse(unseal("key", objects.get("/b/p/secrets.json")!)!).secrets[0];
+    assert.deepInclude(kept, { user: "robin", password: "n3w", code: "GEZDGNBVGY3TQOJQ", ask: true, sites: ["shop.example"], for: [{ name: "demo", workspace: RECORD.workspace }] });
+    for (const text of ["w0rd", "n3w", "gezd"]) assert.notInclude(shown.join(""), text);
+    assert.include(yield* secret(["remove", "shp"]), "refused: There is no secret shp.");
+    assert.include(yield* secret(["remove", "shop"]), "✓ shop is gone. Agents that are signed in to shop.example stay so.");
+    assert.include(yield* secret(["list"]), "Nothing is saved.");
   }),
 );
