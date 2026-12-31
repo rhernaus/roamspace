@@ -88,4 +88,5 @@ podman build -t screens --build-arg T3_VERSION="$(sed -n 's/.*TESTED_T3 = "\(.*\
   new version where possible, bump `TESTED_T3` in `src/t3.ts` and its hash in `src/image.ts`, and open a pull request.
   Never publish a release or merge without the owner.
 - **The merge of a new version in `package.json` is the release.** After all tests on `main`, CI makes the tag and publishes the program with its
-  notes. So only the owner merges that, and nobody pushes a tag. Did that run fail? Start its failed jobs again.
+  notes. So only the owner merges that, and nobody pushes a tag. Did that run fail? Start its failed jobs again. Does it need a change?
+  Then that gets the next version, because only the commit with a new version is released.

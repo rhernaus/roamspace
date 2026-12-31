@@ -106,14 +106,13 @@ jobs:
   release:
     if: github.event_name == 'push'
     needs: [test, relay, compat, workspace, first-start]
-    # One at a time, so that the next one finds what this one released.
-    concurrency: release
     runs-on: ubuntu-latest
     permissions:
       contents: write
     steps:
+      # With the commit before it, to see if this one has a new version.
       - uses: actions/checkout@v7
-        with: { persist-credentials: false }
+        with: { persist-credentials: false, fetch-depth: 2 }
       - uses: actions/download-artifact@v8
         with: { name: roamspace, path: dist }
       - run: scripts/release.sh dist
