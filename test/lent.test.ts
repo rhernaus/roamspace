@@ -105,7 +105,9 @@ describe.skipIf(IMAGE === undefined)("a lent container", () => {
     assert.strictEqual(root, "0");
     // Not the disk, its own limit of memory, the traffic of others, or the machine's keys.
     for (const one of [disk, memory, raw]) assert.notStrictEqual(one, "0");
-    assert.deepStrictEqual([ping, keys], ["0", "38"]);
+    // In a rootless Docker, such as that of a workspace, only root can ping.
+    const rootless = docker("info", "-f", "{{.SecurityOptions}}").includes("rootless");
+    assert.deepStrictEqual([ping, keys], [rootless ? "2" : "0", "38"]);
 
     const [known] = JSON.parse(docker("inspect", `${MACHINE}-lent`));
     assert.deepStrictEqual(known.Mounts, []);
