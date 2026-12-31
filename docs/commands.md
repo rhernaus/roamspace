@@ -33,6 +33,10 @@ You run `roamspace` on a machine itself. Only `roamspace status` and `roamspace 
 | `roamspace machine remove my-server` | [Takes its access to your saves away](what-broke.md#a-machine-is-stolen-or-sold) | The one that keeps the storage. With an S3 bucket, any |
 | `roamspace storage copy --to <folder>` | [Makes a second copy](guide.md#a-second-copy) of the storage, also every night | The one that has the disk for it |
 | `roamspace storage move --here` | [Moves the storage](guide.md#move-the-storage), once | The one that will keep it. To an S3 bucket, any |
+| `roamspace secret add shop --site shop.example --for demo` | [Saves a login](guide.md#let-agents-sign-in-for-you), so that agents sign in without you | Any, once for all of them |
+| `roamspace secret list` | [Shows the logins](guide.md#let-agents-sign-in-for-you), without passwords | Any |
+| `roamspace secret change shop` | [Changes one](guide.md#let-agents-sign-in-for-you) | Any |
+| `roamspace secret remove shop` | [Forgets one](guide.md#let-agents-sign-in-for-you) | Any |
 | `roamspace cloud add boat` | [Adds a cloud provider](guide.md#rent-a-machine) | Each one that may rent |
 | `roamspace cloud budget` | [Says what agents may rent](guide.md#rent-a-machine), or shows it | One that may rent |
 | `roamspace run` | [Keeps the workspaces running and saved](guide.md#check-your-machines) | None: the service runs it |
@@ -43,6 +47,7 @@ Agents use these by themselves. You can too, in a T3 Code terminal of the worksp
 
 | Command | What it does |
 | --- | --- |
+| `workspace-sign-in` | [Fills in a saved login](guide.md#let-agents-sign-in-for-you) on the screen of the agent, or saves one from a card |
 | `away pnpm test` | [Runs a command on another machine](guide.md#run-commands-on-other-machines) |
 | `workspace-restore notes.md` | [Puts a file or folder back](guide.md#get-a-file-or-folder-back) from a save |
 | `workspace-save` | [Makes a save now](guide.md#get-a-file-or-folder-back) |

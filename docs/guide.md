@@ -836,6 +836,7 @@ your last click or key there.
 
 - "Open this site on your screen. I'll sign in, then you continue."
 - "Sign in to this site. Ask me for the password and the code." You fill in a card in the chat, also on your phone, and the agent has it typed.
+  Or [save the login](#let-agents-sign-in-for-you), and nobody has to ask.
 - "Start the app on your screen, and click through the new flow while I watch."
 - "Install LibreOffice, and check how this document looks." It can [install what it needs](#what-agents-can-change).
 
@@ -863,6 +864,35 @@ workspace, live. New ones appear by themselves. Press one to open it. It also sh
 | **Your own background** | Save it as `~/.config/roamspace/wallpaper.png` in the workspace |
 | **A workspace from before 0.15.0** | Restart it once: `roamspace restart demo` |
 | **You do not want the tools** | For Claude Code: `claude mcp remove --scope user screen`. For Codex, `enabled = false` below `[mcp_servers.screen]` in `/state/codex/config.toml`. For OpenCode, `"mcp": { "servers": { "screen": { "type": "local", "command": [], "disabled": true } } }` in `~/.config/opencode/opencode.json` |
+
+## Let agents sign in for you
+
+Save a login once, and agents sign in to that website by themselves, also at night. They never see the password.
+
+**In the chat,** also on your phone. Say "Save my login for shop.example", and fill in the card: user name, password, and the secret for codes if
+the site uses an app for those. That is the text beside the QR code, and not a code of six digits. The login is then for this workspace.
+
+**Or in a terminal,** on any of your machines. It asks for the same:
+
+```sh
+roamspace secret add shop --site shop.example --for demo
+```
+
+From then on, an agent that finds the page to sign in runs `workspace-sign-in`. roamspace looks which site is really in front, fills in the login,
+and sends it. Does the next page want a code? It makes that too.
+
+| | |
+| --- | --- |
+| **Approve each sign-in** | Add `--ask`, or tell the agent when you save it. You then get a card each time, such as for a site with money |
+| **See and change** | `roamspace secret list` shows all, without passwords. `roamspace secret change shop` asks for a new password, and `--for demo,site` or `--no-ask` change only that |
+| **End it** | `roamspace secret remove shop`. Agents that are signed in stay so, until you sign out all devices at the website |
+| **A third field** | For AWS, add `--account` with the ID or alias of the account |
+| **You still do it yourself** | Codes by SMS, a tap on your phone, passkeys and "I am not a robot". Do it once on the agent's screen, and the browser [stays signed in](#screens-for-agents) |
+| **Google, and your main mail** | Do not save those: with your mail, someone can reset all other passwords. Sign in once on the screen |
+
+**What it keeps from agents:** the password is in no chat, file or save, and the secret for codes never comes in the workspace. Another website cannot
+get the login. But agents are root there, so one that sets out to steal a password can, at the moment that it is filled in. And once signed in, all
+agents of the workspace can use that account. An account with few rights is the best protection.
 
 ## What agents can change
 

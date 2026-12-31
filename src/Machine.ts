@@ -35,6 +35,8 @@ import * as Rentals from "./Rentals.ts";
 import { PREPARED_WITHIN_MS, problemOfRental, type Rental } from "./Rentals.ts";
 import { type AgentPorts, answerAsk, endUnready, forbid, FREE, makeBudgetPort } from "./agents.ts";
 import { makeApprovals } from "./approvals.ts";
+import { makeSecrets, type Secrets } from "./secrets.ts";
+import { answerSignIn, SIGN_INS, type SignInPorts } from "./signIns.ts";
 import { type Answer, makeAsks } from "./asks.ts";
 import { type Budget, type BudgetError, type Cap, type Limits, makeBudgets, type Policy, spentIn } from "./budget.ts";
 import { localImage } from "./image.ts";
@@ -385,6 +387,10 @@ export class WorkspaceMachine extends Context.Service<
       names: ReadonlyArray<string> | null,
       month: number | null,
     ) => Effect.Effect<void, WorkspaceSetupError | BudgetError | WorkspaceHost.WorkspaceHostError>;
+    /** The logins that agents may use, for all machines. */
+    readonly secrets: Effect.Effect<Secrets, WorkspaceSetupError>;
+    /** Which workspaces have these names now. */
+    readonly whose: (names: ReadonlyArray<string>) => Effect.Effect<ReadonlyArray<{ readonly name: string; readonly workspace: string }>, WorkspaceSetupError | WorkspaceHost.WorkspaceHostError>;
     readonly totals: Effect.Effect<
       ReadonlyArray<Cap & { readonly spent: number }>,
       WorkspaceSetupError | BudgetError
@@ -1460,6 +1466,10 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
   };
   const budgetsOf = (ports: Effect.Success<typeof built>) =>
     makeBudgets(Context.get(ports, WorkspaceRecords.WorkspaceRecords), Object.keys(CLOUDS));
+  const secretsOf = Effect.fn("WorkspaceMachine.secretsOf")(function* (ports: Effect.Success<typeof built>) {
+    const saveKey = yield* fs.readFileString(files.saveKey).pipe(Effect.mapError(failed(`Could not read ${files.saveKey}.`)));
+    return makeSecrets(Context.get(ports, WorkspaceRecords.WorkspaceRecords), saveKey);
+  });
   const policyOf = (ports: Effect.Success<typeof built>) =>
     makePolicy(Context.get(ports, WorkspaceRecords.WorkspaceRecords));
   const poolOf = (ports: Effect.Success<typeof built>) =>
@@ -2447,6 +2457,12 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
         if (code !== 0) return yield* new WorkspaceSetupError({ detail: `The update did not start. ${stderr.trim().slice(-400)}` });
       }),
     };
+    const signInPorts: SignInPorts = {
+      secrets: secretsOf(ports),
+      workspace: (name) => Effect.map(whoseAre(ports, [name]), ([one]) => one!.workspace),
+      fill: (name, screen, question) => workspaces.exec(name, ["/opt/roamspace/lib/fill", "ask", String(screen)], { stdin: question }),
+      ...{ approvals: agentPorts.approvals, chat: agentPorts.chat, approved: new Map() },
+    };
     const savedPorts: SavedPorts = {
       workspaces,
       save: Effect.fnUntraced(function* (name: string, note?: string) {
@@ -2501,6 +2517,8 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
                   ? answerOverview(name, reply)
                   : ask?.ask === "update"
                     ? answerUpdate(updatePorts, name, ask, reply)
+                  : ask !== null && SIGN_INS.has(ask.ask)
+                    ? answerSignIn(signInPorts, name, ask, reply)
                   : ask !== null && SAVED.has(ask.ask)
                     ? answerSaved(savedPorts, name, id, ask, reply)
                     : answerAsk(agentPorts, name, ask, reply),
@@ -2687,6 +2705,8 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
     budgets: budgetAt,
     mayRent,
     setBudget,
+    secrets: Effect.flatMap(built, secretsOf),
+    whose: (names) => Effect.flatMap(built, (ports) => whoseAre(ports, names)),
     setTotal,
     totals,
     offers,

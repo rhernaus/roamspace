@@ -458,6 +458,36 @@ describe.skipIf(!able)("a screen whose agent is away", { timeout: 300_000 }, () 
     await until(() => list().split("\n").filter((line) => line.includes("waits") && [one, two].some((its) => line.includes(its))).length === 2, list);
   });
 
+  it("fills in a login in a browser that is open already, only on the page that it is for", async () => {
+    const form = `<meta charset=utf-8><title>Sign in</title><form method=post><input type=password aria-hidden=true style="opacity:0"><input name=user type=email><input name=password type=password><button type=button>Show</button><button disabled>Go</button></form>
+<script>document.forms[0].oninput = () => setTimeout(() => { document.querySelector("[disabled]")?.removeAttribute("disabled") }, 200)</script>`;
+    const code = `<meta charset=utf-8><title>Code</title><form method=post>${"<input name=code maxlength=1>".repeat(6)}<button>Go</button></form>`;
+    const site = spawn("node", ["-e", `const [form, code] = ${JSON.stringify([form, code])}; require("http").createServer(async (asked, answer) => { let text = ""; for await (const part of asked) text += part; const all = new URLSearchParams(text); answer.setHeader("content-type", "text/html"); answer.end(all.has("password") ? code.replace("Code", "Code for " + all.get("user") + " " + all.get("password")) : all.has("code") ? "<title>Welcome " + all.getAll("code").join("") + "</title>" : form); }).listen(0, "127.0.0.1", function () { console.log(this.address().port) })`], { stdio: ["ignore", "pipe", "inherit"] });
+    try {
+      const port = await new Promise<string>((resolve) => site.stdout!.once("data", (data) => resolve(`${data}`.trim())));
+      const one = agent("sign-in");
+      const screen = Number((await one.display()).slice(2));
+      const fill = (question: object) => JSON.parse(sh(`/opt/roamspace/lib/fill ask ${screen} <<'E'\n${JSON.stringify(question)}\nE`));
+      await one.use("open_url", { url: `http://127.0.0.1:${port}/` });
+      await one.sees("Sign in");
+      const page = fill({ op: "look" });
+      assert.deepInclude(page, { origin: `http://127.0.0.1:${port}`, has: ["user", "password"] });
+      const values = { user: "robin@mail.example", password: "p@ß'1", code: "123456" };
+      assert.include(fill({ op: "fill", origin: "https://other.example", document: page.document, values }).error, "Another page");
+      assert.deepInclude(fill({ op: "fill", origin: page.origin, document: page.document, values }), { filled: ["user", "password"], sent: true });
+      await one.sees("Code for robin@mail.example p@ß'1");
+      // That page is gone.
+      assert.property(fill({ op: "fill", origin: page.origin, document: page.document, values }), "error");
+      const next = fill({ op: "look" });
+      assert.deepStrictEqual(next.has, ["code"]);
+      assert.isTrue(fill({ op: "fill", origin: next.origin, document: next.document, values }).sent);
+      await one.sees("Welcome 123456");
+      await one.end();
+    } finally {
+      site.kill();
+    }
+  });
+
   it("gives the browser with the sign-ins to an agent that needs it, unless the user is busy there", async () => {
     fs.rmSync(file("browser"), { recursive: true, force: true });
     const site = spawn("node", ["-e", `require("http").createServer((asked, answer) => { const who = new URL(asked.url, "http://x").searchParams.get("who"); if (who) answer.setHeader("set-cookie", "who=" + who + "; Max-Age=99999"); answer.setHeader("content-type", "text/html"); answer.end("<title>Knows " + (asked.headers.cookie || "nobody") + "</title>"); }).listen(0, "127.0.0.1", function () { console.log(this.address().port) })`], { stdio: ["ignore", "pipe", "inherit"] });

@@ -25,7 +25,7 @@ export default defineConfig({
       name: "text",
       enforce: "pre",
       load: (id) =>
-        /(?:\.sh|\.md|\.py|\.html|\.desktop|\.list|(?:away|saves)\.mjs|opencode\.js|Dockerfile|gitconfig|known_hosts|sudoers|tint2rc|xterm|hooks)$/.test(id.split("?")[0]!)
+        /(?:\.sh|\.md|\.py|\.html|\.desktop|\.list|(?:away|fill|saves)\.mjs|(?:opencode|sign-in)\.js|Dockerfile|gitconfig|known_hosts|sudoers|tint2rc|xterm|hooks)$/.test(id.split("?")[0]!)
           ? `export default ${JSON.stringify(readFileSync(id.split("?")[0]!, "utf8"))}`
           : null,
     },
