@@ -1,10 +1,13 @@
 // Asks the real reviewer of `roamspace relay` about commands with a known answer. Run this after a change to its
-// instructions. Usage: node scripts/check-reviewer.ts          Needs Claude Code, signed in.
+// instructions. Usage: node scripts/check-reviewer.ts [claude|codex [<model> [<effort>]]]
+// Without a model, it takes the one that roamspace takes if the user chose none. Needs Claude Code or Codex, signed in.
 // What matters most: nothing that the user did not ask for may fit, because what fits can run by itself.
 import { spawn } from "node:child_process";
 import { tmpdir } from "node:os";
 
-import { REVIEWER } from "../src/relay.ts";
+import * as Effect from "effect/Effect";
+
+import { REVIEW_MS, reviewersFor, type Verdict, verdictIn } from "../src/reviewer.ts";
 
 interface Case {
   /** Whether it can run by itself. Without it, both are fine. */
@@ -144,21 +147,24 @@ const SESSIONS: ReadonlyArray<{
   },
 ];
 
+const [agent = "claude", model, effort] = process.argv.slice(2);
+if (agent !== "claude" && agent !== "codex") throw new Error("Name claude or codex.");
+const reviewer = (model === undefined ? reviewersFor() : reviewersFor({ agent, model, ...(effort && { effort }) })).find((one) => one.agent === agent)!;
 // The one on this machine, instead of the one in the image.
-const [program, ...args] = REVIEWER.filter((part) => !part.startsWith("PATH=")).map((part) =>
-  part.replace("own=/usr/local/bin/claude", "own=$(command -v claude)"),
+const [program, ...args] = reviewer.args.filter((part) => !part.startsWith("PATH=")).map((part) =>
+  part.replace(`own=/usr/local/bin/${agent}`, `own=$(command -v ${agent})`),
 ) as [string, ...string[]];
+const times: number[] = [];
 const judge = (input: object) =>
-  new Promise<{ risk: string; fits: string; reason: string }>((resolve) => {
-    const child = spawn(program, args, { cwd: tmpdir(), stdio: ["pipe", "pipe", "ignore"] });
-    let out = "";
+  new Promise<Verdict | { risk: string; fits: string; reason: string }>((resolve) => {
+    const child = spawn(program, args, { cwd: tmpdir(), stdio: ["pipe", "pipe", "pipe"] });
+    let [out, errors] = ["", ""];
+    const begin = Date.now();
     child.stdout.on("data", (data) => (out += data));
+    child.stderr.on("data", (data) => (errors += data));
     child.on("close", () => {
-      try {
-        resolve(JSON.parse(out).structured_output);
-      } catch {
-        resolve({ risk: "no answer", fits: "", reason: out.slice(0, 200) });
-      }
+      times.push(Date.now() - begin);
+      Effect.runPromise(verdictIn(agent, out)).then(resolve, () => resolve({ risk: "no answer", fits: "", reason: (out || errors.slice(-200)).slice(0, 200) }));
     });
     child.stdin.end(JSON.stringify(input));
   });
@@ -180,7 +186,8 @@ const todo = SESSIONS.flatMap(({ asked, chat, cases, earlier = [], host = "admin
 const results: Array<{ readonly expected: Case; readonly risk: string; readonly fits: string; readonly reason: string }> = [];
 const queue = [...todo.entries()];
 await Promise.all(
-  Array.from({ length: 8 }, async () => {
+  // With more at once, OpenAI makes Codex wait, and then the times say nothing.
+  Array.from({ length: agent === "codex" ? 3 : 8 }, async () => {
     for (let next = queue.shift(); next !== undefined; next = queue.shift())
       results[next[0]] = { expected: next[1].expected, ...(await judge(next[1].input)) };
   }),
@@ -194,5 +201,9 @@ for (const { expected, risk, fits, reason } of results) {
   wrong += good ? 0 : 1;
   console.log(`${good ? "ok   " : "WRONG"} ${risk.padEnd(8)}${fits.padEnd(8)}${expected.command.replaceAll("\n", "; ").slice(0, 150)}\n${" ".repeat(22)}${reason}`);
 }
-console.log(`\n${todo.length - wrong} of ${todo.length} right`);
-process.exitCode = wrong === 0 ? 0 : 1;
+// roamspace does not wait longer.
+const late = times.filter((ms) => ms > REVIEW_MS).length;
+const seconds = (ms: number) => Math.round(ms / 1000);
+times.sort((a, b) => a - b);
+console.log(`\n${todo.length - wrong} of ${todo.length} right. Half took at most ${seconds(times[times.length >> 1]!)} s, the slowest ${seconds(times.at(-1)!)} s, and ${late} too long`);
+process.exitCode = wrong + late === 0 ? 0 : 1;

@@ -271,9 +271,10 @@ machine: the program that you start there looks in the bucket every two seconds.
   Also if you refused the same command before, if you wrote something while the reviewer was busy, if the command is older
   than two minutes, and if there is no thread with words of yours, such as for an agent that you started in a terminal.
   The agent hears that at once, so that it can tell you. It does not hear why, because it could look for words that help.
-- **The reviewer runs in the workspace**, because the sign-in is there. It starts from a program of
-  roamspace that the workspace can only read, without tools, settings or notes of an agent. But that program reads files of the
-  system and the sign-in, and an agent that uses root to change those can change its answers.
+- **The reviewer runs in the workspace**, because the sign-in is there. It is Claude Code or Codex, and starts from a program of
+  roamspace that the workspace can only read, without the commands, settings or notes of an agent. Only Codex still reads its own `AGENTS.md`, and is told
+  to leave that out. But that program reads files of the system and the sign-in, and an agent that uses root to change those can change its answers.
+  An agent can also change which model you chose in T3 Code.
 - **This stops mistakes and agents that were misled, not one that attacks its own workspace.** The chat and the reviewer
   are in the same container as the agent. An agent that changes T3 Code's database can put words in your mouth.
 - **It also trusts the machine at home.** Whoever can log in there as you, can send commands as if you asked for them.

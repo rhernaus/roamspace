@@ -14,6 +14,9 @@ export const DATABASE = ["t3", "userdata", "statev2.sqlite"] as const;
 export const RUNTIME = ["t3", "userdata", "server-runtime.json"] as const;
 export const SECRETS = ["t3", "userdata", "secrets"] as const;
 
+/** Only has what differs from T3 Code's own choice. So the text generation model is not in it until the user chose one. */
+export const SETTINGS = ["t3", "userdata", "settings.json"] as const;
+
 /** What makes a home answer at its T3 Connect address, each in `<secrets>/<name>.bin`. */
 export const CONNECT_SECRETS = [
   "cloud-endpoint-runtime-config",
@@ -144,6 +147,29 @@ function readThread(db: DatabaseSync, thread: string, most: number): ReadonlyArr
       // The text has the questions too, and with only a picture as the answer, nothing else.
       return [{ ...said, from: "agent" }, { ...said, text: answers.join("\n"), answers }];
     });
+}
+
+/** The names of its providers that roamspace has a reviewer for. */
+export const DRIVERS = { claudeAgent: "claude", codex: "codex" } as const;
+/** How each calls the setting for how long a model thinks. */
+export const EFFORTS = ["effort", "reasoningEffort"];
+export interface TextModel {
+  readonly agent: (typeof DRIVERS)[keyof typeof DRIVERS];
+  readonly model: string;
+  readonly effort?: string;
+}
+/** The text generation model in its settings. Undefined if the user chose none, or one of another provider. */
+export function textModelOf(settings: string): TextModel | undefined {
+  try {
+    const { textGenerationModelSelection: chosen, providerInstances } = JSON.parse(settings);
+    // An account that the user added has a name of its own.
+    const driver = providerInstances?.[chosen.instanceId]?.driver ?? chosen.instanceId;
+    if (!Object.hasOwn(DRIVERS, driver) || !/^\w[\w.:/[\]-]*$/u.test(chosen.model)) return undefined;
+    const effort = chosen.options?.find((one: { id: string }) => EFFORTS.includes(one.id))?.value;
+    return { agent: DRIVERS[driver as keyof typeof DRIVERS], model: chosen.model, ...(/^[a-z]+$/u.test(effort ?? "") && { effort }) };
+  } catch {
+    return undefined;
+  }
 }
 
 const BUSY = ["preparing", "queued", "starting", "running", "waiting"];

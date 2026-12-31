@@ -73,6 +73,12 @@ switch (check) {
   case "texts":
     console.log(`title:\`${T3.TEXTS}\${`);
     break;
+  case "chosen":
+    // Its own choice of a model for text, in the form in which it keeps the choice of the user. See `textModelOf`.
+    console.log(`textGenerationModelSelection:[^{]{1,40}[{]instanceId:[^{}]{1,30}codex["\`][)]?,model:[^{}]{1,30},options:\\[[{]id:["\`]${T3.EFFORTS[1]}["\`],value:`);
+    for (const word of [...Object.keys(T3.DRIVERS), T3.EFFORTS[0]]) console.log(`["\`]${word}["\`]`);
+    console.log(T3.SETTINGS.at(-1)!.replace(".", "[.]"));
+    break;
   case "typed":
     console.log(T3.TYPED.map((source) => `["\`]${source}["\`]`).join(",[[:space:]]*"));
     break;

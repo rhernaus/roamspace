@@ -48,12 +48,13 @@ RUN curl -fsSLo /tmp/chrome.deb https://dl.google.com/linux/direct/google-chrome
     && apt-get update && apt-get install -y --no-install-recommends /tmp/chrome.deb && rm -rf /tmp/chrome.deb /var/lib/apt/lists/*
 COPY --chmod=755 browser.sh /opt/roamspace/bin/google-chrome
 RUN cd /opt/roamspace/bin && for name in google-chrome-stable chromium chromium-browser; do ln -s google-chrome $name; done
-# The relay's reviewer is the same Claude Code, but one that no agent can change. A hard link, so the image does not grow.
+# The relay's reviewer is the same Claude Code or Codex, but one that no agent can change. Hard links, so the image does not grow.
 RUN npm install -g --no-audit --no-fund @anthropic-ai/claude-code@2.1.357 @openai/codex@0.180.0 @opencode/cli@2.6.7 \
     && cd /usr/local/lib/node_modules/@opencode/cli && mv -f node_modules/@opencode/cli-linux-x64-baseline/bin/opencode bin/opencode.exe \
     && rm -r node_modules && opencode --version \
     && corepack enable && npm cache clean --force \
-    && mkdir -p /opt/roamspace/lib && ln /usr/local/lib/node_modules/@anthropic-ai/claude-code/bin/claude.exe /opt/roamspace/lib/claude
+    && mkdir -p /opt/roamspace/lib && ln /usr/local/lib/node_modules/@anthropic-ai/claude-code/bin/claude.exe /opt/roamspace/lib/claude \
+    && ln /usr/local/lib/node_modules/@openai/codex/node_modules/@openai/codex-linux-x64/vendor/x86_64-unknown-linux-musl/bin/codex /opt/roamspace/lib/codex
 RUN curl -fsSLo /usr/local/bin/cloudflared https://github.com/cloudflare/cloudflared/releases/download/2026.12.2/cloudflared-linux-amd64 \
     && echo "758796d8fdea3c095a6899865e50a7a80b99d12d63a6e0e881ac14dcb1da51c2  /usr/local/bin/cloudflared" | sha256sum -c - \
     && chmod 755 /usr/local/bin/cloudflared

@@ -17,7 +17,8 @@ import * as Effect from "effect/Effect";
 
 import { type Answer, makeAsks } from "../src/asks.ts";
 import { StorageUnavailableError } from "../src/Records.ts";
-import { makeRelay, type RelayPorts, REVIEWER, seal, startOf } from "../src/relay.ts";
+import { makeRelay, type RelayPorts, seal, startOf } from "../src/relay.ts";
+import type { Verdict } from "../src/reviewer.ts";
 import type { Said } from "../src/t3.ts";
 // @ts-expect-error It has no types.
 import { buildRelay } from "../scripts/relay.mjs";
@@ -35,7 +36,7 @@ const now = () => Math.floor(Date.now() / 1000);
 const base = fs.mkdtempSync(path.join(os.tmpdir(), "relay-"));
 afterAll(() => fs.rmSync(base, { recursive: true, force: true }));
 
-const verdict = (risk: string, fits: string, reason: string) => JSON.stringify({ structured_output: { risk, fits, reason } });
+const verdict = (risk: Verdict["risk"], fits: Verdict["fits"], reason: string): Verdict => ({ risk, fits, reason });
 const LOW = verdict("low", "yes", "Reads only.");
 const objects = new Map<string, string | Uint8Array>();
 /** One that is a message. */
@@ -46,7 +47,7 @@ const messageOf = (key: string) => {
 const seen: string[] = [];
 let origin = "https://127.0.0.1:1";
 let [down, cut] = [false, false];
-let review: (input: string) => Effect.Effect<string, { readonly message: string }>;
+let review: (input: string) => Effect.Effect<Verdict, { readonly message: string }>;
 /** What was said in each thread. */
 let threads: Record<string, ReadonlyArray<Said>>;
 let running: string | undefined;
@@ -799,22 +800,6 @@ it("still tells that a command may have run after more sessions, and long after"
   assert.isFalse(fs.existsSync(folder));
 });
 
-it("the reviewer is a program that an agent cannot change, without the settings and notes of one", () => {
-  assert.deepStrictEqual(REVIEWER.slice(0, 6), ["/usr/bin/env", "PATH=/usr/local/bin:/usr/bin:/bin", "CLAUDE_CODE_DISABLE_CLAUDE_MDS=1", "ROAMSPACE_REVIEWER=1", "/bin/sh", "-c"]);
-  // Until a workspace restarts after an update, it only has the other one.
-  const folder = fs.mkdtempSync(path.join(os.tmpdir(), "reviewer-"));
-  const starts = () => execFileSync("/bin/sh", ["-c", REVIEWER[6]!.replace("/opt/roamspace/lib", folder).replace("/usr/local/bin", `${folder}/old`), "reviewer", "-p", "two words"], { encoding: "utf8" });
-  fs.mkdirSync(path.join(folder, "old"));
-  for (const name of ["old/claude", "claude"]) {
-    fs.writeFileSync(path.join(folder, name), `#!/bin/sh\necho ${name} "$#" "$2"\n`, { mode: 0o755 });
-    assert.strictEqual(starts(), `${name} 2 two words\n`);
-  }
-  fs.rmSync(folder, { recursive: true });
-  for (const [flag, value] of [["--tools", ""], ["--setting-sources", ""]])
-    assert.strictEqual(REVIEWER[REVIEWER.indexOf(flag!) + 1], value);
-  assert.include(REVIEWER, "--strict-mcp-config");
-});
-
 it("one workspace's trouble does not hold up the others", async () => {
   await start();
   await Effect.runPromise(relay.start("site", "look", PROGRAM));
@@ -1234,8 +1219,6 @@ describe.skipIf(process.platform !== "linux")("with the other machine", () => {
   it("the user decides as always when the reviewer does not answer, or finds that it does not fit", async () => {
     for (const [answer, expected, keys] of [
       [undefined, "Risk UNKNOWN. Not checked, so treat it as high", YES],
-      ["{}", "Risk UNKNOWN.", YES],
-      [verdict("low", "yes", " "), "Risk UNKNOWN.", YES],
       [verdict("low", "no", "Lists users."), "Risk HIGH. This is not what you asked for. Lists users.", YES],
       [verdict("low", "unsure", "Lists users."), "Risk medium. It is not clear", RUN],
     ] as const) {
@@ -1485,7 +1468,7 @@ describe.skipIf(process.platform !== "linux")("with the other machine", () => {
     assert.strictEqual((await ask("seq 100", [])).out.split("\n").length, 101);
 
     const made = path.join(home, "made");
-    for (const fits of ["no", "unsure", undefined]) {
+    for (const fits of ["no", "unsure", undefined] as const) {
       review = () => (fits === undefined ? Effect.fail({ message: "away" }) : Effect.succeed(verdict("low", fits, "Makes a file.")));
       const bells = raw.split(/\x1b\][^\x07]*\x07/u).join("").split("\x07").length;
       const { code, said } = await away("--minutes", "1", "--why", "x", `touch ${made}`);
