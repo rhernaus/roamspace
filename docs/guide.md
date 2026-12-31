@@ -890,8 +890,8 @@ and sends it. Does the next page want a code? It makes that too.
 | **You still do it yourself** | Codes by SMS, a tap on your phone, passkeys and "I am not a robot". Do it once on the agent's screen, and the browser [stays signed in](#screens-for-agents) |
 | **Google, and your main mail** | Do not save those: with your mail, someone can reset all other passwords. Sign in once on the screen |
 
-**What it keeps from agents:** the password is in no chat, file or save, and the secret for codes never comes in the workspace. Another website cannot
-get the login. But agents are root there, so one that sets out to steal a password can, at the moment that it is filled in. And once signed in, all
+**What it keeps from agents:** the password is in no chat, and agents do not see it. Another website cannot get the login. The secret for codes stays on
+your machine, which only gives each code. If you use a card, what you typed is in files in the workspace until the login is saved, some seconds later. But agents are root there, so one that sets out to steal a password can, at the moment that it is filled in. And once signed in, all
 agents of the workspace can use that account. An account with few rights is the best protection.
 
 ## What agents can change

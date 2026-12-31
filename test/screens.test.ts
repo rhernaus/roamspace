@@ -459,9 +459,9 @@ describe.skipIf(!able)("a screen whose agent is away", { timeout: 300_000 }, () 
   });
 
   it("fills in a login in a browser that is open already, only on the page that it is for", async () => {
-    const form = `<meta charset=utf-8><title>Sign in</title><form method=post><input type=password aria-hidden=true style="opacity:0"><input name=user type=email><input name=password type=password><button type=button>Show</button><button disabled>Go</button></form>
-<script>document.forms[0].oninput = () => setTimeout(() => { document.querySelector("[disabled]")?.removeAttribute("disabled") }, 200)</script>`;
-    const code = `<meta charset=utf-8><title>Code</title><form method=post>${"<input name=code maxlength=1>".repeat(6)}<button>Go</button></form>`;
+    const form = `<meta charset=utf-8><title>Sign in</title><form method=post><input type=password aria-hidden=true style="opacity:0"><input name=user type=email><input name=password type=password><button type=button>Show</button><br><button type=button id=go aria-disabled=true style="width:300px">Go</button></form>
+<script>document.forms[0].oninput = () => setTimeout(() => { go.ariaDisabled = "false" }, 200); go.onclick = () => go.ariaDisabled === "true" || document.forms[0].submit()</script>`;
+    const code = `<meta charset=utf-8><title>Code</title><form method=post>${"<input name=code maxlength=1>".repeat(6)}<button disabled>Go</button></form><script>document.forms[0].oninput = () => setTimeout(() => { document.querySelector("button").disabled = false }, 200)</script>`;
     const site = spawn("node", ["-e", `const [form, code] = ${JSON.stringify([form, code])}; require("http").createServer(async (asked, answer) => { let text = ""; for await (const part of asked) text += part; const all = new URLSearchParams(text); answer.setHeader("content-type", "text/html"); answer.end(all.has("password") ? code.replace("Code", "Code for " + all.get("user") + " " + all.get("password")) : all.has("code") ? "<title>Welcome " + all.getAll("code").join("") + "</title>" : form); }).listen(0, "127.0.0.1", function () { console.log(this.address().port) })`], { stdio: ["ignore", "pipe", "inherit"] });
     try {
       const port = await new Promise<string>((resolve) => site.stdout!.once("data", (data) => resolve(`${data}`.trim())));

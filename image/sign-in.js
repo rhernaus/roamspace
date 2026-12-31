@@ -7,7 +7,10 @@ const inPage = async (values) => {
     return box.width > 5 && box.height > 5 && style.visibility === "visible" && style.opacity !== "0" && !one.disabled && !one.readOnly && one.closest("[aria-hidden=true]") === null;
   };
   const inputs = [...document.querySelectorAll("input")].filter(visible);
-  const about = (one) => `${one.autocomplete} ${one.name} ${one.id} ${one.placeholder} ${one.getAttribute("aria-label") ?? ""}`.toLowerCase();
+  const about = (one) => {
+    const labels = [...(one.labels ?? []), ...(one.getAttribute("aria-labelledby") ?? "").split(" ").map((id) => document.getElementById(id))];
+    return [one.autocomplete, one.name, one.id, one.placeholder, one.getAttribute("aria-label"), ...labels.map((label) => label?.textContent)].join(" ").toLowerCase();
+  };
   const text = inputs.filter(({ type }) => ["text", "email", "tel", "number"].includes(type));
   const password = inputs.find(({ type }) => type === "password");
   const isCode = (one) => one.autocomplete === "one-time-code" || /\b(otp|totp|2fa|mfa|one.?time|verification|authenticator|security.?code|code)\b/u.test(about(one).replace(/[_-]/gu, " "));
@@ -34,14 +37,18 @@ const inPage = async (values) => {
     code.forEach((one, i) => put(one, code.length === 1 ? values.code : values.code[i]));
     filled.push("code");
   }
-  const last = [code.at(-1), password, user].find((one, i) => one && filled.includes(["code", "password", "user"][i]));
+  const last = [code.at(-1), password, user, account].find((one, i) => one && filled.includes(["code", "password", "user", "account"][i]));
   if (!last) return { has, filled, sent: false };
   const { form } = last;
-  // Many pages only make the button work once they have looked at the fields. Without a form, it is the first one after them.
-  const isNext = (one) => form !== null || (last.compareDocumentPosition(one) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0;
+  const isAfter = (one) => (last.compareDocumentPosition(one) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0;
+  // Stripe has no button of the type for this. Then it is the first wide one, and not a small one that shows the password.
+  const isWide = (one) => one.getBoundingClientRect().width > last.getBoundingClientRect().width / 2;
+  // Many pages only make the button work once they have looked at the fields.
   for (const end = Date.now() + 2000; Date.now() < end; ) {
     await new Promise((resolve) => setTimeout(resolve, 100));
-    const button = [...(form ?? document).querySelectorAll("button, input[type=submit]")].find((one) => one.type === "submit" && isNext(one) && visible(one));
+    const all = [...(form ?? document).querySelectorAll("button, input[type=submit]")];
+    const send = all.filter((one) => one.type === "submit" && (form !== null || isAfter(one)));
+    const button = (send.length > 0 ? send : all.filter((one) => isAfter(one) && isWide(one))).find((one) => visible(one) && one.getAttribute("aria-disabled") !== "true");
     if (button === undefined) continue;
     // After the answer: the page can be gone at once.
     setTimeout(() => button.click(), 50);
