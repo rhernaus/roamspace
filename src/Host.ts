@@ -307,6 +307,8 @@ export class WorkspaceHost extends Context.Service<
       most: number,
     ) => Effect.Effect<ReadonlyArray<Said>, WorkspaceHostError>;
     readonly status: (name: string) => Effect.Effect<WorkspaceStatus, WorkspaceHostError>;
+    /** The version of roamspace that started its container here. Empty for one from before 0.27.0, and null if none runs. */
+    readonly startedBy: (name: string) => Effect.Effect<string | null, WorkspaceHostError>;
     readonly exec: (
       name: string,
       args: ReadonlyArray<string>,
@@ -1517,6 +1519,11 @@ const make = Effect.fn("WorkspaceHost.make")(function* (options: {
     };
   });
 
+  const startedBy = Effect.fn("WorkspaceHost.startedBy")(function* (name: string) {
+    const lease = yield* readLease(name);
+    return lease === undefined ? null : yield* containers.startedBy(lease.id);
+  });
+
   const localNames = Effect.gen(function* () {
     const names: string[] = [];
     for (const entry of yield* fs.readDirectory(options.directory))
@@ -1574,6 +1581,7 @@ const make = Effect.fn("WorkspaceHost.make")(function* (options: {
     runs,
     chat,
     status,
+    startedBy,
     exec,
     enter,
     local: localNames,

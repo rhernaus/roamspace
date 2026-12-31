@@ -25,10 +25,11 @@ import { CAP_CURRENCY, spentIn } from "./budget.ts";
 import type { Offer } from "./clouds.ts";
 import { sizeIn } from "./disk.ts";
 import { judge, show } from "./doctor.ts";
-import { install, isNewer, newest } from "./update.ts";
+import { isNewer, newest, NOTES } from "./update.ts";
+import { UpdateError, updateOthers } from "./updates.ts";
 import type { WorkspaceHost, WorkspaceStatus } from "./Host.ts";
 import { describeImage, imageForT3 } from "./image.ts";
-import { clockTime, hear, isGone, lastSave, noNews, SAYS, whereIs, withoutCopy } from "./machines.ts";
+import { type AllSaid, clockTime, hear, isGone, lastSave, noNews, SAYS, whereIs, withoutCopy } from "./machines.ts";
 import { OWN, SILENT_MS, whyNot } from "./pool.ts";
 import { CLOUDS } from "./providers.ts";
 import { problemOfRental, type Rental } from "./Rentals.ts";
@@ -38,7 +39,7 @@ import { type Save, shortId, sizeOf } from "./Saves.ts";
 import * as ProcessRunner from "./ProcessRunner.ts";
 import * as WorkspaceMachine from "./Machine.ts";
 import { WorkspaceStorage } from "./Records.ts";
-import { Asked, restartAll, whenQuiet } from "./restarts.ts";
+import { whenQuiet } from "./restarts.ts";
 import { isStep, makeShow, step, Steps } from "./steps.ts";
 import { TESTED_T3 } from "./t3.ts";
 import { type Keep, KEEP } from "./thinning.ts";
@@ -57,7 +58,6 @@ const CONTINUE_FLAG = "continue-from-last-save";
 const dockerFlag = Flag.Boolean("docker");
 const devicesFlag = Flag.Boolean("devices");
 const timeZoneFlag = Flag.String("time-zone").pipe(Flag.withMetavar("zone"));
-const NOTES = "https://github.com/rhernaus/roamspace/blob/main/docs/updates.md";
 
 const usage = (message: string) =>
   Effect.fail(new CliError.UserError({ cause: "workspace", userMessage: message }));
@@ -567,8 +567,6 @@ const runOn = Effect.fn("cli.runOn")(function* (
   target: string,
   command: string,
   stdin?: ProcessRunner.ProcessInput["stdin"],
-  /** Goes on if the terminal closes. */
-  apart = false,
 ) {
   if (target.startsWith("-")) return yield* usage(`${target} is not an SSH host.`);
   const runner = yield* ProcessRunner.ProcessRunner;
@@ -583,7 +581,6 @@ const runOn = Effect.fn("cli.runOn")(function* (
     // Building an image or fetching a large save takes as long as it takes. SSH itself notices a lost connection.
     timeout: Duration.infinity,
     ...(stdin === undefined ? {} : { stdin }),
-    ...(apart ? { group: true } : {}),
   });
   if (result.code !== 0)
     return yield* usage(
@@ -1045,7 +1042,15 @@ const listCommand = Command.make("list", {
           yield* Console.log(line);
           unwell.add(about);
         }
-        for (const line of [...heard.silence, ...heard.versions]) yield* Console.log(line);
+        const here = yield* machine.name;
+        const failed = yield* machine.failedUpdate;
+        if (failed !== undefined) {
+          yield* Console.log(`The update of this machine to ${failed.to} did not work. ${failed.detail}\n${failed.at === 0 ? "Solve that, and run: roamspace update --all" : "It tries again every ten minutes. Or solve that, and run: roamspace update"}`);
+          unwell.add(here);
+        }
+        const updates = heard.updates.filter(({ about }) => failed === undefined || about !== here);
+        for (const line of [...heard.silence, ...updates.map(({ line }) => line), ...heard.versions]) yield* Console.log(line);
+        for (const { about, isWrong } of updates) if (isWrong) unwell.add(about);
         // The reason is at the top already.
         if (missing !== null) {
           yield* Console.log("Not all is known, because the storage does not answer.");
@@ -1251,93 +1256,74 @@ const confirm = Effect.fnUntraced(function* (message: string, yes: boolean, resu
 });
 const reasonOf = (error: { readonly message: string }) => ("userMessage" in error ? String(error.userMessage) : error.message);
 
-const decodeRestarts = Schema.decodeEffect(Schema.fromJsonString(Schema.Array(Asked)));
 const updateCommand = Command.make("update", {
   ...homeFlag,
   all: Flag.Boolean("all").pipe(
-    Flag.withDescription("Also on your other machines, which all need the same version."),
+    Flag.withDescription("Also on all your other machines, which need the same version. They do it by themselves."),
     Flag.withDefault(false),
   ),
   restart: Flag.Boolean("restart").pipe(
-    Flag.withDescription("Then restart each workspace on these machines, as soon as no agent in it is busy."),
+    Flag.withDescription("Then restart each workspace that an older version started, as soon as no agent in it is busy."),
     Flag.withDefault(false),
   ),
   yes: Flag.Boolean("yes").pipe(Flag.withDescription("Without asking first."), Flag.withDefault(false)),
+  // What the user approved in a chat. Nobody looks at the output then.
+  to: Flag.String("to").pipe(Flag.withHidden, Flag.optional),
 }).pipe(
   Command.withDescription("Update roamspace. Workspaces keep running, and get the new image when you restart them, or with --restart."),
   Command.withHandler((flags) =>
     withMachine(
       flags,
       Effect.fnUntraced(function* (machine) {
-        const { executable } = machine;
-        if (executable === null) return yield* usage("This runs from its source, so there is nothing to update. Use `git pull`.");
-        const attempt = <A>(run: () => Promise<A>) =>
-          Effect.tryPromise({ try: run, catch: (cause) => cause as Error }).pipe(
-            Effect.catch((error) => usage(`Not updated. ${error.message}`)),
-          );
-        const peers = Object.entries(yield* machine.peers);
-        if (flags.restart && !flags.all && peers.length > 0) return yield* usage("All your machines need the same version before a restart. Use --all with --restart.");
-        if (flags.all)
-          for (const [name, peer] of peers)
-            yield* versionOf(peer).pipe(
-              Effect.catch((error) => usage(`${name} does not answer, so nothing changed: all machines need the same version. ${reasonOf(error).slice(-200)}`)),
-            );
-        const wanted = yield* attempt(() => newest());
+        if (machine.executable === null) return yield* usage("This runs from its source, so there is nothing to update. Use `git pull`.");
+        const peers = Object.keys(yield* machine.peers);
+        const said = yield* Effect.result(machine.said);
+        const all: AllSaid = said._tag === "Success" ? said.success : {};
+        const isMore = flags.all || flags.restart;
+        // The others hear it through the storage.
+        if (isMore && said._tag === "Failure") return yield* usage(`Nothing changed. ${said.failure.message}`);
+        const here = yield* Effect.orElseSucceed(machine.name, () => "");
+        const others = [...new Set([...peers, ...Object.keys(all)])].filter((name) => name !== here);
+        if (flags.restart && !flags.all && others.length > 0) return yield* usage("All your machines need the same version before a restart. Use --all with --restart.");
+        const wanted = Option.isSome(flags.to)
+          ? flags.to.value
+          : yield* Effect.tryPromise({ try: () => newest(), catch: (cause) => cause as Error }).pipe(Effect.catch((error) => usage(`Not updated. ${error.message}`)));
         const isOut = isNewer(wanted, version);
         if (isOut) yield* Console.log(`roamspace ${wanted} is out. Here is ${version}.\nWhat changes, and what to do first: ${NOTES}`);
-        if (flags.all || flags.restart) {
-          const others = yield* machine.known.pipe(
-            Effect.map(({ here, machines }) => machines.flatMap(({ name, peer }) => (name === here || peer !== undefined ? [] : [name]))),
-            Effect.orElseSucceed(() => []),
-          );
-          if (others.length > 0)
-            yield* Console.log(`Not included, because they were not added from here: ${others.join(", ")}. If you still have them, run this on the machine that added the others instead.`);
-        }
         if (!flags.yes && !isTerminal()) return yield* usage("Not a terminal, so nothing changed. Confirm with --yes.");
-        if (isOut) {
-          if (!(yield* confirm("Update now?", flags.yes))) return;
-          yield* attempt(() => install(wanted, executable));
-        }
+        if ((isOut || flags.all) && !(yield* confirm(isOut ? "Update now?" : `This machine has ${version}, the newest. Give it to all your machines?`, flags.yes))) return;
         // Also if it is the newest already: an earlier attempt can have stopped here.
         const now = isOut ? wanted : version;
-        // The new program, because only that knows what it needs, such as a newer server for the storage.
-        const runner = yield* ProcessRunner.ProcessRunner;
-        const refreshed = yield* runner.run({ command: "sh", args: ["-c", `${machine.command} refresh`], timeout: "1 hour" });
-        if (refreshed.code !== 0)
-          return yield* usage(`This machine has ${now}, but the update is not finished. ${(refreshed.stderr.trim() || refreshed.stdout.trim()).slice(-600)}\nSolve that, and run this again.`);
+        const since = yield* Clock.currentTimeMillis;
+        const isAlone = Option.isSome(flags.to);
+        const keep = <A, E, R>(work: Effect.Effect<A, E | UpdateError, R>) =>
+          Effect.catchIf(
+            work,
+            (error): error is UpdateError => error instanceof UpdateError,
+            ({ what, detail }) => Effect.andThen(isAlone ? machine.keepFailedUpdate({ at: 0, to: now, what, detail }) : Effect.void, usage(`${detail}\nSolve that, and run this again.`)),
+          );
+        yield* keep(machine.updateTo(now));
         yield* Console.log(`✓ This machine has ${now}${isOut ? "" : ", the newest"}.`);
-        if (!flags.all && peers.length > 0)
-          return yield* Console.log(`\nYour other machines need the same version. For ${peers.map(([name]) => name).join(", ")}: roamspace update --all`);
-        if (flags.all && !isOut && peers.length > 0 && !(yield* confirm(`Copy it to ${peers.map(([name]) => name).join(", ")}?`, flags.yes))) return;
-        let failed = 0;
-        for (const [name, peer] of peers)
-          // Exactly this program, which also works for a machine that cannot update itself yet.
-          yield* copyTo(peer.target, executable).pipe(
-            Effect.andThen(versionOf(peer)),
-            Effect.flatMap((there) => (there === now ? runOn(peer.target, `${peer.command} refresh`) : usage(`it still has ${there}, in another place than ~/.local/bin`))),
-            Effect.andThen(Console.log(`✓ ${name} too.`)),
-            Effect.catch((error) => {
-              failed += 1;
-              return Console.log(`✗ ${name}: ${reasonOf(error).slice(-300)}`);
-            }),
-          );
-        if (failed > 0) return yield* usage(`${failed} of your machines are not done with the update to ${now}. Solve that and run this again, before you restart or move a workspace.`);
-        if (!flags.restart)
-          return yield* Console.log("\nThen restart each workspace once: roamspace restart <workspace> --wait\nOr all of them, each as soon as its agents are done: roamspace update --all --restart");
-        const runHere = (line: string) =>
-          Effect.flatMap(runner.run({ command: "sh", args: ["-c", line], timeout: "5 minutes", group: true }), ({ code, stdout, stderr }) => (code === 0 ? Effect.succeed(stdout.trim()) : usage((stderr.trim() || stdout.trim()).slice(-600))));
-        const lookWith = (run: (line: string) => Effect.Effect<string, Error, ProcessRunner.ProcessRunner>, command: string) => (isNew: boolean) =>
-          run(`${command} restarts${isNew ? " --ask" : ""}`).pipe(
-            Effect.flatMap((text) => decodeRestarts(text.split("\n").at(-1) ?? "")),
-            Effect.mapError((error) => ({ message: reasonOf(error) })),
-            Effect.provideService(ProcessRunner.ProcessRunner, runner),
-          );
-        // By the new program, also here.
-        const left = yield* restartAll(
-          [{ machine: undefined, look: lookWith(runHere, machine.command) }, ...peers.map(([name, peer]) => ({ machine: name, look: lookWith((line) => runOn(peer.target, line, undefined, true), peer.command) }))],
-          (text) => Console.log(text),
+        if (!isMore) {
+          if (others.length > 0) yield* Console.log(`\nYour other machines need the same version. For ${others.join(", ")}: roamspace update --all`);
+          return;
+        }
+        const { failed, off } = yield* keep(
+          updateOthers({
+            ...{ here, version: now, restart: flags.restart, since, isAlone },
+            ...{ said: machine.said, ask: machine.askUpdate, restarts: machine.restarts(false), tell: (text) => Console.log(text) },
+          }),
         );
-        if (left.length > 0) return yield* usage(`Not restarted:\n${left.map((one) => `  ${one}`).join("\n")}`);
+        if (isAlone) return;
+        const older = yield* machine.known.pipe(
+          Effect.map(({ machines }) => machines.flatMap(({ name }) => (name === here || Object.keys(all).some((one) => one.toLowerCase() === name.toLowerCase()) ? [] : [name]))),
+          Effect.orElseSucceed(() => []),
+        );
+        if (off.length > 0) yield* Console.log(`\nNot done yet: ${off.join(", ")}. Nothing was heard from there, so it can be off. It does the rest by itself when it is back.`);
+        if (older.length > 0) yield* Console.log(`\nNot asked: ${older.join(", ")}. An older roamspace cannot do this by itself yet. Run \`roamspace update\` there once.`);
+        if (failed.length > 0) return yield* usage(`Not all is done:\n${failed.map((one) => `  ${one}`).join("\n")}`);
+        if (!flags.restart)
+          yield* Console.log("\nThen restart each workspace once: roamspace restart <workspace> --wait\nOr all of them, each as soon as its agents are done: roamspace update --all --restart");
       }),
     ),
   ),
@@ -2192,7 +2178,7 @@ const refreshCommand = Command.make("refresh", homeFlag).pipe(
   Command.withHandler((flags) => withMachine(flags, (machine) => machine.refresh)),
 );
 
-/** What `update --restart` runs on each machine. */
+/** `update --all --restart` of 0.21.0 to 0.26.1 runs this on each machine, with this program. */
 const restartsCommand = Command.make("restarts", { ...homeFlag, ask: Flag.Boolean("ask").pipe(Flag.withDefault(false)) }).pipe(
   Command.unlisted,
   Command.withHandler((flags) =>

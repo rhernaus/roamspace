@@ -13,6 +13,7 @@ import { describeImage } from "./image.ts";
 import type { Lender } from "./pool.ts";
 import { StorageUnavailableError } from "./Records.ts";
 import { makeShared, type SharedRecords } from "./shared.ts";
+import { isNewer } from "./update.ts";
 
 /** All that a machine says. A newer one can say more, which is shown as it is. */
 export const SAYS = {
@@ -38,9 +39,30 @@ const Said = Schema.Struct({
   problems: Schema.Array(Note),
   /** What it still does by itself. */
   waits: Schema.Array(Note),
+  /** The last update of all machines that it saw. An older version of this program can follow it, so it does not go by the sentences. */
+  update: Schema.optionalKey(
+    Schema.Struct({
+      /** Which one: when someone asked for it. */
+      at: Schema.Finite,
+      to: Schema.NonEmptyString,
+      /** Why this machine does not have that version. One of `FAILS`. */
+      problem: Schema.optionalKey(Schema.NonEmptyString),
+      /** Workspaces that still have to restart, and those that could not. */
+      left: Schema.Array(Schema.String),
+      failed: Schema.Array(Schema.String),
+    }),
+  ),
 });
 export type Said = typeof Said.Type;
 export type AllSaid = Readonly<Record<string, Said>>;
+
+/** Why an update did not work. */
+export const FAILS = {
+  download: "the download did not work",
+  start: "the new version did not start",
+  byHand: "it has to be done by hand there, with `roamspace update`",
+} as const;
+export type Fails = keyof typeof FAILS;
 
 /** Without a change, a machine writes this often. */
 export const SAY_EVERY_MS = 10 * 60_000;
@@ -191,6 +213,15 @@ export const hear = ({ here, all, workspaces, lenders, keeper, now }: {
       const ms = now - said.get(name)!.at;
       return `Nothing was heard of ${name} for ${howLong(ms)}. Is it on?${ms < DAY_MS ? "" : ` If you do not use it anymore: roamspace machine remove ${name}`}`;
     }),
+    updates: Object.entries(all).flatMap(([name, { at, version, update }]) =>
+      update === undefined || !isNewer(update.to, version) || now - at > SILENT_MS
+        ? []
+        : [
+            update.problem === undefined
+              ? { about: name, isWrong: false, line: `${name} updates to ${update.to}.` }
+              : { about: name, isWrong: true, line: `${name}: its update to ${update.to} failed: ${update.problem}.${isHere(name) ? "" : ` ${moreOn(name)}`}` },
+          ],
+    ),
     versions:
       versions.size < 2 ? [] : [`Versions of roamspace: ${[...versions].map(([version, which]) => `${version} on ${which.map(([name]) => name).join(", ")}`).join("; ")}`],
     /** The end of `status`. */
@@ -236,7 +267,8 @@ export const overview = ({ workspaces, copies, lenders, ...input }: {
       lines.push(`${name}: It could not start a container that it lends. ${moreOn(name)}`);
       unwell.add(name);
     }
-  lines.push(...heard.silence, ...heard.versions);
+  lines.push(...heard.silence, ...heard.updates.map(({ line }) => line), ...heard.versions);
+  for (const { about, isWrong } of heard.updates) if (isWrong) unwell.add(about);
   for (const name of heard.silent) unwell.add(name);
   const wrong = Object.entries(copies).flatMap(
     ([name, state]) => wrongWithCopy(name, { ...state, problem: state.problem === null ? null : "It could not make a newer one. `roamspace status` there says why." }, input.now) ?? [],

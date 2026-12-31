@@ -62,7 +62,7 @@ import {
   wrongWithCopy,
 } from "./copying.ts";
 import { type Lending, makeLender } from "./lending.ts";
-import { type AllSaid, makeMachines, overview, type Said, SAY_EVERY_MS, SAYS, type Wrong, wrongWith } from "./machines.ts";
+import { type AllSaid, FAILS, makeMachines, overview, type Said, SAY_EVERY_MS, SAYS, type Wrong, wrongWith } from "./machines.ts";
 import { acquireLock } from "./lock.ts";
 import {
   isOnInternet,
@@ -90,6 +90,8 @@ import { makePolicy, makeThinning } from "./thinning.ts";
 import * as WorkspaceSaves from "./Saves.ts";
 import { step } from "./steps.ts";
 import { installTool } from "./tool.ts";
+import { install, isNewer, newest } from "./update.ts";
+import { answerUpdate, Failed, makeWanted, UpdateError, type UpdatePorts, type Wanted } from "./updates.ts";
 
 const Machine = Schema.Struct({
   name: Schema.NonEmptyString,
@@ -196,6 +198,7 @@ const SHARE_IMAGES_RETRY_MS = 2 * 60 * 60_000;
 const SUPERVISE_EVERY = "10 seconds";
 /** Whether this machine has something new to say to the others. */
 const SAY_LOOK_EVERY = "1 minute";
+const UPDATE_RETRY_MS = 10 * 60_000;
 /** Of one workspace at the same time. Each one asks the bucket and the provider. */
 const MOST_QUESTIONS = 10;
 const SAVE_AT_LEAST_EVERY_MS = 5 * 60_000;
@@ -319,7 +322,10 @@ export class WorkspaceMachine extends Context.Service<
       },
       WorkspaceSetupError
     >;
-    /** How the restarts of the workspaces that run here go. With `isNew`, it first asks the service to restart all of them, each once it is quiet. */
+    /**
+     * How the restarts of the workspaces that run here go. With `isNew`, it first asks the service to restart those that an older
+     * version started, each once it is quiet, and only tells of those that wait.
+     */
     readonly restarts: (isNew: boolean) => Effect.Effect<ReadonlyArray<Asked>, WorkspaceSetupError | WorkspaceHost.WorkspaceHostError>;
     /** Checks a provider's key and keeps it on this machine. */
     readonly addCloud: (
@@ -425,6 +431,13 @@ export class WorkspaceMachine extends Context.Service<
     readonly makeDisk: (plan: DiskPlan) => Effect.Effect<void, WorkspaceSetupError>;
     /** For `roamspace doctor`, also before `setup`. */
     readonly facts: Effect.Effect<Facts, WorkspaceSetupError>;
+    /** Replaces this program by that version, if it is newer, and lets the new one do its `refresh`. The service then restarts. */
+    readonly updateTo: (version: string) => Effect.Effect<void, UpdateError>;
+    /** Tells all machines which version they have to get. */
+    readonly askUpdate: (wanted: Wanted) => Effect.Effect<void, WorkspaceSetupError | WorkspaceRecords.StorageUnavailableError>;
+    /** An update here that failed while nobody looked. */
+    readonly failedUpdate: Effect.Effect<Failed | undefined>;
+    readonly keepFailedUpdate: (failed: Failed) => Effect.Effect<void>;
     /** After an update: lets the service, and the storage if it is here, run what came with it. Workspaces go on. */
     readonly refresh: Effect.Effect<void, WorkspaceSetupError>;
     /** This program as one file that another machine can run, if it is one. */
@@ -487,6 +500,7 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
     lending: path.join(root, "lending.json"),
     /** Where this machine makes the second copy. */
     copy: path.join(root, "copy.json"),
+    update: path.join(root, "update.json"),
   };
   const asks = makeAsks(files.asks);
   const saveAsks = makeSaveNow(files.workspaces);
@@ -494,6 +508,9 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
   const program = isSea()
     ? [process.execPath]
     : [process.execPath, path.resolve(process.argv[1] ?? "")];
+
+  const executable = isSea() ? process.execPath : null;
+  const command = ["env", `ROAMSPACE_HOME=${options.home}`, ...program].map(quoteShell).join(" ");
 
   const failed = (detail: string) => (cause: { readonly message: string }) =>
     new WorkspaceSetupError({ detail: `${detail} ${cause.message}`, cause });
@@ -1833,8 +1850,9 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
     const wrong = wrongWith(workspace, { ...(yield* problem(name)), restart }, yield* Clock.currentTimeMillis);
     return { wrong, waits: owned && (yield* restartAsks.waits(name)) };
   });
+  type Updating = Omit<NonNullable<Said["update"]>, "left" | "failed">;
   /** What this machine says to the others. */
-  const sayOf = Effect.fn("WorkspaceMachine.sayOf")(function* (workspaces: ReadonlyArray<WorkspaceHost.WorkspaceStatus>) {
+  const sayOf = Effect.fn("WorkspaceMachine.sayOf")(function* (workspaces: ReadonlyArray<WorkspaceHost.WorkspaceStatus>, update: Updating | undefined) {
     const now = yield* Clock.currentTimeMillis;
     const looked = yield* Effect.forEach(workspaces, (one) => Effect.map(look(one), (found) => ({ about: one.name, ...found })));
     return {
@@ -1845,18 +1863,64 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
         ...(yield* rentalFiles.all).flatMap((one) => (problemOfRental(one, now) === null ? [] : [{ about: one.label, what: SAYS.extra }])),
       ],
       waits: looked.flatMap(({ about, waits }) => (waits ? [{ about, what: SAYS.waits }] : [])),
+      ...(update === undefined
+        ? {}
+        : {
+            update: {
+              ...update,
+              left: looked.flatMap(({ about, waits }) => (waits ? [about] : [])),
+              failed: looked.flatMap(({ about, wrong }) => (wrong.some(({ what }) => what === SAYS.restart) ? [about] : [])),
+            },
+          }),
     } satisfies Said;
+  });
+
+  /** If an older version than this one started it. With `at`, once for that update, however it goes. */
+  const askRestart = Effect.fn("WorkspaceMachine.askRestart")(function* (
+    workspaces: Pick<WorkspaceHost.WorkspaceHost["Service"], "startedBy">,
+    { name, record, owned }: WorkspaceHost.WorkspaceStatus,
+    version: string,
+    at?: number,
+  ) {
+    if (!owned || record?.state !== "active") return;
+    const by = yield* workspaces.startedBy(name);
+    if (by === null || (by !== "" && !isNewer(version, by))) return;
+    const asked = yield* restartAsks.read(name);
+    if (at !== undefined && asked?.at === at && asked.epoch === record.epoch) return;
+    yield* restartAsks.ask(name, record.epoch, "update", at).pipe(Effect.mapError(failed("")));
+  });
+
+  const failedUpdate = Effect.orElseSucceed(load(files.update, Failed), () => undefined);
+  const keepFailedUpdate = (what: Failed) => Effect.ignore(store(files.update, Failed, what));
+  const updateTo = Effect.fn("WorkspaceMachine.updateTo")(function* (version: string) {
+    if (executable === null) return yield* new UpdateError({ what: "byHand", detail: "This runs from its source, so there is nothing to update. Use `git pull`." });
+    if (isNewer(version, packageJson.version))
+      yield* Effect.tryPromise({
+        try: () => install(version, executable),
+        catch: (cause) => {
+          const { code, message } = cause as NodeJS.ErrnoException;
+          return new UpdateError({ what: ["EACCES", "EPERM", "EROFS"].includes(code ?? "") ? "byHand" : "download", detail: `Not updated. ${message}` });
+        },
+      });
+    // The new program, because only that knows what it needs, such as a newer server for the storage. It restarts the service. If that
+    // asked for this, it ends here, and systemd goes on.
+    yield* runner.run({ command: "sh", args: ["-c", `${command} refresh`], timeout: "1 hour" }).pipe(
+      Effect.flatMap(({ code, stdout, stderr }) => (code === 0 ? Effect.void : Effect.fail(new Error((stderr.trim() || stdout.trim()).slice(-600))))),
+      Effect.mapError(({ message }) => new UpdateError({ what: "start", detail: `This machine has ${version}, but the update is not finished. ${message}` })),
+    );
   });
 
   const restarts: WorkspaceMachine["Service"]["restarts"] = Effect.fn("WorkspaceMachine.restarts")(function* (isNew) {
     const workspaces = yield* host;
     const found: Array<Asked> = [];
     for (const name of yield* workspaces.local) {
-      const { record, owned, silence } = yield* workspaces.status(name);
+      const status = yield* workspaces.status(name);
+      const { record, owned, silence } = status;
       if (record === undefined) return yield* new WorkspaceSetupError({ detail: silence ?? "The storage does not answer." });
       if (!owned || record?.state !== "active") continue;
-      if (isNew) yield* restartAsks.ask(name, record.epoch, "update").pipe(Effect.mapError(failed("")));
+      if (isNew) yield* askRestart(workspaces, status, packageJson.version);
       const restart = yield* restartAsks.read(name);
+      if (isNew && restart === undefined) continue;
       found.push({ name, isDone: restart === undefined, ...(restart?.waits === undefined ? {} : { waits: restart.waits }), ...(restart?.problem === undefined ? {} : { problem: restart.problem }) });
     }
     if (isNew && found.length > 0) yield* ensureService;
@@ -2134,13 +2198,60 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
 
     const { name: here } = (yield* configured).machine;
     const machines = makeMachines(Context.get(ports, WorkspaceRecords.WorkspaceRecords));
+    const wantedUpdate = makeWanted(Context.get(ports, WorkspaceRecords.WorkspaceRecords));
     let last = { text: "", at: 0 };
+    let updating: Updating | undefined;
+    /** The update whose restarts it asked for, and the one that it tried itself. */
+    let [handled, tried] = [0, { at: 0, again: 0 }];
+    /** What it does now of the last update that someone asked for. Gives that, if this machine still has to get it. */
+    const lookAtUpdate = Effect.fnUntraced(function* (found: ReadonlyArray<WorkspaceHost.WorkspaceStatus>) {
+      const wanted = yield* wantedUpdate.read;
+      const isBehind = wanted !== null && isNewer(wanted.version, packageJson.version);
+      let failed = yield* failedUpdate;
+      if (failed !== undefined && !isNewer(failed.to, packageJson.version)) {
+        yield* Effect.ignore(fs.remove(files.update));
+        failed = undefined;
+      }
+      if (wanted?.restart === true && !isBehind && handled !== wanted.at) {
+        yield* Effect.forEach(found, (one) => askRestart(workspaces, one, wanted.version, wanted.at), { discard: true });
+        // Without an answer about one of them, the next look asks again. It passes over those that were asked.
+        if (found.every(({ record }) => record !== undefined)) handled = wanted.at;
+      }
+      // One that failed earlier says nothing about this one.
+      const isOld = isBehind && failed?.at !== wanted.at;
+      updating =
+        failed !== undefined && !isOld
+          ? { at: wanted?.at ?? 0, to: failed.to, problem: FAILS[failed.what] }
+          : wanted === null
+            ? undefined
+            : { at: wanted.at, to: wanted.version };
+      return isBehind ? wanted : undefined;
+    });
     yield* Effect.gen(function* () {
-      const mine = yield* sayOf(yield* Effect.forEach(yield* workspaces.local, workspaces.status));
-      const text = JSON.stringify({ ...mine, at: 0 });
-      if (text === last.text && Math.abs(mine.at - last.at) < SAY_EVERY_MS) return;
-      yield* machines.set(here, mine);
-      last = { text, at: mine.at };
+      const found = yield* Effect.forEach(yield* workspaces.local, workspaces.status);
+      const wanted = yield* Effect.orElseSucceed(lookAtUpdate(found), () => undefined);
+      const say = Effect.gen(function* () {
+        const mine = yield* sayOf(found, updating);
+        const text = JSON.stringify({ ...mine, at: 0 });
+        if (text === last.text && Math.abs(mine.at - last.at) < SAY_EVERY_MS) return;
+        yield* machines.set(here, mine);
+        last = { text, at: mine.at };
+      });
+      yield* say;
+      const now = yield* Clock.currentTimeMillis;
+      if (wanted === undefined || (tried.at === wanted.at && now < tried.again)) return;
+      tried = { at: wanted.at, again: now + UPDATE_RETRY_MS };
+      const { at, version: to } = wanted;
+      yield* Effect.logInfo("This machine updates itself, as someone asked for all machines", { to });
+      yield* updateTo(to).pipe(
+        Effect.catch(({ what, detail }) =>
+          Effect.logWarning("The update did not work, and this tries again in ten minutes", { to, detail }).pipe(
+            Effect.andThen(keepFailedUpdate({ at, to, what, detail })),
+            Effect.andThen(Effect.sync(() => (updating = { at, to, problem: FAILS[what] }))),
+          ),
+        ),
+      );
+      yield* say;
     }).pipe(
       // Without the storage, the others hear nothing, and say that.
       Effect.ignore,
@@ -2158,7 +2269,7 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
         );
         if (missing !== null) return yield* new WorkspaceSetupError({ detail: missing });
         const local = new Set(yield* workspaces.local);
-        const mine = yield* sayOf(found.filter(({ name }) => local.has(name)));
+        const mine = yield* sayOf(found.filter(({ name }) => local.has(name)), updating);
         return overview({ all: { ...all, [here]: mine }, workspaces: found, copies, lenders: lending, keeper: keeps, now: mine.at });
       }).pipe(
         patient(reply),
@@ -2242,6 +2353,18 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
       stop: (rental) =>
         Rentals.stop({ files: rentalFiles, door: Rentals.makeDoor(fs, asks.folders) }, rental),
     };
+    const updatePorts: UpdatePorts = {
+      newest: Effect.tryPromise({ try: () => newest(), catch: (cause) => cause as Error }),
+      said: machines.read,
+      wanted: wantedUpdate.read,
+      approvals: agentPorts.approvals,
+      chat: agentPorts.chat,
+      start: Effect.fnUntraced(function* (version, restart) {
+        const line = `${command} update --all${restart ? " --restart" : ""} --yes --to ${version}`;
+        const { code, stderr } = yield* runner.run({ command: "systemd-run", args: ["--user", "--collect", "--quiet", "--unit=roamspace-update", "sh", "-c", line], timeout: "1 minute" });
+        if (code !== 0) return yield* new WorkspaceSetupError({ detail: `The update did not start. ${stderr.trim().slice(-400)}` });
+      }),
+    };
     const savedPorts: SavedPorts = {
       workspaces,
       save: Effect.fnUntraced(function* (name: string, note?: string) {
@@ -2293,6 +2416,8 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
                 ? relay.answer(name, ask, reply)
                 : ask?.ask === "overview"
                   ? answerOverview(reply)
+                  : ask?.ask === "update"
+                    ? answerUpdate(updatePorts, name, ask, reply)
                   : ask !== null && SAVED.has(ask.ask)
                     ? answerSaved(savedPorts, name, id, ask, reply)
                     : answerAsk(agentPorts, name, ask, reply),
@@ -2439,8 +2564,6 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
     return most !== undefined && fails(most).length === 0 ? [] : fails(yield* workspaces.weigh(name));
   });
 
-  const command = ["env", `ROAMSPACE_HOME=${options.home}`, ...program].map(quoteShell).join(" ");
-
   return WorkspaceMachine.of({
     setup,
     planDisk,
@@ -2495,7 +2618,11 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
     lacksFor,
     facts,
     refresh,
-    executable: isSea() ? process.execPath : null,
+    updateTo,
+    askUpdate: (wanted) => Effect.flatMap(built, (ports) => makeWanted(Context.get(ports, WorkspaceRecords.WorkspaceRecords)).ask(wanted)),
+    failedUpdate,
+    keepFailedUpdate,
+    executable,
     saveKeyFile: files.saveKey,
   });
 });

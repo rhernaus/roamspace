@@ -33,7 +33,7 @@ Nothing takes over by itself, because a silent machine may still be working. Is 
 DigitalOcean, delete that machine on their website, or it goes on costing money.
 
 **Will it never come back?** Once its workspaces run elsewhere, run `roamspace machine remove <machine>` on the machine that has the storage,
-or on any if that is a bucket. Until then, `roamspace update --all` updates none of your machines.
+or on any if that is a bucket. Until then, `roamspace status` says that nothing was heard of it, and each update names it.
 
 **Does it come back?** Then it stops its old copies and keeps their files. `roamspace list` there shows where, and [how to delete
 them](guide.md#make-room-on-a-machine). If it had the storage, [first do this](#the-old-machine-comes-back).

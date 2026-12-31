@@ -20,6 +20,7 @@ import * as Layer from "effect/Layer";
 import { makeAsks } from "../src/asks.ts";
 import { reviewersFor } from "../src/reviewer.ts";
 import { answerSaved } from "../src/saved.ts";
+import packageJson from "../package.json" with { type: "json" };
 import * as WorkspaceContainers from "../src/Containers.ts";
 import * as ProcessRunner from "../src/ProcessRunner.ts";
 
@@ -674,6 +675,8 @@ describe.skipIf(IMAGE === undefined || DISK === undefined)("a workspace", () => 
     assert.deepStrictEqual(await use((containers) => containers.jobs(ID)), []);
     assert.include(sh("workspace-restart --help"), "Usage: workspace-restart");
     assert.include(sh("roamspace --help"), "Usage: roamspace status");
+    // By this, an update knows which workspaces still have to restart.
+    assert.strictEqual(await use((containers) => containers.startedBy(ID)), packageJson.version);
     // Its command is cut off, and the job is not.
     const job = inside("bash", "-c", "bash -c 'systemd-run --user --unit=convert -d -E PATH bash -c \"echo one; sleep 3; echo two >&2; exit 4\"; touch /tmp/given; sleep 999' & until [ -e /tmp/given ]; do sleep 0.1; done; pkill -P $!; kill $!");
     assert.include(job.errors, "/state/logs/convert.log");

@@ -70,7 +70,7 @@ const mustBeWhole = (objects: Objects, label: string) => {
   }
 };
 const plain = (objects: Objects) =>
-  Object.fromEntries([...objects.keys()].filter((key) => ![PLACES, "copies.json", "machines.json"].includes(key)).sort().map((key) => [key, textIn(objects, key)]));
+  Object.fromEntries([...objects.keys()].filter((key) => ![PLACES, "copies.json", "machines.json", "update.json"].includes(key)).sort().map((key) => [key, textIn(objects, key)]));
 const copy = (from: Objects, to: Objects, more: Partial<Parameters<typeof copyStorage>[0]> = {}) =>
   copyStorage({ from: recordsOn(from), to: recordsOn(to), source: SOURCE, ...more });
 const begun = () => {
@@ -102,12 +102,12 @@ it.effect("a copy has all, a second one only what is new, and messages of the mo
     const { from, to, demo } = begun();
     from.set(`saves-${DEMO}/locks/${"a".repeat(64)}`, bytesOf("who works there now"));
     from.set("relay/1/in", bytesOf("a message"));
-    for (const key of ["copies.json", "machines.json", "moved.json"]) from.set(key, bytesOf("{}"));
+    for (const key of ["copies.json", "machines.json", "update.json", "moved.json"]) from.set(key, bytesOf("{}"));
     const first = yield* copy(from, to);
     assert.deepStrictEqual([first.workspaces, first.problems, first.added], [2, [], first.size]);
     const { [`saves-${DEMO}/locks/${"a".repeat(64)}`]: _lock, "relay/1/in": _message, "moved.json": _moved, ...all } = plain(from);
     assert.deepStrictEqual(plain(to), all);
-    for (const key of ["copies.json", "machines.json"]) assert.isUndefined(to.get(key));
+    for (const key of ["copies.json", "machines.json", "update.json"]) assert.isUndefined(to.get(key));
     assert.deepStrictEqual(JSON.parse(textIn(to, PLACES)!), { from: [SOURCE], copy: { until: first.until } });
     assert.strictEqual((yield* copy(from, to)).added, 0);
     demo.save();

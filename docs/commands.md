@@ -4,14 +4,14 @@
 
 ## On your machines
 
-You run `roamspace` on a machine itself. Only `roamspace status` also works in a workspace.
+You run `roamspace` on a machine itself. Only `roamspace status` and `roamspace update --all` also work in a workspace.
 
 | Command | What it does | On which machine |
 | --- | --- | --- |
 | `roamspace setup` | [Sets roamspace up](guide.md#set-up-the-first-machine), or makes [the disk](guide.md#a-disk-with-btrfs) with `--disk` | The first one. For `--disk`, each one with workspaces |
 | `roamspace doctor` | [Checks the machine](guide.md#check-your-machines) and its workspaces, or says what is missing for `setup` | The one to check |
 | `roamspace status`, or `roamspace list` | [Shows in one look if all is well](guide.md#check-your-machines) | Any. It knows about all of them |
-| `roamspace update` | [Updates roamspace](updates.md), with `--all` everywhere | The one where you added the others |
+| `roamspace update --all` | [Updates roamspace](updates.md) on all your machines, and with `--restart` the workspaces too. Without `--all`, only on this one | Any |
 | `roamspace create demo` | [Makes a workspace](guide.md#set-up-the-first-machine) | The one that will run it |
 | `roamspace connect demo` | [Gives it an address](guide.md#reach-a-workspace) for your devices | The one that has it |
 | `roamspace start demo` | Starts it, [changes its settings](guide.md#docker-in-a-workspace), or [takes it back to an older save](guide.md#go-back-to-an-older-save) | The one that has it, or will run it |
@@ -38,7 +38,7 @@ You run `roamspace` on a machine itself. Only `roamspace status` also works in a
 
 ## In a workspace
 
-Agents use these by themselves. You can too, in a T3 Code terminal of the workspace. The `status` of the table above works there too.
+Agents use these by themselves. You can too, in a T3 Code terminal of the workspace. `roamspace status` and `roamspace update --all` of the table above work there too.
 
 | Command | What it does |
 | --- | --- |

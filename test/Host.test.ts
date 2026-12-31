@@ -173,6 +173,7 @@ const makeWorld = Effect.gen(function* () {
       Layer.succeed(WorkspaceRecords.WorkspaceRecords, records),
       Layer.succeed(WorkspaceContainers.WorkspaceContainers, {
         status: (id) => engine(Effect.sync(() => containers.get(id)?.status ?? "absent")),
+        startedBy: () => Effect.succeed(null),
         built: () => Effect.succeed(null),
         loaded: () => Effect.void,
         prepare: () => Effect.void,
