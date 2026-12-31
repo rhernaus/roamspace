@@ -6,7 +6,8 @@ import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 
-import { type WorkspaceHost, type WorkspaceHostError, WorkspaceRefusedError } from "./Host.ts";
+import { type Busy, type WorkspaceHost, type WorkspaceHostError, WorkspaceRefusedError } from "./Host.ts";
+import { kindOf } from "./machines.ts";
 import { StorageUnavailableError } from "./Records.ts";
 
 type Host = WorkspaceHost["Service"];
@@ -18,7 +19,7 @@ export const whenQuiet = Effect.fn("restarts.whenQuiet")(function* <A, E, R>(
   host: Pick<Host, "busy">,
   name: string,
   act: Effect.Effect<A, E, R>,
-  tell: (what: string) => Effect.Effect<void>,
+  tell: (what: Busy) => Effect.Effect<void>,
 ): Effect.fn.Return<A, E | WorkspaceHostError, R> {
   let told: string | undefined;
   for (;;) {
@@ -29,10 +30,25 @@ export const whenQuiet = Effect.fn("restarts.whenQuiet")(function* <A, E, R>(
       if (done._tag === "Success") return done.success;
       // An agent can start just before the stop.
       if (!(done.failure instanceof WorkspaceRefusedError) || done.failure.reason !== "busy") return yield* Effect.fail(done.failure);
-    } else if (busy !== told) yield* tell((told = busy));
+      told = undefined;
+    } else if (busy.text !== told) {
+      told = busy.text;
+      yield* tell(busy);
+    }
     yield* Effect.sleep(LOOK_EVERY);
   }
 });
+
+/** For who looks in a terminal: only if it begins to wait for something else. */
+export const tellNews = (tell: (text: string, isFirst: boolean) => Effect.Effect<void>) => {
+  let told: string | undefined;
+  return ({ text }: Busy) =>
+    Effect.suspend(() => {
+      const [kind, before] = [kindOf(text), told];
+      told = kind;
+      return kind === before ? Effect.void : tell(text, before === undefined);
+    });
+};
 
 const Restart = Schema.Struct({
   /** The number of its start when someone asked. With another one, it has restarted. */
@@ -40,12 +56,31 @@ const Restart = Schema.Struct({
   by: Schema.Literals(["agent", "update"]),
   /** The update of all machines that asked for it. */
   at: Schema.optionalKey(Schema.Finite),
-  /** What it waits for. */
+  /** What it waits for, and the same without the titles of threads. */
   waits: Schema.optionalKey(Schema.String),
+  brief: Schema.optionalKey(Schema.String),
+  /** The workspace stops and starts now, so nobody can take it back. */
+  begun: Schema.optionalKey(Schema.Boolean),
+  /** Someone took it back. This stays, or the service would ask again for the same update. */
+  cancelled: Schema.optionalKey(Schema.Boolean),
   /** Why it did not restart. Nothing tries again until someone asks. */
   problem: Schema.optionalKey(Schema.String),
 });
-type Restart = typeof Restart.Type;
+export type Restart = typeof Restart.Type;
+/** JSON leaves out what is undefined. */
+type Change = { readonly [K in keyof Restart]?: Restart[K] | undefined };
+/** Whether it still has to be carried out. */
+export const isOpen = (restart: Restart | undefined) => restart !== undefined && restart.problem === undefined && restart.cancelled !== true;
+
+/** What someone hears who takes one back. */
+export const CANCEL = {
+  cancelled: (name: string) => `✓ ${name} does not restart by itself anymore.`,
+  begun: (name: string) => `The restart of ${name} has begun, so nobody can take it back.`,
+  none: (name: string) => `No restart of ${name} waits.`,
+} as const;
+export type Cancelled = keyof typeof CANCEL;
+/** Only after an update. Without one, the workspace is as it was. */
+export const TAKEN_BACK = "Its restart was taken back, so it still runs what an older roamspace started.";
 const decode = Schema.decodeUnknownSync(Schema.fromJsonString(Restart));
 
 /**
@@ -61,38 +96,52 @@ export const makeRestarts = (root: string) => {
       return undefined;
     }
   };
-  const write = (name: string, restart: Restart) => {
+  const write = (name: string, restart: Change) => {
     NodeFS.writeFileSync(`${file(name)}.next`, JSON.stringify(restart), { mode: 0o600 });
     NodeFS.renameSync(`${file(name)}.next`, file(name));
   };
   return {
     ask: (name: string, epoch: number, by: Restart["by"], at?: number) =>
-      Effect.try({ try: () => write(name, { epoch, by, ...(at === undefined ? {} : { at }) }), catch: (cause) => new Error(`Could not ask for a restart. ${(cause as Error).message}`) }),
-    read: (name: string) => Effect.sync(() => read(name)),
-    /** Why it did not restart. Not after another restart. */
-    problem: (name: string, epoch: number) =>
-      Effect.sync(() => {
-        const restart = read(name);
-        return restart?.epoch === epoch ? restart.problem : undefined;
+      Effect.try({
+        try: () => {
+          const before = read(name);
+          const same = before?.epoch === epoch ? before : undefined;
+          write(name, { ...same, epoch, by, at: at ?? same?.at, problem: undefined, cancelled: undefined });
+        },
+        catch: (cause) => new Error(`Could not ask for a restart. ${(cause as Error).message}`),
       }),
-    /** Whether it still has to be carried out. */
-    waits: (name: string) =>
-      Effect.sync(() => {
-        const restart = read(name);
-        return restart !== undefined && restart.problem === undefined;
+    read: (name: string) => Effect.sync(() => read(name)),
+    /** Takes back the one that waits, whoever asked for it. */
+    cancel: (name: string, epoch: number | undefined) =>
+      Effect.try({
+        try: (): Cancelled => {
+          const restart = read(name);
+          if (restart === undefined || !isOpen(restart)) return "none";
+          if (restart.begun === true) return "begun";
+          if (epoch !== undefined && restart.epoch !== epoch) return "none";
+          write(name, { ...restart, waits: undefined, brief: undefined, cancelled: true });
+          return "cancelled";
+        },
+        catch: (cause) => new Error(`Could not take the restart back. ${(cause as Error).message}`),
       }),
     /** Carries it out. `alone` lets one at a time make an image and start, however many wait. */
     carryOut: Effect.fn("restarts.carryOut")(function* (host: Pick<Host, "busy" | "status" | "prepare" | "start">, name: string, alone: <A, E>(act: Effect.Effect<A, E>) => Effect.Effect<A, E>) {
       const asked = read(name);
       if (asked === undefined) return;
-      const { waits: _waits, problem: _problem, ...same } = asked;
-      const { epoch, by } = same;
-      /** Not over a newer question. */
-      const change = (to: Pick<Restart, "waits" | "problem"> | null) =>
+      const { epoch, by } = asked;
+      /** Not after a newer question, or once someone took it back. */
+      const now = () => {
+        const restart = read(name);
+        return restart?.epoch === epoch && restart.cancelled !== true ? restart : undefined;
+      };
+      /** Whether it still had to be carried out. */
+      const change = (to: Change | null) =>
         Effect.sync(() => {
-          if (read(name)?.epoch !== epoch) return;
+          const restart = now();
+          if (restart === undefined) return false;
           if (to === null) NodeFS.rmSync(file(name));
-          else write(name, { ...same, ...to });
+          else write(name, { ...restart, ...to });
+          return true;
         });
       /** Its image, as long as it still has to restart. */
       const image = Effect.gen(function* () {
@@ -101,7 +150,7 @@ export const makeRestarts = (root: string) => {
         return owned && record?.state === "active" && record.epoch === epoch ? record.image : undefined;
       });
       const restart = Effect.gen(function* () {
-        if ((yield* image) === undefined) return;
+        if ((yield* image) === undefined || !(yield* change({ begun: true }))) return;
         yield* host.start({ name, restart: true });
         yield* Effect.logInfo(by === "agent" ? "Workspace restarted, because an agent in it asked for that" : "Workspace restarted after an update", { name });
       });
@@ -110,15 +159,17 @@ export const makeRestarts = (root: string) => {
         // It can take minutes. Then nobody waits for that once it is quiet.
         if (first !== undefined) {
           yield* alone(host.prepare(first));
-          yield* whenQuiet(host, name, alone(restart), (waits) => change({ waits }));
+          // One that someone took back has nothing to wait for.
+          const busy = (one: string) => Effect.suspend(() => (now() === undefined ? Effect.succeed(null) : host.busy(one)));
+          yield* whenQuiet({ busy }, name, alone(restart), ({ text, brief }) => change({ waits: text, brief, begun: undefined }));
         }
         yield* change(null);
       }).pipe(
         Effect.catch((error) => {
           const { message } = error;
           // The service soon tries again.
-          if (error instanceof StorageUnavailableError && !error.rejected) return change({ waits: message });
-          return Effect.andThen(Effect.logWarning("Workspace did not restart", { name, detail: message }), change({ problem: message }));
+          if (error instanceof StorageUnavailableError && !error.rejected) return change({ waits: message, brief: undefined, begun: undefined });
+          return Effect.andThen(Effect.logWarning("Workspace did not restart", { name, detail: message }), change({ problem: message, waits: undefined, brief: undefined, begun: undefined }));
         }),
       );
     }),

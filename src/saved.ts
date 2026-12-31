@@ -7,16 +7,19 @@ import * as Effect from "effect/Effect";
 import { type Answer, type Ask, RESTORED } from "./asks.ts";
 import type { WorkspaceHost } from "./Host.ts";
 import type { Answer as SaveAnswer } from "./saveNow.ts";
+import { CANCEL, type Cancelled } from "./restarts.ts";
 import { type Save, shortId } from "./Saves.ts";
 
 type Trouble = { readonly message: string };
 
 export interface SavedPorts {
-  readonly workspaces: Pick<WorkspaceHost["Service"], "status" | "history" | "names" | "bring" | "erase">;
+  readonly workspaces: Pick<WorkspaceHost["Service"], "status" | "history" | "names" | "bring" | "erase" | "busy">;
   /** Makes a save that has all work until now, and waits for it. */
   readonly save: (name: string, note?: string) => Effect.Effect<SaveAnswer, Trouble>;
   /** Restarts it as soon as no agent in it is busy, if it still runs since its start number `epoch`. */
   readonly restart: (name: string, epoch: number) => Effect.Effect<void, Trouble>;
+  /** Takes back the one that waits. */
+  readonly cancel: (name: string, epoch: number) => Effect.Effect<Cancelled, Trouble>;
   /** A folder that the workspace can only read. So nothing in it decides where the service writes. */
   readonly out: (name: string) => string;
 }
@@ -82,7 +85,13 @@ export const answerSaved = Effect.fn("saved.answerSaved")(
     if (question.ask === "restart") {
       yield* ports.restart(name, record.epoch);
       yield* Effect.logInfo("An agent asks to restart its workspace, which waits until none is busy", { name });
-      return yield* reply({ state: "done" });
+      const rest = yield* Effect.orElseSucceed(ports.workspaces.busy(name, question.thread), () => null).pipe(patiently);
+      return yield* reply({ state: "done", ...(rest === null ? {} : { text: rest.text }) });
+    }
+    if (question.ask === "cancel-restart") {
+      const how = yield* ports.cancel(name, record.epoch);
+      if (how === "cancelled") yield* Effect.logInfo("An agent took the restart of its workspace back", { name });
+      return yield* reply({ state: how === "begun" ? "refused" : "done", text: CANCEL[how](name) });
     }
     if (question.ask === "save") {
       const { problem, until, save, note } = yield* patiently(ports.save(name, question.note));

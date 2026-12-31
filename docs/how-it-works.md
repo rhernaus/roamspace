@@ -23,11 +23,12 @@ roamspace itself runs [on your first machine](guide.md#your-own-storage), or one
 | **Budgets**, and what agents rented | No |
 | **Which old saves to keep** | No |
 | **Machines that lend**, how busy they are and who uses them | No |
-| **What each machine says of itself**: its version, which workspaces or extra machines have a problem, and what restarts soon | No |
+| **What each machine says of itself**: its version, which workspaces or extra machines have a problem, what restarts soon, and how many threads hold that up | No |
 | **Which version all machines have to get**, once you asked for an update | No |
 
 **So that `roamspace status` knows all machines,** the service on each one writes that last part when it changes, and else every ten minutes. It only
-has names and fixed sentences, such as "Something is wrong with its saves". Folders and messages of errors stay on the machine itself. After 25
+has names, numbers and fixed sentences, such as "Something is wrong with its saves". Folders, messages of errors and titles of threads stay on the machine
+itself. While a restart waits, it also writes when that begins or stops to wait for your answer, and not each time that an agent starts or ends. After 25
 minutes without news, `status` calls a machine silent. For each machine, this costs about 4,500 small reads and 4,500 small writes in your bucket each month, and
 43,000 small reads for each workspace that it has.
 
@@ -55,7 +56,7 @@ Each one is a btrfs subvolume of your user, with three folders:
   only read them. So a new version arrives with a restart, whatever an agent changed. Older ones go with [their
   image](guide.md#make-room-on-a-machine), but not while a container uses them.
 - **A restart that waits** for busy agents, after `roamspace update --restart` or `workspace-restart`, is a small file beside the workspace.
-  The service of the machine that has it does the restart. So nobody has to stay connected, and it happens only once.
+  The service of the machine that has it does the restart. So nobody has to stay connected, and it happens only once. If you take it back, the file says so, and the service does not ask again for the same update.
 - **The numbers of users** mean the same on each machine. The workspace's user is always 1000 inside, and your own user outside.
 - **A save** is a snapshot, which restic then uploads while the workspace goes on. It is as if the machine had lost power at that
   moment, and databases are made for that. restic runs as the root of your containers, who can read the files of all users in them,

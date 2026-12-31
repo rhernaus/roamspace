@@ -112,14 +112,14 @@ it("only what the user typed counts as theirs", () => {
 it("counts what a turn waits for, and nothing else", () => {
   const db = new DatabaseSync(":memory:");
   const table = (name: string, columns: string) => db.exec(`CREATE TABLE orchestration_v2_projection_${name} (${columns})`);
-  table("runtime_requests", "kind TEXT, status TEXT, payload_json TEXT");
-  table("turn_items", "type TEXT, run_id TEXT, payload_json TEXT");
+  table("runtime_requests", "kind TEXT, status TEXT, payload_json TEXT, thread_id TEXT");
+  table("turn_items", "type TEXT, run_id TEXT, payload_json TEXT, thread_id TEXT");
   table("runs", "run_id TEXT, status TEXT");
   db.exec("INSERT INTO orchestration_v2_projection_runs VALUES ('busy', 'running'), ('old', 'completed')");
   const request = (kind: string, status: string, type: string) =>
-    db.prepare("INSERT INTO orchestration_v2_projection_runtime_requests VALUES (?, ?, ?)").run(kind, status, JSON.stringify({ responseCapability: { type } }));
+    db.prepare("INSERT INTO orchestration_v2_projection_runtime_requests VALUES (?, ?, ?, 't')").run(kind, status, JSON.stringify({ responseCapability: { type } }));
   const secret = (run: string, secretStatus: string) =>
-    db.prepare("INSERT INTO orchestration_v2_projection_turn_items VALUES ('secret_request', ?, ?)").run(run, JSON.stringify({ secretStatus }));
+    db.prepare("INSERT INTO orchestration_v2_projection_turn_items VALUES ('secret_request', ?, ?, 't')").run(run, JSON.stringify({ secretStatus }));
   request("user_input", "resolved", "live");
   request("command", "expired", "not_resumable");
   request("dynamic_tool_call", "pending", "live");
@@ -157,10 +157,10 @@ it("ends the turns in a copy, also one that T3 Code wanted to continue", () => {
 
 it("only what an agent waits for after its turn counts as work in the background", () => {
   const db = new DatabaseSync(":memory:");
-  db.exec("CREATE TABLE orchestration_v2_projection_provider_threads (payload_json TEXT)");
-  db.exec("CREATE TABLE orchestration_v2_projection_turn_items (type TEXT, status TEXT, payload_json TEXT)");
-  const add = (...tasks: object[]) => db.prepare("INSERT INTO orchestration_v2_projection_provider_threads VALUES (?)").run(JSON.stringify({ pendingBackgroundTasks: tasks }));
-  db.prepare("INSERT INTO orchestration_v2_projection_provider_threads VALUES ('{}')").run();
+  db.exec("CREATE TABLE orchestration_v2_projection_provider_threads (payload_json TEXT, thread_id TEXT)");
+  db.exec("CREATE TABLE orchestration_v2_projection_turn_items (type TEXT, status TEXT, payload_json TEXT, thread_id TEXT)");
+  const add = (...tasks: object[]) => db.prepare("INSERT INTO orchestration_v2_projection_provider_threads VALUES (?, 't')").run(JSON.stringify({ pendingBackgroundTasks: tasks }));
+  db.prepare("INSERT INTO orchestration_v2_projection_provider_threads VALUES ('{}', NULL)").run();
   // Such as a server.
   add({ kind: "command" }, { kind: "monitor" });
   assert.strictEqual(T3.countAwaited(db), 0);
@@ -169,8 +169,39 @@ it("only what an agent waits for after its turn counts as work in the background
   assert.strictEqual(T3.countAwaited(db), 3);
   // Codex.
   for (const [type, status, origin] of [["subagent", "running", "provider_native"], ["subagent", "completed", "provider_native"], ["subagent", "running", "app_owned"], ["command_execution", "running", undefined]])
-    db.prepare("INSERT INTO orchestration_v2_projection_turn_items VALUES (?, ?, ?)").run(type!, status!, JSON.stringify({ origin }));
+    db.prepare("INSERT INTO orchestration_v2_projection_turn_items VALUES (?, ?, ?, 't')").run(type!, status!, JSON.stringify({ origin }));
   assert.strictEqual(T3.countAwaited(db), 4);
+});
+
+it("names each thread that a stop would cut short once, with those that wait for the user apart", () => {
+  const db = new DatabaseSync(":memory:");
+  const table = (name: string, columns: string) => db.exec(`CREATE TABLE orchestration_v2_projection_${name} (${columns})`);
+  table("threads", "thread_id TEXT, title TEXT");
+  table("runs", "run_id TEXT, thread_id TEXT, status TEXT");
+  table("runtime_requests", "thread_id TEXT, kind TEXT, status TEXT, payload_json TEXT");
+  table("turn_items", "thread_id TEXT, run_id TEXT, type TEXT, status TEXT, payload_json TEXT");
+  table("provider_threads", "thread_id TEXT, payload_json TEXT");
+  const thread = (id: string, title: string, ...runs: string[]) => {
+    db.prepare("INSERT INTO orchestration_v2_projection_threads VALUES (?, ?)").run(id, title);
+    for (const status of runs) db.prepare("INSERT INTO orchestration_v2_projection_runs VALUES (?, ?, ?)").run(`${id}-${status}`, id, status);
+  };
+  const awaits = (id: string | null) =>
+    db.prepare("INSERT INTO orchestration_v2_projection_provider_threads VALUES (?, ?)").run(id, JSON.stringify({ pendingBackgroundTasks: [{ kind: "subagent" }, { awaited: true }] }));
+  thread("done", "Done", "completed");
+  assert.deepStrictEqual(T3.readWork(db), { asks: [], works: [], awaits: [] });
+  thread("login", "Fix the login", "completed", "waiting");
+  db.exec(`INSERT INTO orchestration_v2_projection_runtime_requests VALUES ('login', 'command', 'pending', '{"responseCapability":{"type":"live"}}')`);
+  thread("docs", "Update the docs", "running", "queued");
+  // An agent can choose it.
+  thread("tests", `Run\u001b[2J the\n${"x".repeat(80)}`, "running");
+  thread("build", "Build", "completed");
+  awaits("docs");
+  awaits("build");
+  awaits(null);
+  assert.deepStrictEqual(T3.readWork(db), { asks: ["Fix the login"], works: ["Update the docs", `Run [2J the ${"x".repeat(47)}…`], awaits: ["Build", ""] });
+  // Its own turn ends. What it runs in the background goes on.
+  assert.deepStrictEqual(T3.readWork(db, "docs").awaits, ["Update the docs", "Build", ""]);
+  assert.lengthOf(T3.readWork(db, "tests").works, 1);
 });
 
 it("away asks for the thread that T3 Code names", () => {

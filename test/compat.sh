@@ -103,6 +103,8 @@ inside timeout 60 t3 thread start /state/workspaces/demo "Hello" --provider clau
 for _ in $(seq 600); do probe busy && break; sleep 0.5; done
 probe busy || { cat "$work/thread.log"; fail "a running turn counts as busy"; }
 ok "a running turn counts as busy"
+probe named || fail "the title of a thread with a running turn can be read"
+ok "the title of a thread with a running turn can be read"
 probe asking || fail "questions for the user can be counted"
 for word in secret_request secretStatus responseCapability dynamic_tool_call auth_refresh; do
   inside sh -c "grep -qaF $word /opt/roamspace/t3/t3 || grep -rqaF $word /opt/roamspace/t3" || fail "T3 Code still calls it $word"

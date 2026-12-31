@@ -34,11 +34,13 @@ update   gives all machines of the user the newest roamspace, and with --restart
 
 All other commands of roamspace run on the user's machine itself, and not in a workspace.`
   : isRestart
-  ? `Usage: workspace-restart
+  ? `Usage: workspace-restart [--cancel]
 
 Restarts this whole workspace once no turn runs in it anymore, and no job of systemd-run. That goes for your turn too, so this only asks
 for it, and you go on until you are done. Use it if a change needs a new start, or to get the newest programs of roamspace after the
-user updated it. The restart ends all that runs, such as dev servers, and empties /tmp. Services that you enabled start again.`
+user updated it. The restart ends all that runs, such as dev servers, and empties /tmp. Services that you enabled start again.
+
+  --cancel       takes back a restart that waits, whoever asked for it. What it waits for: roamspace status`
   : isSave
   ? `Usage: workspace-save [--note <text>]
 
@@ -184,9 +186,13 @@ const save = async (args) => {
 };
 
 const restart = async (args) => {
-  if (args.length > 0) throw new Failure(USAGE);
-  await ask({ ask: "restart" }, "Still asking.");
+  if (args.length > 1 || (args.length === 1 && args[0] !== "--cancel")) throw new Failure(USAGE);
+  if (args.length === 1) return console.log((await ask({ ask: "cancel-restart" }, "Still asking.")).text);
+  const thread = process.env.T3CODE_THREAD_ID;
+  const { text } = await ask({ ask: "restart", ...(thread && { thread }) }, "Still asking.");
   console.log("This workspace restarts as soon as no turn and no job runs in it, and your turn counts too. So finish your work and end your turn: do not wait for it. Your thread stays, and goes on after the restart with the next message of the user.");
+  if (text !== undefined) console.log(`It does not only wait for your turn. Tell the user what else it waits for: ${text}`);
+  console.log("To take it back before that: workspace-restart --cancel");
 };
 
 const roamspace = async (args) => {

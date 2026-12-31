@@ -195,45 +195,75 @@ export function countRuns(db: DatabaseSync): { readonly busy: number; readonly t
   return { busy, total };
 }
 
+const BUSY_RUNS = `status IN (${BUSY.map((one) => `'${one}'`).join(", ")})`;
+/** The thread of each row. A provider's thread can have none. */
+const threadsOf = (db: DatabaseSync, sql: string) => db.prepare(sql).all().map(({ thread_id: id }) => String(id ?? ""));
+
 /**
  * What agents left running when their turn ended, and T3 Code wakes them for: a stop cuts it off, and then nothing wakes them. The
  * rule is T3 Code's own for a thread that still works. So a server that an agent started, and does not wait for, does not count.
  */
-export function countAwaited(db: DatabaseSync): number {
+function awaitedIn(db: DatabaseSync): ReadonlyArray<string> {
   const [threads, items] = ["orchestration_v2_projection_provider_threads", "orchestration_v2_projection_turn_items"] as const;
   for (const table of [threads, items]) mustBeTable(db, table);
-  const count = (sql: string) => Number(db.prepare(sql).get()?.n);
-  return (
-    count(
-      `SELECT count(*) AS n FROM ${threads} AS thread, json_each(thread.payload_json, '$.pendingBackgroundTasks') AS task
-       WHERE json_extract(task.value, '$.awaited') OR json_extract(task.value, '$.kind') IN ('subagent', 'background_task')`,
-    ) +
-    // Those of Codex are only here. A delegated one has a thread with runs of its own.
-    count(
-      `SELECT count(*) AS n FROM ${items} WHERE type = 'subagent' AND status IN ('pending', 'running', 'waiting')
-       AND json_extract(payload_json, '$.origin') = 'provider_native'`,
-    )
+  return threadsOf(
+    db,
+    `SELECT thread.thread_id FROM ${threads} AS thread, json_each(thread.payload_json, '$.pendingBackgroundTasks') AS task
+     WHERE json_extract(task.value, '$.awaited') OR json_extract(task.value, '$.kind') IN ('subagent', 'background_task')
+     UNION ALL
+     -- Those of Codex are only here. A delegated one has a thread with runs of its own.
+     SELECT thread_id FROM ${items} WHERE type = 'subagent' AND status IN ('pending', 'running', 'waiting')
+     AND json_extract(payload_json, '$.origin') = 'provider_native'`,
   );
 }
+export const countAwaited = (db: DatabaseSync): number => awaitedIn(db).length;
 
 /**
  * Questions, approvals and secrets that a turn waits for. After a restart, T3 Code continues a turn that was cut short, but
  * not one of these: approvals and secrets are cancelled. A question that is a message stays, and holds nothing up.
  */
-export function countAsking(db: DatabaseSync): number {
+function askingIn(db: DatabaseSync): ReadonlyArray<string> {
   const [requests, items, runs] = ["runtime_requests", "turn_items", "runs"].map((name) => `orchestration_v2_projection_${name}`) as [string, string, string];
   for (const table of [requests, items, runs]) mustBeTable(db, table);
-  const count = (sql: string) => Number(db.prepare(sql).get()?.n);
-  return (
-    count(
-      `SELECT count(*) AS n FROM ${requests} WHERE status = 'pending' AND kind NOT IN ('dynamic_tool_call', 'auth_refresh')
-       AND json_extract(payload_json, '$.responseCapability.type') IS NOT 'message'`,
-    ) +
-    count(
-      `SELECT count(*) AS n FROM ${items} WHERE type = 'secret_request' AND json_extract(payload_json, '$.secretStatus') = 'pending'
-       AND run_id IN (SELECT run_id FROM ${runs} WHERE status IN (${BUSY.map((one) => `'${one}'`).join(", ")}))`,
-    )
+  return threadsOf(
+    db,
+    `SELECT thread_id FROM ${requests} WHERE status = 'pending' AND kind NOT IN ('dynamic_tool_call', 'auth_refresh')
+     AND json_extract(payload_json, '$.responseCapability.type') IS NOT 'message'
+     UNION ALL
+     SELECT thread_id FROM ${items} WHERE type = 'secret_request' AND json_extract(payload_json, '$.secretStatus') = 'pending'
+     AND run_id IN (SELECT run_id FROM ${runs} WHERE ${BUSY_RUNS})`,
   );
+}
+export const countAsking = (db: DatabaseSync): number => askingIn(db).length;
+
+/** The threads that a stop would cut short, each once, with its title. That is empty if it has none. */
+export interface Work {
+  /** Their turn waits for the user. */
+  readonly asks: ReadonlyArray<string>;
+  readonly works: ReadonlyArray<string>;
+  /** Their turn is over, and they wait for what they run in the background. */
+  readonly awaits: ReadonlyArray<string>;
+}
+/** An agent can choose a title too. So nothing in it can hide or move something on a screen, and it is not longer than this. */
+const LONGEST_TITLE = 60;
+const titleOf = (title: unknown) => {
+  const signs = [...String(title ?? "").replace(/[\p{C}\p{Zl}\p{Zp}]+/gu, " ").trim()];
+  return signs.length > LONGEST_TITLE ? `${signs.slice(0, LONGEST_TITLE - 1).join("")}…` : signs.join("");
+};
+/** Without the turn that runs in `but`: whoever asks from there ends it. */
+export function readWork(db: DatabaseSync, but?: string): Work {
+  const [runs, threads] = ["orchestration_v2_projection_runs", "orchestration_v2_projection_threads"] as const;
+  for (const table of [runs, threads]) mustBeTable(db, table);
+  const running = new Set(threadsOf(db, `SELECT thread_id FROM ${runs} WHERE ${BUSY_RUNS}`).filter((id) => id !== but));
+  const asking = new Set(askingIn(db));
+  const all = [...new Set([...running, ...awaitedIn(db)])];
+  const find = db.prepare(`SELECT title FROM ${threads} WHERE thread_id = ?`);
+  const titles = (isOne: (id: string) => boolean) => all.filter(isOne).map((id) => titleOf(find.get(id)?.title));
+  return {
+    asks: titles((id) => asking.has(id)),
+    works: titles((id) => !asking.has(id) && running.has(id)),
+    awaits: titles((id) => !asking.has(id) && !running.has(id)),
+  };
 }
 
 /**

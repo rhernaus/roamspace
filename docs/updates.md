@@ -86,8 +86,20 @@ roamspace restart demo --wait       # as soon as no agent is busy. Ctrl-C change
 roamspace restart demo --interrupt  # now
 ```
 
+**What does it wait for?** After `roamspace update --all --restart`, or if an agent asked for it, the restart waits by itself, which can take
+hours. `roamspace status` then names the threads that hold it up, those that wait for your answer first:
+
+```text
+It restarts once no agent is busy. Now: 1 thread waits for your answer ("Fix the login"), and 2 are at work ("Update the docs", "Run the tests").
+```
+
+`--wait` says the same. On your other machines, and in other workspaces, `status` only says how many there are, and that number can be some minutes old.
+
+**To take such a restart back:** `roamspace restart demo --cancel`, or `workspace-restart --cancel` in the workspace. It goes on as it is, until
+you restart it or run `roamspace update --all --restart` again. One with `--wait` ends with Ctrl-C, where it runs.
+
 **Work in the background counts too,** also after the turn that started it: a test or a subagent that an agent waits for, and a
-long job that it runs with `systemd-run --user`. The message says which of the two, and how to stop it. A server that an agent
+long job that it runs with `systemd-run --user`. The message says which of the two, and how to stop a job. A server that an agent
 started in its thread and does not wait for, or that it enabled as a service, does not count.
 
 **With `--interrupt`,** T3 Code continues the turn by itself, and tells the agent that it was cut short. This was tested with T3 Code 0.1.18.

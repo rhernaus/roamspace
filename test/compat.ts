@@ -12,6 +12,11 @@ const START = 4_000_000_000;
 switch (check) {
   case "busy":
     process.exit(T3.countRuns(open(true)).busy > 0 ? 0 : 1);
+  case "named": {
+    // `t3 thread start` gave it a title. Nothing in it waits for the user.
+    const { asks, works, awaits } = T3.readWork(open(true));
+    process.exit(works.length === 1 && works[0] !== "" && asks.length + awaits.length === 0 ? 0 : 1);
+  }
   case "awaited":
     process.exit(T3.countAwaited(open(true)) === 0 ? 0 : 1);
   case "awaits":

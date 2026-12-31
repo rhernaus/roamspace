@@ -50,6 +50,8 @@ export class WorkspaceContents extends Context.Service<
     readonly asking: (directory: string) => Effect.Effect<number, WorkspaceContentsError>;
     /** Work in the background that agents wait for, after their turn. */
     readonly awaited: (directory: string) => Effect.Effect<number, WorkspaceContentsError>;
+    /** The threads that a stop would cut short. Without the turn that runs in `but`. */
+    readonly work: (directory: string, but?: string) => Effect.Effect<T3.Work, WorkspaceContentsError>;
     /** The last messages of a thread. Empty if there is no such thread. */
     readonly chat: (
       directory: string,
@@ -204,6 +206,11 @@ const make = Effect.gen(function* () {
   const awaited = Effect.fn("WorkspaceContents.awaited")(function* (directory: string) {
     if (!(yield* hasDatabase(directory))) return 0;
     return yield* query(directory, T3.countAwaited);
+  });
+
+  const work = Effect.fn("WorkspaceContents.work")(function* (directory: string, but?: string) {
+    if (!(yield* hasDatabase(directory))) return { asks: [], works: [], awaits: [] };
+    return yield* query(directory, (db) => T3.readWork(db, but));
   });
 
   const chat = Effect.fn("WorkspaceContents.chat")(function* (
@@ -361,6 +368,7 @@ const make = Effect.gen(function* () {
     runs,
     asking,
     awaited,
+    work,
     chat,
     check,
     create,

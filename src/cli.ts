@@ -39,7 +39,7 @@ import { type Save, shortId, sizeOf } from "./Saves.ts";
 import * as ProcessRunner from "./ProcessRunner.ts";
 import * as WorkspaceMachine from "./Machine.ts";
 import { WorkspaceStorage } from "./Records.ts";
-import { whenQuiet } from "./restarts.ts";
+import { CANCEL, TAKEN_BACK, tellNews, whenQuiet } from "./restarts.ts";
 import { isStep, makeShow, step, Steps } from "./steps.ts";
 import { TESTED_T3 } from "./t3.ts";
 import { type Keep, KEEP } from "./thinning.ts";
@@ -302,11 +302,9 @@ const waitFlag = Flag.Boolean("wait").pipe(
   Flag.withDescription("If an agent is busy, wait until none is, and then do it at once. Ctrl-C ends the waiting, and changes nothing."),
   Flag.withDefault(false),
 );
-/** With `--wait`, does it as soon as no agent is busy, and says what it waits for. */
-const orWait = <A, E>(wait: boolean, host: WorkspaceHost["Service"], name: string, act: Effect.Effect<A, E>) =>
-  wait
-    ? whenQuiet(host, name, act, (what) => Console.log(`Waiting until no agent in ${name} is busy. Ctrl-C ends that, and changes nothing.\n  ${what}`))
-    : act;
+/** With `--wait`, does it as soon as no agent is busy, and says what it waits for. Not each time that one of many agents starts or ends. */
+const orWait = <A, E>(wait: boolean, host: Pick<WorkspaceHost["Service"], "busy">, name: string, act: Effect.Effect<A, E>) =>
+  wait ? whenQuiet(host, name, act, tellNews((text, isFirst) => Console.log(`${isFirst ? `Waiting until no agent in ${name} is busy. Ctrl-C ends that, and changes nothing.\n` : ""}  ${text}`))) : act;
 
 /** Says what going back changes, and asks. */
 const agreesToGoBack = Effect.fn("cli.agreesToGoBack")(function* (name: string, to: Save, { record }: WorkspaceStatus, yes: boolean) {
@@ -452,6 +450,10 @@ const restartCommand = Command.make("restart", {
   name: nameArgument,
   wait: waitFlag,
   interrupt: interruptFlag,
+  cancel: Flag.Boolean("cancel").pipe(
+    Flag.withDescription("Take back a restart that waits until no agent is busy, after an update or because an agent asked for it. Nothing restarts."),
+    Flag.withDefault(false),
+  ),
 }).pipe(
   Command.withDescription(
     "Stop a workspace and start it again here, on the image of this roamspace version. To change T3 Code, use `start --t3`.",
@@ -460,13 +462,21 @@ const restartCommand = Command.make("restart", {
     withMachine(
       flags,
       Effect.fnUntraced(function* (machine) {
-        const { name, wait, interrupt } = flags;
+        const { name, wait, interrupt, cancel } = flags;
         yield* checkName(name);
         if (wait && interrupt) return yield* usage("Use --wait or --interrupt, not both.");
-        yield* machine.ensureService;
+        if (cancel && (wait || interrupt)) return yield* usage("Use --cancel without --wait and --interrupt.");
+        if (!cancel) yield* machine.ensureService;
         const host = yield* machine.host;
         const status = yield* host.status(name);
         if (yield* doneThere(machine, status)) return;
+        if (cancel) {
+          const { record, owned } = status;
+          if (isGone(record)) return yield* usage(`There is no workspace named ${name}. See all with \`roamspace list\`.`);
+          if (record?.state === "active" && !owned) return yield* usage(`${name} is on ${record.machine}. Run this there.`);
+          const how = yield* machine.cancelRestart(name, record?.epoch);
+          return yield* how === "begun" ? usage(CANCEL.begun(name)) : Console.log(CANCEL[how](name));
+        }
         // Building an image takes minutes. Then nobody has to wait for that once it is quiet.
         if (wait && status.owned && status.record?.state === "active") yield* host.prepare(status.record.image);
         const restart = Effect.gen(function* () {
@@ -1009,7 +1019,7 @@ const listCommand = Command.make("list", {
         const unwell = new Set<string>();
         for (const workspace of workspaces) {
           const { name, record, kept, old } = workspace;
-          const { wrong, waits } = yield* machine.look(workspace);
+          const { wrong, waits, isTakenBack } = yield* machine.look(workspace);
           const others = heard.of(workspace);
           if (wrong.length > 0 || others.isUnwell || record === undefined || record?.state === "deleting") unwell.add(name);
           yield* Console.log(
@@ -1021,7 +1031,8 @@ const listCommand = Command.make("list", {
                 ? []
                 : [`  last save: ${lastSave(record)}`, ...(inCopies.length === 0 ? [] : [`  second copy: ${inCopy(name)}`])]),
               ...wrong.flatMap(({ detail }) => (detail === undefined ? [] : [`  problem: ${detail}`])),
-              ...(waits ? [`  ${SAYS.waits}.`] : []),
+              ...(waits === undefined ? [] : [`  ${waits.here}`]),
+              ...(isTakenBack ? [`  ${TAKEN_BACK} To restart it: roamspace restart ${name} --wait`] : []),
               ...kept.map((directory) => `  unsaved work: ${directory}`),
               ...others.lines,
               ...old.map((directory) => `  old copy, with all its work in the saves: ${directory}`),

@@ -112,7 +112,7 @@ describe.skipIf(IMAGE === undefined || DISK === undefined || RESTIC === undefine
       use((host) =>
         Effect.gen(function* () {
           const asks = makeAsks(path.join(home, "asks"));
-          const ports = { workspaces: host, save: () => Effect.die("not asked for"), restart: () => Effect.die("not asked for"), out: (one: string) => asks.folders(one).out };
+          const ports = { workspaces: host, save: () => Effect.die("not asked for"), restart: () => Effect.die("not asked for"), cancel: () => Effect.die("not asked for"), out: (one: string) => asks.folders(one).out };
           const child = spawn("podman", ["exec", `roamspace-${read(name).id}`, "bash", "-c", script]);
           let [out, code] = ["", undefined as number | null | undefined];
           for (const stream of [child.stdout, child.stderr]) stream.on("data", (chunk) => (out += chunk));

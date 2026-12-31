@@ -17,7 +17,7 @@ import { vi } from "vitest";
 import packageJson from "../package.json" with { type: "json" };
 import { WorkspaceContentsError } from "../src/Contents.ts";
 import * as ProcessRunner from "../src/ProcessRunner.ts";
-import { type Asked, whenQuiet } from "../src/restarts.ts";
+import { type Asked, tellNews, whenQuiet } from "../src/restarts.ts";
 import { passing } from "./clock.ts";
 
 /** Takes the place of all that runs workspaces. */
@@ -42,12 +42,12 @@ const until = Effect.fnUntraced(function* (isSo: () => boolean) {
 
 it.effect("waits again if an agent starts just before the stop, tells each thing once, and stops at any other trouble", () =>
   Effect.gen(function* () {
-    const busy = ["A turn.", "A turn.", null, "The job a.", null] as Array<string | null>;
+    const busy = ["A turn.", "A turn.", null, "The job a.", null].map((text) => (text === null ? null : { text, brief: "" }));
     const told: string[] = [];
     let tries = 0;
     const refused = (reason: "busy" | "image") => new WorkspaceRefusedError({ reason, detail: reason });
     const wait = (act: Effect.Effect<string, Error>) =>
-      whenQuiet({ busy: () => Effect.sync(() => busy.shift() ?? null) }, "demo", act, (what) => Effect.sync(() => void told.push(what)));
+      whenQuiet({ busy: () => Effect.sync(() => busy.shift() ?? null) }, "demo", act, (what) => Effect.sync(() => void told.push(what.text)));
     const first = yield* Effect.forkChild(wait(Effect.suspend(() => ((tries += 1) === 1 ? Effect.fail(refused("busy")) : Effect.succeed("done")))));
     yield* TestClock.adjust("1 minute");
     assert.strictEqual(yield* Fiber.join(first), "done");
@@ -73,7 +73,7 @@ const service = Effect.gen(function* () {
   write("machine.json", { name: "here", engine: ["podman"], dns: [] });
   write("storage.json", { endpoint: "https://s3.example.com", bucket: "b", prefix: "p", region: "auto", accessKeyId: "id", secretAccessKey: "secret" });
   for (const folder of ["workspaces/demo", "asks/demo/in", "asks/demo/out"]) NodeFS.mkdirSync(NodePath.join(home, folder), { recursive: true });
-  const now = { busy: null as string | null, record: { workspace: "w", state: "active", epoch: 4, image: "own:1" }, owned: true, fails: false, by: "" };
+  const now = { busy: null as string | null, brief: "1 thread is at work", record: { workspace: "w", state: "active", epoch: 4, image: "own:1" }, owned: true, fails: false, by: "" };
   const did: string[] = [];
   stand.host = {
     local: Effect.succeed(["demo"]),
@@ -85,7 +85,7 @@ const service = Effect.gen(function* () {
     save: () => Effect.succeed({ id: "a".repeat(64), at: 0 }),
     shareImage: () => Effect.succeed("nothing to do"),
     prepare: () => Effect.sync(() => void did.push("prepare")),
-    busy: () => Effect.sync(() => now.busy),
+    busy: () => Effect.sync(() => (now.busy === null ? null : { text: now.busy, brief: now.brief })),
     start: (input: object) =>
       Effect.suspend(() => {
         did.push(JSON.stringify(input));
@@ -121,7 +121,7 @@ it.effect("an agent asks for a restart, which comes once it is done, and only on
         const reply = NodePath.join(home, `asks/demo/out/${id}.json`);
         yield* until(() => NodeFS.existsSync(reply) && JSON.parse(NodeFS.readFileSync(reply, "utf8")).state === "done");
         yield* until(() => read()?.waits === now.busy);
-        assert.deepStrictEqual([did, read()], [["prepare"], { epoch: 4, by: "agent", waits: now.busy }]);
+        assert.deepStrictEqual([did, read()], [["prepare"], { epoch: 4, by: "agent", waits: now.busy, brief: now.brief }]);
         now.busy = null;
         yield* until(() => read() === undefined);
         yield* TestClock.adjust("2 minutes");
@@ -202,4 +202,43 @@ it.effect("an update hears what a restart waits for, and why one failed, which o
       }),
     );
   }).pipe(Effect.scoped),
+);
+
+it.effect("one that someone takes back does not come once it is quiet, or with the next service, but does if someone asks again", () =>
+  Effect.gen(function* () {
+    const { write, now, did, read, during } = yield* service;
+    now.busy = "A turn in demo is running.";
+    write("workspaces/demo/restart.json", { epoch: 4, by: "update", at: 7 });
+    yield* during((machine) =>
+      Effect.gen(function* () {
+        yield* until(() => read()?.waits === now.busy);
+        assert.strictEqual(yield* machine.cancelRestart("demo", 4), "cancelled");
+        now.busy = null;
+        yield* TestClock.adjust("2 minutes");
+        assert.strictEqual(yield* machine.cancelRestart("demo", 4), "none");
+      }),
+    );
+    // What it was for stays, so the service does not ask again for the same update.
+    assert.deepStrictEqual([did, read()], [["prepare"], { epoch: 4, by: "update", at: 7, cancelled: true }]);
+    const id = "00000000-0000-4000-8000-000000000002";
+    yield* during(() =>
+      Effect.gen(function* () {
+        yield* TestClock.adjust("2 minutes");
+        assert.deepStrictEqual(did, ["prepare"]);
+        write(`asks/demo/in/${id}.json`, { at: yield* Clock.currentTimeMillis, ask: "restart" });
+        yield* until(() => read() === undefined);
+      }),
+    );
+    assert.deepStrictEqual(did, ["prepare", "prepare", START]);
+  }),
+);
+
+it.effect("whoever looks in a terminal only hears when it begins to wait for something else, and not of each agent", () =>
+  Effect.gen(function* () {
+    const told: Array<readonly [string, boolean]> = [];
+    const tell = tellNews((text, isFirst) => Effect.sync(() => void told.push([text, isFirst])));
+    const texts = ['1 thread is at work ("A job").', '2 threads are at work ("A", "B").', '1 thread waits for your answer ("A"), and 1 is at work ("B").', '1 thread waits for your answer ("A").', "The job a in demo is running."];
+    for (const text of texts) yield* tell({ text, brief: "" });
+    assert.deepStrictEqual(told, [[texts[0]!, true], [texts[2]!, false], [texts[4]!, false]]);
+  }),
 );

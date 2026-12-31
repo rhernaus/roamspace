@@ -10,7 +10,7 @@ import * as Schema from "effect/Schema";
 import packageJson from "../package.json" with { type: "json" };
 import { type Approvals, howToAsk, isApproved } from "./approvals.ts";
 import type { Answer, Ask } from "./asks.ts";
-import { type AllSaid, FAILS, type Fails, SILENT_MS } from "./machines.ts";
+import { type AllSaid, FAILS, type Fails, kindOf, SAYS, SILENT_MS } from "./machines.ts";
 import { StorageUnavailableError } from "./Records.ts";
 import type { Asked } from "./restarts.ts";
 import { makeShared, type SharedRecords } from "./shared.ts";
@@ -33,6 +33,8 @@ const Wanted = Schema.Struct({
   restart: Schema.Boolean,
   /** When someone asked, which tells one from the next. */
   at: Schema.Finite,
+  /** When someone asked for that restart, if the last question was only for the version. Who took a restart back does not get it again by that. */
+  restartAt: Schema.optionalKey(Schema.Finite),
 });
 export type Wanted = typeof Wanted.Type;
 
@@ -51,7 +53,13 @@ export const makeWanted = (records: SharedRecords) => {
     /** Never an older one than someone asked for already. A machine that was off can still have to restart its workspaces for an earlier question. */
     ask: (wanted: Wanted) =>
       shared.change((before) =>
-        Effect.succeed(before === null || isNewer(wanted.version, before.version) ? wanted : isNewer(before.version, wanted.version) ? before : { ...wanted, restart: wanted.restart || before.restart }),
+        Effect.succeed(
+          before !== null && isNewer(before.version, wanted.version)
+            ? before
+            : before?.version === wanted.version && before.restart && !wanted.restart
+              ? { ...wanted, restart: true, restartAt: before.restartAt ?? before.at }
+              : wanted,
+        ),
       ),
   };
 };
@@ -108,7 +116,7 @@ export const updateOthers = Effect.fn("updates.updateOthers")(function* ({ here,
     /** How long it can take until it has seen this. */
     readonly patience: number;
     hasIt: boolean;
-    /** Its workspaces that still have to restart, with what this told of each. */
+    /** Its workspaces that still have to restart, with the kind of wait that this told of each. */
     readonly left: Map<string, string>;
   }
   const names = Object.keys(before).filter((name) => name !== here);
@@ -154,9 +162,10 @@ export const updateOthers = Effect.fn("updates.updateOthers")(function* ({ here,
         const [on, there] = name === here ? ["", ""] : [` on ${name}`, ` on ${name}`];
         const of = (workspace: string) => (name === here ? details.find((one) => one.name === workspace) : undefined);
         for (const workspace of restart ? update.left : []) {
-          const waits = name === here ? of(workspace)?.waits : "It restarts once no agent is busy.";
-          if (waits !== undefined && known.left.get(workspace) !== waits) yield* tell(`  ${workspace} waits. ${waits}`);
-          known.left.set(workspace, waits ?? known.left.get(workspace) ?? "");
+          const waits = name === here ? of(workspace)?.waits : `${mine!.waits.find(({ about }) => about === workspace)?.what ?? SAYS.waits}.`;
+          const kind = waits === undefined ? undefined : kindOf(waits);
+          if (kind !== undefined && known.left.get(workspace) !== kind) yield* tell(`  ${workspace} waits. ${waits}`);
+          known.left.set(workspace, kind ?? known.left.get(workspace) ?? "");
         }
         for (const workspace of [...known.left.keys()].filter((one) => !update.left.includes(one))) {
           known.left.delete(workspace);

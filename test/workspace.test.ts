@@ -215,9 +215,11 @@ describe.skipIf(IMAGE === undefined || DISK === undefined)("a workspace", () => 
             return save;
           }),
         erase: (directory) => Effect.promise(() => use((containers) => containers.erase(directory))),
+        busy: () => Effect.succeed(null),
       },
       save: () => Effect.succeed({ until: Date.now(), problem: null, save: save.id }),
       restart: () => Effect.die("not asked for"),
+      cancel: () => Effect.die("not asked for"),
       out: (name) => asks.folders(name).out,
     };
     const script = "mkdir -p /state/workspaces/saved && cd /state/workspaces/saved && workspace-save && workspace-restore gone && cat gone/a && sudo $(command -v workspace-restore) by-root && stat -c %U by-root/a";
