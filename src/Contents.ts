@@ -11,6 +11,7 @@ import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 
+import { propose } from "./disk.ts";
 import * as ProcessRunner from "./ProcessRunner.ts";
 import * as T3 from "./t3.ts";
 
@@ -254,7 +255,7 @@ const make = Effect.gen(function* () {
     new WorkspaceContentsError({ detail: `${detail} ${cause.message}`, cause });
   const create = Effect.fn("WorkspaceContents.create")(function* (directory: string) {
     if (!isOnBtrfs(path.dirname(directory)))
-      return yield* new WorkspaceContentsError({ detail: "Workspaces need a disk with btrfs. `roamspace setup` makes one if you add `--disk 100G` to it, in a file of that size." });
+      return yield* new WorkspaceContentsError({ detail: propose(yield* disk(path.dirname(directory))) });
     const problem = yield* btrfs("create", directory);
     if (problem !== null) return yield* new WorkspaceContentsError({ detail: `Could not make a disk for the workspace. ${problem}` });
     yield* Effect.mapError(fs.chmod(directory, 0o700), failed("Could not make a disk for the workspace."));
