@@ -762,7 +762,7 @@ const make = Effect.fn("WorkspaceHost.make")(function* (options: {
       );
   });
 
-  /** Only for a start right after it, on the same machine. */
+  /** Enough for a start right after it, on the same machine: T3 Code then continues the turns of all others. */
   const mustNotAsk = Effect.fn("WorkspaceHost.mustNotAsk")(function* (name: string, lease: Lease) {
     if ((yield* contents.asking(homeDir(name, lease.current!))) > 0)
       return yield* refuse(
