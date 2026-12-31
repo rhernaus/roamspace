@@ -61,11 +61,12 @@ The user can let other workspaces use a login, and remove it, on a machine: \`ro
        workspace-secret --change <name> --value <file>
 
 Gives one command a key, token or file that the user saved, in the variable that it is saved with. It is then in no file of the project, no
-save and not in the chat: what the command prints goes through a filter that hides it. So never print it another way, or write it down.
+save and not in the chat: what the command prints goes through a filter that hides it. So never print it another way, or write it down,
+and do not put it in an argument, which other programs can see.
 
   workspace-secret stripe -- stripe customers list
   workspace-secret github -- git push
-  workspace-secret github -- sh -c 'curl -H "Authorization: Bearer $GH_TOKEN" https://api.github.com/user'
+  workspace-secret github -- bash -c 'curl -H @- https://api.github.com/user <<< "Authorization: Bearer $GH_TOKEN"'
   workspace-secret stripe -- away --env STRIPE_API_KEY pnpm test
 
   --list            what there is for this workspace, also logins for websites
