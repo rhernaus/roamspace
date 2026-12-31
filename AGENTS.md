@@ -18,6 +18,7 @@ containers or disks**, and only count them as skipped. GitHub runs all but D for
 | `src/Records.ts`, `src/shared.ts`, `src/ownStorage.ts` | The objects in the bucket, and roamspace's own storage | A |
 | `src/copying.ts` | The second copy, and moving the storage: `test/copying.test.ts`, with a stop at every step. `node scripts/check-bucket.ts <file>` tries on a real bucket what they need | A, C |
 | `src/pool.ts`, `src/lending.ts`, `image/lent.sh` | Machines that lend: `test/lent.test.ts` | A |
+| `src/reviewer.ts` | Which AI judges a command of the relay, and what it is told: `test/reviewer.test.ts` | A, D |
 | `src/clouds.ts` and a file for each provider, `src/Rentals.ts`, `src/rented.ts`, `src/budget.ts`, `src/agents.ts` | Renting, and what agents may rent. Only `test/first-start.sh` really starts a rented machine for the first time, and only at GitHub | A for `src/rented.ts` |
 | `image/opencode.js` | The plugin that tells OpenCode about its workspace: `test/workspace.test.ts` | A |
 | `image/upkeep.sh`, `image/news.sh`, `image/missing.sh` | Updates, what an agent hears about them, and about a command that is not there: `test/system.test.ts`, `test/upkeep.test.ts` | A |
@@ -26,7 +27,7 @@ containers or disks**, and only count them as skipped. GitHub runs all but D for
 | `src/steps.ts` | Says which step of a command runs, and how far it is: `test/steps.test.ts` | |
 | `src/doctor.ts`, `image/doctor.sh` | `roamspace doctor`, also before `setup`, which uses the same checks, and `workspace-doctor` | A |
 | `src/disk.ts` | The disk of `roamspace setup --disk`: `test/disk-file.test.ts`. Only `test/setup-disk.sh` really makes one, and only at GitHub | |
-| `src/relay.ts`, `relay/` | Commands where only the user can log in, and the program for that machine, in Go: `test/relay.test.ts`, which needs Go. After a change in `relay/`, also `gofmt -l relay` and `go -C relay vet .` | D |
+| `src/relay.ts`, `relay/` | Commands where only the user can log in, and the program for that machine, in Go: `test/relay.test.ts`, which needs Go. After a change in `relay/`, also `gofmt -l relay` and `go -C relay vet .` | |
 | `src/t3.ts` | What roamspace knows of T3 Code's insides | A |
 | `README.md`, `docs/`, `image/agents.md` | `test/docs.test.ts` checks commands, options and links. A new command goes in `docs/commands.md`. At a release, `docs/updates.md` keeps the notes of the last two versions, and older ones go to `docs/older-versions.md` | |
 | `scripts/diagrams.py` | Draws `docs/images/`. Never change those by hand | |
@@ -36,7 +37,7 @@ containers or disks**, and only count them as skipped. GitHub runs all but D for
 | **A** | `RESTIC=/tmp/restic test/disk.sh test/compat.sh` | Docker, Podman with `crun`, `sudo` for a btrfs disk, and restic. Without `test/disk.sh`: only Docker, and no real workspaces. A workspace can run it like that, and GitHub does the rest |
 | **B** | `test/snapshot.sh` | `btrfs-progs`, and `sudo` for its disks |
 | **C** | `RESTIC=/tmp/restic pnpm test test/restic.test.ts` | restic |
-| **D** | `node scripts/check-reviewer.ts` | Claude Code, signed in. Only after a change to the reviewer's instructions |
+| **D** | `node scripts/check-reviewer.ts`, and the same with `codex` behind it | Claude Code and Codex, signed in. Only after a change to the reviewer's instructions, or to how it starts |
 
 `test/compat.sh` takes the tested T3 Code, or another one: `test/compat.sh <version>`. For the restic that roamspace runs, 0.20.0:
 

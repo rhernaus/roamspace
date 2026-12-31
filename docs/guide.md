@@ -734,8 +734,11 @@ is about output.
 - **A command that you asked for also runs by itself if its risk is high.** Is that not what you want? Choose **Supervised**.
 - **With Full access, nobody looks before a command runs.** An agent that makes a mistake, or that a text misled, can do all that your account can do there, and
   what it prints goes to the agent. The second AI still says what it thinks of each command, but stops none.
-- **The second AI can be wrong**, and it never sees output. It is Claude Code in the workspace, with your sign-in.
-  Without a sign-in, everything needs your approval, except with Full access.
+- **The second AI can be wrong**, and it never sees output. It is Claude Code or Codex in the workspace, with your sign-in.
+  Without a sign-in for one of them, everything needs your approval, except with Full access.
+- **You choose its model in T3 Code,** in the settings of the workspace: it is the model for text generation, which also writes titles and commit
+  messages. Did you choose none, or one of another provider? Or does it give no answer? Then it is Claude Sonnet, and without Claude Code the model that Codex
+  takes by itself.
 - **With Auto, output with a `!` waits for you.** That mark is a guess: it misses some secrets, and those go to the agent. With Full access, all output goes.
 - **All threads of the workspace share it**, for one command at a time. The command of another thread waits for its turn, and each
   thread only gets the answers to its own commands. They do share your account there, with its files and settings.

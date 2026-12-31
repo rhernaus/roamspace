@@ -18,6 +18,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 
 import { makeAsks } from "../src/asks.ts";
+import { reviewersFor } from "../src/reviewer.ts";
 import { answerSaved } from "../src/saved.ts";
 import * as WorkspaceContainers from "../src/Containers.ts";
 import * as ProcessRunner from "../src/ProcessRunner.ts";
@@ -288,9 +289,14 @@ describe.skipIf(IMAGE === undefined || DISK === undefined)("a workspace", () => 
     assert.strictEqual(sh("ls /tmp/gone /run/lost /usr/bin/tree 2> /dev/null; tail -1 /usr/local/lib/node_modules/npm/README.md; command -v figlet"), "# mine\n/usr/bin/figlet");
     // The programs of roamspace come from this machine, whatever someone puts in their place.
     assert.notStrictEqual(inside("sudo", "sh", "-c", "echo x > /opt/roamspace/bin/away").status, 0);
-    // Also the Claude Code that judges what an agent wants to run on the user's machine.
-    assert.notStrictEqual(inside("sudo", "sh", "-c", "echo x > /opt/roamspace/lib/claude").status, 0);
-    assert.match(sh("sudo mv /usr/local/bin/claude /usr/local/bin/claude.away; env -i HOME=/tmp /opt/roamspace/lib/claude --version; sudo mv /usr/local/bin/claude.away /usr/local/bin/claude"), /Claude Code/u);
+    // Also the Claude Code and the Codex that judge what an agent wants to run on the user's machine.
+    for (const [program, version] of [["claude", /Claude Code/u], ["codex", /codex-cli/u]] as const) {
+      assert.notStrictEqual(inside("sudo", "sh", "-c", `echo x > /opt/roamspace/lib/${program}`).status, 0);
+      assert.match(sh(`sudo mv /usr/local/bin/${program} /usr/local/bin/${program}.away; env -i HOME=/tmp /opt/roamspace/lib/${program} --version; sudo mv /usr/local/bin/${program}.away /usr/local/bin/${program}`), version);
+    }
+    // Codex refuses a setting that it does not know. Without a sign-in, it only gets as far as asking for one.
+    const [codex] = reviewersFor({ agent: "codex", model: "gpt-6-luna" });
+    assert.match(spawnSync(engine, [...prefix, "exec", "-i", NAME, ...codex!.args], { input: "{}", encoding: "utf8" }).stderr, /Not logged in/u);
     assert.strictEqual(sh("sudo rm -r /usr/local/bin/away; away --help | head -1 | cut -c1-6"), "Usage:");
   });
 

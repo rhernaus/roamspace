@@ -24,7 +24,8 @@ import type { CloudError, Offers } from "./clouds.ts";
 import { type DiskPlan, isDirect, isInFstab, planOf, tooLarge } from "./disk.ts";
 import { type Facts, failsIn, freeIdIn, judge, judgeBase, judgeSession, judgeWorkspaces, memory, type Needs, numberIn, textIn } from "./doctor.ts";
 import * as ProcessRunner from "./ProcessRunner.ts";
-import { makeRelay, REVIEWER, startOf } from "./relay.ts";
+import { makeRelay, startOf } from "./relay.ts";
+import { judgeWith } from "./reviewer.ts";
 import * as WorkspaceContainers from "./Containers.ts";
 import * as WorkspaceContents from "./Contents.ts";
 import * as WorkspaceHost from "./Host.ts";
@@ -1418,7 +1419,7 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
       machine: NodeOS.hostname(),
       objects: Context.get(ports, WorkspaceRecords.WorkspaceRecords).objects,
       workspace: (name) => Effect.flatMap(workspaces.status(name), startOf),
-      review: (name, stdin) => workspaces.exec(name, REVIEWER, { stdin }),
+      review: (name, input) => judgeWith((args, stdin) => workspaces.exec(name, args, stdin === undefined ? {} : { stdin }), input),
       chat: workspaces.chat,
     });
   };

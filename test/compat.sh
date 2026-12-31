@@ -133,6 +133,10 @@ done <<< "$(probe unread)"
 ok "the news can see which sessions the user does not read"
 inside sh -c "grep -qaE '$(probe typed)' /opt/roamspace/t3/t3 || grep -rqaE '$(probe typed)' /opt/roamspace/t3" || fail "T3 Code still marks what the user types"
 ok "T3 Code still marks what the user types"
+while read -r part; do
+  inside sh -c "grep -qaE '$part' /opt/roamspace/t3/t3" < /dev/null || fail "T3 Code still keeps the model for text generation like this: $part"
+done <<< "$(probe chosen)"
+ok "T3 Code still keeps the model for text generation in the same way"
 while read -r call; do
   inside sh -c "tr '\n' ' ' < /opt/roamspace/t3/t3 | grep -qaE '$call'" < /dev/null || fail "T3 Code still takes and leaves port 443 like this: $call"
 done <<< "$(probe serves)"
