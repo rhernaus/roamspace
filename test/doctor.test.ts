@@ -10,7 +10,7 @@ import { install, isNewer, newest } from "../src/update.ts";
 
 const GB = 1024 ** 3;
 const good: Facts = {
-  ...{ engine: "Podman", isInstalled: true, answers: true, isRoot: false, runtime: "crun", hasIds: true, freeId: 165_536, session: "works", lingers: true, hasTools: true },
+  ...{ engine: "Podman", isInstalled: true, answers: true, isRoot: false, runtime: "crun", hasIds: true, freeId: 165_536, version: "4.3.0", session: "works", lingers: true, canLinger: true, hasTools: true },
   ...{ runs: true, service: true, watches: 524_288, instances: 1024, controllers: "cpu memory pids" },
   ...{ disks: [{ at: "/", free: 100 * GB, has: ["workspaces", "images", "settings"] }], freeMemory: 20 * GB, memory: 30 * GB, clock: 0.4, noDisk: null },
 };
@@ -21,6 +21,8 @@ it("finds nothing on a good machine, and each problem on another", () => {
   assert.deepStrictEqual(bad({ storage: true }), []);
   assert.deepStrictEqual(bad({ direct: true }), []);
   assert.deepStrictEqual(bad({ comes: 94 * GB }), []);
+  // Newer, or it does not say.
+  for (const version of ["4.9.3", "5.0.0", ""]) assert.deepStrictEqual(bad({ version }), []);
   // It only lends.
   assert.deepStrictEqual(bad({ engine: "Docker", runs: false }), []);
   const cases: ReadonlyArray<readonly [Partial<Facts>, string, string]> = [
@@ -43,7 +45,11 @@ it("finds nothing on a good machine, and each problem on another", () => {
     [{ hasIds: false }, "fail", 'sudo usermod --add-subuids 165536-231071 --add-subgids 165536-231071 "$(id -un)" && podman system migrate'],
     [{ session: "none", lingers: false }, "fail", "dbus-user-session"],
     [{ session: "no systemd", lingers: false }, "fail", "/etc/wsl.conf"],
+    // `setup` turns it on by itself, or stops on it.
     [{ lingers: false }, "warn", 'sudo loginctl enable-linger "$(id -un)"'],
+    [{ lingers: false, canLinger: false }, "fail", 'sudo loginctl enable-linger "$(id -un)"'],
+    [{ version: "3.4.4" }, "fail", "Podman 3.4.4 is too old\n      roamspace needs Podman 4.3 or newer. "],
+    [{ version: "4.2.1", runs: false }, "fail", "update Ubuntu to 24.04"],
     [{ isRoot: true }, "fail", "ordinary user"],
     [{ runtime: "runc" }, "warn", "sudo apt-get install -y crun"],
     [{ hasTools: false }, "fail", "sudo apt-get install -y btrfs-progs"],
