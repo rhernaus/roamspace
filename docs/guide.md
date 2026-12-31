@@ -917,7 +917,7 @@ A workspace updates itself while it runs, so that you do not have to:
 | **Security fixes of Ubuntu**, and Google Chrome while it is not open | Each day |
 | **Claude Code, Codex and OpenCode** | Each hour, but not while that agent runs |
 | **roamspace** | Never by itself. An agent tells you about a new version, and you run `roamspace update` on the machine |
-| **All other packages and tools** | Never by themselves. An agent hears once a day what waits, and can install it or tell you |
+| **All other packages and tools** | Never by themselves. Once a day, an agent hears which updates wait for Node and for what someone installed. It can install them or tell you. `workspace-doctor` shows all that wait |
 | **T3 Code** | [When you choose](updates.md#t3-code-in-a-workspace) |
 
 To turn this off for a workspace, run `touch /state/no-updates` in it.
@@ -940,8 +940,9 @@ with a lot of saves. If all saves are only on one of your machines, without [a s
 
 `doctor` checks this machine, each disk that roamspace uses, and the workspaces on it. Before `setup`, it says what the machine still needs. It changes nothing, and says what to do
 about each problem. Agents can run `workspace-doctor`. If saves or the second copy fail, the last save is more than 45 minutes old, or the disk has less than
-10 GB left, each agent hears that at the start of a session, and tells you. So does it in the last two weeks before Tailscale wants
-a new sign-in. If the memory was full or the machine is overloaded, an agent hears that after its next command, and that heavy work
+10 GB left, each agent hears that at the start of a session, and one of them tells you. After 4 hours you hear it again, or sooner if
+it gets worse. The same goes for the last two weeks before Tailscale wants a new sign-in.
+If the memory was full or the machine is overloaded, an agent hears that after its next command, and that heavy work
 can go [to another machine](#run-commands-on-other-machines). See also the [known problems](known-problems.md).
 
 The service `roamspace` on each machine runs `roamspace run`, which keeps the workspaces running and saves them. Its log is in

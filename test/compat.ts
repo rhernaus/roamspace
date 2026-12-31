@@ -73,6 +73,12 @@ switch (check) {
   case "texts":
     console.log(`title:\`${T3.TEXTS}\${`);
     break;
+  case "unread": {
+    // What `image/news.sh` looks for: the ID of a delegated thread, what Codex hears about it, and `claude -p` for a title.
+    const word = (text: string) => `["\`]${text}["\`]`;
+    console.log([T3.DELEGATED, `threadSource:.{1,40}[?][[:space:]]*${word(T3.DELEGATED_CODEX)}`, `${word("-p")},.{1,250}${word("--json-schema")}`].join("\n"));
+    break;
+  }
   case "typed":
     console.log(T3.TYPED.map((source) => `["\`]${source}["\`]`).join(",[[:space:]]*"));
     break;

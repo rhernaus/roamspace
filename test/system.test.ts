@@ -99,7 +99,7 @@ case " $* " in *" -s "*) exec /usr/bin/apt-get "$@" ;; esac
 [[ " $* " != *" $(cat "${home}/broken" 2> /dev/null || echo none) "* ]] || { echo "E: it does not work" >&2; exit 100; }
 [ ! -e "${home}/interrupted" ] || { echo "E: dpkg was interrupted" >&2; exit 100; }
 /usr/bin/apt-get "$@" > "${home}/out"; code=$?; [ $code != 0 ] || { grep "set to manually" "${home}/out" >> "${home}/marked"; "${process.execPath}" "${home}/bin/install.mjs" < "${home}/out"; }; exit $code`);
-  program("apt-mark", `echo "$*" >> "${home}/asked"; [ "$1" != showhold ] || cat "${home}/held" 2> /dev/null; true`);
+  program("apt-mark", `echo "$*" >> "${home}/asked"; case $1 in showhold) cat "${home}/held" 2> /dev/null ;; showmanual) exec /usr/bin/apt-mark "$@" ;; esac; true`);
   program("dpkg", `echo "dpkg $*" >> "${home}/asked"; [[ \${LC_ALL:-} = C* ]] || exit 3; if [ -e "${home}/locked" ]; then cat "${home}/locked" >&2; rm "${home}/locked"; exit 2; fi; rm -f "${home}/interrupted"`);
   program("curl", `exit "$(cat "${home}/offline" 2> /dev/null || echo 0)"`);
   program("mise", "exit 1");
@@ -114,6 +114,13 @@ const health = (save: string | undefined, free: number) => {
   write("free", `${free}`);
   program("df", `printf ' Avail\\n  %sG\\n' "$(cat "${home}/free")"`);
 };
+/** What a session hears when it starts. Not what this test itself runs in counts, but what it says here. */
+const newsFor = (env: Record<string, string> = {}, more: object = {}) =>
+  spawnSync("bash", ["-c", scriptOf("news.sh")], {
+    env: { ...settings(), ...env },
+    encoding: "utf8",
+    input: JSON.stringify({ session_id: "00000000-0000-4000-8000-000000000001", source: "startup", ...more }),
+  }).stdout.trim();
 const minutesAgo = (minutes: number) => Math.floor(Date.now() / 1000) - minutes * 60;
 
 /** One round, and which packages it brought. */
@@ -227,11 +234,16 @@ it.skipIf(!HAS_APT)("tells an agent about the other updates, at most once a day,
   // Someone has this one from mise already.
   program("glab", "echo glab 1.9.0");
   program("mise", `case "$*" in "latest gh") echo 2.10.0 ;; "latest glab" | "latest go") echo 1.28.0 ;; "latest uv") echo 0.1.2 ;; "latest node@24") echo 24.2.0 ;; "latest node") echo 26.0.0 ;; "version --json") echo '{"latest":"2026.12.20"}' ;; version) echo "2026.12.15 linux" ;; *outdated*) echo '{"jq":{"name":"jq"}}' ;; *) exit 1 ;; esac`);
+  write("var/lib/roamspace/packages", "libfixed\nlibold\nlocal\nweb\ngoogle-chrome-stable\n");
+  write("var/lib/apt/extended_states", "Package: needy\nArchitecture: amd64\nAuto-Installed: 1\n");
   run("upkeep.sh", "waiting");
   const news = () => run("news.sh", "", [], '{"session_id":"00000000-0000-4000-8000-000000000001","source":"startup"}').out;
-  // The security fix too: this workspace did not install it yet.
+  // The doctor shows all. The security fix too: this workspace did not install it yet.
+  health(undefined, 50);
+  assert.include(run("doctor.sh").out, "Updates wait: 8 packages (`apt-get upgrade -y --with-new-pkgs`), gh, node and go (`mise use -g gh@latest node@24 go@latest`), mise itself (`sudo HOME=/root XDG_CACHE_HOME=/root/.cache MISE_DATA_DIR=/root/.local/share/mise mise self-update -y --no-plugins`), 1 tool of mise (`mise -C ~ upgrade`)");
   const text = news();
-  assert.include(text, "8 packages (`apt-get upgrade -y --with-new-pkgs`), gh, node and go (`mise use -g gh@latest node@24 go@latest`), mise itself (`sudo HOME=/root XDG_CACHE_HOME=/root/.cache MISE_DATA_DIR=/root/.local/share/mise mise self-update -y --no-plugins`), 1 tool of mise (`mise -C ~ upgrade`)");
+  // Only what someone chose, and Node. The rest came with the image, or along with another package.
+  assert.include(text, "in this workspace: 2 packages (`apt-get install -y --only-upgrade plain tool`), node (`mise use -g node@24`), 1 tool of mise (`mise -C ~ upgrade`). Only");
   assert.include(text, "tell the user");
   assert.notInclude(text, "\n");
   assert.strictEqual(news(), "");
@@ -247,14 +259,15 @@ it.skipIf(!HAS_APT)("tells an agent about the other updates, at most once a day,
   write("state/no-updates", "");
   assert.strictEqual(news(), "");
   fs.rmSync(at("state/no-updates"));
-  assert.include(news(), "8 packages");
+  assert.include(news(), "2 packages");
 
-  // Nothing waits.
-  write("var/lib/dpkg/status", "");
-  program("mise", '[ "$3" = outdated ] && echo "{}"');
+  // Nothing that someone chose waits.
+  write("var/lib/roamspace/packages", "libfixed\nlibold\nlocal\nweb\ngoogle-chrome-stable\nplain\ntool\n");
+  program("mise", 'case "$*" in "latest gh") echo 2.10.0 ;; *outdated*) echo "{}" ;; *) exit 1 ;; esac');
   run("upkeep.sh", "waiting");
   fs.rmSync(told);
   assert.strictEqual(news(), "");
+  assert.include(run("doctor.sh").out, "Updates wait: 8 packages (`apt-get upgrade -y --with-new-pkgs`), gh (`mise use -g gh@latest`)");
 });
 
 it("looks what waits in each round, downloads no browser for tests, and a mise that hangs does not stop the rest", () => {
@@ -271,11 +284,11 @@ it("looks what waits in each round, downloads no browser for tests, and a mise t
 
 it("tells one agent of those that start at the same moment, and nothing if the user wants no updates", async () => {
   write("var/lib/dpkg/status", "");
-  write(`${here}/waiting`, "3 packages");
+  write(`${here}/waiting-chosen`, "3 packages");
   write(`${here}/newest`, "99.0.0");
   write("run/away/out/version", "0.18.1");
   const later = new Date(Date.now() + 60_000);
-  fs.utimesSync(at(here, "waiting"), later, later);
+  fs.utimesSync(at(here, "waiting-chosen"), later, later);
   const news = () =>
     new Promise<string>((resolve) => {
       const child = spawn("bash", ["-c", scriptOf("news.sh")], { env: settings(), stdio: ["ignore", "pipe", "ignore"] });
@@ -361,7 +374,11 @@ it("says how to get a command that is not there, and installs nothing", () => {
 });
 
 it("tells each session what is wrong with the saves and the disk, for as long as it is, and the doctor says the same", () => {
-  const news = () => run("news.sh", "", [], '{"session_id":"00000000-0000-4000-8000-000000000001","source":"startup"}').out;
+  // As if nobody told the user yet.
+  const news = () => {
+    fs.rmSync(at("state/home/.config/roamspace"), { recursive: true, force: true });
+    return newsFor();
+  };
   const doctor = () => run("doctor.sh").out;
   // Not known yet, such as just after a restart.
   health(undefined, 50);
@@ -397,6 +414,64 @@ it("tells each session what is wrong with the saves and the disk, for as long as
   assert.match(doctor(), /^WARN {2}the second copy of all saves\n {6}Second copy: 5 days old\./mu);
   write("run/away/out/copy", "\n");
   assert.strictEqual(news(), "");
+});
+
+it("asks one agent to tell the user what is wrong, and again after 4 hours, if it gets worse, or if it was well in between", () => {
+  const saved = (minutes: number, problem = "The storage cannot be reached.") => `${minutesAgo(minutes)}\n${problem}\n`;
+  const [asks, knows] = [/tell the user in one line, with what to do\.$/u, /The user knows this already\.$/u];
+  const warned = at("state/home/.config/roamspace/warned");
+  const later = (hours: number) => fs.writeFileSync(warned, fs.readFileSync(warned, "utf8").replace(/^\d+/gmu, (time) => `${Number(time) - hours * 3600}`));
+  health(saved(4), 50);
+  assert.match(newsFor(), asks);
+  // Its numbers change, and it is still the same.
+  health(saved(47), 50);
+  assert.match(newsFor(), /work until 47 minutes ago\. The storage cannot be reached\. .*The user knows this already\.$/u);
+  // Something else is wrong too.
+  health(saved(47), 9);
+  const [save, root, tmp] = newsFor().split("\n");
+  assert.match(save!, knows);
+  for (const one of [root!, tmp!]) assert.match(one, asks);
+  health(saved(47), 1);
+  for (const one of newsFor().split("\n").slice(1)) assert.match(one, asks);
+  for (const one of newsFor().split("\n")) assert.match(one, knows);
+  health(saved(47), 50);
+  later(3);
+  assert.match(newsFor(), knows);
+  later(1);
+  assert.match(newsFor(), asks);
+  assert.match(newsFor(), knows);
+  health(saved(4, ""), 50);
+  assert.strictEqual(newsFor(), "");
+  health(saved(4), 50);
+  assert.match(newsFor(), asks);
+});
+
+it("keeps the news for a session that the user reads", () => {
+  const codex = (name: string, from: string) => {
+    write(name, `${JSON.stringify({ type: "session_meta", payload: { originator: "T3 Code", thread_source: from } })}\n{"type":"user","text":"\\"thread_source\\":\\"subagent\\""}\n`);
+    return { transcript_path: at(name) };
+  };
+  health(`${minutesAgo(50)}\n\n`, 50);
+  write("var/lib/dpkg/status", "");
+  write(`${here}/waiting-chosen`, "3 packages");
+  const later = new Date(Date.now() + 60_000);
+  fs.utimesSync(at(here, "waiting-chosen"), later, later);
+  write(`${here}/newest`, "99.0.0");
+  write("run/away/out/version", "0.18.1");
+  write("state/system-note", "Something is gone.");
+  const others: ReadonlyArray<readonly [Record<string, string>, object]> = [
+    [{ [T3.THREAD]: `${T3.DELEGATED}command%3Amcp%3Aone` }, {}],
+    // The hook of Codex does not know the thread.
+    [{}, codex("another agent.jsonl", T3.DELEGATED_CODEX)],
+    // Claude Code writes a title for T3 Code.
+    [{ CLAUDE_CODE_ENTRYPOINT: T3.TEXTS_CLAUDE }, {}],
+  ];
+  for (const [env, more] of others) {
+    const text = newsFor(env, { source: "resume", session_id: `session-${Object.keys(env)}`, ...more });
+    assert.match(text, /^This workspace restarted at .*\nSomething is wrong with this workspace\. the last save: [^\n]*`roamspace list`\.$/u);
+  }
+  const text = newsFor({ [T3.THREAD]: "mcp:00000000-0000", CLAUDE_CODE_ENTRYPOINT: "t3-code" }, codex("mine.jsonl", "user"));
+  for (const one of ["tell the user in one line, with what to do.", "Something is gone.", "3 packages", "roamspace 99.0.0 is out"]) assert.include(text, one);
 });
 
 it("gives Codex the current note at each start, and leaves what the user wrote around it as it is", () => {

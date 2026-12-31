@@ -48,6 +48,12 @@ export const THREAD = "T3CODE_THREAD_ID";
  * leaves out all variables that start with `T3CODE_`.
  */
 export const SESSION = "T3CODE_CLAUDE_CLI";
+/** So begins the ID of a thread that another agent started. The user does not read that one, so `image/news.sh` keeps the news for others. */
+export const DELEGATED = "thread:delegated-task:";
+/** A hook of Codex does not get the ID. But T3 Code tells Codex who started the thread, and Codex begins its file about the session with that. */
+export const DELEGATED_CODEX = "subagent";
+/** For a title or commit message, T3 Code runs `claude -p`, and Claude Code then has this in `CLAUDE_CODE_ENTRYPOINT`. It runs the hooks of the image. */
+export const TEXTS_CLAUDE = "sdk-cli";
 /** So begins the title of a session in which OpenCode only writes a title or commit message for T3 Code. `image/opencode.js` looks for it. */
 export const TEXTS = "T3 Code ";
 /**
