@@ -452,6 +452,8 @@ unless you [interrupt it](updates.md#restart-while-an-agent-is-busy).
 
 - **A pipe fails if one of its programs fails,** there and at home. So `away 'pnpm test | tail -20'` fails when the tests fail.
   With `| head`, the exit code can be 141: `head` had enough, and the program before it was cut off. The last line says that.
+- **With a filter behind `away`,** such as `away pnpm test 2>&1 | tail -20`, nothing is lost if the command fails on another
+  machine: the last line names a file at home with all its output. It stays for a day.
 
 ### What goes along
 
