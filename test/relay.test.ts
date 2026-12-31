@@ -1330,9 +1330,35 @@ describe.skipIf(process.platform !== "linux")("with the other machine", () => {
     assert.deepStrictEqual([bored.code, bored.out], [75, ""]);
     // More than can be sent. The command goes on to its end, and everyone hears that something is missing.
     const done = path.join(home, "done");
-    const huge = await ask(`head -c 90000 /dev/zero | tr '\\0' x | fold -w 180; touch ${done}`, [["y run, then", "y\r"], ["end all of it", "\x1b[F"], ["cut off here", "s\r"]]);
-    assert.match(huge.out, /\[relay: cut off here, 4\d{4} more bytes\]/u);
+    const huge = await ask(`head -c 90000 /dev/zero | tr '\\0' x | fold -w 180; touch ${done}`, [["y run, then", "y\r"], ["end all of it", "\x1b[F"], ["s send it", "s\r"]]);
+    assert.match(huge.out, /\[relay: 4\d{4} bytes were left out here\]/u);
     assert.isTrue(fs.existsSync(done));
+  });
+
+  it("of long output, keeps the start and the end, in whole lines", async () => {
+    const END = [["y run, then", "y\r"], ["end all of it", "\x1b[F"], ["s send it", "s\r"]] as const;
+    // Exactly what fits stays as it is.
+    const fits = `${"x".repeat(99)}\n`.repeat(500);
+    assert.strictEqual((await ask("for i in {1..500}; do printf '%099d\\n' 0 | tr 0 x; done", END)).out, fits);
+    const all = Array.from({ length: 20_000 }, (_, i) => `é line ${i + 1}\n`).join("");
+    const go = path.join(home, "go");
+    const got = away("--why", "x", `seq 20000 | sed $'s/^/\\303\\251 line /'; until [ -e ${go} ]; do sleep 0.05; done; echo the error`);
+    await press("y run, then", "y\r");
+    // Also while it runs.
+    await see("| é line 20000");
+    assert.isTrue(has("runs #2"));
+    fs.writeFileSync(go, "");
+    await press("end all of it", "\x1b[F");
+    await see("| the error");
+    await press("s send it", "s\r");
+    const { out } = await got;
+    const [, first, left, last] = /^([^]*\n)\[relay: (\d+) bytes were left out here\]\n([^]*)$/u.exec(out)!;
+    assert.isTrue(all.startsWith(first!) && `${all}the error\n`.endsWith(`\n${last}`), out.slice(19_000, 21_000));
+    const [before, after] = [Buffer.byteLength(first!), Buffer.byteLength(last!)];
+    assert.isTrue(before > 19_900 && before <= 20_000 && after > 29_900 && after <= 30_000, `${before} ${after}`);
+    assert.strictEqual(before + Number(left) + after, Buffer.byteLength(all) + "the error\n".length);
+    // One line without an end is cut where it must be.
+    assert.strictEqual((await ask("head -c 60000 /dev/zero | tr '\\0' x", END)).out, `${"x".repeat(20_000)}\n[relay: 10000 bytes were left out here]\n${"x".repeat(30_000)}`);
   });
 
   it("sends output as it is, and shows what is hidden in it", async () => {

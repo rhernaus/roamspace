@@ -732,7 +732,7 @@ is about output.
   Without a sign-in, everything needs your approval, except with Full access.
 - **With Auto, output with a `!` waits for you.** That mark is a guess: it misses some secrets, and those go to the agent. With Full access, all output goes.
 - **A command has no terminal**, so `sudo` works only without a password. It ends after 120 seconds. For more, first run
-  `export RELAY_LIMIT=600` there. The first 50,000 bytes of output are kept.
+  `export RELAY_LIMIT=600` there. Of more than 50,000 bytes of output, only the first 20,000 and the last 30,000 are kept.
 - **Behind a web proxy**, first run `export https_proxy=http://proxy:3128` there. The
   line gets the program from your storage, so that machine needs to reach nothing else.
 - **"Permission denied"** after you paste the line means that programs may not start in that folder. Go to another one, and paste it again.
