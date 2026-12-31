@@ -382,6 +382,7 @@ it("changes nothing here when the command there never ran", () => {
 it("does not bring back from a command that a signal ended", () => {
   const { code, said } = away(["--back", "a.txt", "echo half > a.txt; kill -KILL $$"]);
   assert.strictEqual(code, 137);
+  assert.include(said, "away: the command was killed, which mostly means that the memory of one was full.");
   assert.include(said, "nothing came back");
   assert.strictEqual(read("a.txt"), "one\n");
 });

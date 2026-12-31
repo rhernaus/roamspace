@@ -38,10 +38,7 @@ export interface LendingPorts {
   ) => Effect.Effect<{ readonly port: number; readonly hostKey: string }, Trouble>;
   /** Deletes it with its disk. Safe to repeat. */
   readonly end: (machine: string) => Effect.Effect<void, Trouble>;
-  /** `promised` is the memory that containers here may take already, in gigabytes. */
-  readonly load: (
-    promised: number,
-  ) => Effect.Effect<Pick<Lender, "cpus" | "memoryGb" | "memory" | "load" | "overloaded">>;
+  readonly load: Effect.Effect<Pick<Lender, "cpus" | "memoryGb" | "memory" | "load" | "overloaded">>;
 }
 
 const REFRESH_MS = 60_000;
@@ -54,17 +51,10 @@ export const makeLender = (ports: LendingPorts) => {
   /** The loans that are being started. */
   const starting = new Set<string>();
   const problems = new Map<string, number>();
-  /** What each container may take, from before it starts until it is gone. */
-  const given = new Map<string, number>();
-  const promised = (except?: string) =>
-    [...given].reduce((sum, [machine, memoryGb]) => sum + (machine === except ? 0 : memoryGb), 0);
   /** It does not lend, and nothing is left. Then a look costs nothing. */
   let done = false;
   /** This service told the others that it lends. */
   let isListed = false;
-
-  /** Only when it is gone, its memory is free again. */
-  const end = (machine: string) => Effect.tap(ports.end(machine), () => Effect.sync(() => given.delete(machine)));
 
   /** Changes one loan, if it is still there. Null removes it, and undefined leaves it. */
   const change = ({ machine }: Loan, next: (loan: Loan) => Partial<Loan> | null | undefined) =>
@@ -92,14 +82,13 @@ export const makeLender = (ports: LendingPorts) => {
     const lending = yield* ports.lending;
     const seconds = Math.floor((loan.until - (yield* Clock.currentTimeMillis)) / 1000);
     if (lending === undefined || !wanted || seconds <= 0) return;
-    const { memoryGb, ...load } = yield* Effect.suspend(() => ports.load(promised(loan.machine)));
-    const busy = whyBusy({ ...load, memoryGb });
+    const load = yield* ports.load;
+    const busy = whyBusy(load);
     if (busy !== undefined) return yield* fail(loan, busy);
-    given.set(loan.machine, memoryGb);
-    const { port, hostKey } = yield* ports.start(loan, { ...lending, seconds, memoryGb });
+    const { port, hostKey } = yield* ports.start(loan, { ...lending, seconds, memoryGb: load.memoryGb });
     // If it is not wanted anymore, the next look deletes it.
     const ready = { address: { host: lending.address, port, user: "t3" }, hostKey };
-    yield* Effect.retry(change(loan, () => ({ ready, memoryGb })), { times: 5, schedule: Schedule.spaced("3 seconds") });
+    yield* Effect.retry(change(loan, () => ({ ready })), { times: 5, schedule: Schedule.spaced("3 seconds") });
   });
 
   /** The service repeats this. */
@@ -113,7 +102,7 @@ export const makeLender = (ports: LendingPorts) => {
     // One that stopped never comes back: its disk would be empty, and the other side counts on what is
     // there. This does not wait for the bucket.
     for (const { machine, running } of kept)
-      if (lending === undefined || (!running && !early.has(machine))) yield* end(machine);
+      if (lending === undefined || (!running && !early.has(machine))) yield* ports.end(machine);
     if (lending === undefined) {
       // The command does this too. An earlier look can have been too late for that.
       if (isListed) yield* pool.change(host, () => undefined);
@@ -125,16 +114,11 @@ export const makeLender = (ports: LendingPorts) => {
     const mine = (yield* pool.read).lenders[host];
     if (mine !== undefined) isListed = true;
     const now = yield* Clock.currentTimeMillis;
-    // This service can have started after them.
-    for (const { machine, memoryGb = 0 } of mine?.loans ?? [])
-      if (!given.has(machine) && kept.some((one) => one.machine === machine)) given.set(machine, memoryGb);
-    for (const machine of given.keys())
-      if (!early.has(machine) && !starting.has(machine) && !kept.some((one) => one.machine === machine)) given.delete(machine);
     // Another version of this program told what it can do. This one first does that itself.
     const isMine = mine?.version === packageJson.version;
     if (isMine) yield* match(mine, kept.filter(({ machine }) => !early.has(machine)), early, now);
     if (isMine && Math.abs(now - mine.at) < REFRESH_MS) return;
-    const load = yield* ports.load(promised());
+    const load = yield* ports.load;
     if ((yield* ports.lending) === undefined) return;
     isListed = true;
     yield* pool.change(host, (known) => ({
@@ -160,7 +144,7 @@ export const makeLender = (ports: LendingPorts) => {
     const isGood = ({ machine, problem, until, ready }: Loan) =>
       problem === null && now <= until && (ready === null || running.has(machine));
     for (const machine of running)
-      if (!loans.some((loan) => loan.machine === machine && isGood(loan))) yield* end(machine);
+      if (!loans.some((loan) => loan.machine === machine && isGood(loan))) yield* ports.end(machine);
     for (const loan of loans.filter(({ machine }) => !early.has(machine))) {
       const { machine } = loan;
       if (loan.problem !== null) {

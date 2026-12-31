@@ -32,8 +32,6 @@ export const Loan = Schema.Struct({
   until: Schema.Finite,
   /** Or after this long without anyone in it, if the machine that asked is gone. */
   idleMinutes: Schema.Int,
-  /** How much memory it may take. The lender writes this when it starts it. */
-  memoryGb: Schema.optionalKey(Schema.Finite),
   /** The lender writes this once it runs. */
   ready: Schema.NullOr(Schema.Struct({ address: Address, hostKey: Access.fields.hostKey })),
   /** Or why it does not. */
