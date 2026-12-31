@@ -2055,7 +2055,8 @@ it("keeps all output of a failed command whose output goes into a pipe, and name
   fs.rmSync(kept()[0]!);
   // A reader that has enough ends the command, as without the file. Then that is not all of its output.
   const cut = piped("yes", "| head -1");
-  assert.strictEqual(cut.out, "y\ncode 141\n");
+  // The stand-in for SSH gives `yes` a socket, which can also end it with an error of its own.
+  assert.match(cut.out, /^y\ncode (1|141)\n$/u);
   assert.notInclude(cut.said, "All its output");
   assert.deepStrictEqual(kept(), []);
   // Each line comes at once.
