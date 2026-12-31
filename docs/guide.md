@@ -875,6 +875,8 @@ of your machine. Published ports are on the workspace's `localhost`. Mount only 
   `docker volume ls` if you need one. Before a move, it deletes what containers no longer use, which makes saves smaller.
 - **A volume as it was before:** `roamspace restore demo /images/volumes/<volume> --to <folder>`. An agent can do that with
   `workspace-restore /images/volumes/<volume>`. That puts the files in the workspace, and not in Docker.
+- **"Permission denied" in a mounted folder?** In a container, your files belong to root. So run it as root, without `--user` or with
+  `--user 0:0`, or `user: "0:0"` in a Compose file. What it writes there is yours.
 - **T3 Code does not wait for it.** Docker is ready a few seconds after a start, and `docker` waits for that.
 - **`docker run --privileged` does not work**, because that would need more rights on your machine. `--cap-add` does.
 - **It costs** about 120 MB of memory for each workspace, and 400 MB of disk once per machine.
