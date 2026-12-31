@@ -30,7 +30,7 @@ containers or disks**, and only count them as skipped. GitHub runs all but D for
 | `src/disk.ts` | The disk of `roamspace setup --disk`: `test/disk-file.test.ts`. Only `test/setup-disk.sh` really makes one, and only at GitHub | |
 | `src/relay.ts`, `relay/` | Commands where only the user can log in, and the program for that machine, in Go: `test/relay.test.ts`, which needs Go. After a change in `relay/`, also `gofmt -l relay` and `go -C relay vet .` | |
 | `src/t3.ts` | What roamspace knows of T3 Code's insides | A |
-| `README.md`, `docs/`, `image/agents.md` | `test/docs.test.ts` checks commands, options and links. A new command goes in `docs/commands.md`. At a release, `docs/updates.md` keeps the notes of the last two versions, and older ones go to `docs/older-versions.md` | |
+| `README.md`, `docs/`, `image/agents.md` | `test/docs.test.ts` checks commands, options and links. A new command goes in `docs/commands.md`. A new version needs notes in `docs/updates.md`, with the same two lists as the ones there: `node scripts/notes.mjs <version>` shows them as on the page of its release. Keep those of the last two versions, and delete older ones | |
 | `scripts/diagrams.py` | Draws `docs/images/`. Never change those by hand | |
 
 | | Command | Needs |
