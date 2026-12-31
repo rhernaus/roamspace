@@ -39,6 +39,7 @@ In a folder without Git, only what you name with --send goes along, such as: awa
                  project is sent. The command goes on, until it ends or this workspace restarts
 
 Use quotes for more than one command: away 'pnpm build && pnpm test'
+In quotes, a pipe fails if one of its programs fails: away 'pnpm test | tail -20'
 Variables that anyone may see go behind it: away CI=1 pnpm test
 
 The last line says what came of it, and whether to run it again. If it worked, the exit code is 0. It is 75 if nothing
@@ -285,10 +286,15 @@ const parse = (args) => {
   return wanted;
 };
 
+/** For Bash. A filter such as `| tail` must not hide that the command before it failed. */
+const asShell = (command) => ["-o", "pipefail", "-c", command];
+/** What a program ends with when the next one in the pipe reads no more. */
+const CUT_OFF = 128 + os.constants.signals.SIGPIPE;
+
 /** Runs it on this machine, in place of this program as far as anyone can tell. */
 const runHere = (command) =>
   new Promise((resolve) => {
-    const child = spawn("bash", ["-c", command], { stdio: "inherit" });
+    const child = spawn("bash", asShell(command), { stdio: "inherit" });
     for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"]) process.on(signal, () => child.kill(signal));
     child.on("exit", (code, signal) => resolve(code ?? 128 + os.constants.signals[signal]));
   });
@@ -1218,10 +1224,11 @@ const conclude = (what, { at, code, stayed = 0, beside = 0 } = {}) => {
   const count = (n, text) => (n > 0 ? [`${n} ${n === 1 ? "file" : "files"} ${text}`] : []);
   // Null if nothing came back at all.
   const left = stayed === null ? "none of its files came back" : [...count(stayed, "stayed there"), ...count(beside, "came beside yours")].join(", and ");
+  const why = { 0: "", [CUT_OFF]: "A program was cut off because the next one in the pipe had enough, such as `head`." }[code] ?? "That is from the command itself.";
   const [text, exit] = {
     nothing: ["nothing ran, and nothing here changed. Solve that and run it again, or run it without `away`.", NOT_RUN],
     unknown: [`nobody knows how far the command got.${at === "here" ? "" : " Nothing here changed."} Run it again only if doing it twice does no harm.`, code ?? NOT_RUN],
-    ended: [`ran ${at}, exit code ${code}. ${code === 0 ? "" : "That is from the command itself."}${left && ` Also, ${left}: see above.`}`, code],
+    ended: [`ran ${at}, exit code ${code}. ${why}${left && ` Also, ${left}: see above.`}`, code],
     worked: [`ran ${at}, exit code 0. The command worked and need not run again${stayed === null ? ", unless you need its files" : ""}, but ${left}: see above.`, NOT_RUN],
   }[what];
   say(text.trim());
@@ -1638,7 +1645,7 @@ const tellLacking = ({ packages, older }, code, again = "away") => {
 };
 /** Runs it in a group of its own, so that all of it can be stopped. */
 const startGroup = (command, options) => {
-  const child = spawn("bash", ["-c", command], { ...options, detached: true });
+  const child = spawn("bash", asShell(command), { ...options, detached: true });
   /** False if there is nothing left to get the signal. */
   const signalAll = (signal) => {
     try {
@@ -1668,7 +1675,8 @@ const startGroup = (command, options) => {
 const setUp = async (root, log, steps, isNew) => {
   say(`${isNew ? "this copy is new" : "tools are missing in this copy"}, so this runs there first: ${steps.join(", then ")}. If you stop waiting, it goes on.`);
   const output = fs.openSync(log, "w");
-  // Each of them, also if the one before it failed: that can be a tool that this project does not need.
+  // Each of them, also if the one before it failed: that can be a tool that this project does not need. In a Bash of its own,
+  // where a pipe ends as its last program does: T3 Code runs a Setup action like that too.
   const setup = startGroup(`${steps.map((step) => `bash -c ${quote(step)} || failed=$?`).join("; ")}; exit \${failed:-0}`, {
     cwd: root,
     env: { ...process.env, T3CODE_PROJECT_ROOT: root, T3CODE_WORKTREE_PATH: root },

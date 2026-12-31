@@ -2011,6 +2011,23 @@ it("says in its last line what came of it, and whether to run it again", async (
   assert.strictEqual(away(["true"]).said.split("\n").length, 1);
 });
 
+it("fails if a program in a pipe fails, there and here, and says when one was only cut off", () => {
+  const last = ({ said }: { said: string }) => said.split("\n").at(-1)!;
+  // T3 Code runs a Setup action without this.
+  write("t3.json", JSON.stringify({ scripts: [{ runOnWorktreeCreate: true, command: "false | true" }] }));
+  assert.notInclude(away(["true"]).said, "failed with exit code");
+  for (const where of ["on one for \\d+ s", "here"]) {
+    const failed = away(["(echo wrong; exit 3) | tail -1"]);
+    assert.deepInclude(failed, { code: 3, out: "wrong" });
+    assert.match(last(failed), new RegExp(`^away: ran ${where}, exit code 3\\. That is from the command itself\\.$`, "u"));
+    const cut = away(["yes | head -1"]);
+    assert.deepInclude(cut, { code: 141, out: "y" });
+    assert.match(last(cut), new RegExp(`^away: ran ${where}, exit code 141\\. A program was cut off because the next one in the pipe had enough, such as \`head\`\\.$`, "u"));
+    // The next ones run here.
+    fs.rmSync(path.join(dir, "ssh_config"), { force: true });
+  }
+});
+
 it("puts a file beside the one that changed here, and writes nothing else", () => {
   write("dist/report.pdf", "old\n");
   fs.chmodSync(path.join(home, "dist/report.pdf"), 0o600);
