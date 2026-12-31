@@ -953,7 +953,7 @@ def screen_info() -> str:
                      f"vnc://{name}:{port(s['n'])}, password {s['password']}.")
     if len(lines) == 1:
         lines.append("The user cannot watch it. Show them screenshots.")
-    lines.append("If the user has to do something there, such as to sign in, end your turn. The screen stays as it is for up to 30 "
+    lines.append("If the user has to do something there, such as to use a passkey, end your turn. The screen stays as it is for up to 30 "
                  "minutes, with its programs, and they can use it meanwhile. After that, or if three newer ones wait, it is gone. "
                  "While you are away, only its browser can close, if another agent needs that. Sign-ins stay. When you go on, use "
                  "one of these tools before a program from your shell: that gives the screen back to you.")
