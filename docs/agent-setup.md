@@ -112,7 +112,7 @@ Skip this if `doctor` says `ok    btrfs`. Otherwise, with the size that the user
 ```
 
 Without `--yes`, it only shows you its commands. Does `sudo` need a password? Then the user runs it in their own terminal, without `--yes`. Then
-`~/.local/bin/roamspace doctor` should show no `FAIL`, except that the service does not run yet.
+`~/.local/bin/roamspace doctor` should show no `FAIL`.
 
 ## 6. Create and connect
 

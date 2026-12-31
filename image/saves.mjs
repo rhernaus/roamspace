@@ -1,6 +1,6 @@
 #!/opt/roamspace/lib/node
 // `workspace-save`, `workspace-restore` and `workspace-restart`: an agent makes a save, gets a file or folder back from one, or
-// restarts its workspace.
+// restarts its workspace. And `roamspace status`, for if the user asks whether all is well.
 //
 // Only the service on the owner's machine can read and make saves. It puts what this asks for in a folder that the
 // workspace can only read, and this copies it from there. So nothing in a workspace decides where the service writes.
@@ -22,8 +22,13 @@ const SILENT_MS = Number(process.env.SAVES_SILENT_MS ?? 45_000);
 const TELL_MS = 60_000;
 const NOT_DONE = 75;
 const called = path.basename(process.argv[1]);
-const [isSave, isRestart] = ["workspace-save", "workspace-restart"].map((name) => called.startsWith(name));
-const USAGE = isRestart
+const [isSave, isRestart, isRoamspace] = ["workspace-save", "workspace-restart", "roamspace"].map((name) => called.startsWith(name));
+const USAGE = isRoamspace
+  ? `Usage: roamspace status
+
+Shows if all is well with roamspace: all workspaces of the user, on all their machines, with the last save and any problem. \`roamspace
+list\` does the same. All other commands of roamspace run on the user's machine itself, and not in a workspace.`
+  : isRestart
   ? `Usage: workspace-restart
 
 Restarts this whole workspace once no turn runs in it anymore, and no job of systemd-run. That goes for your turn too, so this only asks
@@ -179,6 +184,12 @@ const restart = async (args) => {
   console.log("This workspace restarts as soon as no turn and no job runs in it, and your turn counts too. So finish your work and end your turn: do not wait for it. Your thread stays, and goes on after the restart with the next message of the user.");
 };
 
+const roamspace = async (args) => {
+  if (args.length === 0) throw new Failure(USAGE);
+  if (args[0] !== "status" && args[0] !== "list") throw new Failure(`This runs on the user's machine itself, and not in a workspace. Type there: roamspace ${args.join(" ")}`);
+  console.log((await ask({ ask: "overview" }, "Still looking.")).text);
+};
+
 const list = async (question, file) => {
   const { history } = await ask({ ask: "saves", ...question }, "Still looking.");
   const { kind, versions, saves, more } = history;
@@ -310,13 +321,13 @@ const restore = async (args) => {
 
 // The files of a system belong to root and to other users.
 const root = ["-n", "SAVES_ROOT=1", process.execPath, ...process.argv.slice(1)];
-if (!isSave && !isRestart && process.getuid() !== 0 && process.env.SAVES_ROOT === undefined && spawnSync("sudo", ["-n", "true"]).status === 0)
+if (!isSave && !isRestart && !isRoamspace && process.getuid() !== 0 && process.env.SAVES_ROOT === undefined && spawnSync("sudo", ["-n", "true"]).status === 0)
   process.exit(spawnSync("sudo", root, { stdio: "inherit" }).status ?? NOT_DONE);
 
 try {
   const args = process.argv.slice(2);
   if (args.includes("--help") || args.includes("-h")) console.log(USAGE);
-  else await (isRestart ? restart : isSave ? save : restore)(args);
+  else await (isRoamspace ? roamspace : isRestart ? restart : isSave ? save : restore)(args);
 } catch (error) {
   // Such as a folder in the path that is a file now.
   if (!(error instanceof Failure) && error.code === undefined) throw error;

@@ -23,6 +23,12 @@ roamspace itself runs [on your first machine](guide.md#your-own-storage), or one
 | **Budgets**, and what agents rented | No |
 | **Which old saves to keep** | No |
 | **Machines that lend**, how busy they are and who uses them | No |
+| **What each machine says of itself**: its version, which workspaces or extra machines have a problem, and what restarts soon | No |
+
+**So that `roamspace status` knows all machines,** the service on each one writes that last part when it changes, and else every ten minutes. It only
+has names and fixed sentences, such as "Something is wrong with its saves". Folders and messages of errors stay on the machine itself. After 25
+minutes without news, `status` calls a machine silent. For each machine, this costs about 4,500 small reads and 4,500 small writes in your bucket each month, and
+43,000 small reads for each workspace that it has.
 
 ## The disk of a workspace
 
@@ -129,8 +135,8 @@ After [a lost machine](what-broke.md#a-machine-is-lost), two more rules hold for
 
 ### The second copy
 
-- **It copies the encrypted files as they are,** so a copy can take the place of the storage. All is in it, except for restic's locks and messages
-  of the moment, such as those of `roamspace relay`.
+- **It copies the encrypted files as they are,** so a copy can take the place of the storage. All is in it, except for restic's locks, what each
+  machine says of itself, and messages of the moment, such as those of `roamspace relay`.
 - **The copy from before stays whole until the new one is.** First it only adds files: the data, then the lists that name it, and then the
   saves. Were old saves deleted meanwhile? Then it does that workspace again. Only at the end it deletes what the storage no longer has.
 - **A storage that lost something takes nothing from the copy.** Saves only go if their workspace was deleted, or if the storage still has

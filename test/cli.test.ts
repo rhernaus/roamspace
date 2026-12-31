@@ -35,6 +35,7 @@ vi.mock("../src/Host.ts", async (real) => {
   return { ...actual, layer };
 });
 const { command, version } = await import("../src/cli.ts");
+const { SAYS } = await import("../src/machines.ts");
 const { SERVER_VERSION } = await import("../src/ownStorage.ts");
 const { CLOUDS } = await import("../src/providers.ts");
 const { makeSaveNow } = await import("../src/saveNow.ts");
@@ -235,12 +236,20 @@ it.live("going back to a save first says what that means, and never happens with
   }),
 );
 
+/** What machines say of themselves, `minutes` ago. */
+const saying = (objects: Map<string, string>, all: Record<string, { problems?: ReadonlyArray<readonly [string, string]>; waits?: ReadonlyArray<readonly [string, string]>; version?: string; minutes?: number }>) => {
+  const notes = (some: ReadonlyArray<readonly [string, string]> = []) => some.map(([about, what]) => ({ about, what }));
+  objects.set("/b/p/machines.json", JSON.stringify(Object.fromEntries(
+    Object.entries(all).map(([name, one]) => [name, { at: Date.now() - (one.minutes ?? 1) * 60_000, version: one.version ?? version, problems: notes(one.problems), waits: notes(one.waits) }]),
+  )));
+};
+
 it.live("the status of one workspace asks for that one only, and says until when its last save goes", () =>
   Effect.gen(function* () {
     const asked: string[] = [];
     const shown = yield* run(["status", "demo"], { asked });
     assert.match(shown, /^demo: here \(\w+\), with .*\n {2}last save: work until \d/u);
-    assert.deepStrictEqual([...new Set(asked)], ["/b/p/workspaces/demo.json"]);
+    assert.deepStrictEqual([...new Set(asked)].sort(), ["/b/p/machines.json", "/b/p/workspaces/demo.json"]);
     assert.include(yield* run(["status", "nobody"]), "refused: There is no workspace named nobody. See all");
     assert.include(yield* run(["status", "../demo"]), "refused: Use 1 to 40 lowercase letters");
     assert.include(yield* run(["status", "demo"], { records: {} }), "demo: its record is missing from the storage");
@@ -278,8 +287,8 @@ it.live("status also says who uses the machines that lend, what agents spent, ho
       "  office-pc: nobody uses it",
       "Agents may rent. Spent this month:",
       `  demo: ${["$0.00 of $5.00 at aws", "$1.20 of $5.00 at boat"].sort((a, b) => Object.keys(CLOUDS).indexOf(a.split(" ").at(-1)!) - Object.keys(CLOUDS).indexOf(b.split(" ").at(-1)!)).join(", ")}, $1.20 of $7.00 at all together`,
-      "✓ All is well, as far as this machine knows. To check this machine too: roamspace doctor",
-      "  The workspaces on office-pc, attic-pc can have a problem that only shows with `roamspace status` there.",
+      "No problem was found, but not all is known.",
+      "  office-pc, attic-pc, my-server can have a problem that only shows with `roamspace status` there. With the newest roamspace, a machine says that by itself.",
     ]);
     assert.strictEqual(lines.at(-1), "The storage has 3.0 MB, with all saves.");
 
@@ -302,6 +311,65 @@ it.live("status also says who uses the machines that lend, what agents spent, ho
   }),
 );
 
+it.live("status knows the problems on all machines, and never says that all is well while one of them is silent", () =>
+  Effect.gen(function* () {
+    const objects = machines("/b/p");
+    program("bin/podman", `case "$*" in ps*) printf 'roamspace-c\\trunning\\n' ;; esac`);
+    const status = (...only: string[]) => run(["status", ...only], { bucket: bucketOf(objects) });
+    saying(objects, { "office-pc": {}, "attic-pc": {}, "my-server": {} });
+    const well = yield* status();
+    assert.include(well, "\n✓ All is well. To check this machine too: roamspace doctor\n");
+    assert.notMatch(well, /problem|Versions|only shows/u);
+
+    saying(objects, {
+      "office-pc": { problems: [["lab", SAYS.saves], ["lab", "A newer machine knows more"], ["rented-large", SAYS.extra]], waits: [["lab", SAYS.waits]] },
+      // Files of an older copy of the one that runs here.
+      "attic-pc": { problems: [["demo", SAYS.kept]], version: "0.1.0" },
+      "my-server": { minutes: 200 },
+    });
+    // The machine itself says what is wrong, so nobody has to hear that no save came from it.
+    objects.set("/b/p/workspaces/lab.json", JSON.stringify({ ...RECORD, machine: "office-pc", savedAt: new Date(Date.now() - 50 * 60_000).toISOString() }));
+    const wrong = yield* status();
+    const lab = /^lab: on office-pc, .*\n {2}last save: .*\n {2}problem: Something is wrong with its saves\.\n {2}problem: A newer machine knows more\.\n {2}It restarts once no agent is busy\.\n {2}More about it: `roamspace status` on office-pc$/mu;
+    assert.match(wrong, lab);
+    assert.match(wrong, /^demo: here .*\n {2}last save: .*\n {2}problem: It can have work that is in no save\.\n {2}More about it: `roamspace status` on attic-pc$/mu);
+    assert.include(wrong, "\nrented-large: Something is wrong with this extra machine. More about it: `roamspace status` on office-pc\n");
+    assert.include(wrong, `\nNothing was heard of my-server for 3 hours. Is it on?\nVersions of roamspace: ${version} on home-pc, office-pc; 0.1.0 on attic-pc\n`);
+    // Once is enough.
+    assert.lengthOf(wrong.match(/nothing was heard|No newer save/giu)!, 1);
+    const verdict = /^✗ Not all is well\. Look above at: (.*)\.$/mu.exec(wrong)![1]!;
+    assert.deepStrictEqual(verdict.split(", ").sort(), ["demo", "lab", "my-server", "rented-large"]);
+    assert.notInclude(wrong, "✓");
+    assert.match(yield* status("lab"), lab);
+
+    saying(objects, { "office-pc": { minutes: 60 * 72, problems: [["lab", SAYS.docker]] }, "attic-pc": {}, "my-server": {} });
+    // What it said last can be over.
+    const silent = yield* status("lab");
+    assert.match(silent, /\nNothing was heard of office-pc for 3 days\. Is it on\? If you do not use it anymore: roamspace machine remove office-pc$/u);
+    assert.notInclude(silent, "problem");
+
+    // One that only lends, and is off for days.
+    const { lenders } = JSON.parse(objects.get("/b/p/lenders.json")!);
+    objects.set("/b/p/lenders.json", JSON.stringify({ lenders: { ...lenders, "my-server": { ...lenders["my-server"], at: Date.now() - 72 * 3_600_000 } } }));
+    saying(objects, { "office-pc": {}, "attic-pc": {}, "my-server": { minutes: 60 * 72 } });
+    const off = yield* status();
+    assert.include(off, "\nNothing was heard of my-server for 3 days. Is it on? If you do not use it anymore: roamspace machine remove my-server\n✗ Not all is well. Look above at: my-server.\n");
+  }),
+);
+
+it.live("status here shows what waits and what is wrong as the others hear it, with the details", () =>
+  Effect.gen(function* () {
+    program("bin/podman", `case "$*" in ps*) printf 'roamspace-c\\trunning\\n' ;; esac`);
+    const bucket = bucketOf(new Map([["/b/p/workspaces/demo.json", JSON.stringify(RECORD)]]));
+    put("home/workspaces/demo/restart.json", JSON.stringify({ epoch: 1, by: "update", waits: "An agent is busy." }));
+    const waits = yield* run(["status"], { bucket });
+    assert.include(waits, "\n  It restarts once no agent is busy.\n✓ All is well.");
+    put("home/workspaces/demo/restart.json", JSON.stringify({ epoch: 1, by: "update", problem: "No room." }));
+    const failed = yield* run(["status"], { bucket });
+    assert.include(failed, "\n  problem: It did not restart by itself. No room. Solve that, and run: roamspace restart demo --wait\n✗ Not all is well. Look above at: demo.");
+  }),
+);
+
 it.live("status is short for whoever lends and rents nothing, and never says that all is well if a workspace is down", () =>
   Effect.gen(function* () {
     const bucket = bucketOf(new Map([["/b/p/workspaces/demo.json", JSON.stringify(RECORD)]]));
@@ -310,7 +378,7 @@ it.live("status is short for whoever lends and rents nothing, and never says tha
     assert.deepStrictEqual(down.slice(2), ["✗ Not all is well. Look above at: demo.", size]);
     program("bin/podman", `case "$*" in ps*) printf 'roamspace-c\\trunning\\n' ;; esac`);
     const well = (yield* run(["status"], { bucket })).split("\n");
-    assert.deepStrictEqual(well.slice(2), ["✓ All is well with your workspaces. To check this machine too: roamspace doctor", size]);
+    assert.deepStrictEqual(well.slice(2), ["✓ All is well. To check this machine too: roamspace doctor", size]);
     // On a full disk, nobody can write down why a rented machine is still there.
     const until = Date.now() - 3_600_000;
     put("home/rentals/m1.json", JSON.stringify({
@@ -341,6 +409,7 @@ it.live("status says that all saves are only on one machine, as long as its stor
     assert.include(yield* status(), `\n${only}✗ Not all is well. Look above at: demo, the second copy.\n`);
     NodeFS.rmSync(at("home/workspaces/demo/problem.json"));
     objects.set("/b/p/copies.json", JSON.stringify({ "home-pc": { place: "/mnt/disk", nightly: true, until: Date.now(), problem: null } }));
+    saying(objects, { "my-server": {} });
     assert.match(yield* status(), /^Second copy: until .*\n✓ All is well/mu);
     // Nothing is saved yet, so nothing can be lost.
     objects.delete("/b/p/copies.json");
@@ -947,6 +1016,8 @@ it.live("setup makes the disk last, and says it if that fails", () =>
     const shown = yield* disk();
     assert.match(shown, /\nNow the disk:\n✓ .* is set up[^]*\n\nStart what you released:\n {2}roamspace start demo\n\nThe files of before are in .*workspaces\.old\./u);
     assert.include(NodeFS.readFileSync(at("fstab"), "utf8"), `${at("home/workspaces.btrfs")} ${at("home/workspaces")} btrfs loop,`);
+    // The others hear from its service how this machine is.
+    assert.strictEqual(ran().at(-1), "systemctl --user enable --now roamspace.service");
   }).pipe(Effect.scoped),
 );
 
@@ -1165,6 +1236,7 @@ it.live("a second copy says what it has and how to use it, and status says how i
     assert.isTrue(ran().some((line) => /enable --now roamspace\.service/u.test(line)), "the service has to run for that");
     // To the same place again, without a word about how it works.
     assert.strictEqual((yield* copy()).split("\n").length, 2);
+    saying(objects, { "my-server": {}, "office-pc": {} });
     assert.match(yield* status(), /^Second copy: until \d.*, on home-pc in second at s3\.example\.com\n✓ All is well/mu);
 
     const known = JSON.parse(objects.get("/b/p/copies.json")!);

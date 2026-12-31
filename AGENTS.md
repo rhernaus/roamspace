@@ -7,13 +7,14 @@ containers or disks**, and only count them as skipped. GitHub runs all but D for
 | --- | --- | --- |
 | `src/cli.ts` | The commands: `test/cli.test.ts`. `test/docs.test.ts` compares them with the docs | |
 | `src/Machine.ts` | Setup, and the service: `test/service.test.ts` | A |
+| `src/machines.ts` | What each machine tells the others, and `roamspace status` in a workspace: `test/machines.test.ts`. The storage does not encrypt it, so only names and the sentences in `SAYS` go in it | A |
 | `src/restarts.ts` | What waits until no agent is busy, and the restarts that the service does by itself: `test/restarts.test.ts` | A |
 | `src/Host.ts` | Who owns a workspace. Start, save, move, delete: `test/Host.test.ts` | A |
 | `src/Containers.ts`, `image/` | Containers, and what is in them: `test/workspace.test.ts` | A |
 | `attachDocker`, `prepareDocker` and `takeAlong` in `src/Containers.ts`, `image/docker.sh` | Docker beside a workspace: `test/helper.test.ts` | A |
 | `image/screens.py`, `screen.html`, `main.html`, `browser.sh`, `session.sh` | The screens of agents: `test/screens.test.ts`, in a container of its own | A |
 | `src/Contents.ts` | Files, snapshots on btrfs, the threads: `test/Contents.test.ts`, `test/snapshot.test.ts` | A, B |
-| `src/Saves.ts`, `src/saved.ts`, `src/checking.ts`, `image/saves.mjs` | Saves with restic, their weekly check, and getting files back | A, C |
+| `src/Saves.ts`, `src/saved.ts`, `src/checking.ts`, `image/saves.mjs` | Saves with restic, their weekly check, and getting files back. `image/saves.mjs` is `roamspace` in a workspace too | A, C |
 | `src/Records.ts`, `src/shared.ts`, `src/ownStorage.ts` | The objects in the bucket, and roamspace's own storage | A |
 | `src/copying.ts` | The second copy, and moving the storage: `test/copying.test.ts`, with a stop at every step. `node scripts/check-bucket.ts <file>` tries on a real bucket what they need | A, C |
 | `src/pool.ts`, `src/lending.ts`, `image/lent.sh` | Machines that lend: `test/lent.test.ts` | A |

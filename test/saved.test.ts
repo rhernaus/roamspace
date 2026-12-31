@@ -17,7 +17,7 @@ const base = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "saved-")));
 afterAll(() => fs.rmSync(base, { recursive: true, force: true }));
 const bin = path.join(base, "bin");
 fs.mkdirSync(bin);
-for (const name of ["workspace-save", "workspace-restore", "workspace-restart"]) {
+for (const name of ["workspace-save", "workspace-restore", "workspace-restart", "roamspace"]) {
   fs.writeFileSync(path.join(bin, `${name}.mjs`), fs.readFileSync("image/saves.mjs"));
 }
 
@@ -102,7 +102,7 @@ beforeEach(async () => {
   };
 });
 
-const run = async (command: "workspace-save" | "workspace-restore" | "workspace-restart", args: string[], { cwd = state, serves = true, silentMs = 300_000, first = "", zone = "UTC" } = {}) => {
+const run = async (command: "workspace-save" | "workspace-restore" | "workspace-restart" | "roamspace", args: string[], { cwd = state, serves = true, silentMs = 300_000, first = "", zone = "UTC" } = {}) => {
   const child = spawn(process.execPath, [path.join(bin, `${command}.mjs`), ...args], {
     cwd,
     env: { ...process.env, PATH: `${first}:${process.env.PATH}`, TZ: zone, AWAY_ASKS: path.join(root, "asks/demo"), SAVES_STATE: state, SAVES_SILENT_MS: String(silentMs), SAVES_ROOT: "0" },
@@ -114,7 +114,7 @@ const run = async (command: "workspace-save" | "workspace-restore" | "workspace-
   const over = new Promise<number | null>((resolve) => child.on("close", (code) => resolve(((isOver = true), code))));
   while (!isOver && serves) {
     for (const { id, ask } of Effect.runSync(asks.take("demo", Date.now())))
-      await Effect.runPromise(answerSaved(ports, "demo", id, ask!, (answer) => asks.answer("demo", id, answer)));
+      await Effect.runPromise(ask?.ask === "overview" ? asks.answer("demo", id, { state: "done", text: "demo: on my-server\n✓ All is well." }) : answerSaved(ports, "demo", id, ask!, (answer) => asks.answer("demo", id, answer)));
     await new Promise((resolve) => setTimeout(resolve, 20));
   }
   return { code: await over, out, errors };
@@ -131,6 +131,16 @@ it("an agent asks for a restart, and hears that its turn has to end first", asyn
   assert.deepStrictEqual(asked, [["demo", 7]]);
   assert.strictEqual((await run("workspace-restart", ["now"])).code, 64);
   assert.lengthOf(asked, 1);
+});
+
+it("an agent can tell if all is well, and hears where all else of roamspace runs", async () => {
+  for (const args of [["status"], ["list"]]) assert.deepInclude(await run("roamspace", args), { code: 0, out: "demo: on my-server\n✓ All is well.\n" });
+  const refused = await run("roamspace", ["restart", "demo", "--wait"]);
+  assert.deepInclude(refused, { code: 75, out: "", errors: "This runs on the user's machine itself, and not in a workspace. Type there: roamspace restart demo --wait\n" });
+  const help = await run("roamspace", ["--help"]);
+  assert.strictEqual(help.code, 0);
+  assert.match(help.out, /^Usage: roamspace status\n[^]*run on the user's machine itself, and not in a workspace\.\n$/u);
+  assert.strictEqual((await run("roamspace", [])).code, 64);
 });
 
 it("a deleted folder comes back, also by a path from inside the project or through a link", async () => {

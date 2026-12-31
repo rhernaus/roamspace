@@ -28,8 +28,8 @@ const Command = Schema.String.check(Schema.isPattern(/^(?=\s*\S)[\n\x20-\x7e]{1,
 
 const Ask = Schema.Struct({
   at: Schema.Finite,
-  /** `borrow` is for a free machine of the owner. It never rents. */
-  ask: Schema.Literals(["status", "rent", "borrow", "stop", "relay", "save", "saves", "missing", "restore", "restored", "restart"]),
+  /** `borrow` is for a free machine of the owner. It never rents. `overview` is what `roamspace status` says in a workspace. */
+  ask: Schema.Literals(["status", "rent", "borrow", "stop", "relay", "save", "saves", "missing", "restore", "restored", "restart", "overview"]),
   /** For `status`: without sizes and prices, so that nobody waits for a provider. An older `away` does not ask for this. */
   brief: Schema.optionalKey(Schema.Boolean),
   /** A size of a provider, or the name of a machine. */

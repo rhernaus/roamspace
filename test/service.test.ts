@@ -12,7 +12,9 @@ import * as Layer from "effect/Layer";
 import { HttpClient, HttpClientError, HttpClientResponse } from "effect/http";
 import * as TestClock from "effect/testing/TestClock";
 
+import packageJson from "../package.json" with { type: "json" };
 import * as WorkspaceMachine from "../src/Machine.ts";
+import { type AllSaid, SAYS } from "../src/machines.ts";
 import { SERVER_VERSION } from "../src/ownStorage.ts";
 import * as ProcessRunner from "../src/ProcessRunner.ts";
 import { RESTIC_VERSION } from "../src/Saves.ts";
@@ -74,13 +76,23 @@ it.effect(
       }
       const http = HttpClient.make((asked) =>
         Effect.sync(() => {
-          const key = /\/b\/p\/(.*)\.json$/u.exec(new URL(asked.url).pathname)?.[1];
+          const { pathname, searchParams } = new URL(asked.url);
+          const prefix = searchParams.get("prefix");
+          if (prefix !== null)
+            return HttpClientResponse.fromWeb(asked, new Response([...bucket.keys()].flatMap((one) => (`p/${one}`.startsWith(prefix) ? [`<Contents><Key>p/${one}.json</Key><Size>1</Size></Contents>`] : [])).join("")));
+          const key = /\/b\/p\/(.*)\.json$/u.exec(pathname)?.[1];
           const found = key === undefined ? undefined : bucket.get(key);
-          if (asked.method === "PUT") put(key!, new TextDecoder().decode(asked.body._tag === "Uint8Array" ? asked.body.body : undefined));
-          else if (found === undefined) return HttpClientResponse.fromWeb(asked, new Response("", { status: 404 }));
+          if (asked.method === "PUT") {
+            const text = new TextDecoder().decode(asked.body._tag === "Uint8Array" ? asked.body.body : undefined);
+            put(key!, text);
+            if (key === "machines") said.push(JSON.parse(text));
+          } else if (found === undefined) return HttpClientResponse.fromWeb(asked, new Response("", { status: 404 }));
           return HttpClientResponse.fromWeb(asked, new Response(asked.method === "PUT" ? "" : found!.text, { headers: { etag: `"${bucket.get(key!)!.etag}"` } }));
         }),
       );
+      /** All that this machine told the others. */
+      const said: AllSaid[] = [];
+      const problems = () => said.at(-1)?.here?.problems.filter(({ about }) => about === "demo").map(({ what }) => what);
       const commands: string[] = [];
       let isLocked = true;
       let made = 0;
@@ -158,6 +170,9 @@ it.effect(
         const problemFile = NodePath.join(home, "workspaces/demo/problem.json");
         yield* until(() => problem().includes("Deleting old saves did not finish") && /^\d{10}\nDeleting old saves did not finish.*\n$/u.test(heard()));
         assert.include((yield* machine.problem("demo")).saves, "Deleting old saves did not finish");
+        // The other machines hear that too, and never why: this is not encrypted.
+        yield* until(() => problems()?.join() === SAYS.saves);
+        assert.notInclude(bucket.get("machines")!.text, "did not finish");
         isLocked = false;
         yield* until(() => problem() === "" && /^\d{10}\n\n$/u.test(heard()));
         assert.deepStrictEqual(yield* machine.problem("demo"), {});
@@ -171,9 +186,22 @@ it.effect(
           const { savedAt } = JSON.parse(bucket.get("workspaces/demo")!.text);
           return savedAt === saves.get(workspaceOf.demo)!.at(-1)!.time && heard() === `${Math.floor(Date.parse(savedAt) / 1000)}\n\n`;
         });
+        yield* until(() => problems()?.length === 0);
+        // The user asks in the chat if all is well. Another machine is off, and nobody but its lending is missing.
+        NodeFS.mkdirSync(NodePath.join(home, "asks/demo/in"), { recursive: true });
+        put("workspaces/lab", { ...JSON.parse(bucket.get("workspaces/demo")!.text), machine: "office-pc" });
+        put("machines", { ...JSON.parse(bucket.get("machines")!.text), "office-pc": { at: (yield* Clock.currentTimeMillis) - 3 * HOUR, version: packageJson.version, problems: [], waits: [] } });
+        NodeFS.writeFileSync(NodePath.join(home, "asks/demo/in/00000000-0000-4000-8000-000000000002.json"), JSON.stringify({ at: yield* Clock.currentTimeMillis, ask: "overview" }));
+        const seen = NodePath.join(home, "asks/demo/out/00000000-0000-4000-8000-000000000002.json");
+        yield* until(() => NodeFS.existsSync(seen) && JSON.parse(NodeFS.readFileSync(seen, "utf8")).state === "done");
+        const { text } = JSON.parse(NodeFS.readFileSync(seen, "utf8"));
+        assert.match(
+          text,
+          /^demo: on here, with the image own:1\n {2}last save: work until \d.*\nrest: saved, not running, with the image own:1\n {2}last save: .*\n(?: {2}.*\n)*lab: on office-pc, .*\n {2}last save: .*\nNothing was heard of office-pc for 3 hours\. Is it on\?\n✗ Not all is well\. Look above at: (?:rest, )?office-pc\.$/u,
+        );
+        for (const secret of [home, "s3.example.com"]) assert.notInclude(text, secret);
         // An agent asks for one with a note.
         const question = "00000000-0000-4000-8000-000000000001";
-        NodeFS.mkdirSync(NodePath.join(home, "asks/demo/in"), { recursive: true });
         NodeFS.writeFileSync(NodePath.join(home, `asks/demo/in/${question}.json`), JSON.stringify({ at: yield* Clock.currentTimeMillis, ask: "save", note: "before the upgrade" }));
         const reply = NodePath.join(home, `asks/demo/out/${question}.json`);
         yield* until(() => NodeFS.existsSync(reply) && JSON.parse(NodeFS.readFileSync(reply, "utf8")).state === "done");
@@ -183,6 +211,10 @@ it.effect(
         const count = made;
         yield* until(() => made > count);
         assert.strictEqual(overlaps, "");
+        // Without a change, it says every ten minutes that it is still there.
+        const same = said.map(({ here }) => here!).flatMap((one, i, all) => (i > 0 && JSON.stringify({ ...one, at: 0 }) === JSON.stringify({ ...all[i - 1]!, at: 0 }) ? [one.at - all[i - 1]!.at] : []));
+        assert.isAbove(same.length, 0);
+        for (const ms of same) assert.isTrue(ms >= 10 * 60_000 && ms <= 12 * 60_000, `${ms}`);
       }).pipe(Effect.scoped, Effect.provide(WorkspaceMachine.layer({ home }).pipe(Layer.provideMerge(ports))));
       clean(home);
     }).pipe(Effect.scoped),

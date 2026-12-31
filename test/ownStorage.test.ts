@@ -310,17 +310,16 @@ it.live.skipIf(REAL !== undefined)("after an update, the storage goes on with th
     assert.notStrictEqual(old, now);
     fs.writeFileSync(one.unit, old);
     one.ran.length = 0;
-    // This machine has no workspaces, and so no other service.
+    // Before 0.27.0, a machine that only keeps the storage had no other service. It needs one to say to the others how it is.
     yield* one.use((it) => it.refresh);
+    assert.isTrue(fs.existsSync(path.join(path.dirname(one.unit), "roamspace.service")));
     assert.strictEqual(fs.readFileSync(one.unit, "utf8"), now);
     const restarts = () => one.ran.filter((line) => line.includes(" restart "));
-    assert.deepStrictEqual(restarts(), ["systemctl --user restart roamspace-storage.service"]);
-    // Nothing changes, so saves do not wait for it again.
+    const both = ["roamspace-storage", "roamspace"].map((name) => `systemctl --user restart ${name}.service`);
+    assert.deepStrictEqual(restarts(), both);
+    // The storage does not change, so saves do not wait for it again.
     yield* one.use((it) => it.refresh);
-    assert.lengthOf(restarts(), 1);
-    fs.writeFileSync(path.join(path.dirname(one.unit), "roamspace.service"), "");
-    yield* one.use((it) => it.refresh);
-    assert.strictEqual(restarts().at(-1), "systemctl --user restart roamspace.service");
+    assert.deepStrictEqual(restarts(), [...both, both[1]]);
     // A machine that is not set up has nothing to change.
     yield* world().machine("new").use((it) => it.refresh);
   }),
@@ -452,8 +451,11 @@ it.live.skipIf(REAL !== undefined)("a removed machine has no access anymore, and
     assert.deepStrictEqual(yield* all, [true, true, true, true]);
     const { address } = one.read("storage.json");
 
+    const said = { at: 1, version: "0.27.0", problems: [], waits: [] };
+    one.objects().set("home/machines.json", bytesOf(JSON.stringify({ gone: said, two: said })));
     yield* one.use((it) => it.replaceKey(null));
     yield* one.use((it) => it.forgetMachine("gone"));
+    assert.deepStrictEqual(yield* one.use((it) => it.said), { two: said });
     assert.deepStrictEqual(yield* all, [true, false, false, false]);
     assert.deepStrictEqual(one.read("machines.json"), {});
     assert.strictEqual(one.read("storage.json").address, address);
