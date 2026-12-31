@@ -17,7 +17,7 @@ import * as Path from "effect/Path";
 import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
-import { HttpClient } from "effect/http";
+import { HttpClient, HttpClientRequest } from "effect/http";
 
 import packageJson from "../package.json" with { type: "json" };
 import type { CloudError, Offers } from "./clouds.ts";
@@ -91,6 +91,7 @@ import * as WorkspaceSaves from "./Saves.ts";
 import { step } from "./steps.ts";
 import { installTool } from "./tool.ts";
 import { install, isNewer, newest } from "./update.ts";
+import { Kept, makeNotify, makeWatch, MESSAGES, wrongAddress } from "./notify.ts";
 import { answerUpdate, Failed, makeWanted, UpdateError, type UpdatePorts, type Wanted } from "./updates.ts";
 
 const Machine = Schema.Struct({
@@ -322,6 +323,10 @@ export class WorkspaceMachine extends Context.Service<
     readonly look: (workspace: WorkspaceHost.WorkspaceStatus) => Effect.Effect<Looked>;
     /** What all machines say of themselves. */
     readonly said: Effect.Effect<AllSaid, WorkspaceSetupError | WorkspaceRecords.StorageUnavailableError>;
+    /** Where messages go when a workspace is no longer saved, or null. See src/notify.ts. */
+    readonly notifies: Effect.Effect<string | null, WorkspaceSetupError | WorkspaceRecords.StorageUnavailableError>;
+    /** Sends a first message there, and lets all machines use it if that worked. Null ends the messages. */
+    readonly notifyAt: (address: string | null) => Effect.Effect<void, WorkspaceSetupError | WorkspaceRecords.StorageUnavailableError>;
     /** Asks the service for a save that begins after this. `hear` has the answer once it is over. */
     readonly saveNow: (name: string) => Effect.Effect<
       {
@@ -511,6 +516,8 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
     /** Where this machine makes the second copy. */
     copy: path.join(root, "copy.json"),
     update: path.join(root, "update.json"),
+    /** What it needs to send a message while the storage does not answer. */
+    notify: path.join(root, "notify.json"),
   };
   const asks = makeAsks(files.asks);
   const saveAsks = makeSaveNow(files.workspaces);
@@ -1004,6 +1011,7 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
     const ports = yield* built;
     yield* poolOf(ports).change(name, () => undefined);
     for (const list of [makeCopies, makeMachines]) yield* Effect.ignore(list(Context.get(ports, WorkspaceRecords.WorkspaceRecords)).set(name, undefined));
+    yield* Effect.ignore(makeNotify(Context.get(ports, WorkspaceRecords.WorkspaceRecords)).forget(name));
   });
 
   /** Installs a user service, starts it, and restarts it if its text changed. */
@@ -1903,6 +1911,26 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
     yield* restartAsks.ask(name, record.epoch, "update", at).pipe(Effect.mapError(failed("")));
   });
 
+  /** Its answer has to say that it took the message. */
+  const sendMessage = (address: string, text: string) =>
+    HttpClient.execute(HttpClientRequest.bodyText(HttpClientRequest.post(address), text, "text/plain")).pipe(
+      Effect.timeout("20 seconds"),
+      Effect.mapError(() => new WorkspaceSetupError({ detail: "The message was not sent, because that address does not answer." })),
+      Effect.filterOrFail(
+        ({ status }) => status >= 200 && status < 300,
+        ({ status }) => new WorkspaceSetupError({ detail: `The message was not sent. That address answered HTTP ${status}.` }),
+      ),
+      Effect.asVoid,
+      Effect.provideContext(context),
+    );
+  const notifyAt = Effect.fn("WorkspaceMachine.notifyAt")(function* (address: string | null) {
+    const wrong = address === null ? undefined : wrongAddress(address);
+    if (wrong !== undefined) return yield* new WorkspaceSetupError({ detail: `Nothing changed. ${wrong}` });
+    const ports = yield* built;
+    if (address !== null) yield* Effect.mapError(sendMessage(address, MESSAGES.works), failed("Nothing changed."));
+    yield* makeNotify(Context.get(ports, WorkspaceRecords.WorkspaceRecords)).set(address);
+  });
+
   const failedUpdate = Effect.orElseSucceed(load(files.update, Failed), () => undefined);
   const keepFailedUpdate = (what: Failed) => Effect.ignore(store(files.update, Failed, what));
   const updateTo = Effect.fn("WorkspaceMachine.updateTo")(function* (version: string) {
@@ -2216,6 +2244,18 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
     const { name: here } = (yield* configured).machine;
     const machines = makeMachines(Context.get(ports, WorkspaceRecords.WorkspaceRecords));
     const wantedUpdate = makeWanted(Context.get(ports, WorkspaceRecords.WorkspaceRecords));
+    let unsent = "";
+    const watch = makeWatch({
+      ...{ here, said: machines.read, all: workspaces.all },
+      send: (address, text) =>
+        sendMessage(address, text).pipe(
+          Effect.tap(() => Effect.sync(() => void (unsent = ""))),
+          Effect.tapError(({ message }) => (message === unsent ? Effect.void : Effect.andThen(Effect.logWarning(`${message} This tries again.`), Effect.sync(() => void (unsent = message))))),
+        ),
+      notify: makeNotify(Context.get(ports, WorkspaceRecords.WorkspaceRecords)),
+      load: Effect.orElseSucceed(load(files.notify, Kept), () => undefined),
+      keep: (kept) => Effect.ignore(kept === undefined ? fs.remove(files.notify) : store(files.notify, Kept, kept)),
+    });
     let last = { text: "", at: 0 };
     let updating: Updating | undefined;
     /** The update whose restarts it asked for, and the one that it tried itself. */
@@ -2247,6 +2287,7 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
     });
     yield* Effect.gen(function* () {
       const found = yield* Effect.forEach(yield* workspaces.local, workspaces.status);
+      yield* watch(found);
       const wanted = yield* Effect.orElseSucceed(lookAtUpdate(found), () => undefined);
       const say = Effect.gen(function* () {
         const mine = yield* sayOf(found, updating);
@@ -2615,6 +2656,8 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
     cancelRestart,
     look,
     said: Effect.flatMap(built, (ports) => makeMachines(Context.get(ports, WorkspaceRecords.WorkspaceRecords)).read),
+    notifies: Effect.flatMap(built, (ports) => Effect.map(makeNotify(Context.get(ports, WorkspaceRecords.WorkspaceRecords)).read, (settings) => settings?.address ?? null)),
+    notifyAt,
     addCloud,
     cloudNamed,
     budgets: budgetAt,

@@ -18,6 +18,7 @@ import packageJson from "../package.json" with { type: "json" };
 import { makeApprovals } from "../src/approvals.ts";
 import type { Answer } from "../src/asks.ts";
 import { type AllSaid, FAILS, type Said, SAYS } from "../src/machines.ts";
+import { MESSAGES } from "../src/notify.ts";
 import * as ProcessRunner from "../src/ProcessRunner.ts";
 import type { Busy } from "../src/Host.ts";
 import type { Asked } from "../src/restarts.ts";
@@ -169,9 +170,15 @@ const service = (wanted: Wanted | null) => {
       }),
   };
   const objects = new Map([["/b/p/update.json", JSON.stringify(wanted)]]);
+  /** What came to another address than the storage. */
+  const sent: Array<readonly [url: string, text: string]> = [];
   const http = HttpClient.make((asked) =>
     Effect.sync(() => {
       const { pathname } = new URL(asked.url);
+      if (asked.method === "POST") {
+        sent.push([asked.url, new TextDecoder().decode(asked.body._tag === "Uint8Array" ? asked.body.body : undefined)]);
+        return HttpClientResponse.fromWeb(asked, new Response("{}"));
+      }
       if (asked.method === "PUT") objects.set(pathname, new TextDecoder().decode(asked.body._tag === "Uint8Array" ? asked.body.body : undefined));
       const text = objects.get(pathname);
       return HttpClientResponse.fromWeb(asked, new Response(text ?? "", { status: text === undefined ? 404 : 200, headers: { etag: '"1"' } }));
@@ -188,7 +195,7 @@ const service = (wanted: Wanted | null) => {
       yield* Effect.forkScoped(machine.run);
       return yield* use;
     }).pipe(Effect.scoped, Effect.provide(WorkspaceMachine.layer({ home }).pipe(Layer.provideMerge(ports))));
-  return { objects, commands, started, now, mine, during, refreshes: () => commands.filter((one) => one.endsWith(" refresh")).length };
+  return { objects, sent, commands, started, now, mine, during, refreshes: () => commands.filter((one) => one.endsWith(" refresh")).length };
 };
 
 it.effect("a machine that comes back later gets the version that someone asked for, and tries again if the download fails", () =>
@@ -239,6 +246,30 @@ it.effect("with the wanted version, a machine restarts what an older one started
       }),
     );
     assert.deepStrictEqual(release.installed, []);
+  }),
+);
+
+it.effect("the service sends the message that a workspace is not saved, and has what it needs for that on its own disk", () =>
+  Effect.gen(function* () {
+    const { objects, sent, during } = service(null);
+    let savedAt = 0;
+    const { status } = stand.host as { status: (name: string) => Effect.Effect<{ record: object }> };
+    const look = (name: string) => Effect.map(status(name), (one) => ({ ...one, record: { ...one.record, savedAt: new Date(savedAt).toISOString() } }));
+    Object.assign(stand.host, { status: look, all: Effect.suspend(() => Effect.map(Effect.all(["demo", "fresh"].map(look)), (workspaces) => ({ workspaces, missing: null }))) });
+    const address = "https://ntfy.example.com/topic";
+    objects.set("/b/p/notify.json", JSON.stringify({ address, told: {}, isOpen: false, wellAt: 0 }));
+    const kept = () => JSON.parse(NodeFS.readFileSync(NodePath.join(home, "notify.json"), "utf8"));
+    yield* during(
+      Effect.gen(function* () {
+        yield* until(() => sent.length > 0);
+        assert.deepStrictEqual(sent, [[address, MESSAGES.lost]]);
+        assert.isAbove(yield* Clock.currentTimeMillis, 45 * MINUTE);
+        yield* until(() => kept().toldAt !== null);
+        savedAt = 8.64e15;
+        yield* until(() => sent.length > 1 && kept().toldAt === null);
+        assert.deepStrictEqual(sent.slice(1), [[address, MESSAGES.back]]);
+      }),
+    );
   }),
 );
 

@@ -86,6 +86,8 @@ const begun = () => {
   put(from, "images/snapshots/", { needs: [put(from, "images/data/", {})] });
   from.set("keep.json", bytesOf("{}"));
   from.set("budgets/boat.json", bytesOf("{}"));
+  // After a move of the storage, the messages have to go on.
+  from.set("notify.json", bytesOf("{}"));
   return { from, to: new Map<string, Uint8Array>() as Objects, demo, site };
 };
 /** Runs `act` around the request with number `at` of both sides. Undefined once there are fewer. */

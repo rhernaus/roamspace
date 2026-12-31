@@ -11,6 +11,7 @@ You run `roamspace` on a machine itself. Only `roamspace status` and `roamspace 
 | `roamspace setup` | [Sets roamspace up](guide.md#set-up-the-first-machine), or makes [the disk](guide.md#a-disk-with-btrfs) with `--disk` | The first one. For `--disk`, each one with workspaces |
 | `roamspace doctor` | [Checks the machine](guide.md#check-your-machines) and its workspaces, or says what is missing for `setup` | The one to check |
 | `roamspace status`, or `roamspace list` | [Shows in one look if all is well](guide.md#check-your-machines) | Any. It knows about all of them |
+| `roamspace notify <address>` | [Sends a message to your phone](guide.md#a-message-on-your-phone) when a workspace is no longer saved | Any, once for all of them |
 | `roamspace update --all` | [Updates roamspace](updates.md) on all your machines, and with `--restart` the workspaces too. Without `--all`, only on this one | Any |
 | `roamspace create demo` | [Makes a workspace](guide.md#set-up-the-first-machine) | The one that will run it |
 | `roamspace connect demo` | [Gives it an address](guide.md#reach-a-workspace) for your devices | The one that has it |
