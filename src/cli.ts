@@ -1662,7 +1662,7 @@ const secretListCommand = Command.make("list", homeFlag).pipe(
         const all = yield* (yield* machine.secrets).list;
         if (all.length === 0) return yield* Console.log("Nothing is saved. Add a login for a website, or a key for commands:\n  roamspace secret add github --site github.com --for demo\n  roamspace secret add stripe --env STRIPE_API_KEY --for demo");
         const rows = all.map((one) => [one.name, isLogin(one) ? one.sites.join(", ") : one.env, isLogin(one) ? one.user : one.file ? "a file" : "a key", `for ${one.for.map(({ name }) => name).join(", ")}`,
-          [...(isLogin(one) && one.code !== undefined ? ["with codes"] : []), ...(isLogin(one) && one.ask ? ["asks you each time"] : []), one.used === undefined ? "never used" : `last used ${new Date(one.used).toISOString().slice(0, 10)}`].join(", ")]);
+          [...(isLogin(one) && one.code !== undefined ? ["with codes"] : []), ...(isLogin(one) && one.passkey !== undefined ? ["with a passkey"] : []), ...(isLogin(one) && one.ask ? ["asks you each time"] : []), one.used === undefined ? "never used" : `last used ${new Date(one.used).toISOString().slice(0, 10)}`].join(", ")]);
         const wide = rows[0]!.map((_, i) => Math.max(...rows.map((row) => row[i]!.length)));
         yield* Console.log(rows.map((row) => row.map((text, i) => (i === row.length - 1 ? text : text.padEnd(wide[i]!))).join("  ")).join("\n"));
       }),
@@ -1670,7 +1670,9 @@ const secretListCommand = Command.make("list", homeFlag).pipe(
   ),
 );
 
-const secretChangeCommand = Command.make("change", { ...homeFlag, name: secretName, site: siteFlag, for: secretForFlag, ask: askFlag, account: accountFlag, env: envFlag, file: valueFileFlag }).pipe(
+const passkeyFlag = Flag.Boolean("passkey").pipe(Flag.withDescription("--no-passkey forgets the passkey, and keeps the password."), Flag.optional);
+
+const secretChangeCommand = Command.make("change", { ...homeFlag, name: secretName, site: siteFlag, for: secretForFlag, ask: askFlag, account: accountFlag, env: envFlag, file: valueFileFlag, passkey: passkeyFlag }).pipe(
   Command.withDescription("Change what the options say. Without options, it asks for a new user name, password and secret for codes, or for a new key."),
   Command.withHandler((flags) =>
     withMachine(
@@ -1679,6 +1681,17 @@ const secretChangeCommand = Command.make("change", { ...homeFlag, name: secretNa
         const secrets = yield* machine.secrets;
         const known = (yield* secrets.list).find(({ name }) => name === flags.name);
         if (known === undefined) return yield* usage(`There is no secret ${flags.name}. See \`roamspace secret list\`.`);
+        if (Option.isSome(flags.passkey)) {
+          if (flags.passkey.value) return yield* usage("Only an agent can get a passkey, at the website: ask it to add one for itself. --no-passkey forgets it.");
+          if (!isLogin(known) || known.passkey === undefined) return yield* usage(`${flags.name} has no passkey.`);
+          if (known.password === undefined) return yield* usage(`${flags.name} has nothing else. Use: roamspace secret remove ${flags.name}`);
+          yield* secrets.change(flags.name, (one) => {
+            if (!isLogin(one)) return one;
+            const { passkey: _, ...rest } = one;
+            return rest;
+          });
+          return yield* Console.log(`✓ ${flags.name} has no passkey anymore. Delete it at ${known.passkey.rp} too, in the settings of your account.`);
+        }
         if (!isLogin(known)) {
           if (Option.isSome(flags.site) || Option.isSome(flags.ask) || Option.isSome(flags.account)) return yield* usage(`${flags.name} is for commands. --site, --ask and --account are for a login.`);
           if (Option.isSome(flags.env) && !ENV_NAME.test(flags.env.value)) return yield* usage(`${flags.env.value} is not the name of a variable. Use one such as STRIPE_API_KEY.`);

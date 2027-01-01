@@ -11,6 +11,9 @@ import * as readline from "node:readline";
 
 import { afterAll, assert, beforeAll, beforeEach, describe, it } from "@effect/vitest";
 
+import type { Login } from "../src/secrets.ts";
+import { passkeySite, service } from "./passkeySite.ts";
+
 /** Only test/screens.sh sets this. */
 const able = process.env.ROAMSPACE_SCREENS_TEST === "alone";
 for (const one of able ? ["/state/t3/userdata", "/state/workspaces"] : [])
@@ -489,6 +492,41 @@ describe.skipIf(!able)("a screen whose agent is away", { timeout: 300_000 }, () 
       await one.end();
     } finally {
       site.kill();
+    }
+  });
+
+  it("gets a passkey from a website once the user approved that, and signs in with it", async () => {
+    const site = await passkeySite(folder);
+    const machine = service(file("asks-of"), (screen, question) => sh(`/opt/roamspace/lib/fill ask ${screen} <<'E'\n${question}\nE`));
+    fs.mkdirSync(file("asks"));
+    for (const side of ["in", "out"] as const) fs.symlinkSync(machine.folders[side], file(`asks/${side}`));
+    try {
+      const one = agent("passkey");
+      const screen = Number((await one.display()).slice(2));
+      await one.use("launch", { command: `AWAY_ASKS=${file("asks")} google-chrome --ozone-platform=x11 ${site.flags} ${site.url}` });
+      await one.sees("Ready");
+      const press = async (button: "add" | "use", then: string) => {
+        const [x, y, width, height] = await one.place(" - Google Chrome");
+        // The page is below the bars of the browser.
+        await one.use("click", { x: x + (button === "add" ? 200 : 700), y: y + Math.min(height, 400) - 60 });
+        await one.sees(then);
+        assert.isAbove(width, 900);
+      };
+      const asks = await machine.ask({ ask: "secret-passkey", secret: "shop", site: "shop.example", screen });
+      assert.include(asks, "Approve a new passkey for shop.example as shop (");
+      machine.approve(asks);
+      assert.include(await machine.ask({ ask: "secret-passkey", secret: "shop", site: "shop.example", screen }), "Now press the button to add a passkey");
+      await press("add", "Added");
+      const [login] = (await machine.logins()) as Login[];
+      assert.deepInclude(login!.passkey, { rp: "shop.example", user: "cm9iaW4" });
+      assert.include(await machine.ask({ ask: "sign-in", screen }), "shop has a passkey for shop.example, and it is ready.");
+      await press("use", "Welcome");
+      // A second one was not approved.
+      await press("add", "NotAllowedError");
+      await one.end();
+    } finally {
+      machine.close();
+      site.close();
     }
   });
 

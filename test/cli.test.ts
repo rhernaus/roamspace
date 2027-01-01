@@ -40,7 +40,7 @@ const { SERVER_VERSION } = await import("../src/ownStorage.ts");
 const { CLOUDS } = await import("../src/providers.ts");
 const { makeSaveNow } = await import("../src/saveNow.ts");
 const { RESTIC_VERSION } = await import("../src/Saves.ts");
-const { unseal } = await import("../src/secrets.ts");
+const { seal, unseal } = await import("../src/secrets.ts");
 
 const before = { path: process.env.PATH, home: process.env.HOME, execPath: process.execPath, argv: process.argv };
 let root = "";
@@ -1401,6 +1401,12 @@ it.live("secret keeps a login that someone typed, and never shows its password",
     // Only a new password.
     assert.strictEqual(yield* secret(["change", "shop"], ["", "n3w", ""]), "✓ shop is changed.");
     const kept = JSON.parse(unseal("key", objects.get("/b/p/secrets.json")!)!).secrets[0];
+    // A passkey goes alone. What else there is stays.
+    assert.include(yield* secret(["change", "shop", "--no-passkey"]), "refused: shop has no passkey.");
+    objects.set("/b/p/secrets.json", seal("key", JSON.stringify({ secrets: [{ ...kept, passkey: { id: "a", key: "b", rp: "shop.example", user: "c" } }] })));
+    assert.include(yield* secret(["list"]), "with a passkey");
+    assert.include(yield* secret(["change", "shop", "--no-passkey"]), "✓ shop has no passkey anymore. Delete it at shop.example too");
+    assert.deepStrictEqual(JSON.parse(unseal("key", objects.get("/b/p/secrets.json")!)!).secrets, [kept]);
     assert.deepInclude(kept, { user: "robin", password: "n3w", code: "GEZDGNBVGY3TQOJQ", ask: true, sites: ["shop.example"], for: [{ name: "demo", workspace: RECORD.workspace }] });
     for (const text of ["w0rd", "n3w", "gezd"]) assert.notInclude(shown.join(""), text);
     // A key for commands, typed or from a file.

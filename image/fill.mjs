@@ -16,6 +16,7 @@ import { crc32 } from "node:zlib";
 
 const SCREENS = process.env.SCREENS_DIR ?? "/tmp/roamspace-screens";
 const SOURCE = process.env.FILL_SOURCE ?? "/opt/roamspace/share/sign-in.js";
+const ASKS = process.env.AWAY_ASKS ?? "/run/away";
 const CHROME = "/etc/opt/chrome";
 const OWN = `${CHROME}/roamspace`;
 const HOST = "roamspace.fill";
@@ -26,7 +27,7 @@ const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 const MANIFEST = {
   ...{ manifest_version: 3, name: "roamspace sign-in", version: "1", description: "Fills in a login that you saved with roamspace, only on its own site." },
-  ...{ background: { service_worker: "sign-in.js" }, permissions: ["nativeMessaging", "scripting", "tabs"], host_permissions: ["https://*/*", "http://*/*"] },
+  ...{ background: { service_worker: "sign-in.js" }, permissions: ["nativeMessaging", "scripting", "tabs", "webAuthenticationProxy"], host_permissions: ["https://*/*", "http://*/*"] },
 };
 const files = () => [
   { name: "manifest.json", data: Buffer.from(JSON.stringify(MANIFEST)) },
@@ -132,6 +133,22 @@ const ask = async (screen) => {
   return said === "" ? { error: "The browser on your screen closed." } : JSON.parse(said);
 };
 
+const send = (message) => {
+  const data = Buffer.from(JSON.stringify(message));
+  process.stdout.write(Buffer.concat([uint32(data.length), data]));
+};
+/** A website asks for a passkey. Only the service has those, and knows what the user approved. As `ask` in saves.mjs. */
+const askService = async (passkey) => {
+  const id = crypto.randomUUID();
+  const [question, answer] = [path.join(ASKS, "in", `${id}.json`), path.join(ASKS, "out", `${id}.json`)];
+  try {
+    fs.writeFileSync(`${question}.new`, JSON.stringify({ at: Date.now(), ask: "passkey", passkey }));
+    fs.renameSync(`${question}.new`, question);
+    for (const end = Date.now() + PATIENT_MS; Date.now() < end; await sleep(100)) if (fs.existsSync(answer)) return JSON.parse(fs.readFileSync(answer, "utf8"));
+  } catch {}
+  return { state: "failed" };
+};
+
 /** Chrome puts the length before each message, and wants the same back. */
 const serve = () => {
   const screen = Number(/^:1(\d\d)(?:\.0)?$/u.exec(process.env.DISPLAY ?? "")?.[1]);
@@ -150,16 +167,19 @@ const serve = () => {
     line.on("end", () => {
       if (question === "") return line.destroy();
       waiting.set((last += 1), line);
-      const message = Buffer.from(JSON.stringify({ ...JSON.parse(question), id: last }));
-      process.stdout.write(Buffer.concat([uint32(message.length), message]));
+      send({ ...JSON.parse(question), id: last });
     });
   });
   process.stdin.on("data", (data) => {
     heard = Buffer.concat([heard, data]);
     while (heard.length >= 4 && heard.length >= 4 + heard.readUInt32LE()) {
       const size = heard.readUInt32LE();
-      const { id, ...said } = JSON.parse(heard.subarray(4, 4 + size));
+      const { id, passkey, ...said } = JSON.parse(heard.subarray(4, 4 + size));
       heard = heard.subarray(4 + size);
+      if (passkey) {
+        void askService(passkey).then((answer) => send({ id, passkey: answer }));
+        continue;
+      }
       waiting.get(id)?.end(JSON.stringify(said));
       waiting.delete(id);
     }
@@ -170,6 +190,7 @@ const serve = () => {
   const own = `${socketOf(screen)}.${process.pid}`;
   process.umask(0o077);
   server.listen(own, () => fs.renameSync(own, socketOf(screen)));
+  send({ isOurs: true });
 };
 
 const [what, screen] = process.argv.slice(2);

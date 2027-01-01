@@ -789,9 +789,9 @@ ABOUT = """You have a private screen, with its own mouse, keyboard and browser. 
 tools. Use it for programs with a window, and for every website where the user signs in or wants to watch. Its browser keeps the
 sign-ins for all agents, and T3 Code's preview (`preview_*`) has other ones. Does a site ask for a password or a code? Run
 `workspace-sign-in` in your shell: it fills in the login that the user saved. If there is none, ask them for it with `request_secret` and
-`delivery: "file"`, and give type_text that file, or save it for the next time: `workspace-sign-in --help`. Only for the rest, such as a passkey, they have to
-take control. For your own tests of a web page, a headless browser is faster, such as `google-chrome --headless`. When you end your
-turn, the screen and its programs stay for up to 30 minutes, so the user can go on there, and your next use of a tool gives it back to you.
+`delivery: "file"`, and give type_text that file, or save it for the next time: `workspace-sign-in --help`. That also says how
+you get a passkey of your own. Only for the rest, such as a tap on their phone, they have to take control. For your own tests of a web
+page, a headless browser is faster, such as `google-chrome --headless`. When you end your turn, the screen and its programs stay for up to 30 minutes, so the user can go on there, and your next use of a tool gives it back to you.
 Before you start on it, show it to the user: screen_info says how. They can take control of that tab, as its status says. Then wait until they give it back."""
 
 BUTTONS = {"left": "1", "middle": "2", "right": "3"}
@@ -954,7 +954,7 @@ def screen_info() -> str:
                      f"vnc://{name}:{port(s['n'])}, password {s['password']}.")
     if len(lines) == 1:
         lines.append("The user cannot watch it. Show them screenshots.")
-    lines.append("If the user has to do something there, such as to use a passkey, end your turn. The screen stays as it is for up to 30 "
+    lines.append("If the user has to do something there, such as to confirm it on their phone, end your turn. The screen stays as it is for up to 30 "
                  "minutes, with its programs, and they can use it meanwhile. After that, or if three newer ones wait, it is gone. "
                  "While you are away, only its browser can close, if another agent needs that. Sign-ins stay. When you go on, use "
                  "one of these tools before a program from your shell: that gives the screen back to you.")
