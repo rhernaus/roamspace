@@ -1,7 +1,6 @@
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
-import * as NodeSqlite from "node:sqlite";
 
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
@@ -14,6 +13,7 @@ import * as Schema from "effect/Schema";
 import { propose } from "./disk.ts";
 import * as ProcessRunner from "./ProcessRunner.ts";
 import * as T3 from "./t3.ts";
+import { isUsable, staysInside, type Threads, threads } from "./threads.ts";
 
 /** More events than one copy adds between two launches. */
 const HISTORY_GAP = 1_000_000_000;
@@ -112,18 +112,6 @@ export class WorkspaceContents extends Context.Service<
   }
 >()("roamspace/WorkspaceContents") {}
 
-/** False if a link in the workspace leads out of it. The service would then touch this machine's own files. */
-export const staysInside = (directory: string, file: string) => {
-  try {
-    const [root, folder] = [directory, NodePath.dirname(file)].map((one) => NodeFS.realpathSync(one)) as [string, string];
-    return folder === root || folder.startsWith(`${root}${NodePath.sep}`);
-  } catch (error) {
-    // Then there is nothing to touch.
-    if ((error as NodeJS.ErrnoException).code === "ENOENT") return true;
-    throw error;
-  }
-};
-
 const BTRFS = 0x9123683e;
 /** What btrfs gives the top folder of each subvolume. */
 const TOP = 256;
@@ -153,36 +141,15 @@ const isSubvolume = (directory: string) => {
   return found?.isDirectory() === true && found.ino === TOP && isOnBtrfs(directory);
 };
 
-const make = Effect.gen(function* () {
+const make = (read: Threads) => Effect.gen(function* () {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const runner = yield* ProcessRunner.ProcessRunner;
   const database = (directory: string) => path.join(directory, ...T3.DATABASE);
 
-  /** A workspace can put anything there. A pipe would hold up all others here, because this waits for it. */
-  const isUsable = (directory: string, file: string) =>
-    staysInside(directory, file) &&
-    ["", "-wal", "-shm", "-journal"].every(
-      (part) => NodeFS.lstatSync(`${file}${part}`, { throwIfNoEntry: false })?.isFile() !== false,
-    );
-  const query = <A>(
-    directory: string,
-    use: (db: NodeSqlite.DatabaseSync) => A,
-    { readOnly = true }: { readonly readOnly?: boolean } = {},
-  ) =>
-    Effect.try({
-      try: () => {
-        if (!isUsable(directory, database(directory))) throw new Error("not a file in the workspace");
-        const db = new NodeSqlite.DatabaseSync(database(directory), {
-          readOnly,
-          timeout: 5000,
-        });
-        try {
-          return use(db);
-        } finally {
-          db.close();
-        }
-      },
+  const ask = <Name extends Parameters<Threads>[1]>(...question: Parameters<typeof threads<Name>>) =>
+    Effect.tryPromise({
+      try: () => read(...question),
       catch: (cause) =>
         new WorkspaceContentsError({ detail: "The workspace's threads are unreadable.", cause }),
     });
@@ -197,22 +164,22 @@ const make = Effect.gen(function* () {
 
   const runs = Effect.fn("WorkspaceContents.runs")(function* (directory: string) {
     if (!(yield* hasDatabase(directory))) return { busy: 0, total: 0 };
-    return yield* query(directory, T3.countRuns);
+    return yield* ask(directory, "runs");
   });
 
   const asking = Effect.fn("WorkspaceContents.asking")(function* (directory: string) {
     if (!(yield* hasDatabase(directory))) return 0;
-    return yield* query(directory, T3.countAsking);
+    return yield* ask(directory, "asking");
   });
 
   const awaited = Effect.fn("WorkspaceContents.awaited")(function* (directory: string) {
     if (!(yield* hasDatabase(directory))) return 0;
-    return yield* query(directory, T3.countAwaited);
+    return yield* ask(directory, "awaited");
   });
 
   const work = Effect.fn("WorkspaceContents.work")(function* (directory: string, but?: string) {
     if (!(yield* hasDatabase(directory))) return { asks: [], works: [], awaits: [] };
-    return yield* query(directory, (db) => T3.readWork(db, but));
+    return yield* ask(directory, "work", but);
   });
 
   const chat = Effect.fn("WorkspaceContents.chat")(function* (
@@ -221,13 +188,12 @@ const make = Effect.gen(function* () {
     most: number,
   ) {
     if (!(yield* hasDatabase(directory))) return [];
-    return yield* query(directory, (db) => T3.readChat(db, thread, most));
+    return yield* ask(directory, "chat", thread, most);
   });
 
   const check = Effect.fn("WorkspaceContents.check")(function* (directory: string) {
     if (!(yield* hasDatabase(directory))) return;
-    const result = yield* query(directory, (db) => db.prepare("PRAGMA quick_check").get());
-    if (result?.quick_check !== "ok")
+    if (!(yield* ask(directory, "isWhole")))
       return yield* new WorkspaceContentsError({
         detail: "The saved workspace's thread database is damaged.",
       });
@@ -361,17 +327,13 @@ const make = Effect.gen(function* () {
   ) {
     if (!(yield* hasDatabase(directory))) return;
     const now = DateTime.formatIso(yield* DateTime.now);
-    yield* query(
-      directory,
-      (db) => T3.startHistoryAt(db, epoch * HISTORY_GAP, now),
-      { readOnly: false },
-    );
+    yield* ask(directory, "startHistoryAt", epoch * HISTORY_GAP, now);
   });
 
   const endTurns = Effect.fn("WorkspaceContents.endTurns")(function* (directory: string) {
     if (!(yield* hasDatabase(directory))) return;
     const now = DateTime.formatIso(yield* DateTime.now);
-    yield* query(directory, (db) => T3.endTurns(db, now), { readOnly: false });
+    yield* ask(directory, "endTurns", now);
   });
 
   return WorkspaceContents.of({
@@ -398,4 +360,5 @@ const make = Effect.gen(function* () {
   });
 });
 
-export const layer = Layer.effect(WorkspaceContents, make);
+export const layerWith = (read: Threads) => Layer.effect(WorkspaceContents, make(read));
+export const layer = layerWith(threads);

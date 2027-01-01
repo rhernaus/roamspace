@@ -8,6 +8,7 @@ import * as NodeCrypto from "node:crypto";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 
+import type { StorageUnavailableError } from "./Records.ts";
 import { makeShared, type SharedRecords } from "./shared.ts";
 
 /** A new workspace with an old name is another one. */
@@ -75,27 +76,34 @@ export class SecretsError extends Schema.TaggedError<SecretsError>()("SecretsErr
 }
 const refuse = (detail: string) => new SecretsError({ detail, refused: true });
 
-/** So that nobody can put something here that the same key encrypted for another purpose. */
-const PURPOSE = Buffer.from("roamspace secrets 1");
-const keyFrom = (saveKey: string) => NodeCrypto.createHmac("sha256", saveKey.trim()).update("secrets").digest();
+/** What is encrypted with a key made from the save key. In `aboutOf`, so that nobody can put one of them in the place of another. */
+type Purpose = "secrets" | "lending";
+const aboutOf = (purpose: Purpose) => Buffer.from(`roamspace ${purpose} 1`);
+const keyFrom = (saveKey: string, purpose: Purpose) => NodeCrypto.createHmac("sha256", saveKey.trim()).update(purpose).digest();
 
-export const seal = (saveKey: string, text: string) => {
+export const seal = (saveKey: string, text: string, purpose: Purpose = "secrets") => {
   const nonce = NodeCrypto.randomBytes(12);
-  const cipher = NodeCrypto.createCipheriv("aes-256-gcm", keyFrom(saveKey), nonce).setAAD(PURPOSE);
+  const cipher = NodeCrypto.createCipheriv("aes-256-gcm", keyFrom(saveKey, purpose), nonce).setAAD(aboutOf(purpose));
   const sealed = Buffer.concat([cipher.update(text, "utf8"), cipher.final()]);
   return JSON.stringify({ sealed: Buffer.concat([nonce, cipher.getAuthTag(), sealed]).toString("base64") });
 };
 /** Undefined if it was made with another key, or changed since. */
-export const unseal = (saveKey: string, text: string): string | undefined => {
+export const unseal = (saveKey: string, text: string, purpose: Purpose = "secrets"): string | undefined => {
   try {
     const all = Buffer.from(JSON.parse(text).sealed, "base64");
-    const decipher = NodeCrypto.createDecipheriv("aes-256-gcm", keyFrom(saveKey), all.subarray(0, 12), { authTagLength: 16 });
-    decipher.setAAD(PURPOSE).setAuthTag(all.subarray(12, 28));
+    const decipher = NodeCrypto.createDecipheriv("aes-256-gcm", keyFrom(saveKey, purpose), all.subarray(0, 12), { authTagLength: 16 });
+    decipher.setAAD(aboutOf(purpose)).setAuthTag(all.subarray(12, 28));
     return decipher.update(all.subarray(28), undefined, "utf8") + decipher.final("utf8");
   } catch {
     return undefined;
   }
 };
+
+/** Objects that only the owner's machines can read or write. What cannot be opened is no JSON, so nobody writes over it. */
+export const sealed = (records: SharedRecords, saveKey: Effect.Effect<string, StorageUnavailableError>, purpose: Purpose): SharedRecords => ({
+  readShared: (key) => Effect.flatMap(saveKey, (own) => Effect.map(records.readShared(key), (stored) => stored && { ...stored, text: unseal(own, stored.text, purpose) ?? "" })),
+  writeShared: (key, text, etag) => Effect.flatMap(saveKey, (own) => records.writeShared(key, seal(own, text, purpose), etag)),
+});
 
 /** The host of what someone typed or copied, such as `https://github.com/login`. Undefined if it is none. */
 export const siteFrom = (text: string): string | undefined => {
@@ -146,11 +154,7 @@ const tidy = (secret: Secret) => Schema.decodeUnknownSync(Secret)(secret);
 
 export const makeSecrets = (records: SharedRecords, saveKey: string) => {
   const store = makeShared({
-    records: {
-      // What cannot be opened is no JSON, so nobody writes over it.
-      readShared: (key) => Effect.map(records.readShared(key), (stored) => stored && { ...stored, text: unseal(saveKey, stored.text) ?? "" }),
-      writeShared: (key, text, etag) => records.writeShared(key, seal(saveKey, text), etag),
-    },
+    records: sealed(records, Effect.succeed(saveKey), "secrets"),
     key: "secrets",
     what: "list of secrets",
     schema: Store,

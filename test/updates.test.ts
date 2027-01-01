@@ -181,7 +181,8 @@ const service = (wanted: Wanted | null) => {
     runs: () => Effect.succeed({ busy: 1, total: 1 }),
     save: () => Effect.succeed({ id: "a".repeat(64), at: 0 }),
     shareImage: () => Effect.succeed("nothing to do"),
-    prepare: () => Effect.void,
+    mustBeChosen: () => Effect.void,
+    prepareFor: () => Effect.void,
     busy: () => Effect.sync(() => now.busy),
     start: ({ name }: { name: string }) =>
       Effect.suspend(() => {
@@ -247,7 +248,7 @@ it.effect("after an update, a machine prepares the next start of each workspace,
     const did: string[] = [];
     let offline = true;
     Object.assign(stand.host, {
-      prepare: () =>
+      prepareFor: () =>
         Effect.gen(function* () {
           did.push("begins");
           yield* Effect.sleep("3 minutes");

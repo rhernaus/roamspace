@@ -1,10 +1,20 @@
 package main
 
-import "strings"
+import (
+	"regexp"
+	"strings"
+)
 
 const cyan = "36"
 
 var shellWords = " if then elif else fi for while until do done case esac in function "
+
+// unclear is where Bash can read a # or a quote in another way than this does: what comes after =~, a # or a quote after a line that goes on,
+// and a $ that is no start of $'text' but looks like it.
+var unclear = regexp.MustCompile(`=~|\\\n[ \t]*[#'"]|[\\$]\$['"]`)
+
+// inName is where a # can be a part of a name with [ or of a calculation, and no comment.
+var inName = regexp.MustCompile(`[A-Za-z0-9_]\[|\(\(|\$\[`)
 
 // shell gives a script its colors: comments, text between quotes, variables and the words of the shell itself. They only help
 // to read it. So if this does not understand all of it, there are none: live code must not look like a comment or a text.
@@ -22,8 +32,8 @@ func shell(script string) []line {
 	isLetter := func(b byte) bool {
 		return b == '_' || b >= 'a' && b <= 'z' || b >= 'A' && b <= 'Z' || b >= '0' && b <= '9'
 	}
-	if strings.Contains(script, "=~") {
-		return plain(script) // What comes after it can have a # that is no comment.
+	if unclear.MatchString(script) || strings.Contains(script, ";;") && !strings.Contains(script, "esac") {
+		return plain(script)
 	}
 	isStart := true // Whether a command can begin here
 	word := -1      // The end of what was escaped: a # there belongs to a word
@@ -83,6 +93,9 @@ func shell(script string) []line {
 			}
 			style, isStart = green, false
 		case one == '#' && begins:
+			if inName.MatchString(script[:i]) {
+				return plain(script)
+			}
 			if size = strings.IndexByte(rest, '\n'); size < 0 {
 				size = len(rest)
 			}

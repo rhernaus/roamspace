@@ -1,6 +1,7 @@
 /**
  * The owner's machines that run commands for workspaces on their others. One object in the bucket. A
- * machine that lends writes there how busy it is, and one that borrows writes what it wants.
+ * machine that lends writes there how busy it is, and one that borrows writes what it wants. It says where `away` sends projects, and what a
+ * machine that lends starts. So it is encrypted: whoever has only the bucket may not choose that.
  */
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
@@ -9,6 +10,8 @@ import * as Schema from "effect/Schema";
 import packageJson from "../package.json" with { type: "json" };
 import { Address, CloudError, type Offer } from "./clouds.ts";
 import { Access } from "./rented.ts";
+import type { StorageUnavailableError } from "./Records.ts";
+import { sealed } from "./secrets.ts";
 import { makeShared, type SharedRecords } from "./shared.ts";
 
 /** What a rental from the owner's own machines has as its provider. */
@@ -67,10 +70,11 @@ export const ASKED_WITHIN_MS = 6 * 60_000;
 
 const refuse = (detail: string) => new CloudError({ detail, refused: true });
 
-export const makePool = (records: SharedRecords) => {
+export const makePool = (records: SharedRecords, saveKey: Effect.Effect<string, StorageUnavailableError>) => {
   const shared = makeShared({
-    records,
-    key: "lenders",
+    records: sealed(records, saveKey, "lending"),
+    // Up to 0.30.0, `lenders` had this without encryption.
+    key: "lending",
     what: "list of machines that lend",
     schema: Pool,
     empty: { lenders: {} },

@@ -31,6 +31,7 @@ const makeWorld = Effect.gen(function* () {
   const path = yield* Path.Path;
   const context = yield* Effect.context<Path.Path | SecureRandom.SecureRandom>();
   const directory = yield* fs.makeTempDirectoryScoped();
+  yield* fs.writeFileString(path.join(directory, "key"), "the save key\n");
   const objects = new Map<string, WorkspaceRecords.StoredRecord>();
   const snapshots = new Map<string, { workspace: string; work: string; whole?: boolean; note?: string | undefined }>();
   const containers = new Map<string, { directory: string; status: "running" | "paused"; devices?: boolean | undefined; local?: string | undefined; timeZone?: string | undefined; t3?: string }>();
@@ -82,6 +83,8 @@ const makeWorld = Effect.gen(function* () {
   const checks: string[] = [];
   let damage: string | null = null;
   const missingImages = new Set<string>();
+  /** Each machine with an image that it has the programs of. */
+  const prepared = new Set<string>();
   const offline = new Set<string>();
   const engineDown = new Set<string>();
   // Kills the process at one external step, before it happens or right after it took effect.
@@ -181,7 +184,8 @@ const makeWorld = Effect.gen(function* () {
         refresh: Effect.void,
         built: () => Effect.succeed(null),
         loaded: () => Effect.void,
-        prepare: () => Effect.void,
+        isPrepared: (image) => Effect.sync(() => prepared.has(`${label} ${image}`)),
+        prepare: (image) => Effect.sync(() => void prepared.add(`${label} ${image}`)),
         canRun: Effect.suspend(() => (cannot === "run" ? Effect.fail(refused) : Effect.void)),
         asRoot: [],
         fetch: (image) =>
@@ -265,6 +269,7 @@ const makeWorld = Effect.gen(function* () {
           ),
         exec: () => Effect.succeed(""),
         jobs: (id) => external(Effect.sync(() => (containers.has(id) ? jobs : []))),
+        hear: () => Effect.succeed(0),
         enter: (id) =>
           Effect.sync(() => {
             entered.push(containers.get(id)?.status ?? "absent");
@@ -442,7 +447,7 @@ const makeWorld = Effect.gen(function* () {
       WorkspaceHost.WorkspaceHost.pipe(
         Effect.flatMap(run),
         Effect.provide(
-          WorkspaceHost.layer({ directory: path.join(directory, label), machine: label }).pipe(
+          WorkspaceHost.layer({ directory: path.join(directory, label), machine: label, keyFile: path.join(directory, "key") }).pipe(
             Layer.provide(ports),
             // A crash can also come between two removals on this disk.
             Layer.provide(
@@ -482,6 +487,7 @@ const makeWorld = Effect.gen(function* () {
       weighKeep: use((host) => host.weighKeep(NAME, KEEP)),
       thin: use((host) => host.thin(NAME, KEEP)),
       enter: use((host) => host.enter(NAME, ["true"], false)),
+      prepareNext: use((host) => host.prepareFor(NAME, objects.get(NAME)!.record)),
       plan: (force = false) => use((host) => host.planRemoval({ name: NAME, force })),
       remove: (force = false) =>
         use((host) =>
@@ -1893,6 +1899,62 @@ it.effect("an interrupted deletion can be finished, and nothing old returns unde
       }),
     ),
   ).pipe(provide),
+);
+
+it.effect("only starts from an image that someone with the save key chose, whoever writes in the storage", () =>
+  Effect.gen(function* () {
+    const world = yield* makeWorld;
+    const [a, b] = [world.machine("a"), world.machine("b")];
+    const change = (changed: Partial<WorkspaceRecords.WorkspaceRecord>, without: ReadonlyArray<string> = []) => {
+      const record = Object.fromEntries(Object.entries({ ...world.objects.get(NAME)!.record, ...changed }).filter(([name]) => !without.includes(name))) as WorkspaceRecords.WorkspaceRecord;
+      world.objects.set(NAME, { record, etag: JSON.stringify(record) });
+    };
+    const images = () => [...world.containers.values()].map(({ t3 }) => t3);
+    yield* a.start({ create: { image } });
+    yield* a.write("one");
+    // Neither another name, nor one without a code, nor a release that leads to another place.
+    for (const [changed, without] of [[{ image: "evil:1" }, []], [{ image: "evil:1" }, ["imageCode"]], [{ image: "t3code:0.1.18/../../x" }, ["imageCode"]], [{ workspace: "00000000-0000-0000-0000-000000000000" }, []]] as const) {
+      const before = world.objects.get(NAME)!;
+      change(changed, without);
+      if (!("workspace" in changed)) {
+        yield* a.save;
+        for (const restart of [a.start({ restart: true }), a.start({ restart: true, devices: true }), a.prepareNext]) assert.include((yield* Effect.flip(restart)).message, `demo starts from the image ${changed.image}, and nothing shows that you chose that.`);
+        // It goes on with the one that it has. After a restart of the machine, it does not start.
+        assert.deepStrictEqual(images(), [image]);
+      }
+      const running = [...world.containers];
+      world.containers.clear();
+      yield* Effect.flip(a.supervise);
+      assert.deepStrictEqual(images(), []);
+      for (const [id, one] of running) world.containers.set(id, one);
+      world.objects.set(NAME, before);
+    }
+    yield* a.release;
+    change({ image: "evil:1" });
+    assert.include((yield* Effect.flip(b.start())).message, "nothing shows that you chose that");
+    // The owner can, and then each machine takes it.
+    yield* b.start({ image: "image:2" });
+    yield* b.release;
+    yield* a.start();
+    assert.deepStrictEqual(images(), ["image:2"]);
+
+    // One from 0.30.0 has no code. Only the machine that used the image already takes it, and its first save adds the code for the others.
+    yield* a.start({ image: "image:3" });
+    change({}, ["imageCode"]);
+    assert.include((yield* Effect.flip(b.prepareNext)).message, "nothing shows that you chose that");
+    yield* a.save;
+    yield* a.release;
+    yield* b.start();
+    change({}, ["imageCode"]);
+    yield* b.start({ restart: true });
+    assert.isDefined(world.objects.get(NAME)!.record.imageCode);
+    // A release of T3 Code needs none.
+    yield* b.start({ image: "t3code:0.1.18" });
+    assert.isUndefined(world.objects.get(NAME)!.record.imageCode);
+    yield* b.release;
+    yield* a.start();
+    assert.strictEqual(yield* a.work, "one\n");
+  }).pipe(Effect.scoped, provide),
 );
 
 it.effect("a new workspace gets nothing of the Docker of a deleted one with its name", () =>

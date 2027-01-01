@@ -17,6 +17,7 @@ containers or disks**, and only count them as skipped. GitHub runs all but D for
 | `attachDocker`, `prepareDocker` and `takeAlong` in `src/Containers.ts`, `image/docker.sh` | Docker beside a workspace: `test/helper.test.ts` | A |
 | `image/screens.py`, `screen.html`, `main.html`, `browser.sh`, `session.sh` | The screens of agents: `test/screens.test.ts`, in a container of its own | A |
 | `src/Contents.ts` | Files, snapshots on btrfs, the threads: `test/Contents.test.ts`, `test/snapshot.test.ts` | A, B |
+| `src/threads.ts` | Reads T3 Code's database in a process of its own, which starts from this program. So after a change, also try it in the built one: `pnpm build`, and then a question on the input of `dist/roamspace read-threads`. `test/Contents.test.ts` | A |
 | `src/Saves.ts`, `src/saved.ts`, `src/checking.ts`, `image/saves.mjs` | Saves with restic, their weekly check, and getting files back. `image/saves.mjs` is `roamspace` in a workspace too | A, C |
 | `src/Records.ts`, `src/shared.ts`, `src/ownStorage.ts` | The objects in the bucket, and roamspace's own storage | A |
 | `src/copying.ts` | The second copy, and moving the storage: `test/copying.test.ts`, with a stop at every step. `node scripts/check-bucket.ts <file>` tries on a real bucket what they need | A, C |

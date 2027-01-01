@@ -11,11 +11,11 @@ import * as Schema from "effect/Schema";
 
 import packageJson from "../package.json" with { type: "json" };
 import { ASKS, type Asks, RESTORED } from "./asks.ts";
-import { staysInside } from "./Contents.ts";
 import { ALL_PROGRAMS, FOR_AWAY, HELPER_IMAGE, HELPER_RECIPE, localImage, NEWEST, PROGRAMS, programsFor, RECIPE, SCRIPTS } from "./image.ts";
 import * as ProcessRunner from "./ProcessRunner.ts";
 import { stepOrLog } from "./steps.ts";
 import * as T3 from "./t3.ts";
+import { staysInside } from "./threads.ts";
 
 export class ContainerError extends Schema.TaggedError<ContainerError>()("ContainerError", {
   operation: Schema.String,
@@ -118,6 +118,8 @@ export class WorkspaceContainers extends Context.Service<
     readonly loaded: (tag: string) => Effect.Effect<void, ContainerError>;
     /** Makes an image available here, building or pulling it if it is missing, with the scripts for a container that is lent or rented. */
     readonly fetch: (image: string) => Effect.Effect<void, ContainerError>;
+    /** Whether a workspace could start from this image here already. */
+    readonly isPrepared: (image: string) => Effect.Effect<boolean, ContainerError>;
     /** That, and all else that a workspace needs for a start. */
     readonly prepare: (image: string) => Effect.Effect<void, ContainerError>;
     /** Gives running workspaces the scripts and docs of this version. */
@@ -172,6 +174,8 @@ export class WorkspaceContainers extends Context.Service<
     ) => Effect.Effect<string, ContainerError>;
     /** The jobs that a stop would cut short: see `jobsIn`. None if the workspace cannot tell, because then it has to be able to restart. */
     readonly jobs: (id: string) => Effect.Effect<ReadonlyArray<string>>;
+    /** Runs a command, and gives each line that it prints, without what a terminal would act on. Gives its exit code. */
+    readonly hear: (id: string, args: ReadonlyArray<string>, line: (text: string) => void) => Effect.Effect<number, ContainerError>;
     /** Runs a command with this program's own input and output, however long it takes. Gives its exit code. */
     readonly enter: (
       id: string,
@@ -915,6 +919,8 @@ const make = Effect.fn("WorkspaceContainers.make")(function* (options: Container
   // Once for all workspaces: the service asks every ten seconds, for each of them. Someone can have installed what was missing.
   const prepareDocker = yield* Effect.cachedWithTTL(checkDocker, (exit) => (exit._tag === "Success" ? Infinity : LOOK_AGAIN_MS));
 
+  const isPrepared = (image: string) =>
+    fs.exists(programsOf(image)).pipe(Effect.mapError((cause) => new ContainerError({ operation: "look for an image", detail: cause.message, cause })));
   const prepare = Effect.fn("WorkspaceContainers.prepare")(function* (image: string) {
     yield* prepareImage(image);
     yield* preparePrograms(image);
@@ -989,7 +995,7 @@ const make = Effect.fn("WorkspaceContainers.make")(function* (options: Container
         : runner.run(input)
       ).pipe(Effect.mapError((cause) => new ContainerError({ operation, detail: "it did not finish", cause })));
       if (result.code === 0) return result.stdout.trim();
-      return yield* new ContainerError({ operation, detail: show ? "see above" : result.stderr.trim().slice(-400) });
+      return yield* new ContainerError({ operation, detail: show ? "see above" : ProcessRunner.plain(result.stderr.trim().slice(-400)) });
     },
   );
 
@@ -999,6 +1005,14 @@ const make = Effect.fn("WorkspaceContainers.make")(function* (options: Container
       Effect.orElseSucceed(() => []),
     );
 
+  const hear: WorkspaceContainers["Service"]["hear"] = (id, args, line) =>
+    runner.run({ command: command!, args: [...prefix, "exec", containerName(id), ...args], timeout: "10 minutes", lines: (text) => (line(ProcessRunner.plain(text)), false) }).pipe(
+      Effect.map(({ code, stderr }) => {
+        if (stderr.trim() !== "") line(ProcessRunner.plain(stderr.trim()));
+        return code;
+      }),
+      Effect.mapError((cause) => new ContainerError({ operation: "run a command in the workspace", detail: "it did not finish", cause })),
+    );
   const enter: WorkspaceContainers["Service"]["enter"] = (id, args, terminal) =>
     runner
       .show({
@@ -1041,6 +1055,7 @@ const make = Effect.fn("WorkspaceContainers.make")(function* (options: Container
       .run({ command: command!, args: [...prefix, "logs", "--tail=5", name], timeout: "20 seconds" })
       .pipe(
         Effect.map(({ stdout, stderr }) => `${stdout}${stderr}`.split("\n").filter((line) => !line.includes("[rootlesskit:")).join("\n").trim().slice(-600)),
+        Effect.map(ProcessRunner.plain),
         Effect.orElseSucceed(() => ""),
       );
   const lend: WorkspaceContainers["Service"]["lend"] = Effect.fn("WorkspaceContainers.lend")(
@@ -1131,6 +1146,7 @@ const make = Effect.fn("WorkspaceContainers.make")(function* (options: Container
     built: builtImage,
     loaded,
     fetch,
+    isPrepared,
     prepare,
     refresh,
     prepareDocker,
@@ -1152,6 +1168,7 @@ const make = Effect.fn("WorkspaceContainers.make")(function* (options: Container
     stop,
     exec,
     jobs,
+    hear,
     enter,
     lend,
     lent,

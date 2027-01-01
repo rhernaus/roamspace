@@ -889,7 +889,7 @@ From then on, an agent that finds the page to sign in runs `workspace-sign-in`. 
 | | |
 | --- | --- |
 | **Approve each sign-in** | Add `--ask`, or tell the agent when you save it. You then get a card each time, such as for a site with money |
-| **See and change** | `roamspace secret list` shows all, without passwords. `roamspace secret change shop` asks for a new password, and `--for demo,site` or `--no-ask` change only that |
+| **See and change** | `roamspace secret list` shows all, without passwords. `roamspace secret change shop` asks for a new password, and `--for demo,site` or `--no-ask` change only that. An agent can also save a new password that you give it. If another workspace uses that login too, you approve it on a card |
 | **End it** | `roamspace secret remove shop`. Agents that are signed in stay so, until you sign out all devices at the website |
 | **A third field** | For AWS, add `--account` with the ID or alias of the account |
 | **You still do it yourself** | Codes by SMS, a tap on your phone and "I am not a robot". Do it once on the agent's screen, and the browser [stays signed in](#screens-for-agents) |
@@ -925,7 +925,8 @@ workspace-secret stripe -- stripe customers list
 ```
 
 - **A bad package that searches your files does not find it.** It is also in no save and no chat.
-- **To replace it,** `roamspace secret change stripe`, or `roamspace secret change cloud --file key.json` for a file. That is once, for all workspaces that have it.
+- **To replace it,** `roamspace secret change stripe`, or `roamspace secret change cloud --file key.json` for a file. That is once, for all workspaces that have it. If an agent does it for
+  you, and another workspace uses it too, you approve that on a card.
 - **It does not stop an agent that was misled:** a command can send the key somewhere else. So make a key that can do little, such as a restricted key of
   Stripe, or a token for one repository.
 - **`gh`, `glab`, `aws` and `gcloud`** can also sign in by themselves, on the screen of the agent. For AWS and Google Cloud, that is better: those
@@ -1155,6 +1156,9 @@ Push it to a registry that all your machines can reach, and use it for a new wor
 ```sh
 roamspace create demo --image registry.example.com/my-workspace:1
 ```
+
+Only you can choose another image: the storage has a code with it that needs your save key. A workspace from before 0.31.0 gets that at its first save. Was it released before the
+update, and does another machine start it? Then name the image once more: `roamspace start demo --image registry.example.com/my-workspace:1`.
 
 A workspace that exists has a system of its own. From another image, `roamspace start demo --image` only takes T3 Code and the other programs in
 `/opt/roamspace`. In one that runs, T3 Code [restarts from it at once](updates.md#what-restarts), and the others come at the next start. The scripts and docs of roamspace there are always those of the version on the machine. So you only have to build your image again for

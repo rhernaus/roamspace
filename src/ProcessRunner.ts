@@ -50,6 +50,9 @@ export class ProcessRunner extends Context.Service<
   }
 >()("roamspace/ProcessRunner") {}
 
+/** What a program in a workspace printed, for the owner's terminal. An agent can have changed that program, and a terminal does what some signs say. */
+export const plain = (text: string) => text.replace(/[^\P{C}\n\t]/gu, "");
+
 const MAX_OUTPUT = 8 * 1024 * 1024;
 const KILL_AFTER_MS = 5_000;
 

@@ -130,7 +130,7 @@ export const makeRestarts = (root: string) => {
         catch: (cause) => new Error(`Could not take the restart back. ${(cause as Error).message}`),
       }),
     /** Carries it out. `alone` lets one at a time make an image and start, however many wait. */
-    carryOut: Effect.fn("restarts.carryOut")(function* (host: Pick<Host, "busy" | "status" | "prepare" | "start">, name: string, alone: <A, E>(act: Effect.Effect<A, E>) => Effect.Effect<A, E>) {
+    carryOut: Effect.fn("restarts.carryOut")(function* (host: Pick<Host, "busy" | "status" | "prepareFor" | "start">, name: string, alone: <A, E>(act: Effect.Effect<A, E>) => Effect.Effect<A, E>) {
       const asked = read(name);
       if (asked === undefined) return;
       const { epoch, by, onlyT3 = false } = asked;
@@ -148,22 +148,22 @@ export const makeRestarts = (root: string) => {
           else write(name, { ...restart, ...to });
           return true;
         });
-      /** Its image, as long as it still has to restart. */
-      const image = Effect.gen(function* () {
+      /** Its record, as long as it still has to restart. */
+      const mine = Effect.gen(function* () {
         const { record, owned } = yield* host.status(name);
         if (record === undefined) return yield* new StorageUnavailableError({ detail: "no answer", rejected: false });
-        return owned && record?.state === "active" && record.epoch === epoch ? record.image : undefined;
+        return owned && record?.state === "active" && record.epoch === epoch ? record : undefined;
       });
       const restart = Effect.gen(function* () {
-        if ((yield* image) === undefined || !(yield* change({ begun: true }))) return;
+        if ((yield* mine) === undefined || !(yield* change({ begun: true }))) return;
         yield* host.start(onlyT3 ? { name, onlyT3 } : { name, restart: true });
         yield* Effect.logInfo(`${onlyT3 ? "T3 Code" : "Workspace"} restarted${by === "agent" ? ", because an agent in it asked for that" : " after an update"}`, { name });
       });
       yield* Effect.gen(function* () {
-        const first = yield* image;
+        const first = yield* mine;
         // It can take minutes. Then nobody waits for that once it is quiet.
         if (first !== undefined) {
-          if (!onlyT3) yield* alone(host.prepare(first));
+          if (!onlyT3) yield* alone(host.prepareFor(name, first));
           // One that someone took back has nothing to wait for.
           const busy = (one: string) => Effect.suspend(() => (now() === undefined ? Effect.succeed(null) : host.busy(one, { onlyT3 })));
           yield* whenQuiet({ busy }, name, alone(restart), ({ text, brief }) => change({ waits: text, brief, begun: undefined }));

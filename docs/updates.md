@@ -136,6 +136,28 @@ Only the newest versions are here. [The page of each release](https://github.com
 
 <a id="to-0210"></a><a id="to-0200"></a><a id="to-0190"></a><a id="to-0180"></a>**From before 0.25.0?** Read [the notes for older versions](older-versions.md) too.
 
+### 0.31.0
+
+**You have to do**
+
+- **Update all your machines soon, most of all if your storage is a bucket at a provider.** This version closes security holes. Nobody reported that someone used them.
+- **Commands on [a machine that lends](guide.md#lend-your-own-machines) are cut off once by this update.** So let long ones end first. The next command gets a new container by itself.
+- **Do you use [your own image](guide.md#your-own-image), and is such a workspace released now?** Another machine then asks you to name the image once more, when it starts there. All
+  others need nothing.
+- **Could someone else have the key of your bucket?** Make a new one at your provider, and give it to your machines with `roamspace setup --storage <file>`.
+
+**New**
+
+- **Who can write in your bucket cannot choose what runs on your machines.** Before, they could name another image for a workspace, which then had all its files and sign-ins at the next start. Or they could
+  let `away` send a project to a machine of theirs. Now an image needs a code that only your save key makes, and the list of machines that lend is encrypted. [What is still
+  open there](how-it-works.md#security)
+- **An agent cannot stop the service for your other workspaces.** With a strange thread database, it could keep the service busy for days, and then nothing was saved.
+- **You approve it when an agent changes a login or key that another workspace uses too.** You get a card in the chat.
+- **The relay shows a script without colors if it cannot be sure what is a comment or a text.** Before, a command could look like one of those.
+- **`roamspace doctor` and `roamspace screens` leave out signs that your terminal would act on,** because an agent can change what a workspace prints.
+- **[The screens of agents](guide.md#screens-for-agents) have the name of their thread.**
+- **Signing in works on more websites,** such as the one of Red Hat, where the field for the user name counted as one for a code.
+
 ### 0.30.0
 
 **You have to do**
@@ -152,22 +174,3 @@ Only the newest versions are here. [The page of each release](https://github.com
 - **Ctrl-C in the relay ends the command that you chose in the list,** if more than one runs. `q` does not end the session while something runs or has output for you.
 - **[A folder for large files](guide.md#large-files-that-stay-on-one-machine),** such as video or simulation data: `roamspace start demo --local ~/demo-local` puts it at `/state/local`, and restarts the workspace for
   that. The folder stays after a restart, and is in no save. It does not move along: another machine has a folder of its own there.
-
-### 0.29.0
-
-**You have to do**
-
-- Nothing, if your workspaces restarted for 0.28.0. One that still waits for that gets what is new after it: `roamspace status` shows that.
-
-**New**
-
-- **[Agents sign in to websites for you](guide.md#let-agents-sign-in-for-you),** also at night. Save a login once, on a card in the chat or with `roamspace secret add`.
-  roamspace fills it in on the right website only, and makes the codes of an app too. Agents do not see the password. With `--ask`, you approve each sign-in.
-- **[Agents get a passkey of their own](guide.md#let-agents-sign-in-for-you)** at a website that has passkeys, once you approved it. Its key stays on your machines, so
-  nobody in the workspace can take it.
-- **[A key for one command](guide.md#give-agents-a-key-for-one-command),** instead of an `.env`. `workspace-secret stripe -- stripe customers list` gives it to that command
-  and hides it in the output.
-- **One place to sign in.** Agents now use the browser on their screen for each website where you have an account, and T3 Code's own browser for local and
-  public pages. Were you signed in to a website in T3 Code's browser only? Then sign in once more, on an agent's screen.
-- **Once an agent ran `workspace-sign-in`, Chrome in that workspace can say that it is managed by your organization.** That is roamspace. Chrome then no longer offers to keep
-  passwords itself, because every program in the workspace could read those.

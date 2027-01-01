@@ -13,8 +13,10 @@ import { type Lending, makeLender } from "../src/lending.ts";
 import { ASKED_WITHIN_MS, makeOwn, makePool, type Pool } from "../src/pool.ts";
 import { StorageUnavailableError } from "../src/Records.ts";
 import { type Rental, type RentalPorts, rent, stop, tend } from "../src/Rentals.ts";
+import { seal, unseal } from "../src/secrets.ts";
 
 const MINUTE = 60_000;
+const KEY = "the save key";
 const HOUR = 60 * MINUTE;
 const START = Date.UTC(2026, 11, 10, 12);
 const RENT: Ask = { at: 0, ask: "rent", size: "big" };
@@ -58,7 +60,9 @@ const makeWorld = (crash?: { readonly side: Side; readonly at: number; readonly 
     door: null as null | { usedAt: number; hostKey: string },
     answers: [] as Answer[],
   };
-  const pool = (): Pool => (world.text === undefined ? { lenders: {} } : JSON.parse(world.text));
+  const opened = () => unseal(KEY, world.text!, "lending")!;
+  const put = (text: string) => void (world.text = seal(KEY, text, "lending"));
+  const pool = (): Pool => (world.text === undefined ? { lenders: {} } : JSON.parse(opened()));
   const loan = () => pool().lenders.big?.loans[0] ?? null;
   const serviceOf = (side: Side) => {
     const service = { dead: false };
@@ -101,7 +105,7 @@ const makeWorld = (crash?: { readonly side: Side; readonly at: number; readonly 
             return lose === "after" ? Effect.fail(offline) : Effect.succeed(true);
           }),
         ),
-    });
+    }, Effect.succeed(KEY));
     return { service, call, shared };
   };
 
@@ -237,7 +241,7 @@ const makeWorld = (crash?: { readonly side: Side; readonly at: number; readonly 
         ),
     });
   };
-  return Object.assign(world, { pool, loan, startBig, startHome });
+  return Object.assign(world, { pool, put, opened, loan, startBig, startHome });
 };
 type World = ReturnType<typeof makeWorld>;
 interface Running {
@@ -290,7 +294,7 @@ it.effect("an agent uses another machine of the owner, for free, and nothing sta
     assert.strictEqual(world.door!.hostKey, container.hostKey);
     assert.deepInclude(world.file!.access!.address, { host: "100.1.1.1", user: "t3" });
     assert.strictEqual(world.loan()!.machine, machine);
-    assert.notInclude(world.text, "KEY");
+    assert.notInclude(world.opened(), "KEY");
     yield* running.home.ask({ at: 0, ask: "status" });
     assert.deepStrictEqual(last(world).status!.used, [{ label: "big", isOwn: true, text: "can be used until 00:00 UTC at the latest." }]);
 
@@ -358,7 +362,7 @@ it.effect("says why a machine cannot be used, and asks for nothing then", () =>
     yield* refused("These are free: big", "small");
     const known = world.pool().lenders.big!;
     const set = (change: object) => {
-      world.text = JSON.stringify({ lenders: { big: { ...known, ...change } } });
+      world.put(JSON.stringify({ lenders: { big: { ...known, ...change } } }));
     };
     set({ version: "0.0.1" });
     yield* refused(`it has roamspace 0.0.1, and this machine ${packageJson.version}`);
@@ -373,13 +377,13 @@ it.effect("says why a machine cannot be used, and asks for nothing then", () =>
     yield* running.home.ask({ at: 0, ask: "status" });
     assert.deepStrictEqual(last(world).status!.own, []);
     // A free one with a name like this could be taken for one that costs money.
-    world.text = JSON.stringify({ lenders: { "rented-default": known } });
+    world.put(JSON.stringify({ lenders: { "rented-default": known } }));
     yield* running.home.ask({ at: 0, ask: "status" });
     assert.deepStrictEqual(last(world).status!.own, []);
     const named = { machine: "roamspace-000000ab", name: "x", image: "i", publicKey: "ssh-ed25519 A", until: START + HOUR, idleMinutes: 60 };
     assert.include((yield* Effect.flip(running.home.own.create("rented-default", named))).message, "does not lend");
     // This machine is no other one.
-    world.text = JSON.stringify({ lenders: { home: known } });
+    world.put(JSON.stringify({ lenders: { home: known } }));
     yield* refused("has not added a cloud provider", "home");
     const itself = { machine: "roamspace-000000aa", name: "x", image: "i", publicKey: "ssh-ed25519 A", until: START + HOUR, idleMinutes: 60 };
     assert.include((yield* Effect.flip(running.home.own.create("home", itself))).message, "does not lend");
@@ -766,11 +770,11 @@ it.effect("an update of the lender in between is told, because both ends must be
     const world = makeWorld();
     const running = yield* begin(world);
     running.big = null;
-    world.text = world.text!.replace(packageJson.version, "0.0.1");
+    world.put(world.opened().replace(packageJson.version, "0.0.1"));
     const asked = { machine: "roamspace-000000aa", name: "x", image: "i", publicKey: "ssh-ed25519 A", from: "home" };
     const { big } = world.pool().lenders;
     const loan = { ...asked, until: START + HOUR, idleMinutes: 60, ready: null, problem: null };
-    world.text = JSON.stringify({ lenders: { big: { ...big, loans: [loan] } } });
+    world.put(JSON.stringify({ lenders: { big: { ...big, loans: [loan] } } }));
     running.big = world.startBig();
     yield* pass(world, running, 20_000);
     assert.include(world.loan()!.problem, "updated");
@@ -780,10 +784,10 @@ it.effect("an update of the lender in between is told, because both ends must be
     const other = makeWorld();
     const both = yield* begin(other);
     both.big = null;
-    other.text = other.text!.replace(packageJson.version, "0.0.1");
+    other.put(other.opened().replace(packageJson.version, "0.0.1"));
     other.onWrite = () => {
       const { big: known } = other.pool().lenders;
-      other.text = JSON.stringify({ lenders: { big: { ...known, loans: [loan] } } });
+      other.put(JSON.stringify({ lenders: { big: { ...known, loans: [loan] } } }));
       other.etag += 1;
     };
     both.big = other.startBig();
@@ -833,5 +837,21 @@ it.effect("a machine that stops lending deletes what is there, also without the 
     yield* pass(world, running, 20_000);
     assert.deepStrictEqual(world.pool().lenders.big!.loans, []);
     assert.isAbove(world.calls.big, big);
+  }),
+);
+
+it.effect("believes nothing in the list of machines that lend from someone without the save key", () =>
+  Effect.gen(function* () {
+    let text = "";
+    const pool = makePool({ readShared: () => Effect.sync(() => ({ text, etag: "1" })), writeShared: (_key, next) => Effect.sync(() => ((text = next), true)) }, Effect.succeed(KEY));
+    const lenders = { lenders: {} };
+    // As it was up to 0.30.0, with another key, and what the same key encrypted for something else.
+    for (const wrong of [JSON.stringify(lenders), seal("another key", JSON.stringify(lenders), "lending"), seal(KEY, JSON.stringify(lenders))]) {
+      text = wrong;
+      for (const use of [pool.read, pool.change("big", () => undefined), pool.change("big", (known) => known)]) assert.include((yield* Effect.flip(use)).message, "The list of machines that lend is unreadable.");
+      assert.strictEqual(text, wrong);
+    }
+    text = seal(KEY, JSON.stringify(lenders), "lending");
+    assert.deepStrictEqual(yield* pool.read, lenders);
   }),
 );

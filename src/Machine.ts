@@ -705,7 +705,7 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
         binary: path.join(root, `restic-${WorkspaceSaves.RESTIC_VERSION}`),
       }).pipe(Layer.provide(containers)),
     );
-    return WorkspaceHost.layer({ directory: files.workspaces, machine: machine.name }).pipe(
+    return WorkspaceHost.layer({ directory: files.workspaces, machine: machine.name, keyFile: files.saveKey }).pipe(
       Layer.provideMerge(ports),
     );
   };
@@ -1473,7 +1473,12 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
   const policyOf = (ports: Effect.Success<typeof built>) =>
     makePolicy(Context.get(ports, WorkspaceRecords.WorkspaceRecords));
   const poolOf = (ports: Effect.Success<typeof built>) =>
-    makePool(Context.get(ports, WorkspaceRecords.WorkspaceRecords));
+    makePool(
+      Context.get(ports, WorkspaceRecords.WorkspaceRecords),
+      fs.readFileString(files.saveKey).pipe(
+        Effect.mapError((cause) => new WorkspaceRecords.StorageUnavailableError({ detail: `this machine cannot read ${files.saveKey}`, rejected: false, cause })),
+      ),
+    );
   const heard: Heard = new Map();
   const ownOf = (ports: Effect.Success<typeof built>) =>
     makeOwn(poolOf(ports), NodeOS.hostname(), heard, (machine) =>
@@ -1715,6 +1720,7 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
             ? `${name} is on ${record.machine}. Run this there.`
             : `${name} does not run here. Start it first with \`roamspace start ${name}\`.`,
         );
+      yield* workspaces.mustBeChosen(name, record);
 
       const now = yield* Clock.currentTimeMillis;
       const seconds = input.hours * 3600;
@@ -2111,7 +2117,7 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
     /** An update can bring a new image. Then the next start does not wait for that, such as after a reboot, also if nobody asked for a restart. */
     const prepareNext = (name: string) =>
       workspaces.status(name).pipe(
-        Effect.flatMap(({ record, owned }) => (owned && record?.state === "active" ? startOne.withPermits(1)(workspaces.prepare(record.image)) : Effect.void)),
+        Effect.flatMap(({ record, owned }) => (owned && record?.state === "active" ? startOne.withPermits(1)(workspaces.prepareFor(name, record)) : Effect.void)),
         Effect.tapError(({ message }) => Effect.logWarning("The next start of a workspace is not prepared. This tries again in an hour", { name, detail: message })),
         Effect.retry(Schedule.spaced("1 hour")),
       );

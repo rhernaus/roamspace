@@ -105,6 +105,29 @@ it.live("waits for the user's yes if they want that, also for the page after it"
   }),
 );
 
+it.live("asks the user before an agent changes what agents in another workspace use", () =>
+  Effect.gen(function* () {
+    const { ask, chat, secrets } = make();
+    const whose = [...LOGIN.for, { name: "site", workspace: "w-site" }];
+    yield* secrets.add({ ...LOGIN, for: whose });
+    yield* secrets.add({ kind: "value", name: "cloud", env: "TOKEN", value: "the old value", file: false, for: whose });
+    const now = Effect.map(secrets.list, (all) => all.map((one) => (one.kind === "login" ? one.password : one.value)));
+    for (const change of [{ secret: "shop", login: { password: "another" } }, { secret: "cloud", value: "another" }]) {
+      const go = (thread?: string) => ask({ ask: "secret-change", ...change, ...(thread === undefined ? {} : { thread }) });
+      const before = yield* now;
+      assert.include((yield* go()).text, `${change.secret} is also for site. So the user has to approve a change`);
+      const label = /^ {2}(Approve a change of \S+, also for site \([A-Z0-9]{4}\))$/mu.exec((yield* go("t1")).text!)![1]!;
+      assert.strictEqual((yield* go("t1")).state, "refused");
+      assert.deepStrictEqual(yield* now, before);
+      chat.push({ at: Date.now() + 1000, from: "user", text: label, answers: [label] });
+      assert.strictEqual((yield* go("t1")).text, `${change.secret} is changed.`);
+      assert.include(yield* now, "another");
+      // Once.
+      assert.strictEqual((yield* go("t1")).state, "refused");
+    }
+  }),
+);
+
 it.live("saves and changes what the user typed on a card, for this workspace only", () =>
   Effect.gen(function* () {
     const { ask, secrets } = make();

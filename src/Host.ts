@@ -14,6 +14,7 @@ import { acquireLock } from "./lock.ts";
 import * as WorkspaceContainers from "./Containers.ts";
 import * as WorkspaceContents from "./Contents.ts";
 import { movedTo, sayMoved } from "./copying.ts";
+import { isRelease } from "./image.ts";
 import * as WorkspaceRecords from "./Records.ts";
 import * as WorkspaceSaves from "./Saves.ts";
 import { stepOrLog } from "./steps.ts";
@@ -245,14 +246,20 @@ const untilOf = ({ savedAt }: Pick<WorkspaceRecords.WorkspaceRecord, "savedAt">)
 /** For everything else on the disk. */
 const ROOM_LEFT = 1024 ** 3;
 
+type Chosen = Pick<WorkspaceRecords.WorkspaceRecord, "workspace" | "image" | "imageCode">;
+
 export class WorkspaceHost extends Context.Service<
   WorkspaceHost,
   {
     readonly start: (input: StartInput) => Effect.Effect<StartResult, WorkspaceHostError>;
     /** Gets an image: from the bucket if it has a copy, or by building or pulling it. */
     readonly fetch: (image: string) => Effect.Effect<void, WorkspaceHostError>;
-    /** Makes all ready for a start, or tells why this machine cannot run a workspace. */
+    /** Makes all ready for a start, or tells why this machine cannot run a workspace. Only for an image that the owner named just now. */
     readonly prepare: (image: string) => Effect.Effect<void, WorkspaceHostError>;
+    /** The same for the image that the storage names for a workspace, if the owner chose that. */
+    readonly prepareFor: (name: string, record: Chosen) => Effect.Effect<void, WorkspaceHostError>;
+    /** Fails if nothing shows that the owner chose the image that the storage names for it. */
+    readonly mustBeChosen: (name: string, record: Chosen) => Effect.Effect<unknown, WorkspaceHostError>;
     /** The same for Docker in a workspace, which works without it. */
     readonly prepareDocker: Effect.Effect<void, WorkspaceHostError>;
     /** Keeps Docker running beside a workspace that runs here. It does not wait until Docker is ready: ask again. Fails with what is wrong. */
@@ -359,6 +366,8 @@ export class WorkspaceHost extends Context.Service<
       args: ReadonlyArray<string>,
       options?: { readonly stdin?: string; readonly show?: boolean },
     ) => Effect.Effect<string, WorkspaceHostError>;
+    /** Runs a command, and gives each line that it prints, without what a terminal would act on. Gives its exit code. */
+    readonly hear: (name: string, args: ReadonlyArray<string>, line: (text: string) => void) => Effect.Effect<number, WorkspaceHostError>;
     /** Runs a command with this program's own input and output. Gives its exit code. */
     readonly enter: (
       name: string,
@@ -385,6 +394,8 @@ export class WorkspaceHost extends Context.Service<
 const make = Effect.fn("WorkspaceHost.make")(function* (options: {
   readonly directory: string;
   readonly machine: string;
+  /** The save key. */
+  readonly keyFile: string;
 }) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
@@ -610,12 +621,30 @@ const make = Effect.fn("WorkspaceHost.make")(function* (options: {
     }
     yield* containers.fetch(image);
   });
+  /** An image that the owner chose, for a record. */
+  const choice = Effect.fn("WorkspaceHost.choice")(function* (workspace: string, image: string) {
+    if (isRelease(image)) return { image };
+    const key = yield* local(fs.readFileString(options.keyFile));
+    return { image, imageCode: WorkspaceRecords.codeOfImage(key, { workspace, image }) };
+  });
+  /** Before anything is done with the image of a record. One that this machine used before 0.31.0 has no code, and is here already. */
+  const mustBeChosen = Effect.fn("WorkspaceHost.mustBeChosen")(function* (name: string, { workspace, image, imageCode }: Chosen) {
+    const chosen: Chosen = { workspace, ...(yield* choice(workspace, image)) };
+    if (chosen.imageCode === imageCode || (imageCode === undefined && (yield* containers.isPrepared(image)))) return chosen;
+    return yield* refuse(
+      "image",
+      `Your storage says that ${name} starts from the image ${image}, and nothing shows that you chose that. Did you? Then run \`roamspace start ${name} --image ${image}\`. If not, someone else can write in your storage: give it a new key, and choose the image with \`roamspace start ${name} --t3 <version>\`.`,
+    );
+  });
   const prepare = Effect.fn("WorkspaceHost.prepare")(function* (image: string) {
     yield* containers.canRun;
     yield* contents.canCreate(options.directory);
     yield* fetch(image);
     yield* containers.prepare(image);
   });
+
+  // In this order: an image that is prepared here counts as chosen.
+  const prepareFor = (name: string, record: Chosen) => Effect.andThen(mustBeChosen(name, record), prepare(record.image));
 
   /** Keeps a copy of an image that this machine built, unless the bucket has one. */
   const shareImage = Effect.fn("WorkspaceHost.shareImage")(function* (image: string) {
@@ -680,10 +709,11 @@ const make = Effect.fn("WorkspaceHost.make")(function* (options: {
     stored: WorkspaceRecords.StoredRecord | undefined,
     base: Pick<
       WorkspaceRecords.WorkspaceRecord,
-      "workspace" | "image" | "docker" | "devices" | "local" | "timeZone" | "snapshot" | "savedAt" | "saves"
+      "workspace" | "image" | "imageCode" | "docker" | "devices" | "local" | "timeZone" | "snapshot" | "savedAt" | "saves"
     >,
     { ready, instead, wanted }: { readonly ready?: string | undefined; readonly instead?: string | undefined; readonly wanted?: string | undefined } = {},
   ) {
+    const { image, imageCode } = yield* mustBeChosen(name, base);
     const folder = base.local === true ? yield* prepareLocal(name, lease, base.workspace, wanted) : undefined;
     // A claim on an image that cannot run would take the workspace from a machine that can.
     yield* prepare(base.image);
@@ -712,7 +742,8 @@ const make = Effect.fn("WorkspaceHost.make")(function* (options: {
       claim: mine.claim,
       machine: options.machine,
       state: "active",
-      image: base.image,
+      image,
+      ...(imageCode === undefined ? {} : { imageCode }),
       ...(base.docker === false ? { docker: false } : {}),
       ...(base.devices === true ? { devices: true } : {}),
       ...(base.local === true ? { local: true } : {}),
@@ -910,7 +941,7 @@ const make = Effect.fn("WorkspaceHost.make")(function* (options: {
             yield* local(fs.makeDirectory(homeDir(name, disk), { mode: 0o700 }));
             yield* claim(name, lease, disk, stored, {
               workspace,
-              image: input.create.image,
+              ...(yield* choice(workspace, input.create.image)),
               docker: input.create.docker !== false,
               devices: input.create.devices === true,
               local: input.create.local !== undefined,
@@ -933,9 +964,10 @@ const make = Effect.fn("WorkspaceHost.make")(function* (options: {
           if (input.create !== undefined && !isRepeated)
             return yield* refuse("exists", `A workspace named ${name} already exists.`);
 
+          const { imageCode: _, ...known } = stored.record;
           let record = {
-            ...stored.record,
-            image: input.image ?? stored.record.image,
+            ...known,
+            ...(image === undefined ? yield* mustBeChosen(name, stored.record) : yield* choice(known.workspace, image)),
             docker: input.docker ?? stored.record.docker !== false,
             devices: input.devices ?? stored.record.devices === true,
             local: input.local === undefined ? stored.record.local === true : input.local !== false,
@@ -968,7 +1000,7 @@ const make = Effect.fn("WorkspaceHost.make")(function* (options: {
               if (!isWhole && (yield* containers.canRestartT3(lease.id, image))) {
                 yield* input.interrupt === true ? mustNotAsk(name, lease) : Effect.asVoid(mustBeIdle(name, lease, CONTINUES, true));
                 // The claim and its number stay, because it is the same start for all else, such as a relay.
-                if (image !== undefined && !(yield* records.write(name, { ...stored.record, image }, stored.etag)))
+                if (image !== undefined && !(yield* records.write(name, { ...known, ...(yield* choice(known.workspace, image)) }, stored.etag)))
                   return yield* refuse("claimed-first", `${name} changed hands before its T3 Code restarted.`);
                 yield* containers.restartT3(specOf(name, lease, record), image);
                 return { continuedFrom: null, onlyT3: true };
@@ -1151,7 +1183,9 @@ const make = Effect.fn("WorkspaceHost.make")(function* (options: {
     const changed = refuse("claimed-first", `${name} changed hands before this save finished.`);
     if (stored.record.claim !== from || stored.record.state !== "active") return yield* changed;
     const noted = yield* keep(name, { ...lease, saved: [...new Set([...lease.saved, snapshot])] });
-    if (!(yield* records.write(name, { ...stored.record, state, snapshot, savedAt, saves: count }, stored.etag)))
+    // The first save after an update from 0.30.0 adds the code, so that other machines take the image too. A wrong image stops no save.
+    const chosen = yield* Effect.orElseSucceed(mustBeChosen(name, stored.record), () => ({}));
+    if (!(yield* records.write(name, { ...stored.record, ...chosen, state, snapshot, savedAt, saves: count }, stored.etag)))
       return yield* changed;
     return yield* keep(name, { ...noted, saved: [snapshot], saves: count });
   });
@@ -1606,6 +1640,7 @@ const make = Effect.fn("WorkspaceHost.make")(function* (options: {
   ) {
     return yield* containers.exec((yield* requireLocal(name)).id, args, options);
   });
+  const hear: WorkspaceHost["Service"]["hear"] = (name, args, line) => Effect.flatMap(requireLocal(name), ({ id }) => containers.hear(id, args, line));
   const enter: WorkspaceHost["Service"]["enter"] = Effect.fn("WorkspaceHost.enter")(
     function* (name, args, terminal) {
       const { id } = yield* requireLocal(name);
@@ -1679,6 +1714,8 @@ const make = Effect.fn("WorkspaceHost.make")(function* (options: {
   return WorkspaceHost.of({
     fetch,
     prepare,
+    prepareFor,
+    mustBeChosen,
     prepareDocker: containers.prepareDocker,
     docker,
     devices: containers.devices,
@@ -1710,6 +1747,7 @@ const make = Effect.fn("WorkspaceHost.make")(function* (options: {
     status,
     isOutdated,
     exec,
+    hear,
     enter,
     local: localNames,
     all,
@@ -1717,5 +1755,5 @@ const make = Effect.fn("WorkspaceHost.make")(function* (options: {
   });
 });
 
-export const layer = (options: { readonly directory: string; readonly machine: string }) =>
+export const layer = (options: { readonly directory: string; readonly machine: string; readonly keyFile: string }) =>
   Layer.effect(WorkspaceHost, make(options));

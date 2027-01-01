@@ -429,7 +429,7 @@ const startCommand = Command.make("start", {
         });
         // Building an image takes minutes. Then nobody has to wait for that once it is quiet.
         const isHere = flags.wait && before.owned && before.record?.state === "active";
-        if (isHere) yield* host.prepare(image ?? before.record.image);
+        if (isHere) yield* image === undefined ? host.prepareFor(flags.name, before.record) : host.prepare(image);
         const onlyT3 = isHere && back === undefined && isSame && (yield* host.canRestartT3(flags.name, image));
         const started = yield* orWait(flags.wait, host, flags.name, start, onlyT3);
         yield* tellRunning(host, flags.name);
@@ -518,7 +518,7 @@ const restartCommand = Command.make("restart", {
           return yield* how === "begun" ? usage(CANCEL.begun(name)) : Console.log(CANCEL[how](name));
         }
         // Building an image takes minutes. Then nobody has to wait for that once it is quiet.
-        if (wait && status.owned && status.record?.state === "active") yield* host.prepare(status.record.image);
+        if (wait && status.owned && status.record?.state === "active") yield* host.prepareFor(name, status.record);
         const restart = Effect.gen(function* () {
           // Someone can have released it while this waited.
           if ((yield* host.status(name)).record?.state === "saved")
@@ -730,6 +730,7 @@ const moveCommand = Command.make("move", {
         const lacks = to === undefined ? yield* machine.lacksFor(name) : (yield* askAbout(to, name)).lacks;
         if (lacks.length > 0)
           return yield* usage(`Nothing changed, because ${target} cannot run ${name} yet. For that:\n${lacks.map((one) => `  - ${one}`).join("\n")}\nThen try again.`);
+        yield* host.mustBeChosen(name, record);
         yield* step(`Getting ${target} ready`);
         yield* to === undefined ? Effect.andThen(machine.ensureService, machine.prepareImage(record.image)) : on(to, "prepare", record.image);
 
@@ -1269,7 +1270,7 @@ const screensCommand = Command.make("screens", { ...homeFlag, name: nameArgument
       flags,
       Effect.fnUntraced(function* (machine) {
         yield* checkName(flags.name);
-        yield* Console.log(yield* (yield* machine.host).exec(flags.name, ["screens", "main"]));
+        yield* Console.log(ProcessRunner.plain(yield* (yield* machine.host).exec(flags.name, ["screens", "main"])));
       }),
     ),
   ),
@@ -1294,7 +1295,7 @@ const doctorCommand = Command.make("doctor", homeFlag).pipe(
         for (const name of yield* host.local) {
           if ((yield* host.status(name)).container !== "running") continue;
           yield* Console.log(`\n${name}`);
-          const code = yield* host.enter(name, ["sh", "-c", "command -v workspace-doctor > /dev/null || { echo 'WARN  It runs on an older image. Restart it once: roamspace restart'; exit 0; }; exec workspace-doctor"], false);
+          const code = yield* host.hear(name, ["sh", "-c", "command -v workspace-doctor > /dev/null || { echo 'WARN  It runs on an older image. Restart it once: roamspace restart'; exit 0; }; exec workspace-doctor"], (line) => console.log(line));
           failed ||= code !== 0;
         }
         if (failed) process.exitCode = 1;

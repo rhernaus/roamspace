@@ -1,3 +1,5 @@
+import * as NodeCrypto from "node:crypto";
+
 import { AwsV4Signer } from "aws4fetch";
 import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
@@ -37,6 +39,8 @@ export const WorkspaceRecord = Schema.Struct({
   claim: Schema.NonEmptyString,
   machine: Schema.NonEmptyString,
   image: plain(IMAGE),
+  /** Of `codeOfImage`, for an image that is no release of T3 Code. Not there before 0.31.0. */
+  imageCode: Schema.optionalKey(plain(/^[0-9a-f]{64}$/u)),
   /**
    * Whether containers work inside, with a helper beside it. Only `false` means no. It was `true` or nothing before 0.20.0. A
    * roamspace from before that starts it without Docker if there is nothing, and forgets a `false`. The volumes stay on the disk.
@@ -62,6 +66,13 @@ export const WorkspaceRecord = Schema.Struct({
 /** Stricter than what a record can have, for what someone types: after a colon comes a port or a version. */
 export const isImage = (image: string) => IMAGE.test(image) && !/:(?!\w)/u.test(image);
 export type WorkspaceRecord = typeof WorkspaceRecord.Type;
+
+/**
+ * Says that someone with the save key chose this image for this workspace. All that a workspace has is open to the programs of its image, and
+ * whoever has only the bucket can write another name in a record.
+ */
+export const codeOfImage = (saveKey: string, { workspace, image }: Pick<WorkspaceRecord, "workspace" | "image">) =>
+  NodeCrypto.createHmac("sha256", saveKey.trim()).update(`image ${workspace} ${image}`).digest("hex");
 
 const decodeRecord = Schema.decodeUnknownEffect(Schema.fromJsonString(WorkspaceRecord));
 export const encodeRecord = Schema.encodeEffect(Schema.fromJsonString(WorkspaceRecord));
