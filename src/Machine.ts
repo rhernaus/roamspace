@@ -35,7 +35,8 @@ import * as Rentals from "./Rentals.ts";
 import { PREPARED_WITHIN_MS, problemOfRental, type Rental } from "./Rentals.ts";
 import { type AgentPorts, answerAsk, endUnready, forbid, FREE, makeBudgetPort } from "./agents.ts";
 import { makeApprovals } from "./approvals.ts";
-import { makeSecrets, type Secrets } from "./secrets.ts";
+import { makeSecrets, type Secrets, settingsOn } from "./secrets.ts";
+import type { SharedRecords } from "./shared.ts";
 import { answerSignIn, SIGN_INS, type SignInPorts } from "./signIns.ts";
 import { type Answer, makeAsks } from "./asks.ts";
 import { type Budget, type BudgetError, type Cap, type Limits, makeBudgets, type Policy, spentIn } from "./budget.ts";
@@ -129,6 +130,8 @@ export const MachineInvite = Schema.Struct({
   images: Schema.optionalKey(WorkspaceSaves.ImagesAccess),
   /** The machine that the owner just removed. */
   removed: Schema.optionalKey(Schema.String),
+  /** The settings in the storage are encrypted, and it believes no others. */
+  settled: Schema.optionalKey(Schema.Boolean),
 });
 export type MachineInvite = typeof MachineInvite.Type;
 
@@ -519,6 +522,8 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
     asks: path.join(root, "asks"),
     relay: path.join(root, "relay"),
     lending: path.join(root, "lending.json"),
+    /** Is it there? Then the settings in the storage from before 0.32.0 count for nothing: see `settingsOn`. */
+    settled: path.join(root, "settings-encrypted"),
     /** Where this machine makes the second copy. */
     copy: path.join(root, "copy.json"),
     update: path.join(root, "update.json"),
@@ -883,7 +888,7 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
       if (places?.copy) yield* writePlaces(records.files, { ...places, copy: null });
       // Only with a new save key: whoever has one already has a setup, which goes on as it was.
       if (existing === undefined && invite.saveKey === null)
-        yield* makePolicy(records).begin.pipe(
+        yield* Effect.andThen(storeText(files.settled, ""), makePolicy(settingsFor(records)).begin).pipe(
           Effect.mapError((cause) => new WorkspaceSetupError({ detail: cause.message, cause })),
         );
       yield* store(files.storage, WorkspaceRecords.WorkspaceStorage, storage);
@@ -902,6 +907,7 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
       }
       if (invite.images !== undefined)
         yield* store(files.images, WorkspaceSaves.ImagesAccess, invite.images);
+      if (invite.settled === true) yield* storeText(files.settled, "");
       if (invite.login !== null) yield* storeText(files.login, invite.login);
       else if (!(yield* fs.exists(files.login).pipe(Effect.orElseSucceed(() => false))))
         yield* storeText(files.login, "");
@@ -941,12 +947,27 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
     return yield* Effect.mapError(Effect.flatMap(fs.readFileString(file), decodePlaces), failed(`Could not read ${file}.`));
   });
 
+  const ownKey = fs.readFileString(files.saveKey).pipe(
+    Effect.mapError((cause) => new WorkspaceRecords.StorageUnavailableError({ detail: `this machine cannot read ${files.saveKey}`, rejected: false, cause })),
+  );
+  const isSettled = Effect.sync(() => NodeFS.existsSync(files.settled));
+  const settingsFor = (records: SharedRecords) => settingsOn(records, ownKey, isSettled);
+  const settingsOf = (ports: Effect.Success<typeof built>) => settingsFor(Context.get(ports, WorkspaceRecords.WorkspaceRecords));
+  /** Takes over all settings from before 0.32.0, once. */
+  const settle = Effect.gen(function* () {
+    if (yield* isSettled) return;
+    const settings = settingsOf(yield* built);
+    for (const key of ["keep", "notify", "budgets/total", ...Object.keys(CLOUDS).map((cloud) => `budgets/${cloud}`)]) yield* settings.readShared(key);
+    yield* storeText(files.settled, "");
+  });
+
   const peers = Effect.map(load(files.peers, Peers), (stored) => stored ?? {});
   const invite = Effect.fn("WorkspaceMachine.invite")(function* (
     target: string,
     withLogin: boolean,
   ) {
     const { machine } = yield* configured;
+    yield* Effect.mapError(settle, failed("Could not read the settings in your storage."));
     const { address, ...storage } = yield* shareStorage;
     const read = (file: string) =>
       fs.readFileString(file).pipe(Effect.mapError(failed(`Could not read ${file}.`)));
@@ -955,6 +976,7 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
       saveKey: yield* read(files.saveKey),
       login: withLogin ? yield* Effect.tap(read(files.login), refuseSubscription) : null,
       dns: machine.dns,
+      settled: true,
       taken: [
         machine.name,
         ...Object.entries(yield* peers).flatMap(([name, peer]) =>
@@ -1017,7 +1039,7 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
     const ports = yield* built;
     yield* poolOf(ports).change(name, () => undefined);
     for (const list of [makeCopies, makeMachines]) yield* Effect.ignore(list(Context.get(ports, WorkspaceRecords.WorkspaceRecords)).set(name, undefined));
-    yield* Effect.ignore(makeNotify(Context.get(ports, WorkspaceRecords.WorkspaceRecords)).forget(name));
+    yield* Effect.ignore(makeNotify(settingsOf(ports)).forget(name));
   });
 
   /** Installs a user service, starts it, and restarts it if its text changed. */
@@ -1465,20 +1487,15 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
     });
   };
   const budgetsOf = (ports: Effect.Success<typeof built>) =>
-    makeBudgets(Context.get(ports, WorkspaceRecords.WorkspaceRecords), Object.keys(CLOUDS));
+    makeBudgets(settingsOf(ports), Object.keys(CLOUDS));
   const secretsOf = Effect.fn("WorkspaceMachine.secretsOf")(function* (ports: Effect.Success<typeof built>) {
     const saveKey = yield* fs.readFileString(files.saveKey).pipe(Effect.mapError(failed(`Could not read ${files.saveKey}.`)));
     return makeSecrets(Context.get(ports, WorkspaceRecords.WorkspaceRecords), saveKey);
   });
   const policyOf = (ports: Effect.Success<typeof built>) =>
-    makePolicy(Context.get(ports, WorkspaceRecords.WorkspaceRecords));
+    makePolicy(settingsOf(ports));
   const poolOf = (ports: Effect.Success<typeof built>) =>
-    makePool(
-      Context.get(ports, WorkspaceRecords.WorkspaceRecords),
-      fs.readFileString(files.saveKey).pipe(
-        Effect.mapError((cause) => new WorkspaceRecords.StorageUnavailableError({ detail: `this machine cannot read ${files.saveKey}`, rejected: false, cause })),
-      ),
-    );
+    makePool(Context.get(ports, WorkspaceRecords.WorkspaceRecords), ownKey);
   const heard: Heard = new Map();
   const ownOf = (ports: Effect.Success<typeof built>) =>
     makeOwn(poolOf(ports), NodeOS.hostname(), heard, (machine) =>
@@ -1947,7 +1964,7 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
     if (wrong !== undefined) return yield* new WorkspaceSetupError({ detail: `Nothing changed. ${wrong}` });
     const ports = yield* built;
     if (address !== null) yield* Effect.mapError(sendMessage(address, MESSAGES.works), failed("Nothing changed."));
-    yield* makeNotify(Context.get(ports, WorkspaceRecords.WorkspaceRecords)).set(address);
+    yield* makeNotify(settingsOf(ports)).set(address);
   });
 
   const failedUpdate = Effect.orElseSucceed(load(files.update, Failed), () => undefined);
@@ -2274,6 +2291,8 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
       Effect.forkDetach,
     );
 
+    // While the storage does not answer, each setting is still taken over when someone first reads it.
+    yield* settle.pipe(Effect.retry(Schedule.spaced("1 minute")), Effect.ignore, Effect.forkDetach);
     const { name: here } = (yield* configured).machine;
     const machines = makeMachines(Context.get(ports, WorkspaceRecords.WorkspaceRecords));
     const wantedUpdate = makeWanted(Context.get(ports, WorkspaceRecords.WorkspaceRecords));
@@ -2285,7 +2304,7 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
           Effect.tap(() => Effect.sync(() => void (unsent = ""))),
           Effect.tapError(({ message }) => (message === unsent ? Effect.void : Effect.andThen(Effect.logWarning(`${message} This tries again.`), Effect.sync(() => void (unsent = message))))),
         ),
-      notify: makeNotify(Context.get(ports, WorkspaceRecords.WorkspaceRecords)),
+      notify: makeNotify(settingsOf(ports)),
       load: Effect.orElseSucceed(load(files.notify, Kept), () => undefined),
       keep: (kept) => Effect.ignore(kept === undefined ? fs.remove(files.notify) : store(files.notify, Kept, kept)),
     });
@@ -2704,7 +2723,7 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
     cancelRestart,
     look,
     said: Effect.flatMap(built, (ports) => makeMachines(Context.get(ports, WorkspaceRecords.WorkspaceRecords)).read),
-    notifies: Effect.flatMap(built, (ports) => Effect.map(makeNotify(Context.get(ports, WorkspaceRecords.WorkspaceRecords)).read, (settings) => settings?.address ?? null)),
+    notifies: Effect.flatMap(built, (ports) => Effect.map(makeNotify(settingsOf(ports)).read, (settings) => settings?.address ?? null)),
     notifyAt,
     addCloud,
     cloudNamed,

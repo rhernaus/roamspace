@@ -1,7 +1,7 @@
 import { assert, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 
-import { codeAt, codeSecretFrom, fits, type Login, makeSecrets, seal, siteFrom, unseal } from "../src/secrets.ts";
+import { codeAt, codeSecretFrom, fits, type Login, makeSecrets, seal, settingsOn, siteFrom, unseal } from "../src/secrets.ts";
 
 const LOGIN: Login = {
   ...{ kind: "login", name: "shop", sites: ["shop.example"], user: "robin@mail.example", password: "p@ß \"1'", ask: false },
@@ -85,3 +85,36 @@ it("makes the same codes as an app", () => {
   assert.strictEqual(codeSecretFrom("otpauth://totp/Shop:robin?secret=GEZDGNBVGY3TQOJQ&issuer=Shop&digits=6"), "GEZDGNBVGY3TQOJQ");
   for (const text of ["", "123456", "otpauth://hotp/x?secret=GEZDGNBVGY3TQOJQ", "otpauth://totp/x?secret=GEZDGNBVGY3TQOJQ&digits=8", "otpauth://totp/x", "not a secret at all!!"]) assert.isUndefined(codeSecretFrom(text), text);
 });
+
+it.effect("takes over each setting from before 0.32.0 once, and then believes only who has the save key", () =>
+  Effect.gen(function* () {
+    const bucket = makeBucket();
+    let isDone = false;
+    const key = Effect.succeed("the save key");
+    const settings = settingsOn(bucket, key, Effect.sync(() => isDone));
+    const put = (at: string, text: string) => void bucket.files.set(at, { text, version: 1 });
+    const textOf = (at: string) => Effect.map(settings.readShared(at), (stored) => stored?.text);
+    put("budgets/aws", "five dollars");
+    assert.strictEqual(yield* textOf("budgets/aws"), "five dollars");
+    assert.notInclude(bucket.files.get("settings/budgets/aws")!.text, "five");
+    // From here on, the older one counts for nothing.
+    put("budgets/aws", "a million");
+    assert.strictEqual(yield* textOf("budgets/aws"), "five dollars");
+    const { etag } = (yield* settings.readShared("budgets/aws"))!;
+    assert.isTrue(yield* settings.writeShared("budgets/aws", "six dollars", etag));
+    assert.isFalse(yield* settings.writeShared("budgets/aws", "seven dollars", etag));
+    assert.strictEqual(yield* textOf("budgets/aws"), "six dollars");
+    assert.isUndefined(yield* textOf("notify"));
+    // Also not if the new one is gone, once this machine took over all.
+    isDone = true;
+    bucket.files.delete("settings/budgets/aws");
+    put("notify", "an address");
+    for (const at of ["budgets/aws", "notify"]) assert.isUndefined(yield* textOf(at));
+    // One of something else, or with another key, cannot be read, and that is not the same as none.
+    yield* settings.writeShared("budgets/boat", "nine dollars", null);
+    put("settings/budgets/aws", bucket.files.get("settings/budgets/boat")!.text);
+    assert.strictEqual(yield* textOf("budgets/aws"), "");
+    yield* settingsOn(bucket, Effect.succeed("another key"), Effect.succeed(true)).writeShared("keep", "nothing", null);
+    assert.strictEqual(yield* textOf("keep"), "");
+  }),
+);

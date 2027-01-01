@@ -21,12 +21,10 @@ roamspace itself runs [on your first machine](guide.md#your-own-storage), or one
 | **Workspace images**, the last three, of about 1.6 GB each | Yes, in the same way |
 | **The last commands and answers** of a `roamspace relay` session | Yes, with a secret of that session |
 | **Who runs which workspace**, and from which image | No. But nobody can [choose another image](#security) there |
-| **Budgets**, and what agents rented | No |
-| **Which old saves to keep** | No |
-| **Machines that lend**, how busy they are, who uses them and how to reach them | Yes, with a key made from the save key |
+| **What you chose for all machines**: budgets, with what agents rented, which old saves to keep, and where messages for your phone go | Yes, with a key made from the save key |
+| **Machines that lend**, how busy they are, who uses them and how to reach them | Yes, in the same way |
 | **What each machine says of itself**: its version, which workspaces or extra machines have a problem, what restarts soon, and how many threads hold that up | No |
 | **Which version all machines have to get**, once you asked for an update | No |
-| **Where messages for your phone go**, and about which machines you got one | No |
 
 **So that `roamspace status` knows all machines,** the service on each one writes that last part when it changes, and else every ten minutes. It only
 has names, numbers and fixed sentences, such as "Something is wrong with its saves". Folders, messages of errors and titles of threads stay on the machine
@@ -172,9 +170,12 @@ After [a lost machine](what-broke.md#a-machine-is-lost), two more rules hold for
 - **It copies the encrypted files as they are,** so a copy can take the place of the storage. All is in it, except for restic's locks, what each
   machine says of itself, and messages of the moment, such as those of `roamspace relay`.
 - **The copy from before stays whole until the new one is.** First it only adds files: the data, then the lists that name it, and then the
-  saves. Were old saves deleted meanwhile? Then it does that workspace again. Only at the end it deletes what the storage no longer has.
+  saves. Were old saves deleted meanwhile? Then it does that workspace again.
 - **A storage that lost something takes nothing from the copy.** Saves only go if their workspace was deleted, or if the storage still has
   the last one. The name of each file is the hash of what is in it, so a damaged one is refused.
+- **What goes from the storage stays in the copy for a week.** So someone who has only the key of your bucket cannot make the copy delete anything before that, also not
+  with a record that says that a workspace was deleted. In `gone.json`, the copy keeps since when each file is gone. Are the saves of a workspace
+  made anew, with other keys? Then the copy waits a week with the new ones, because both together could not be read, and `roamspace status` says so.
 - **A folder is served by the same small S3 server,** only while the copy runs, and with a new key each time. A machine that you removed never has that.
 - **Nobody writes over a storage that is in use.** A copy says of itself what it is a copy of, and `setup` ends that when it becomes the storage.
 - **`roamspace storage move` is such a copy, and then a switch.** Before the last round, the old storage says where the new one is, and each
@@ -412,7 +413,7 @@ Some details:
 | **A container on a machine that lends** | Run any command, and use that machine's network | See that machine's own files, or reach other containers directly |
 | **A rented machine and its provider** | See the projects sent there, with their Git history, and what commands print | Open your saves, or get your sign-ins |
 | **An agent, with `roamspace relay`** | Ask for commands on the machine where you started it. They have all the rights of your account there. [What you asked for can run by itself](#commands-where-only-you-can-log-in), if you chose that | Run anything else without your approval, or see output that you keep |
-| **Someone with only your bucket**, such as its provider, or who found its key | See what is not encrypted [in the table above](#the-parts), and delete, hold back or put back an older version of anything | Open your saves, logins and keys, choose what a workspace or a machine that lends starts, or get a project that goes to one of your machines |
+| **Someone with only your bucket**, such as its provider, or who found its key | See what is not encrypted [in the table above](#the-parts), and delete, hold back or put back an older version of anything there. [A second copy](#the-second-copy) still has it for a week | Open your saves, logins and keys, choose what a workspace or a machine that lends starts, change your budgets and other choices, or get a project that goes to one of your machines |
 | **A device on your tailnet** | Reach every port in a workspace that is on Tailscale, such as T3 Code, a dev server or a screen | Use T3 Code before you pair it, or see a screen without its password. With `connect --ssh`, the rules of your tailnet say who can log in, and that person is root there |
 
 **Keep in mind:**

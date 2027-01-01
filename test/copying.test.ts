@@ -4,8 +4,9 @@ import * as NodeCrypto from "node:crypto";
 import { assert, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
+import * as TestClock from "effect/testing/TestClock";
 
-import { type CopyState, copyStorage, isDue, PLACES } from "../src/copying.ts";
+import { type CopyState, copyStorage, GONE, GRACE_DAYS, isDue, PLACES } from "../src/copying.ts";
 import { bytesOf, type Objects, recordsOn, textIn } from "./storage.ts";
 
 const DEMO = "00000000-0000-4000-8000-00000000000d";
@@ -70,7 +71,7 @@ const mustBeWhole = (objects: Objects, label: string) => {
   }
 };
 const plain = (objects: Objects) =>
-  Object.fromEntries([...objects.keys()].filter((key) => ![PLACES, "copies.json", "machines.json", "update.json"].includes(key)).sort().map((key) => [key, textIn(objects, key)]));
+  Object.fromEntries([...objects.keys()].filter((key) => ![PLACES, GONE, "copies.json", "machines.json", "update.json"].includes(key)).sort().map((key) => [key, textIn(objects, key)]));
 const copy = (from: Objects, to: Objects, more: Partial<Parameters<typeof copyStorage>[0]> = {}) =>
   copyStorage({ from: recordsOn(from), to: recordsOn(to), source: SOURCE, ...more });
 const begun = () => {
@@ -90,6 +91,8 @@ const begun = () => {
   from.set("notify.json", bytesOf("{}"));
   return { from, to: new Map<string, Uint8Array>() as Objects, demo, site };
 };
+/** Until the copy follows what went from the storage. */
+const week = TestClock.adjust(`${GRACE_DAYS} days`);
 /** Runs `act` around the request with number `at` of both sides. Undefined once there are fewer. */
 const atStep = (from: Objects, to: Objects, at: number, act: (ask: Effect.Effect<any>) => Effect.Effect<any>) =>
   Effect.gen(function* () {
@@ -138,7 +141,47 @@ it.effect("a copy says until when it has the work of each workspace", () =>
     assert.lengthOf(problems, 1);
     assert.deepStrictEqual(saved, { demo: Date.parse(first), site: Date.parse(second) });
     site.delete();
+    yield* copy(from, to);
+    yield* week;
     assert.deepStrictEqual((yield* copy(from, to)).saved, { demo: Date.parse(first) });
+  }),
+);
+
+it.effect("whoever can only write in the bucket takes nothing from the copy for a week", () =>
+  Effect.gen(function* () {
+    const { from, to, demo, site } = begun();
+    yield* copy(from, to);
+    const [record, all] = [textIn(to, "workspaces/site.json"), [...to.keys()].filter((key) => key.startsWith("saves-"))];
+    const mustHaveAll = (label: string) => {
+      for (const key of all) assert.isDefined(to.get(key), `${label}: ${key}`);
+      mustBeWhole(to, label);
+    };
+    // One that says it was deleted, and one of which only the last save is left.
+    site.delete();
+    demo.thin();
+    for (let day = 0; day < GRACE_DAYS; day += 1) {
+      yield* copy(from, to);
+      mustHaveAll(`day ${day}`);
+      // So that the copy can be used as it is.
+      assert.strictEqual(textIn(to, "workspaces/site.json"), record);
+      yield* TestClock.adjust("1 day");
+    }
+    yield* copy(from, to);
+    assert.deepStrictEqual(plain(to), plain(from));
+    assert.deepStrictEqual(JSON.parse(textIn(to, GONE)!), {});
+
+    // What came back in time has a whole week again.
+    const key = [...from.keys()].find((one) => one.startsWith(`saves-${DEMO}/keys/`))!;
+    const bytes = from.get(key)!;
+    from.delete(key);
+    yield* copy(from, to);
+    yield* TestClock.adjust("6 days");
+    from.set(key, bytes);
+    yield* copy(from, to);
+    from.delete(key);
+    yield* TestClock.adjust("6 days");
+    yield* copy(from, to);
+    assert.isDefined(to.get(key));
   }),
 );
 
@@ -153,6 +196,9 @@ it.effect("a copy that stops at any moment has each save that its records name, 
             demo.save();
             demo.thin();
             site.delete();
+            // So that this one removes what went.
+            yield* copy(from, to);
+            yield* week;
           }
           const label = `${isFirst ? "first" : "later"}, ${when} ${at}`;
           if ((yield* atStep(from, to, at, (ask) => (when === "before" ? Effect.interrupt : Effect.andThen(ask, Effect.interrupt)))) === undefined) {
@@ -163,6 +209,9 @@ it.effect("a copy that stops at any moment has each save that its records name, 
           // Nobody takes a first one that broke off for a whole one.
           const has = textIn(to, PLACES);
           if (isFirst && has !== undefined && at < 30) assert.isNull(JSON.parse(has).copy.until, label);
+          yield* copy(from, to);
+          mustBeWhole(to, label);
+          yield* week;
           yield* copy(from, to);
           mustBeWhole(to, label);
           assert.deepStrictEqual(plain(to), plain(from), label);
@@ -181,6 +230,9 @@ it.effect.each(["a save", "the deletion of old saves", "the deletion of a worksp
       if (done === undefined) return assert.isAbove(at, 30);
       assert.isTrue(Exit.isSuccess(done) && done.value.problems.length === 0, `${at}`);
       mustBeWhole(to, `${at}`);
+      yield* copy(from, to);
+      mustBeWhole(to, `${at}`);
+      yield* week;
       yield* copy(from, to);
       assert.deepStrictEqual(plain(to), plain(from), `${at}`);
     }
@@ -207,6 +259,12 @@ it.effect("a storage that is empty, that lost saves or that was set up again tak
     const again = saves(from, "demo", DEMO);
     again.init();
     again.save();
+    // Beside the older ones, neither could be read. So it waits, and says it.
+    const [problem, ...others] = (yield* copy(from, to)).problems;
+    assert.include(problem, `demo: its saves in the storage were made anew. This copy keeps the older ones until 1970-01-0${GRACE_DAYS + 1}`);
+    assert.deepStrictEqual(others, []);
+    assert.deepStrictEqual(plain(to), before);
+    yield* week;
     assert.deepStrictEqual((yield* copy(from, to)).problems, []);
     assert.deepStrictEqual(plain(to), plain(from));
   }),
@@ -226,6 +284,9 @@ it.effect("a deleted workspace goes from the copy, also if its name is in use ag
     next.init();
     next.save();
     assert.strictEqual((yield* copy(from, to)).workspaces, 1);
+    assert.deepStrictEqual([has(to, SITE), has(to, DEMO)], [true, true]);
+    yield* week;
+    yield* copy(from, to);
     assert.deepStrictEqual([has(to, SITE), has(to, DEMO)], [false, false]);
     assert.deepStrictEqual(plain(to), plain(from));
   }),
@@ -271,6 +332,8 @@ it.effect("it never writes over another storage, or one that is in use, and says
     // Someone copied the folder of this storage by hand.
     other.delete(PLACES);
     yield* copy(from, other, { isKnown: true });
+    yield* week;
+    yield* copy(from, other);
     assert.deepStrictEqual(plain(other), plain(from));
   }),
 );
