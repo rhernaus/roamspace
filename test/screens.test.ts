@@ -5,6 +5,8 @@
  */
 import { type ChildProcess, spawn, spawnSync } from "node:child_process";
 import * as fs from "node:fs";
+import * as http from "node:http";
+import type { AddressInfo } from "node:net";
 import * as os from "node:os";
 import * as path from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -493,6 +495,46 @@ describe.skipIf(!able)("a screen whose agent is away", { timeout: 300_000 }, () 
       await one.end();
     } finally {
       site.kill();
+    }
+  });
+
+  it("knows a user name from a code, and leaves out fields that are hidden or read-only", async () => {
+    // As on sso.redhat.com on 1 January 2027: one page with both steps, of which one is hidden.
+    const steps = `<!doctype html><meta charset=utf-8><title>Step one</title><style>form{width:450px}input{width:400px;height:36px}.off{visibility:hidden}</style>
+<form id=one><label for=username-verification>Red Hat login</label><input type=text id=username-verification name=username required><button>Next</button></form>
+<form id=two class=off><label for=username>Red Hat login</label><input type=text id=username name=username readonly><label for=password>Password</label><input type=password id=password name=password><button>Log in</button></form>
+<script>one.onsubmit = (event) => { event.preventDefault(); username.value = one.elements.username.value; one.className = "off"; two.className = ""; document.title = "Step two for " + username.value }</script>`;
+    const field = (title: string, input: string, label = "") => `<!doctype html><meta charset=utf-8><title>${title}</title><form><label for=it>${label}</label><input id=it ${input}><button>Go</button></form>`;
+    const pages: Record<string, string> = {
+      "/steps": steps,
+      "/otp": field("Page otp", "type=text name=otp", "Verification code"),
+      "/email-code": field("Page email-code", "type=text name=email_code"),
+      "/labelled": field("Page labelled", "type=text name=answer", "Verification code"),
+      "/one-time": field("Page one-time", "type=text name=username autocomplete=one-time-code"),
+    };
+    const site = http.createServer((asked, answer) => void answer.setHeader("content-type", "text/html").end(pages[asked.url!] ?? ""));
+    await new Promise<void>((resolve) => site.listen(0, "127.0.0.1", resolve));
+    try {
+      const origin = `http://127.0.0.1:${(site.address() as AddressInfo).port}`;
+      const one = agent("fields");
+      const screen = Number((await one.display()).slice(2));
+      const fill = (question: object) => JSON.parse(sh(`/opt/roamspace/lib/fill ask ${screen} <<'E'\n${JSON.stringify(question)}\nE`));
+      await one.use("open_url", { url: `${origin}/steps` });
+      await one.sees("Step one");
+      const page = fill({ op: "look" });
+      assert.deepStrictEqual(page.has, ["user"]);
+      assert.deepInclude(fill({ op: "fill", origin, document: page.document, values: { user: "robin" } }), { filled: ["user"], sent: true });
+      await one.sees("Step two for robin");
+      assert.deepStrictEqual(fill({ op: "look" }).has, ["password"]);
+      for (const name of ["otp", "email-code", "labelled", "one-time"]) {
+        await one.use("open_url", { url: `${origin}/${name}` });
+        await one.sees(`Page ${name}`);
+        assert.deepStrictEqual(fill({ op: "look" }).has, ["code"], name);
+      }
+      await one.end();
+    } finally {
+      site.closeAllConnections();
+      site.close();
     }
   });
 
