@@ -15,7 +15,7 @@ You run `roamspace` on a machine itself. Only `roamspace status` and `roamspace 
 | `roamspace update --all` | [Updates roamspace](updates.md) on all your machines, and with `--restart` the workspaces too. Without `--all`, only on this one | Any |
 | `roamspace create demo` | [Makes a workspace](guide.md#set-up-the-first-machine) | The one that will run it |
 | `roamspace connect demo` | [Gives it an address](guide.md#reach-a-workspace) for your devices | The one that has it |
-| `roamspace start demo` | Starts it, [gives it another T3 Code](updates.md#t3-code-in-a-workspace), [changes its settings](guide.md#docker-in-a-workspace), or [takes it back to an older save](guide.md#go-back-to-an-older-save) | The one that has it, or will run it |
+| `roamspace start demo` | Starts it, [gives it another T3 Code](updates.md#t3-code-in-a-workspace), [changes its settings](guide.md#docker-in-a-workspace), [gives it a folder for large files](guide.md#large-files-that-stay-on-one-machine), or [takes it back to an older save](guide.md#go-back-to-an-older-save) | The one that has it, or will run it |
 | `roamspace restart demo` | [Stops it and starts it again](updates.md#restart-while-an-agent-is-busy), or takes back a restart that waits, with `--cancel` | Any that reaches the one that has it |
 | `roamspace move demo my-server` | [Moves it](guide.md#add-a-machine-move-a-workspace) | Any that reaches both |
 | `roamspace release demo` | [Saves and stops it](guide.md#add-a-machine-move-a-workspace), so that any machine can start it | The one that has it |

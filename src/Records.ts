@@ -44,6 +44,8 @@ export const WorkspaceRecord = Schema.Struct({
   docker: Schema.optionalKey(Schema.Boolean),
   /** Gets KVM and the GPU of the machine where it runs, as far as that has them. */
   devices: Schema.optionalKey(Schema.Boolean),
+  /** Has a folder for large files that no save has. Which one that is, each machine knows by itself. */
+  local: Schema.optionalKey(Schema.Boolean),
   /** Such as `Europe/Amsterdam`. Without it, the container's own, which is UTC. */
   timeZone: Schema.optionalKey(plain(/^[A-Za-z][\w+-]*(?:\/[\w+-]+)*$/u)),
   /**

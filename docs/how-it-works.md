@@ -60,6 +60,8 @@ Each one is a btrfs subvolume of your user, with three folders:
 - **`/tmp`** is a folder of the machine. It is empty at each start, and in no save. Most caches are there. If the disk
   has less than 10 GB left, roamspace deletes what is old in `/tmp` and `/tmp/cache`: whole folders, and files of more than 1 MB, in which nothing was
   written for a day and that no program uses, the oldest first. The store of pnpm is in the home folder, because what `pnpm add -g` installs are links into it.
+- **`/state/local`**, with [`--local`](guide.md#large-files-that-stay-on-one-machine), is a folder of the machine too, mounted over an empty one in
+  `state`. So no snapshot has what is in it. The storage only says that the workspace has one. Each machine knows by itself which folder that is.
 - **The programs of roamspace and T3 Code**, and these docs, are in `/opt/roamspace`. That is a folder of the machine, which its workspaces
   share and can only read. So they work whatever an agent changed.
 - **What an update needs** depends on what changed:
@@ -412,7 +414,7 @@ Agents are root in the container, and nothing on your machine:
 - **Only files named with `--back` are written at home.** Files that can start programs or hold secrets, such as
   `.husky` or `.env`, must be named themselves. Git's own files never come back, and nothing does from a command that
   was cut off.
-- **Saves contain sign-ins and secrets:** every file but those in `/tmp`. That includes the sign-ins of agents and
+- **Saves contain sign-ins and secrets:** every file but those in `/tmp` and `/state/local`. That includes the sign-ins of agents and
   `gh`, T3 Code's keys, the workspace's Tailscale key, and what you typed on a card for a secret. They stay in old saves
   until [those are deleted](guide.md#delete-old-saves).
 - **Each container on a machine that lends opens one SSH port**, by default on the Tailscale address, for one key.
@@ -420,7 +422,7 @@ Agents are root in the container, and nothing on your machine:
 - **Agents are root in their container**, and can ask almost anything of the kernel. A bug in the kernel is easier to reach from
   there than from an ordinary container. That root has no rights outside, because workspaces only run with rootless Podman.
 - **The Docker helper is less locked down:** the same wide filter for system calls, no AppArmor profile, and the two capabilities that
-  map users. It is not privileged, and sees only the workspace's `/state`, `/tmp`, Docker's own files and the network. But a bug in the kernel is easier
+  map users. It is not privileged, and sees only the workspace's `/state`, `/state/local`, `/tmp`, Docker's own files and the network. But a bug in the kernel is easier
   to reach from there. Without Docker, with `--no-docker`, a workspace has no helper.
 - **With `--devices`**, agents reach KVM and the driver of the GPU in the machine's kernel, and so do bugs in those. The
   device that controls the monitors stays out, unless NVIDIA's description of its GPU includes it.

@@ -171,7 +171,7 @@ it.live("if the options of a container change, someone decides whether workspace
       NodeFS.writeFileSync(`${root}/${file}`, "");
       NodeFS.chmodSync(`${root}/${file}`, 0o666);
     }
-    const spec = { id: "one", name: "one", image: "own:1", directory: `${root}/disk`, tmp: `${root}/tmp`, docker: true, devices: true, timeZone: "Europe/Amsterdam" };
+    const spec = { id: "one", name: "one", image: "own:1", directory: `${root}/disk`, tmp: `${root}/tmp`, local: `${root}/large`, docker: true, devices: true, timeZone: "Europe/Amsterdam" };
     const runtime = NodePath.join(spec.directory, "state", ...T3.RUNTIME);
     let state = "";
     const ran = yield* use(

@@ -80,6 +80,8 @@ export class WorkspaceContents extends Context.Service<
      * btrfs does not tell.
      */
     readonly frees: (directories: ReadonlyArray<string>, asRoot?: ReadonlyArray<string>) => Effect.Effect<number | undefined>;
+    /** How many bytes are in a folder. Undefined if that takes too long to count, as with millions of files. */
+    readonly measure: (directory: string, asRoot?: ReadonlyArray<string>) => Effect.Effect<number | undefined>;
     /** Deletes a subvolume at once. False if it is none, or if this user may not do that. */
     readonly drop: (directory: string) => Effect.Effect<boolean>;
     /**
@@ -309,6 +311,14 @@ const make = Effect.gen(function* () {
       Effect.orElseSucceed(() => undefined),
     );
   };
+  const measure = (directory: string, asRoot: ReadonlyArray<string> = []) => {
+    const [command, ...args] = [...asRoot, "du", "-s", "--block-size=1", directory];
+    return runner.run({ command: command!, args, timeout: "20 seconds", group: true }).pipe(
+      // It also fails if a file goes away meanwhile, and then still says how much there is.
+      Effect.map(({ stdout }) => (/^\d+/u.test(stdout) ? parseInt(stdout, 10) : undefined)),
+      Effect.orElseSucceed(() => undefined),
+    );
+  };
   const sync = (directory: string) =>
     Effect.asVoid(run("Could not write the workspace to disk.", "sync", ["-f", directory]));
 
@@ -378,6 +388,7 @@ const make = Effect.gen(function* () {
     snapshot,
     mustBeWhole,
     frees,
+    measure,
     drop,
     forgetAddresses,
     separateHistory,

@@ -268,7 +268,7 @@ on and saves resume later. From older saves, you can [get a file back](#get-a-fi
 back](#go-back-to-an-older-save) to one. [Which of them stay](#delete-old-saves) is your choice.
 
 **Every file is saved and moves,** wherever it is in the workspace, also sign-ins. Only `/tmp` is not. Most caches are there, so
-downloads and builds can take longer after a restart.
+downloads and builds can take longer after a restart. For very large files, you can add [a folder that is in no save](#large-files-that-stay-on-one-machine).
 
 **To save it now,** such as after a large copy, run `roamspace save demo`. It waits until a save that has all work is done.
 
@@ -933,6 +933,7 @@ packages, change files in `/etc` and start services, as on a computer of their o
 | --- | --- |
 | **Every file**, wherever it is: packages, settings, databases, users | As it was |
 | **`/tmp`**, with most caches | Empty |
+| **`/state/local`**, if you [turned it on](#large-files-that-stay-on-one-machine) | As it was after a restart. It does not move along |
 | **An agent's own services**, with `systemctl --user enable` | Run again |
 | **`/state/startup.sh`**, for all else | Runs as root at each start |
 | **Other running programs** | Gone. An agent hears that when you go on with its thread |
@@ -981,6 +982,31 @@ again with `--docker`. The second container is [less locked down](how-it-works.m
 | **`crun`** | `sudo apt-get install crun` |
 | **`/dev/net/tun`** | `sudo modprobe tun`, and for after a restart `echo tun \| sudo tee /etc/modules-load.d/tun.conf` |
 | **User namespaces** without rights | Look if `sysctl kernel.unprivileged_userns_clone user.max_user_namespaces` shows a 0, and set that higher |
+
+## Large files that stay on one machine
+
+For video, renders or data that are too large for your saves. Give the workspace a folder of the machine:
+
+```sh
+roamspace start demo --local ~/demo-local     # it restarts. With --no-local, it is off again
+```
+
+Agents then have it at `/state/local`. `create` has the same option.
+
+| | `/state/local` |
+| --- | --- |
+| **After a restart or an update** | As it was |
+| **In saves** | No. Is the disk of this machine lost? Then these files are too |
+| **After a move** | It stays behind. The other machine has a folder of its own there, which is empty the first time. Back on this machine, the files are there again |
+| **Room** | Only on the disk of that folder, which can be another one than that of the workspaces, and needs no btrfs |
+| **With `roamspace delete`** | It asks about this folder apart. With `--yes`, the folder stays |
+
+- **Put there only what you can lose or make again.** Code and notes go in `/state/workspaces`, as always.
+- **How large is it?** `roamspace status` says that, and so do `release` and `move` before they begin.
+- **On another machine,** the folder is beside the workspaces, in `~/.roamspace/workspaces/demo/local`. For another place, run
+  `roamspace start demo --local <folder>` there too.
+- **Another folder** with the same command does not take the files along. Move them yourself.
+- **Only you can turn it on,** on the machine. Agents can do anything with what is in that folder, so choose one with nothing else in it.
 
 ## GPU and virtual machines
 

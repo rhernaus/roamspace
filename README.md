@@ -241,6 +241,7 @@ Is the folder on `my-server` itself? Then leave out `ssh my-server` and the quot
   too](docs/guide.md#other-agents-and-accounts).
 - **Tools:** the basics, such as a C compiler, Python, Node, `git`, `gh`, `glab` and Chrome. Agents are root in it, install
   what your project needs, and [every file stays](docs/guide.md#what-agents-can-change), as on any computer.
+- **Very large files:** with `--local`, it gets [a folder of its machine](docs/guide.md#large-files-that-stay-on-one-machine) that is in no save.
 - **GPU and Android emulators:** with `--devices`, it can use [the GPU and KVM](docs/guide.md#gpu-and-virtual-machines) of
   its machine.
 

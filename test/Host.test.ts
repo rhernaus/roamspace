@@ -33,7 +33,7 @@ const makeWorld = Effect.gen(function* () {
   const directory = yield* fs.makeTempDirectoryScoped();
   const objects = new Map<string, WorkspaceRecords.StoredRecord>();
   const snapshots = new Map<string, { workspace: string; work: string; whole?: boolean; note?: string | undefined }>();
-  const containers = new Map<string, { directory: string; status: "running" | "paused"; devices?: boolean | undefined; timeZone?: string | undefined; t3?: string }>();
+  const containers = new Map<string, { directory: string; status: "running" | "paused"; devices?: boolean | undefined; local?: string | undefined; timeZone?: string | undefined; t3?: string }>();
   let backups = 0;
   let messageDuringStop = false;
   let size = 1;
@@ -207,7 +207,7 @@ const makeWorld = Effect.gen(function* () {
               if ((yield* readWork(spec.directory)).includes("broken"))
                 return yield* Effect.fail(new WorkspaceContainers.ContainerError({ operation: "start the workspace", detail: "it is broken" }));
               yield* Effect.orDie(fs.makeDirectory(path.join(spec.directory, "state/t3"), { recursive: true }));
-              containers.set(spec.id, { directory: spec.directory, status: "running", devices: spec.devices, timeZone: spec.timeZone, t3: spec.image });
+              containers.set(spec.id, { directory: spec.directory, status: "running", devices: spec.devices, local: spec.local, timeZone: spec.timeZone, t3: spec.image });
             }),
           ),
         hasT3Of: ({ id }, image) => engine(Effect.sync(() => containers.get(id)?.t3 === image)),
@@ -237,6 +237,7 @@ const makeWorld = Effect.gen(function* () {
             Effect.sync(() => {
               // It writes on that disk, and uses the network of that container.
               assert.strictEqual(containers.get(spec.id)?.directory, spec.directory);
+              assert.strictEqual(containers.get(spec.id)?.local, spec.local);
               volumes.add(spec.id);
               const isNew = !docker.has(spec.id);
               docker.add(spec.id);
@@ -410,6 +411,7 @@ const makeWorld = Effect.gen(function* () {
             cannot === "see a subvolume" ? Effect.fail(new WorkspaceContents.WorkspaceContentsError({ detail: "A save would miss it." })) : Effect.void,
           ),
         frees: (directories) => Effect.succeed(directories.length),
+        measure: () => Effect.succeed(size),
         drop: (directory) =>
           Effect.suspend(() =>
             subvolumes.has(directory)
@@ -495,6 +497,7 @@ const makeWorld = Effect.gen(function* () {
       busy: use((host) => host.busy(NAME)),
       busyForT3: use((host) => host.busy(NAME, { onlyT3: true })),
       docker: use((host) => host.docker(NAME)),
+      localFolder: use((host) => host.localFolder(NAME)),
       status: use((host) => host.status(NAME)),
       one: (name = NAME) => use((host) => host.one(name)),
       all: use((host) => host.all),
@@ -2545,6 +2548,63 @@ it.effect("the choice for devices moves along, and changing it restarts the work
     assert.isUndefined(world.objects.get(NAME)!.record.devices);
     assert.deepEqual(yield* given, [false]);
     assert.strictEqual(yield* b.work, "one\n");
+  }).pipe(Effect.scoped, provide),
+);
+
+it.effect("a folder for large files stays on its machine, and another machine has an empty one", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const world = yield* makeWorld;
+    const [a, b] = [world.machine("a"), world.machine("b")];
+    const other = yield* fs.makeTempDirectoryScoped();
+    const [first, second] = [`${other}/first`, `${other}/second`];
+    const epoch = () => world.objects.get(NAME)!.record.epoch;
+    const given = (on: typeof a) => Effect.map(on.running, (all) => all.map(({ local }) => local));
+
+    // Nothing of roamspace itself, and nothing that has it in it. Then there is no workspace yet.
+    for (const folder of [a.disk, `${a.disk}/..`, `${a.disk}/${NAME}`])
+      assert.include((yield* Effect.flip(a.start({ create: { image, local: folder } }))).message, "has the files of roamspace itself in it");
+    assert.isUndefined(world.objects.get(NAME));
+
+    yield* a.start({ create: { image, local: first } });
+    assert.deepStrictEqual([yield* given(a), yield* a.localFolder], [[first], first]);
+    assert.strictEqual(yield* a.docker, "starting");
+    yield* fs.writeFileString(`${first}/render`, "hours of work");
+    yield* a.write("one");
+    // The storage only says that there is one.
+    assert.notInclude(JSON.stringify(world.objects.get(NAME)!.record), other);
+    yield* a.release;
+
+    yield* b.start();
+    const [there] = yield* given(b);
+    assert.strictEqual(there, `${b.disk}/${NAME}/local`);
+    assert.deepStrictEqual(yield* fs.readDirectory(there!), []);
+    yield* b.release;
+    assert.strictEqual(yield* a.localFolder, first, "it is still here");
+    yield* a.start();
+    assert.deepStrictEqual(yield* given(a), [first]);
+    assert.strictEqual(yield* fs.readFileString(`${first}/render`), "hours of work");
+
+    const before = epoch();
+    yield* a.start({ local: first });
+    assert.strictEqual(epoch(), before, "it has that one already");
+    yield* a.start({ local: second });
+    assert.deepStrictEqual([epoch(), yield* given(a)], [before + 1, [second]]);
+    // Its disk is not there. The workspace goes on, and does not get an empty one in its place.
+    yield* fs.remove(second, { recursive: true });
+    assert.include((yield* Effect.flip(a.start({ restart: true }))).message, `is gone: ${second}. Is it on a disk that is not mounted?`);
+    assert.deepStrictEqual([epoch(), yield* given(a), yield* fs.exists(second)], [before + 1, [second], false]);
+    yield* a.start({ local: first });
+    // The supervisor starts it the same way.
+    world.containers.clear();
+    yield* a.supervise;
+    assert.deepStrictEqual(yield* given(a), [first]);
+
+    yield* a.start({ local: false });
+    assert.deepStrictEqual([yield* given(a), yield* a.localFolder, world.objects.get(NAME)!.record.local], [[undefined], undefined, undefined]);
+    yield* a.start({ local: first });
+    yield* a.remove();
+    assert.strictEqual(yield* fs.readFileString(`${first}/render`), "hours of work", "only its owner deletes that");
   }).pipe(Effect.scoped, provide),
 );
 
