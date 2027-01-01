@@ -131,6 +131,15 @@ roamspace connect work --for you@example.com
 Agents can test desktop apps and use websites without getting in each other's way. Claude Code, Codex and OpenCode
 have the tools for it. You watch in T3 Code, beside the chat, and take control when you want, such as to sign in somewhere.
 
+![The main screen is a page with the screens of all agents in the workspace demo, live. You press Screen 2, and it opens in full.](docs/images/feature-watch.svg)
+
+**To watch all agents at once,** open the main screen of the workspace. Press a screen there to open it.
+
+```sh
+# Shows the address of the main screen. Whoever has it can open all screens
+roamspace screens demo
+```
+
 [Watch a screen, and what agents can do there](docs/guide.md#screens-for-agents)
 
 ### Use Docker in each workspace
