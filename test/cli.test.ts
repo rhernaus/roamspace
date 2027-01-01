@@ -1267,6 +1267,10 @@ it.live("a move says each step, also those on the other machine", () =>
     put("fails", "server start");
     assert.include(yield* run(["move", "demo", "server"]), "refused: server answered: No, because.");
     assert.deepStrictEqual(what().slice(-3), ["home: release", "server: start demo", "home: start"]);
+
+    NodeFS.rmSync(at("fails"));
+    Object.assign(stand.host!, { localFolder: () => Effect.succeed("/large"), measure: () => Effect.succeed(190e9) });
+    assert.match(yield* run(["move", "demo", "server"]), /\n\/state\/local stays on this machine, and is in no save: 190\.0 GB in \/large\..*\n✓ Saved\./u);
   }),
 );
 
