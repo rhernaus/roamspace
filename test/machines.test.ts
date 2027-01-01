@@ -50,6 +50,9 @@ it("in a workspace, status says the same of each machine, also of its own, and n
   assert.include(wrong, "\nNothing was heard of office for 40 minutes. Is it on?\nSecond copy: 3 days old. home: It could not make a newer one. `roamspace status` there says why.\n✗ Not all is well. Look above at: demo, office, the second copy.");
   assert.notInclude(wrong, "/mnt");
 
+  const large = look({ home: said(), office: said() }, { workspaces: [workspace("demo", "home", {}, { local: true })] });
+  assert.match(large, /\n {2}last save: .*\n {2}in no save: \/state\/local on home\. `roamspace status` there says how large it is\n✓ All is well\.$/u);
+
   const older = look({ home: said() });
   assert.include(older, "\nNo problem was found, but not all is known.\n  office can have a problem that only shows with `roamspace status` there.");
   assert.include(look({ home: said(), office: said({ version: "0.9.0" }) }), "\nVersions of roamspace: 1.0.0 on home; 0.9.0 on office\n✓ All is well.");

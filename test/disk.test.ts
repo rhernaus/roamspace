@@ -371,7 +371,7 @@ describe.skipIf(IMAGE === undefined || DISK === undefined || RESTIC === undefine
   it("has a folder for large files that stays on the machine, and is in no save", { timeout: 900_000 }, async () => {
     const folder = path.join(root, "large");
     await a!.use((host) => host.start({ name: "large", create: { image, local: folder } }));
-    assert.strictEqual(a!.inside("large", "cd /state/local && echo mine > mine && sudo sh -c 'mkdir -m 700 roots && echo theirs > roots/file' && stat -c %U mine roots/file && findmnt -no TARGET /state/local"), "t3\nroot\n/state/local");
+    assert.strictEqual(a!.inside("large", "cd /state/local && echo mine > mine && sudo sh -c 'mkdir -m 700 roots && echo theirs > roots/file' && sudo stat -c %U mine roots/file && findmnt -no TARGET /state/local"), "t3\nroot\n/state/local");
     assert.strictEqual(fs.readFileSync(path.join(folder, "mine"), "utf8"), "mine\n");
     // Docker gets the same one, and not the empty place on the disk.
     assert.strictEqual(await a!.docker("large"), "ready");

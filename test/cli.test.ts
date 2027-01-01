@@ -603,6 +603,10 @@ it.live("status says how large the folder is that no save has", () =>
     }));
     program("bin/podman", `[ "$1" != unshare ] || { shift; exec "$@"; }`);
     assert.match(yield* run(["list", "demo"]), new RegExp(`\\n  in no save: /state/local, with [\\d.]+ kB in ${at("large")} on this machine`, "u"));
+    // From a machine that never had it.
+    NodeFS.rmSync(at("home/workspaces/demo"), { recursive: true });
+    const records = { demo: { ...RECORD, machine: "other", local: true } };
+    assert.include(yield* run(["list", "demo"], { records }), "\n  in no save: /state/local on other. `roamspace status` there says how large it is");
   }),
 );
 

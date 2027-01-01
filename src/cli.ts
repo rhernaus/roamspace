@@ -32,7 +32,7 @@ import { UpdateError, updateOthers } from "./updates.ts";
 import { LOCAL } from "./Containers.ts";
 import type { WorkspaceHost, WorkspaceStatus } from "./Host.ts";
 import { describeImage, imageForT3 } from "./image.ts";
-import { type AllSaid, clockTime, hear, isGone, lastSave, noNews, SAYS, whereIs, withoutCopy } from "./machines.ts";
+import { type AllSaid, clockTime, hear, isGone, lastSave, noNews, notSaved, SAYS, whereIs, withoutCopy } from "./machines.ts";
 import { OWN, SILENT_MS, whyNot } from "./pool.ts";
 import { CLOUDS } from "./providers.ts";
 import { problemOfRental, type Rental } from "./Rentals.ts";
@@ -1083,7 +1083,7 @@ const listCommand = Command.make("list", {
               ...wrong.flatMap(({ detail }) => (detail === undefined ? [] : [`  problem: ${detail}`])),
               ...(waits === undefined ? [] : [`  ${waits.here}`]),
               ...(isTakenBack ? [`  ${TAKEN_BACK} To restart it: roamspace restart ${name} --wait`] : []),
-              ...(large === undefined ? [] : [`  in no save: ${LOCAL}, with ${large.size} in ${large.folder} on this machine`]),
+              ...(large === undefined ? notSaved(workspace) : [`  in no save: ${LOCAL}, with ${large.size} in ${large.folder} on this machine`]),
               ...kept.map((directory) => `  unsaved work: ${directory}`),
               ...others.lines,
               ...old.map((directory) => `  old copy, with all its work in the saves: ${directory}`),

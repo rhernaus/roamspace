@@ -7,6 +7,7 @@ import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 
 import packageJson from "../package.json" with { type: "json" };
+import { LOCAL } from "./Containers.ts";
 import { type CopyState, wrongWithCopy } from "./copying.ts";
 import type { WorkspaceStatus } from "./Host.ts";
 import { describeImage } from "./image.ts";
@@ -106,6 +107,9 @@ export const clockTime = (at: number) =>
   });
 type Stored = WorkspaceStatus["record"];
 export const isGone = (record: Stored): record is null => record === null || record?.state === "deleted" || record?.state === "deleting";
+/** Of a folder that no save has, for whoever is not on its machine. How large it is, only that one can tell. */
+export const notSaved = ({ record }: Pick<WorkspaceStatus, "record">) =>
+  record?.local === true && !isGone(record) ? [`  in no save: ${LOCAL} on ${record.machine}. \`roamspace status\` there says how large it is`] : [];
 export const lastSave = (record: Stored) => (record?.savedAt ? `work until ${clockTime(Date.parse(record.savedAt))}` : "never");
 
 /** Without agents at work, there is one every half hour, and a save itself takes some minutes at most. */
@@ -264,7 +268,7 @@ export const overview = ({ workspaces, copies, lenders, ...input }: {
   const lines = seen.flatMap((one) => {
     const { lines, isUnwell } = heard.of(one);
     if (isUnwell || !one.record || one.record.state === "deleting") unwell.add(one.name);
-    return [`${one.name}: ${one.record === undefined ? "its record cannot be read" : whereIs(one)}`, ...(isGone(one.record) || !one.record ? [] : [`  last save: ${lastSave(one.record)}`]), ...lines];
+    return [`${one.name}: ${one.record === undefined ? "its record cannot be read" : whereIs(one)}`, ...(isGone(one.record) || !one.record ? [] : [`  last save: ${lastSave(one.record)}`]), ...notSaved(one), ...lines];
   });
   for (const { about, line } of heard.others) {
     lines.push(line);
