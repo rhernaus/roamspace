@@ -7,10 +7,12 @@ name=${0##*/} real=/usr/bin/${0##*/}
 [ -d "${AWAY_ASKS:-/run/away}" ] || exec "$real" "$@"
 # The service of the screens ends the browsers of agents with it, also one that runs since before an update.
 [[ $({ tr '\0' ' ' < "/proc/$PPID/cmdline"; } 2> /dev/null) != */bin/screens\ serve* ]] || exec "$real" "$@"
-signal=TERM words=() given=() all='' count='' show='' wait='' next=''
+signal=TERM words=() given=() rest=() all='' count='' show='' wait='' next=''
 # Short options can be in one word, such as -ef. These have no value.
 if [ "$name" = pkill ]; then flags='[AcefiLnovx]'; else flags='[egIqrvw]'; fi
 for word; do
+  # From here on, there are only names.
+  if [ ${#rest[@]} -gt 0 ] || [ "$word" = -- ]; then rest+=("$word"); continue; fi
   [[ ! $word =~ ^-[0-9]+${flags}+$ ]] || { given+=("${word%%[!-0-9]*}"); word=-${word##*[0-9]}; }
   if [[ $word =~ ^-${flags}{2,}$ ]] && ! kill -l "${word#-}" > /dev/null 2>&1; then
     for ((i = 1; i < ${#word}; i++)); do given+=("-${word:i:1}"); done
@@ -39,8 +41,8 @@ if [ -n "$all" ]; then
   exec "$real" "${words[@]}"
 fi
 # With signal 0, they only say what fits. With -A, pkill leaves out this script, which has the name in it too. Of killall, the last signal counts.
-if [ "$name" = pkill ]; then said=$("$real" -0 -e -A "${words[@]}"); code=$?; found=$(sed -n 's/^.* killed (pid \([0-9]*\))$/\1/p' <<< "$said")
-else said=$("$real" -v "${words[@]}" -s 0 2>&1); code=$?; found=$(sed -n 's/^Killed .*(\([0-9]*\)) with signal 0$/\1/p' <<< "$said"); fi
+if [ "$name" = pkill ]; then said=$("$real" -0 -e -A "${words[@]}" "${rest[@]}"); code=$?; found=$(sed -n 's/^.* killed (pid \([0-9]*\))$/\1/p' <<< "$said")
+else said=$("$real" -v "${words[@]}" -s 0 "${rest[@]}" 2>&1); code=$?; found=$(sed -n 's/^Killed .*(\([0-9]*\)) with signal 0$/\1/p' <<< "$said"); fi
 if [ -z "$found" ]; then
   # A mistake in the command, or nothing that fits.
   [ "$name" = pkill ] || [ -z "$said" ] || echo "$said" >&2

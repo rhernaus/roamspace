@@ -135,7 +135,7 @@ it("is the ordinary one where there are no other agents, as on a machine that le
 
 it("stops nothing of others, however a signal is written", async () => {
   const other = await start("two");
-  for (const args of [["-9q"], ["-s9"], ["-sKILL"], ["-KILL"], ["-s", "KILL"], ["-9", "-q"]]) {
+  for (const args of [["--"], ["-9", "--"], ["-9q"], ["-s9"], ["-sKILL"], ["-KILL"], ["-s", "KILL"], ["-9", "-q"]]) {
     run("one", "killall", ...args, name);
     assert.isTrue(isThere(other), args.join(" "));
   }
@@ -168,6 +168,8 @@ it("takes the options of the real ones", async () => {
     ["killall", ["-s9", name], "SIGKILL"],
     ["killall", ["-9q", name], "SIGKILL"],
     ["killall", ["-qw", name], "SIGTERM"],
+    ["killall", ["-9", "--", name], "SIGKILL"],
+    ["pkill", ["-INT", "-f", "--", `${name} 300`], "SIGINT"],
     ["killall", ["-9", "-q", name], "SIGKILL"],
     ["killall", ["-w", name], "SIGTERM"],
   ] as const) {
