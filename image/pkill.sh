@@ -1,0 +1,82 @@
+#!/bin/bash
+# pkill and killall. All agents of a workspace are the same user, so a name such as `node` also fits programs of other agents, of
+# T3 Code and of roamspace. This stops what the thread that asks started, and says what it left alone. Only against mistakes: an
+# agent can use `kill`, or --all.
+name=${0##*/} real=/usr/bin/${0##*/} signal=TERM words=() all='' count='' show='' wait='' next=''
+for word; do
+  if [ -n "$next" ]; then signal=$word next=''; continue; fi
+  case $word in
+    --all) all=1 ;;
+    --signal) next=1 ;;
+    --signal=*) signal=${word#*=} ;;
+    # These only show something, or ask about each one.
+    -l | --list | -V | --version | -h | -\? | --help | -i | --interactive) [ "$name" = pkill ] && [ "$word" = -i ] && words+=("$word") || exec "$real" "$@" ;;
+    -s) if [ "$name" = killall ]; then next=1; else words+=("$word"); fi ;;
+    -c | --count) [ "$name" = pkill ] && count=1 || words+=("$word") ;;
+    -e | --echo) [ "$name" = pkill ] && show=1 || words+=("$word") ;;
+    -w | --wait) [ "$name" = killall ] && wait=1 || words+=("$word") ;;
+    # Such as -9 and -KILL. Of pkill, -P and others are no signals.
+    -[0-9A-Z]*) if kill -l "${word#-}" > /dev/null 2>&1; then signal=${word#-}; else words+=("$word"); fi ;;
+    *) words+=("$word") ;;
+  esac
+done
+if [ -n "$all" ]; then
+  words=(); for word; do [ "$word" = --all ] || words+=("$word"); done
+  exec "$real" "${words[@]}"
+fi
+# With signal 0, they only say what fits.
+if [ "$name" = pkill ]; then said=$("$real" -0 -e "${words[@]}"); code=$?; found=$(sed -n 's/^.* killed (pid \([0-9]*\))$/\1/p' <<< "$said")
+else said=$("$real" -0 -v "${words[@]}" 2>&1); code=$?; found=$(sed -n 's/^Killed .*(\([0-9]*\)) with signal 0$/\1/p' <<< "$said"); fi
+if [ -z "$found" ]; then
+  # A mistake in the command, or nothing that fits.
+  [ "$name" = pkill ] || [ -z "$said" ] || echo "$said" >&2
+  [ -z "$count" ] || echo 0
+  exit "$code"
+fi
+
+parent() { local stat; read -r stat < "/proc/$1/stat" && stat=${stat##*) } && stat=${stat#* } && echo "${stat%% *}"; } 2> /dev/null
+declare -A own
+for ((pid = $$; pid > 1; pid = $(parent "$pid" || echo 0))); do own[$pid]=1; done
+# Whose it is. Nothing if it may stop.
+whose() {
+  local pid=$1 thread unit command
+  # The tools of an agent for its screen. Without them, it has to begin anew.
+  [[ $(tr '\0' ' ' < "/proc/$pid/cmdline" 2> /dev/null) != */bin/screens\ * ]] || { echo "roamspace"; return; }
+  thread=$(tr '\0' '\n' < "/proc/$pid/environ" 2> /dev/null | sed -n 's/^T3CODE_THREAD_ID=//p' | head -n 1)
+  if [ -n "$thread" ]; then [ "$thread" = "${T3CODE_THREAD_ID:-}" ] || echo "another thread"; return; fi
+  for (( ; pid > 0; pid = $(parent "$pid" || echo 0))); do
+    command=$(tr '\0' ' ' < "/proc/$pid/cmdline" 2> /dev/null)
+    case $command in
+      *"/t3 serve --host 127.0.0.1 --port 3773"*) echo "T3 Code"; return ;;
+      *"/opt/roamspace/bin/away"*) ;; # of an agent, or its job
+      "/usr/lib/systemd/systemd --user"*) break ;;
+      # The first one has everything below it that lost its parent.
+      *"/opt/roamspace/"*) [ "$pid" = 1 ] && [ "$1" != 1 ] || { echo "roamspace"; return; } ;;
+    esac
+  done
+  unit=$(sed -n 's|^0::.*/\([^/]*\.service\)$|\1|p' "/proc/$1/cgroup" 2> /dev/null)
+  [ -z "$unit" ] || echo "the service $unit"
+}
+stop=() left=()
+for pid in $found; do
+  # Not what runs this command, which has the name in it with -f. Nobody means that.
+  [ -e "/proc/$pid" ] && [ -z "${own[$pid]:-}" ] || continue
+  who=$(whose "$pid")
+  if [ -z "$who" ]; then stop+=("$pid"); else left+=("$(cat "/proc/$pid/comm" 2> /dev/null) ($pid) of $who"); fi
+done
+done=0
+for pid in "${stop[@]}"; do
+  what=$(cat "/proc/$pid/comm" 2> /dev/null)
+  if kill -s "$signal" "$pid"; then
+    done=$((done + 1))
+    [ -z "$show" ] || echo "$what killed (pid $pid)"
+  fi
+done
+[ -z "$count" ] || echo "$done"
+if [ ${#left[@]} -gt 0 ]; then
+  { printf '%s left these alone: ' "$name"; printf '%s, ' "${left[@]:0:5}" | sed 's/, $//'; [ ${#left[@]} -le 5 ] || printf ', and %s more' $((${#left[@]} - 5)); echo; } >&2
+  echo "It only stops what this thread started. A service stops with \`systemctl --user stop <name>\`. To stop the rest too, which can end the work of other agents, ask the user first, and then add --all." >&2
+fi
+# One that ended, and that the program above it did not ask about yet, is gone.
+while [ -n "$wait" ]; do wait=''; for pid in "${stop[@]}"; do ! grep -qE '^State:\s+[^ZX]' "/proc/$pid/status" 2> /dev/null || wait=1; done; [ -z "$wait" ] || sleep 0.1; done
+[ "$done" -gt 0 ]

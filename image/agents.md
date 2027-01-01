@@ -7,8 +7,8 @@ without asking. It can continue on another machine between turns.
   full disk, old files in `/tmp` go too. Put large things that you can make again in `/tmp/cache`: all else is in each
   save. Projects go in `/state/workspaces`.
 - **Is `/state/local` a mount** (`findmnt`)? It is for large files, and stays after a restart. But **no save has it**, and it never moves.
-- **Do not break the workspace:** T3 Code itself runs here, on port 3773. Stop only what you
-  started, and never by name, such as `pkill node`. Port or Compose project name in use? Take another. Leave `/state/t3` alone.
+- **Do not break the workspace:** T3 Code itself runs on port 3773. Stop only what you
+  started. `pkill` spares what others run. Before `--all`, **ask the user**. Port or Compose name in use? Take another. Leave `/state/t3` alone.
 - **Deleted or broken by accident?** Saves have it: `workspace-restore --help`. Before a risk that Git does not cover, such
   as a database upgrade, run `workspace-save --note "before the upgrade"`.
 - **Something missing,** such as Go, a `-dev` package or a database? Install it:
