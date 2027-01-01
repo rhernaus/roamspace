@@ -77,7 +77,11 @@ roamspace setup --storage bucket.json
 3. [Make a new second copy](guide.md#a-second-copy).
 
 **Did someone else change your bucket?** Then also saved logins, budgets or the record of a workspace can be wrong in the copy. In `older/` in the copy are those files as they were, in a folder for each day of the
-last week. Before you use the copy, put the ones from before the change back in their place, such as `older/2027-01-05/secrets.json` to `secrets.json`.
+last week. Before you use the copy:
+
+1. Put the ones from before the change back in their place, such as `older/2027-01-05/secrets.json` to `secrets.json`.
+2. In each folder `saves-…/index/` of the copy, delete the files that came since the change. One bad file there makes all saves of a workspace unreadable. Those from before the change are
+   still there, and are enough for the saves from before it.
 
 **The copy is older than your work.** A workspace on another machine goes on and saves again. One that you created, moved or restarted
 after the copy cannot: it stops, or says that its record is gone. Its files stay on its machine, and `roamspace list` there shows where.
