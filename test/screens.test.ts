@@ -531,6 +531,10 @@ describe.skipIf(!able)("a screen whose agent is away", { timeout: 300_000 }, () 
   });
 
   it("gives the browser with the sign-ins to an agent that needs it, unless the user is busy there", async () => {
+    // An earlier test can have left one open, which still writes there. It and its helpers hold this lock until they end.
+    const [, left] = read("cache/roamspace/browser").trim().split(" ");
+    if (left !== undefined && runs(left)) process.kill(Number(left), "SIGINT");
+    sh(`flock --timeout 240 ${file("cache/roamspace/browser")} true`);
     fs.rmSync(file("browser"), { recursive: true, force: true });
     const site = spawn("node", ["-e", `require("http").createServer((asked, answer) => { const who = new URL(asked.url, "http://x").searchParams.get("who"); if (who) answer.setHeader("set-cookie", "who=" + who + "; Max-Age=99999"); answer.setHeader("content-type", "text/html"); answer.end("<title>Knows " + (asked.headers.cookie || "nobody") + "</title>"); }).listen(0, "127.0.0.1", function () { console.log(this.address().port) })`], { stdio: ["ignore", "pipe", "inherit"] });
     try {
