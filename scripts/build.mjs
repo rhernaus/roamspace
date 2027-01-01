@@ -12,6 +12,8 @@ await build({
   platform: "node",
   target: "node26",
   format: "cjs",
+  // See `program` in src/threads.ts.
+  define: { "import.meta.filename": "undefined" },
   loader: { ".sh": "text", ".md": "text", ".py": "text", ".html": "text", ".desktop": "text", ".list": "text" },
   plugins: [
     {

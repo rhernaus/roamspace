@@ -277,7 +277,7 @@ const signIn = async (args) => {
   const isWhole = save === undefined ? change !== undefined && !site && !approve && !account && Object.keys(files).length > 0 : change === undefined && site && files.password;
   if (list || positionals.length > 0 || !isWhole) throw new Failure(USAGE);
   const login = Object.fromEntries(Object.entries(files).map(([field, file]) => [field, fs.readFileSync(file, "utf8").replace(/[\r\n]+$/u, "")]).filter(([, value]) => value !== ""));
-  const { text: said } = await ask({ ask: save === undefined ? "secret-change" : "secret-add", secret: name, login: { ...login, ...(account && { account }) }, ...(site && { site }), ...(approve && { approve }) }, "Still busy.");
+  const { text: said } = await ask({ ask: save === undefined ? "secret-change" : "secret-add", secret: name, login: { ...login, ...(account && { account }) }, ...(site && { site }), ...(approve && { approve }), ...(thread && { thread }) }, "Still busy.");
   for (const file of Object.values(files)) fs.rmSync(file, { force: true });
   console.log(said);
 };
@@ -325,7 +325,8 @@ const secret = async (args) => {
     const name = save ?? change;
     if (!/^[a-z0-9](?:[a-z0-9-]{0,38}[a-z0-9])?$/u.test(name)) throw new Failure("Use 1 to 40 lowercase letters, digits and dashes for the name.");
     if (env !== undefined && !/^[A-Za-z_][A-Za-z0-9_]{0,99}$/u.test(env)) throw new Failure(`${env} is not the name of a variable. Use one such as STRIPE_API_KEY.`);
-    const { text: said } = await ask({ ask: save === undefined ? "secret-change" : "secret-add", secret: name, value: fs.readFileSync(value, "utf8").trim(), ...(env && { env }), ...(file && { file }) }, "Still busy.");
+    const thread = process.env.T3CODE_THREAD_ID;
+    const { text: said } = await ask({ ask: save === undefined ? "secret-change" : "secret-add", ...(thread && { thread }), secret: name, value: fs.readFileSync(value, "utf8").trim(), ...(env && { env }), ...(file && { file }) }, "Still busy.");
     fs.rmSync(value, { force: true });
     return console.log(said);
   }

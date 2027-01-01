@@ -7,7 +7,7 @@ import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 
-import { type Approvals, howToAsk, isApproved } from "./approvals.ts";
+import { type Approval, type Approvals, howToAsk, isApproved } from "./approvals.ts";
 import type { Answer, Ask } from "./asks.ts";
 import { isFor, makePasskey, signWith, wishFrom } from "./passkeys.ts";
 import { codeAt, codeSecretFrom, fits, isLogin, type Login, seal, type Secret, type Secrets, SecretsError, siteFrom } from "./secrets.ts";
@@ -197,12 +197,23 @@ export const answerSignIn = Effect.fn("signIns.answerSignIn")(
     const { secret } = question;
     const known = mine.find((one) => one.name === secret);
     if (question.ask === "secret-change" && secret !== undefined && known === undefined) return yield* refuse(`The user saved no ${secret} for this workspace. See \`workspace-secret --list\`.`);
+    // Agents there would go on with what an agent here put in its place.
+    const others = question.ask === "secret-change" ? (known?.for ?? []).filter((whose) => whose.workspace !== workspace).map((whose) => whose.name) : [];
+    let change: Approval | undefined;
+    if (others.length > 0) {
+      const { thread } = question;
+      if (thread === undefined) return yield* refuse(`${secret} is also for ${listed(others)}. So the user has to approve a change, and that only works in a thread of T3 Code. They can also run on a machine: roamspace secret change ${secret}`);
+      const chat = ports.approvals.waits(name, thread) ? yield* ports.chat(name, thread) : [];
+      change = ports.approvals.ask({ workspace: name, thread, what: `a change of ${secret}, also for ${listed(others)}`, short: secret! }, yield* Clock.currentTimeMillis);
+      if (!isApproved(chat, change)) return yield* refuse(`${secret} is also for ${listed(others)}, and nothing is changed yet. ${howToAsk(change, "Say what changes")}`);
+    }
     if (question.value !== undefined || question.env !== undefined) {
       const { env, value } = question;
       if (secret === undefined || value === undefined || value === "") return yield* refuse("There is no value, so nothing is saved.");
       if (known !== undefined && question.ask === "secret-change") {
         if (isLogin(known)) return yield* refuse(`${secret} is a login for a website. See \`workspace-sign-in --help\`.`);
         yield* secrets.change(secret, (one) => (isLogin(one) ? one : { ...one, value }));
+        if (change !== undefined) ports.approvals.use(change);
         return yield* reply({ state: "done", text: `${secret} is changed.` });
       }
       if (env === undefined) return yield* refuse("Name the variable that the command wants it in, such as --env STRIPE_API_KEY.");
@@ -223,6 +234,7 @@ export const answerSignIn = Effect.fn("signIns.answerSignIn")(
     if (question.ask === "secret-change") {
       if (known !== undefined && !isLogin(known)) return yield* refuse(`${secret} is for commands. See \`workspace-secret --help\`.`);
       yield* secrets.change(secret, (one) => (isLogin(one) ? { ...one, ...given } : one));
+      if (change !== undefined) ports.approvals.use(change);
       return yield* reply({ state: "done", text: `${secret} is changed.` });
     }
     const site = siteFrom(question.site ?? "");

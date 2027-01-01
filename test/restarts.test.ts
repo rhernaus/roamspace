@@ -83,7 +83,8 @@ const service = Effect.gen(function* () {
     runs: () => Effect.succeed({ busy: 1, total: 1 }),
     save: () => Effect.succeed({ id: "a".repeat(64), at: 0 }),
     shareImage: () => Effect.succeed("nothing to do"),
-    prepare: () => Effect.sync(() => void did.push("prepare")),
+    mustBeChosen: () => Effect.void,
+    prepareFor: () => Effect.sync(() => void did.push("prepare")),
     canRestartT3: () => Effect.sync(() => now.isNew),
     busy: (_name: string, how?: object) => Effect.sync(() => (now.hows.push(how), now.busy === null ? null : { text: now.busy, brief: now.brief })),
     start: (input: object) =>

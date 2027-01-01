@@ -20,10 +20,10 @@ roamspace itself runs [on your first machine](guide.md#your-own-storage), or one
 | **Saves**, made with [restic](https://restic.net) | Yes, on your machine, with the save key |
 | **Workspace images**, the last three, of about 1.6 GB each | Yes, in the same way |
 | **The last commands and answers** of a `roamspace relay` session | Yes, with a secret of that session |
-| **Who runs which workspace** | No |
+| **Who runs which workspace**, and from which image | No. But nobody can [choose another image](#security) there |
 | **Budgets**, and what agents rented | No |
 | **Which old saves to keep** | No |
-| **Machines that lend**, how busy they are and who uses them | No |
+| **Machines that lend**, how busy they are, who uses them and how to reach them | Yes, with a key made from the save key |
 | **What each machine says of itself**: its version, which workspaces or extra machines have a problem, what restarts soon, and how many threads hold that up | No |
 | **Which version all machines have to get**, once you asked for an update | No |
 | **Where messages for your phone go**, and about which machines you got one | No |
@@ -373,6 +373,7 @@ Some details:
 
 - **A saved login or key** is in one object in the storage, `secrets.json`, which is encrypted as a whole with a key made from the save key. So only your
   machines can read it. From a card, it first is in files of the workspace, which `workspace-sign-in` deletes once the login is saved.
+- **Is it for more than one workspace?** Then you approve each change that an agent makes to it, because agents in the other ones go on with it.
 - **A key goes to one command:** `workspace-secret` sends a new key of its own with its question, and only that opens the answer. The command gets the secret
   in a variable, or as a file in memory. In a terminal, a person sees all that it prints. For an agent, a filter hides the secret.
 - **A passkey for agents** is made and used by the service. The extension hands over what the website asks, with the address that Chrome gives, and gets a
@@ -411,6 +412,7 @@ Some details:
 | **A container on a machine that lends** | Run any command, and use that machine's network | See that machine's own files, or reach other containers directly |
 | **A rented machine and its provider** | See the projects sent there, with their Git history, and what commands print | Open your saves, or get your sign-ins |
 | **An agent, with `roamspace relay`** | Ask for commands on the machine where you started it. They have all the rights of your account there. [What you asked for can run by itself](#commands-where-only-you-can-log-in), if you chose that | Run anything else without your approval, or see output that you keep |
+| **Someone with only your bucket**, such as its provider, or who found its key | See what is not encrypted [in the table above](#the-parts), and delete, hold back or put back an older version of anything | Open your saves, logins and keys, choose what a workspace or a machine that lends starts, or get a project that goes to one of your machines |
 | **A device on your tailnet** | Reach every port in a workspace that is on Tailscale, such as T3 Code, a dev server or a screen | Use T3 Code before you pair it, or see a screen without its password. With `connect --ssh`, the rules of your tailnet say who can log in, and that person is root there |
 
 **Keep in mind:**
@@ -418,6 +420,10 @@ Some details:
 - **An agent can be misled** by something that it reads. It can then do everything in its row above.
 - **The code of `roamspace relay` is a key until you typed it.** Whoever has it and the link before you do, can take your
   place for that session.
+- **Whoever can write in your bucket cannot choose the image of a workspace.** A record only names a release of T3 Code, which comes from its official page, or an
+  image of your own with a code that only someone with the save key can make. Without the right code, the workspace does not start, and roamspace tells you.
+- **An agent cannot stop the service with its threads.** The service reads T3 Code's database in a separate process. If that takes more than a minute, it ends that
+  one, and only that workspace is not saved.
 - **An agent outside a workspace**, on the machine itself, can read all keys there, like any program of yours.
 - **Do not keep secrets in tracked files.** `away` leaves out what Git ignores, and new files with names such as `.env`
   or `*.pem`. It does not look at contents.

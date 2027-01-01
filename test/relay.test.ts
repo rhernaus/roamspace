@@ -1817,6 +1817,10 @@ describe.skipIf(process.platform !== "linux")("with the other machine", () => {
       ["cat <<E\n$(id) 'look\nE\nid 'b'", "$(id)"],
       ["echo 'a\n# look; id", "# look"],
       ['echo ${a:-"b"} "$(look)"', "look"],
+      ["a[b # look]=1; id", "# look"],
+      ["((1 # look)); id", "# look"],
+      ["echo \\$'a\\'; look # '", "look"],
+      ["echo $$'a\\'; look # '", "look"],
     ] as const)
       assert.strictEqual(await styles(command, what), "", command);
   });

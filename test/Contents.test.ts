@@ -9,19 +9,20 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 
 import * as WorkspaceContents from "../src/Contents.ts";
-import { staysInside } from "../src/Contents.ts";
 import * as ProcessRunner from "../src/ProcessRunner.ts";
 import * as T3 from "../src/t3.ts";
+import { makeThreads, staysInside, threads } from "../src/threads.ts";
 
 const withContents = <E>(
   test: (contents: WorkspaceContents.WorkspaceContents["Service"], root: string) => Effect.Effect<void, E, FileSystem.FileSystem>,
   runner = ProcessRunner.layer,
   directory?: string,
+  read = threads,
 ) =>
   Effect.gen(function* () {
     const root = yield* (yield* FileSystem.FileSystem).makeTempDirectoryScoped(directory === undefined ? {} : { directory });
     yield* test(yield* WorkspaceContents.WorkspaceContents, root);
-  }).pipe(Effect.scoped, Effect.provide(WorkspaceContents.layer.pipe(Layer.provideMerge(Layer.mergeAll(NodeServices.layer, runner)))));
+  }).pipe(Effect.scoped, Effect.provide(WorkspaceContents.layerWith(read).pipe(Layer.provideMerge(Layer.mergeAll(NodeServices.layer, runner)))));
 
 it.live("says what a machine without btrfs needs, and leaves nothing behind", () =>
   withContents((contents, root) =>
@@ -129,3 +130,38 @@ it.live("does not wait for a thread database that is no database", () =>
     }),
   ),
 );
+
+it.live("goes on for all others when one thread database takes days to read", () => {
+  // An ordinary table, so nothing about its name or kind shows it.
+  const slow = [
+    "CREATE TABLE orchestration_v2_projection_runs (one)",
+    "INSERT INTO orchestration_v2_projection_runs WITH RECURSIVE c(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM c WHERE n < 100000) SELECT n FROM c",
+    "ALTER TABLE orchestration_v2_projection_runs ADD COLUMN status GENERATED ALWAYS AS (length(replace(hex(zeroblob(5000000 + one)), '0', '11'))) VIRTUAL",
+  ].join(";");
+  return withContents(
+    (contents, root) =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        for (const [name, sql] of [["slow", slow], ["good", "CREATE TABLE orchestration_v2_projection_runs (status); INSERT INTO orchestration_v2_projection_runs VALUES ('running')"]] as const) {
+          const file = [root, name, ...T3.DATABASE].join("/");
+          yield* fs.makeDirectory(file.replace(/\/[^/]+$/u, ""), { recursive: true });
+          const db = new DatabaseSync(file);
+          db.exec(sql);
+          db.close();
+        }
+        let ticks = 0;
+        const clock = setInterval(() => (ticks += 1), 50);
+        const [bad, good] = yield* Effect.all([Effect.flip(contents.runs(`${root}/slow`)), contents.runs(`${root}/good`)], { concurrency: "unbounded" });
+        clearInterval(clock);
+        assert.include(String(bad.cause), "it takes too long to read");
+        assert.deepStrictEqual(good, { busy: 1, total: 1 });
+        // This program itself never stood still.
+        assert.isAbove(ticks, 5);
+        // And it does not wait for that one again at each look.
+        assert.include(String((yield* Effect.flip(contents.runs(`${root}/slow`))).cause), "a short while ago");
+      }),
+    ProcessRunner.layer,
+    undefined,
+    makeThreads(3000),
+  );
+});

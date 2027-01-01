@@ -128,6 +128,8 @@ const PREFIX = "t3code:";
 
 /** How a workspace's record names the image built here for a T3 Code release. */
 export const imageForT3 = (version: string) => `${PREFIX}${version}`;
+/** Made here from the recipe of this version, and a release of T3 Code. Nothing in this name can lead to another place. */
+export const isRelease = (image: string) => image.startsWith(PREFIX) && /^\d+\.\d+\.\d+(?:-[\w.]+)?$/u.test(image.slice(PREFIX.length));
 export const describeImage = (image: string) =>
   image.startsWith(PREFIX) ? `T3 Code ${image.slice(PREFIX.length)}` : `the image ${image}`;
 

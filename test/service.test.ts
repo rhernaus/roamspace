@@ -17,6 +17,7 @@ import * as WorkspaceMachine from "../src/Machine.ts";
 import { type AllSaid, SAYS } from "../src/machines.ts";
 import { SERVER_VERSION } from "../src/ownStorage.ts";
 import * as ProcessRunner from "../src/ProcessRunner.ts";
+import { codeOfImage } from "../src/Records.ts";
 import { RESTIC_VERSION } from "../src/Saves.ts";
 import { passing } from "./clock.ts";
 import { bytesOf, inFolder, textIn } from "./storage.ts";
@@ -72,7 +73,7 @@ it.effect(
         const claim = { claim: name, workspace, state: "s", from: snapshot };
         write(`workspaces/${name}/lease.json`, { id: `c-${name}`, phase: state === "active" ? "running" : "released", current: claim, pending: [], saved: [snapshot], kept: [], deleting: null });
         write(`workspaces/${name}/states/s/work`, "work");
-        put(`workspaces/${name}`, { version: 1, workspace, epoch: 1, claim: name, machine: "here", state, image: "own:1", snapshot, savedAt: new Date(NOW - 24 * HOUR).toISOString() });
+        put(`workspaces/${name}`, { version: 1, workspace, epoch: 1, claim: name, machine: "here", state, image: "own:1", imageCode: codeOfImage("key", { workspace, image: "own:1" }), snapshot, savedAt: new Date(NOW - 24 * HOUR).toISOString() });
       }
       const http = HttpClient.make((asked) =>
         Effect.sync(() => {
@@ -240,7 +241,7 @@ it.effect(
       write("workspaces/demo/lease.json", { id: "c-demo", phase: "running", current: claim, pending: [], saved: [snapshot], kept: [], deleting: null });
       write("workspaces/demo/states/s/system/etc/hosts", "");
       write("workspaces/demo/states/s/state/work", "work");
-      let record = JSON.stringify({ version: 2, workspace, epoch: 1, claim: "demo", machine: "here", state: "active", image: "own:1", snapshot, savedAt: new Date(NOW).toISOString() });
+      let record = JSON.stringify({ version: 2, workspace, epoch: 1, claim: "demo", machine: "here", state: "active", image: "own:1", imageCode: codeOfImage("key", { workspace, image: "own:1" }), snapshot, savedAt: new Date(NOW).toISOString() });
       const http = HttpClient.make((asked) =>
         Effect.sync(() => {
           if (!new URL(asked.url).pathname.endsWith("/workspaces/demo.json")) return HttpClientResponse.fromWeb(asked, new Response("", { status: 404 }));

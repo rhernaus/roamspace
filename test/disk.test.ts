@@ -81,7 +81,7 @@ describe.skipIf(IMAGE === undefined || DISK === undefined || RESTIC === undefine
       cacheDir: path.join(home, "cache"),
       binary: path.join(home, "restic"),
     }).pipe(Layer.provide(fromMaster));
-    const layer = WorkspaceHost.layer({ directory: path.join(home, "workspaces"), machine: label }).pipe(
+    const layer = WorkspaceHost.layer({ directory: path.join(home, "workspaces"), machine: label, keyFile: path.join(root, "key") }).pipe(
       Layer.provideMerge(Layer.mergeAll(Layer.succeed(WorkspaceRecords.WorkspaceRecords, records), fromMaster, WorkspaceContents.layer, saves)),
       Layer.provideMerge(runner),
       Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),

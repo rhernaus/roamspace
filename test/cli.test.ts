@@ -38,6 +38,7 @@ const { command, version } = await import("../src/cli.ts");
 const { SAYS } = await import("../src/machines.ts");
 const { SERVER_VERSION } = await import("../src/ownStorage.ts");
 const { CLOUDS } = await import("../src/providers.ts");
+const { codeOfImage } = await import("../src/Records.ts");
 const { makeSaveNow } = await import("../src/saveNow.ts");
 const { RESTIC_VERSION } = await import("../src/Saves.ts");
 const { seal, unseal } = await import("../src/secrets.ts");
@@ -94,8 +95,12 @@ afterEach(() => {
   NodeFS.rmSync(root, { recursive: true, force: true });
 });
 
+/** The list of machines that lend, as only who has the save key can write and read it. */
+const lent = (pool: object, key = "key") => seal(key, JSON.stringify(pool), "lending");
+const opened = (text: string, key = "key") => JSON.parse(unseal(key, text, "lending")!);
+const CHOSEN = { workspace: "00000000-0000-4000-8000-00000000000d", image: "own:1" };
 const RECORD = {
-  ...{ version: 2, workspace: "00000000-0000-4000-8000-00000000000d", epoch: 1, claim: "one", machine: "home", image: "own:1" },
+  ...{ version: 2, epoch: 1, claim: "one", machine: "home", ...CHOSEN, imageCode: codeOfImage("key", CHOSEN) },
   ...{ state: "active", snapshot: "a".repeat(64), savedAt: new Date().toISOString() },
 };
 /** Someone in a terminal who presses this key, or Ctrl-C. */
@@ -314,10 +319,10 @@ it.live("status also says who uses the machines that lend, what agents spent, ho
     assert.strictEqual(lines.at(-1), "The storage has 3.0 MB, with all saves.");
 
     // One that is off, and one that is only busy.
-    const { lenders } = JSON.parse(objects.get("/b/p/lenders.json")!);
+    const { lenders } = opened(objects.get("/b/p/lending.json")!);
     lenders["my-server"].at -= 20 * 60_000;
     lenders["office-pc"].overloaded = true;
-    objects.set("/b/p/lenders.json", JSON.stringify({ lenders }));
+    objects.set("/b/p/lending.json", lent({ lenders }));
     const busy = after(yield* status());
     assert.match(busy[1]!, /at the latest\. It takes no new work now: nothing was heard of it for 20 minutes$/u);
     assert.strictEqual(busy[2], "  office-pc: nobody uses it. It takes no new work now: it is overloaded itself");
@@ -370,8 +375,8 @@ it.live("status knows the problems on all machines, and never says that all is w
     assert.notInclude(silent, "problem");
 
     // One that only lends, and is off for days.
-    const { lenders } = JSON.parse(objects.get("/b/p/lenders.json")!);
-    objects.set("/b/p/lenders.json", JSON.stringify({ lenders: { ...lenders, "my-server": { ...lenders["my-server"], at: Date.now() - 72 * 3_600_000 } } }));
+    const { lenders } = opened(objects.get("/b/p/lending.json")!);
+    objects.set("/b/p/lending.json", lent({ lenders: { ...lenders, "my-server": { ...lenders["my-server"], at: Date.now() - 72 * 3_600_000 } } }));
     saying(objects, { "office-pc": {}, "attic-pc": {}, "my-server": { minutes: 60 * 72 } });
     const off = yield* status();
     assert.include(off, "\nNothing was heard of my-server for 3 days. Is it on? If you do not use it anymore: roamspace machine remove my-server\n✗ Not all is well. Look above at: my-server.\n");
@@ -683,6 +688,8 @@ const quietAfter = (looks: number, acts: string[]) => {
   let count = 0;
   return {
     status: () => Effect.succeed({ name: "demo", owned: true, container: "running", record: RECORD }),
+    mustBeChosen: () => Effect.void,
+    prepareFor: () => Effect.sync(() => void acts.push("prepare")),
     prepare: () => Effect.sync(() => void acts.push("prepare")),
     busy: () => Effect.sync(() => ((count += 1) > looks ? null : { text: "A turn in demo is running.", brief: "" })),
     start: () => Effect.sync(() => (acts.push(`start after ${count}`), { continuedFrom: null })),
@@ -794,7 +801,7 @@ const machines = (prefix: string) => {
       ...{ until: Date.now() + 60_000, idleMinutes: 60, ready: null, problem: null },
     }],
   };
-  const objects = new Map([[`${prefix}/lenders.json`, JSON.stringify({ lenders: { "my-server": lender, "office-pc": { ...lender, loans: [] } } })]]);
+  const objects = new Map([[`${prefix}/lending.json`, lent({ lenders: { "my-server": lender, "office-pc": { ...lender, loans: [] } } })]]);
   for (const [name, machine] of [["demo", "home-pc"], ["lab", "office-pc"], ["archive", "attic-pc"]])
     objects.set(`${prefix}/workspaces/${name}.json`, JSON.stringify({ ...RECORD, machine }));
   return objects;
@@ -875,7 +882,7 @@ it.live("removing a machine gives the storage new keys, and says who still needs
     assert.deepInclude(invite, { removed: "office-pc", login: null });
     assert.deepInclude(invite.storage, { endpoint: "https://home-pc.example.ts.net:8443", secretAccessKey: secret() });
     assert.deepStrictEqual(namesIn("home/machines.json"), ["my-server", "old-pc"]);
-    assert.deepStrictEqual(Object.keys(JSON.parse(objects.get(`/${own.bucket}/home/lenders.json`)!).lenders), ["my-server"]);
+    assert.deepStrictEqual(Object.keys(opened(objects.get(`/${own.bucket}/home/lending.json`)!).lenders), ["my-server"]);
 
     // Such as the one that added this one, after its workspaces went on elsewhere.
     terminal(true);
@@ -1210,6 +1217,8 @@ esac
   stand.host = {
     status: () => Effect.succeed({ name: "demo", owned: machine === "home", container: "running", record: { ...RECORD, machine, state } }),
     release: () => here("release"),
+    mustBeChosen: () => Effect.void,
+    prepareFor: () => here("prepare"),
     prepare: () => here("prepare"),
     start: () => Effect.as(here("start"), { continuedFrom: null }),
     docker: () => Effect.succeed("ready"),
