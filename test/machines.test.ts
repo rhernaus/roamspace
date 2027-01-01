@@ -44,10 +44,10 @@ it("in a workspace, status says the same of each machine, also of its own, and n
   assert.match(well, /^demo: on home, with T3 Code 1\.2\.3\n {2}last save: work until 31 Dec 2026, .*\nlab: on office, with T3 Code 1\.2\.3\n {2}last save: .*\n✓ All is well\.$/u);
 
   const problems = [{ about: "demo", what: SAYS.docker }];
-  const copy = { place: "/mnt/disk", nightly: true, until: NOW - 3 * 24 * 60 * MINUTE, problem: "/mnt/disk is not there." };
-  const wrong = look({ home: said({ problems }), office: said({ at: NOW - 40 * MINUTE, version: "0.9.0" }) }, { copies: { home: copy } });
+  const copy = { place: "/mnt/disk", every: "night" as const, by: "home", until: NOW - 3 * 24 * 60 * MINUTE, problem: "/mnt/disk is not there." };
+  const wrong = look({ home: said({ problems }), office: said({ at: NOW - 40 * MINUTE, version: "0.9.0" }) }, { copies: { usb: copy } });
   assert.include(wrong, "\n  problem: Docker does not work in it.\n  More about it: `roamspace status` on home\nlab: ");
-  assert.include(wrong, "\nNothing was heard of office for 40 minutes. Is it on?\nSecond copy: 3 days old. home: It could not make a newer one. `roamspace status` there says why.\n✗ Not all is well. Look above at: demo, office, the second copy.");
+  assert.include(wrong, "\nNothing was heard of office for 40 minutes. Is it on?\nCopy usb: 3 days old. home: It could not make a newer one. `roamspace status` there says why.\n✗ Not all is well. Look above at: demo, office, the copies.");
   assert.notInclude(wrong, "/mnt");
 
   const large = look({ home: said(), office: said() }, { workspaces: [workspace("demo", "home", {}, { local: true })] });
@@ -57,5 +57,5 @@ it("in a workspace, status says the same of each machine, also of its own, and n
   assert.include(older, "\nNo problem was found, but not all is known.\n  office can have a problem that only shows with `roamspace status` there.");
   assert.include(look({ home: said(), office: said({ version: "0.9.0" }) }), "\nVersions of roamspace: 1.0.0 on home; 0.9.0 on office\n✓ All is well.");
   // The machine that keeps the storage matters too, and its address has no capitals.
-  assert.include(look({ home: said(), office: said(), NAS: said({ at: NOW - 60 * MINUTE }) }, { keeper: "nas", copies: { home: { ...copy, until: NOW, problem: null } } }), "\nNothing was heard of NAS for 60 minutes. Is it on?\n✗");
+  assert.include(look({ home: said(), office: said(), NAS: said({ at: NOW - 60 * MINUTE }) }, { keeper: "nas", copies: { usb: { ...copy, until: NOW, problem: null } } }), "\nNothing was heard of NAS for 60 minutes. Is it on?\n✗");
 });

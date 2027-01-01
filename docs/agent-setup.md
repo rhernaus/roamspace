@@ -135,8 +135,8 @@ minutes. Then tell the user:
 
 - where the workspace shows up: as a new environment next to their existing ones
 - to copy the save key, if they have not yet
-- without a bucket: to keep [a second copy](https://github.com/rhernaus/roamspace/blob/main/docs/guide.md#a-second-copy) of the storage, with
-  `roamspace storage copy --to <folder> --nightly` on another disk or machine
+- without a bucket: to keep [a copy](https://github.com/rhernaus/roamspace/blob/main/docs/guide.md#a-second-copy) of the storage, with
+  `roamspace storage add <name> --to <folder>` on another disk or machine
 - how to add a machine: `roamspace machine add <ssh-host>`. Every machine they add can read all their workspaces.
 - how agents can use its free compute: `roamspace machine lend` on that machine
 - how to move there: `roamspace move <name> <machine>`. With API keys, first add the machine with `--share-login`.

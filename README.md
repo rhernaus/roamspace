@@ -83,7 +83,7 @@ roamspace move demo my-server
 roamspace saves a workspace when its agents are done, about every five minutes while they work, and every half hour while they do not.
 You decide when to continue elsewhere: nothing takes over by itself. Work after the last save is missing.
 
-The saves are on one of your machines. For when that one dies, [keep a second copy](docs/guide.md#a-second-copy) or use
+The saves are on one of your machines. For when that one dies, [keep a copy](docs/guide.md#a-second-copy) or use
 an S3 bucket.
 
 ```sh

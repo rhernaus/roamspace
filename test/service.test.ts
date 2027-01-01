@@ -296,7 +296,7 @@ it.effect(
 );
 
 it.effect(
-  "the service makes the second copy each night, tries again after a failure, and never without its disk",
+  "the service makes the copy from 0.32.0 each night, tries again after a failure, and never without its disk",
   () =>
     Effect.gen(function* () {
       // Just before 3:00, by the clock of this machine.
@@ -353,16 +353,17 @@ it.effect(
       yield* Effect.gen(function* () {
         const machine = yield* WorkspaceMachine.WorkspaceMachine;
         yield* Effect.forkScoped(machine.run);
-        const known = () => JSON.parse(NodeFS.readFileSync(at("copy.json"), "utf8")).state as { until: number; problem: string | null };
+        const known = () => JSON.parse(NodeFS.readFileSync(at("copies/copy-here.json"), "utf8")).state as { until: number; problem: string | null };
         const now = Clock.currentTimeMillis;
         // The disk is away at night. That is told, and nothing is written in its place.
-        yield* until(() => known().problem !== null);
+        yield* until(() => NodeFS.existsSync(at("copies/copy-here.json")) && known().problem !== null);
+        assert.isFalse(NodeFS.existsSync(at("copy.json")));
         const tried = yield* now;
         assert.isAtLeast(tried, start + 10 * 60_000, "not before 3:00");
         assert.include(known().problem ?? "", `${folder} is not there. Is its disk connected?`);
         yield* until(() => textIn(objects, "p/copies.json")?.includes("is not there") === true);
         assert.isFalse(NodeFS.existsSync(folder));
-        yield* until(() => heard()?.startsWith(`Second copy: less than a day old. here: ${folder} is not there.`) === true);
+        yield* until(() => heard()?.startsWith(`Copy copy-here: less than a day old. here: ${folder} is not there.`) === true);
         // It is back, and the next hour has the copy.
         write(NodePath.join(folder, "keys.json"), keys);
         yield* TestClock.adjust("50 minutes");

@@ -184,10 +184,11 @@ it("each command is in the guide", () => {
 
 it("the table of all commands has each one, once", () => {
   const rows = [...read(COMMANDS).matchAll(/^\| (`[^|]+) \|/gmu)].flatMap(([, cell]) => [...cell!.matchAll(/`([^`]+)`/gu)].map(([, one]) => `${one} `));
-  // This one has no options.
+  // This one has no options. And `roamspace storage` also works without a command behind it.
   const all = [...allCommands, "workspace-doctor "];
+  assert.lengthOf(rows.filter((row) => row === "roamspace storage "), 1);
   assert.deepStrictEqual(all.filter((name) => rows.filter((row) => row.startsWith(name)).length !== 1), []);
-  assert.strictEqual(rows.length, all.length);
+  assert.strictEqual(rows.length, all.length + 1);
 });
 
 it("each message in the known problems is still one that a program shows", () => {

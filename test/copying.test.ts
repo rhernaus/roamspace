@@ -7,7 +7,7 @@ import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as TestClock from "effect/testing/TestClock";
 
-import { type CopyState, copyStorage, GONE, GRACE_DAYS, isDue, OLDER, PLACES } from "../src/copying.ts";
+import { copyStorage, type Every, GONE, GRACE_DAYS, isDue, makeCopies, OLDER, PLACES } from "../src/copying.ts";
 import { bytesOf, type Objects, recordsOn, textIn } from "./storage.ts";
 
 const DEMO = "00000000-0000-4000-8000-00000000000d";
@@ -389,14 +389,68 @@ it.effect("it never writes over another storage, or one that is in use, and says
   }),
 );
 
-it("each night has one copy, by the clock of the machine", () => {
+it.effect("a copy of some workspaces has those and all small files, and what it has of others goes after a week, whenever it stops", () =>
+  Effect.gen(function* () {
+    const has = (objects: Objects, workspace: string) => [...objects.keys()].filter((key) => key.startsWith(`saves-${workspace}/`)).length;
+    for (let at = 0; ; at += 1) {
+      const { from, to, demo, site } = begun();
+      const first = yield* copy(from, to, { only: ["demo"] });
+      assert.deepStrictEqual([first.workspaces, first.problems], [1, []]);
+      assert.deepStrictEqual([has(to, SITE), textIn(to, "workspaces/site.json"), textIn(to, "keep.json")], [0, undefined, "{}"]);
+      assert.isAbove(has(to, DEMO), 0);
+      assert.strictEqual((yield* copy(from, to)).workspaces, 2);
+      const all = has(to, SITE);
+      // From now on only demo again. Of site, the work until then stays for the week.
+      yield* copy(from, to, { only: ["demo"] });
+      demo.save();
+      site.save();
+      yield* TestClock.adjust("6 days");
+      yield* copy(from, to, { only: ["demo"] });
+      assert.strictEqual(has(to, SITE), all);
+      yield* TestClock.adjust("1 day");
+      let steps = 0;
+      const external = <A>(ask: Effect.Effect<A>): Effect.Effect<A> => Effect.suspend(() => ((steps += 1) - 1 === at ? Effect.interrupt : ask));
+      yield* Effect.exit(copyStorage({ from: recordsOn(from), to: recordsOn(to, external), source: SOURCE, only: ["demo"] }));
+      mustBeWhole(to, `${at}`);
+      yield* copy(from, to, { only: ["demo"] });
+      assert.deepStrictEqual([has(to, SITE), textIn(to, "workspaces/site.json"), JSON.parse(textIn(to, GONE)!)], [0, undefined, {}], `${at}`);
+      // And it can come back.
+      yield* copy(from, to);
+      assert.deepStrictEqual(plain(to), plain(from), `${at}`);
+      if (steps <= at) return assert.isAbove(at, 30);
+    }
+  }),
+);
+
+it("a copy is made each hour, or each night by the clock of the machine, or only when someone asks", () => {
   const at = (text: string) => new Date(text).getTime();
-  const state = (until: string | null, nightly = true): CopyState => ({ place: "x", nightly, until: until === null ? null : at(until), problem: null });
+  const state = (until: string | null, every: Every = "night") => ({ every, until: until === null ? null : at(until) });
   assert.isTrue(isDue(state("2026-12-28T02:59"), at("2026-12-28T03:01")));
   assert.isFalse(isDue(state("2026-12-28T03:00"), at("2026-12-28T23:00")));
   assert.isFalse(isDue(state("2026-12-27T14:00"), at("2026-12-28T02:59")));
   // The machine was off at night.
   assert.isTrue(isDue(state("2026-12-27T03:05"), at("2026-12-28T09:00")));
   assert.isTrue(isDue(state(null), at("2026-12-28T09:00")));
-  assert.isFalse(isDue(state(null, false), at("2026-12-28T09:00")));
+  assert.isFalse(isDue(state(null, "never"), at("2026-12-28T09:00")));
+  assert.isFalse(isDue(state("2026-12-28T09:00", "hour"), at("2026-12-28T09:59")));
+  assert.isTrue(isDue(state("2026-12-28T09:00", "hour"), at("2026-12-28T10:00")));
 });
+
+it.effect("the list of copies is the one of 0.32.0, which has one for each machine, and a name takes its place", () =>
+  Effect.gen(function* () {
+    const objects: Objects = new Map<string, Uint8Array>();
+    const before = { place: "/mnt/disk", nightly: true, until: 5, problem: null };
+    objects.set("copies.json", bytesOf(JSON.stringify({ home: before, office: before })));
+    const list = makeCopies(recordsOn(objects));
+    const state = { place: "/mnt/disk", every: "night" as const, until: 5, problem: null };
+    assert.deepStrictEqual(yield* list.read, { home: { ...state, by: "home" }, office: { ...state, by: "office" } });
+    yield* list.set("nas", { ...state, every: "hour", by: "home", only: ["demo"] });
+    assert.deepStrictEqual(yield* list.read, { office: { ...state, by: "office" }, nas: { ...state, every: "hour", by: "home", only: ["demo"] } });
+    // What that version needs is still there.
+    assert.deepInclude(JSON.parse(textIn(objects, "copies.json")!).nas, before);
+    yield* list.forget("office");
+    assert.deepStrictEqual(Object.keys(yield* list.read), ["nas"]);
+    yield* list.forget("home");
+    assert.deepStrictEqual(yield* list.read, {});
+  }),
+);

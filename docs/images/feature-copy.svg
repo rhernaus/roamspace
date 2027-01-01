@@ -1,6 +1,6 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="720" height="235" viewBox="0 0 720 235" role="img" aria-labelledby="title desc">
-  <title id="title">Keep a second copy of all saves</title>
-  <desc id="desc">Your workspaces were saved in your storage on my-server, and each night all of it was copied to another disk, another machine or a bucket. Then my-server broke. The second copy becomes the storage, and your workspaces go on from there.</desc>
+<svg xmlns="http://www.w3.org/2000/svg" width="720" height="269" viewBox="0 0 720 269" role="img" aria-labelledby="title desc">
+  <title id="title">Keep copies of your saves</title>
+  <desc id="desc">Your workspaces were saved in your storage on my-server. All of it was copied each night to the copy nas, and only the workspace demo each hour to the copy usb. Then my-server broke. The copy nas becomes the storage, and your workspaces go on from there.</desc>
   <style>
     text { font-family: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", system-ui, sans-serif; fill: #f5f5f5; }
     .label { font-size: 16px; font-weight: 600; }
@@ -30,30 +30,36 @@
     .line { fill: none; stroke: #737373; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
     .later { fill: none; stroke: #737373; stroke-width: 1.5; stroke-dasharray: 4 5; stroke-linecap: round; }
   </style>
-  <rect width="720" height="235" rx="16" fill="#000"/>
-  <rect x="16.5" y="16.5" width="190" height="146" rx="14" class="host"/>
+  <rect width="720" height="269" rx="16" fill="#000"/>
+  <rect x="16.5" y="16.5" width="190" height="194" rx="14" class="host"/>
   <text x="32.5" y="41" class="note">Your machines</text>
-  <rect x="32.5" y="56.5" width="158" height="86" rx="10" class="space"/>
-  <text x="46" y="82.5" class="label">Your workspaces</text>
-  <text x="46" y="102.5" class="note">demo, site</text>
-  <rect x="265.5" y="16.5" width="189" height="146" rx="14" class="lost"/>
+  <rect x="32.5" y="88.5" width="158" height="64" rx="10" class="space"/>
+  <text x="46" y="114.5" class="label">Your workspaces</text>
+  <text x="46" y="134.5" class="note">demo, site</text>
+  <rect x="265.5" y="16.5" width="189" height="194" rx="14" class="lost"/>
   <text x="281.5" y="41" class="note">my-server</text>
-  <rect x="281.5" y="56.5" width="157" height="86" rx="10" class="off"/>
-  <text x="295" y="82.5" class="label">Your storage</text>
-  <text x="295" y="102.5" class="note">Broke with it</text>
+  <rect x="281.5" y="88.5" width="157" height="64" rx="10" class="off"/>
+  <text x="295" y="114.5" class="label">Your storage</text>
+  <text x="295" y="134.5" class="note">Broke with it</text>
   <path d="M423 30 L437 44 M437 30 L423 44" class="bad"/>
-  <rect x="513.5" y="16.5" width="190" height="146" rx="14" class="host"/>
-  <text x="529.5" y="41" class="note">Another disk or machine</text>
-  <rect x="529.5" y="56.5" width="158" height="86" rx="10" class="space"/>
-  <text x="543" y="82.5" class="label">Second copy</text>
-  <text x="543" y="102.5" class="note">Made each night</text>
-  <path d="M191.5 99.5 L280.5 99.5" class="later"/>
-  <path d="M275 94 L280.5 99.5 L275 105" class="line"/>
-  <text x="236" y="91" class="word" text-anchor="middle">saved</text>
-  <path d="M439.5 99.5 L528.5 99.5" class="later"/>
-  <path d="M523 94 L528.5 99.5 L523 105" class="line"/>
-  <text x="484" y="91" class="word" text-anchor="middle">copied</text>
-  <path d="M608.5 143.5 L608.5 194.5 Q608.5 202.5 600.5 202.5 L119.5 202.5 Q111.5 202.5 111.5 194.5 L111.5 143.5" class="line"/>
-  <path d="M117 149 L111.5 143.5 L106 149" class="line"/>
-  <text x="360" y="194" class="word" text-anchor="middle">becomes the storage</text>
+  <rect x="533.5" y="16.5" width="170" height="194" rx="14" class="host"/>
+  <text x="549.5" y="41" class="note">Other disks, or buckets</text>
+  <rect x="549.5" y="50.5" width="138" height="64" rx="10" class="next"/>
+  <text x="563" y="76.5" class="label">usb</text>
+  <text x="563" y="96.5" class="note">demo, each hour</text>
+  <rect x="549.5" y="130.5" width="138" height="64" rx="10" class="space"/>
+  <text x="563" y="156.5" class="label">nas</text>
+  <text x="563" y="176.5" class="note">All, each night</text>
+  <path d="M191.5 120.5 L280.5 120.5" class="later"/>
+  <path d="M275 115 L280.5 120.5 L275 126" class="line"/>
+  <text x="236" y="112" class="word" text-anchor="middle">saved</text>
+  <path d="M439.5 108.5 L486.5 108.5 Q494.5 108.5 494.5 100.5 L494.5 90.5 Q494.5 82.5 502.5 82.5 L548.5 82.5" class="later"/>
+  <path d="M543 77 L548.5 82.5 L543 88" class="line"/>
+  <text x="494" y="60" class="word" text-anchor="middle">copied</text>
+  <path d="M439.5 132.5 L486.5 132.5 Q494.5 132.5 494.5 140.5 L494.5 154.5 Q494.5 162.5 502.5 162.5 L548.5 162.5" class="later"/>
+  <path d="M543 157 L548.5 162.5 L543 168" class="line"/>
+  <text x="494" y="194" class="word" text-anchor="middle">copied</text>
+  <path d="M618.5 195.5 L618.5 232.5 Q618.5 240.5 610.5 240.5 L119.5 240.5 Q111.5 240.5 111.5 232.5 L111.5 153.5" class="line"/>
+  <path d="M117 159 L111.5 153.5 L106 159" class="line"/>
+  <text x="360" y="232" class="word" text-anchor="middle">becomes the storage</text>
 </svg>

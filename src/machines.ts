@@ -246,10 +246,10 @@ export const hear = ({ here, all, workspaces, lenders, keeper, now }: {
   };
 };
 
-/** What the owner has to hear if nobody makes a second copy. A bucket has no keeper, and copies of its own. */
+/** What the owner has to hear if nobody makes a copy. A bucket has no keeper, and copies of its own. */
 export const withoutCopy = (keeper: string | null, copies: Readonly<Record<string, CopyState>>, workspaces: ReadonlyArray<WorkspaceStatus>) =>
   keeper !== null && Object.keys(copies).length === 0 && workspaces.some(({ record }) => record?.savedAt && !isGone(record))
-    ? `Second copy: none, so all saves are only on ${keeper}. If its disk breaks, they are gone. Make a copy on another disk, or better on another machine:\n  roamspace storage copy --to <folder> --nightly`
+    ? `Copies: none, so all saves are only on ${keeper}. If its disk breaks, they are gone. Make a copy on another disk, or better on another machine:\n  roamspace storage add <name> --to <folder>`
     : undefined;
 
 /** What `roamspace status` says in a workspace: nothing of folders, of money, or of where the storage is. */
@@ -287,6 +287,6 @@ export const overview = ({ workspaces, copies, lenders, ...input }: {
   );
   const none = withoutCopy(input.keeper, copies, workspaces);
   if (none !== undefined) wrong.push(none);
-  if (wrong.length > 0) unwell.add("the second copy");
+  if (wrong.length > 0) unwell.add("the copies");
   return [...(seen.length === 0 ? ["No workspaces yet."] : lines), ...wrong, ...heard.verdict(unwell, "✓ All is well.")].join("\n");
 };

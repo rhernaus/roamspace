@@ -1,6 +1,6 @@
 /**
- * Copies the whole storage to another place, as a second copy. The files stay encrypted and keep their names, so a copy can
- * take the place of the storage. Not with `restic copy`: that gives each save a new ID, and the records name saves by their ID.
+ * Copies the storage to other places. The files stay encrypted and keep their names, so a copy can take the place of the
+ * storage. Not with `restic copy`: that gives each save a new ID, and the records name saves by their ID.
  */
 import * as NodeCrypto from "node:crypto";
 
@@ -36,11 +36,13 @@ export const PLACES = "places.json";
 export const decodePlaces = Schema.decodeEffect(Schema.fromJsonString(Places));
 const encodePlaces = Schema.encodeSync(Schema.fromJsonString(Places));
 
-/** Where this machine makes its copy. Only this machine knows the key. */
+/** Where this machine makes a copy. Only this machine knows the key. */
 const To = Schema.Union([Schema.Struct({ folder: Schema.NonEmptyString }), Schema.Struct({ storage: WorkspaceStorage })]);
 export type To = typeof To.Type;
-/** What all machines may know of it. */
-const State = Schema.Struct({
+export const EVERY = ["hour", "night", "never"] as const;
+export type Every = (typeof EVERY)[number];
+/** What all machines may know of it. Version 0.32.0 reads and writes this too, without what is optional here. */
+const Stored = Schema.Struct({
   /** For people. */
   place: Schema.NonEmptyString,
   nightly: Schema.Boolean,
@@ -50,51 +52,78 @@ const State = Schema.Struct({
   problem: Schema.NullOr(Schema.String),
   /** Until when it has the work of each workspace. Missing in one from before 0.27.0. */
   saved: Schema.optionalKey(Schema.Record(Schema.String, Schema.Finite)),
+  every: Schema.optionalKey(Schema.Literals(EVERY)),
+  /** The machine that makes it. Without this, the copy has the name of that machine. */
+  by: Schema.optionalKey(Schema.String),
+  /** Only these workspaces. Without this, all. */
+  only: Schema.optionalKey(Schema.Array(Schema.String)),
 });
-export type CopyState = typeof State.Type;
-export const Copy = Schema.Struct({ to: To, state: State });
-export type Copy = typeof Copy.Type;
+export interface CopyState extends Omit<typeof Stored.Type, "nightly" | "every" | "by"> {
+  readonly every: Every;
+  readonly by: string;
+}
+const stateOf = (name: string, { nightly, ...state }: typeof Stored.Type): CopyState => ({ every: nightly ? "night" : "never", by: name, ...state });
+const storedOf = (state: CopyState): typeof Stored.Type => ({ ...state, nightly: state.every !== "never" });
+
+/** In the file of a copy, on the machine that makes it. */
+export const Copy = Schema.Struct({ to: To, state: Stored });
+export interface OwnCopy {
+  readonly to: To;
+  readonly state: CopyState;
+}
+export const readCopy = (by: string, { to, state }: typeof Copy.Type): OwnCopy => ({ to, state: stateOf(by, state) });
+export const writeCopy = ({ to, state }: OwnCopy): typeof Copy.Type => ({ to, state: storedOf(state) });
 
 export const placeOf = (to: To) => ("folder" in to ? to.folder : `${to.storage.bucket} at ${new URL(to.storage.endpoint).host}`);
+export const isSamePlace = (one: To, other: To) =>
+  "folder" in one ? "folder" in other && one.folder === other.folder : "storage" in other && idOf(one.storage) === idOf(other.storage);
 
-/** What each machine says of the copy that it makes. */
+/** All copies, by name. */
 export const makeCopies = (records: SharedRecords) => {
   const shared = makeShared({
     records,
     key: "copies",
-    what: "list of second copies",
-    schema: Schema.Record(Schema.String, State),
+    what: "list of copies",
+    schema: Schema.Record(Schema.String, Stored),
     empty: {},
     failed: (detail, _refused, cause) => refuse(detail, cause),
   });
+  const without = (gone: (name: string, state: typeof Stored.Type) => boolean, next: Readonly<Record<string, typeof Stored.Type>> = {}) =>
+    shared.change((all) => {
+      const left = Object.entries(all).filter(([name, state]) => !gone(name, state));
+      return Effect.succeed(left.length === Object.keys(all).length && Object.keys(next).length === 0 ? all : { ...Object.fromEntries(left), ...next });
+    });
   return {
-    read: shared.read,
-    /** Undefined takes it out. */
-    set: (machine: string, state: CopyState | undefined) =>
-      shared.change((all) => {
-        const { [machine]: before, ...others } = all;
-        if (state === undefined) return Effect.succeed(before === undefined ? all : others);
-        return Effect.succeed({ ...others, [machine]: state });
-      }),
+    read: Effect.map(shared.read, (all) => Object.fromEntries(Object.entries(all).map(([name, state]) => [name, stateOf(name, state)]))),
+    /** Also takes out what this machine wrote before copies had a name. */
+    set: (name: string, state: CopyState) => without((one, { by }) => one === name || (one === state.by && by === undefined), { [name]: storedOf(state) }),
+    remove: (name: string) => without((one) => one === name),
+    /** Those that this machine made. */
+    forget: (machine: string) => without((one, { by }) => (by ?? one) === machine),
   };
 };
 
-/** Whether the one of last night is not there yet. It is made at 3:00, by the clock of the machine. */
-export const isDue = ({ nightly, until }: CopyState, now: number) => {
+const HOUR_MS = 3_600_000;
+/** Whether it is time for a newer one. The one of each night is made at 3:00, by the clock of the machine. */
+export const isDue = ({ every, until }: Pick<CopyState, "every" | "until">, now: number) => {
+  if (every === "never") return false;
+  if (every === "hour") return now - (until ?? 0) >= HOUR_MS;
   const three = new Date(now);
   three.setHours(3, 0, 0, 0);
   if (three.getTime() > now) three.setDate(three.getDate() - 1);
-  return nightly && (until ?? 0) < three.getTime();
+  return (until ?? 0) < three.getTime();
 };
 
-const DAY_MS = 24 * 3_600_000;
-/** What is wrong with the copy that this machine makes, for the owner and for agents. */
-export const wrongWithCopy = (machine: string, { nightly, until, problem }: CopyState, now: number) => {
+const DAY_MS = 24 * HOUR_MS;
+/** What is wrong with a copy, for the owner and for agents. */
+export const wrongWithCopy = (name: string, { every, until, problem, by }: CopyState, now: number) => {
   const days = until === null ? 0 : Math.floor((now - until) / DAY_MS);
-  if (problem === null && until !== null && (!nightly || days < 2)) return undefined;
+  if (problem === null && until !== null && (every === "never" || days < (every === "hour" ? 1 : 2))) return undefined;
   const age = until === null ? "not complete yet" : days === 0 ? "less than a day old" : `${days} ${days === 1 ? "day" : "days"} old`;
-  return `Second copy: ${age}. ${machine}: ${problem ?? "It made no newer one. Is that machine on?"}`;
+  return `Copy ${name}: ${age}. ${by}: ${problem ?? "It made no newer one. Is that machine on?"}`;
 };
+/** Whether this workspace goes in it. */
+export const isInCopy = ({ only }: { readonly only?: ReadonlyArray<string> | undefined }, workspace: string) => only === undefined || only.includes(workspace);
 
 type Records = Pick<WorkspaceRecords["Service"], "files" | "read" | "names">;
 
@@ -120,7 +149,7 @@ export const GONE = "gone.json";
  * workspace was deleted. A workspace that runs then stops or cannot save, which its owner hears the same hour.
  */
 export const GRACE_DAYS = 7;
-const GRACE_MS = GRACE_DAYS * 24 * 3_600_000;
+const GRACE_MS = GRACE_DAYS * DAY_MS;
 /** `copies.json` is about the copies of the storage, and not of this one. The next two are about what the machines do now. */
 const OWN = new Set([PLACES, GONE, "copies.json", "machines.json", "update.json", `${MOVED}.json`]);
 /** All names that roamspace and restic give. A server reads `%73` as an `s`, so another name could write over the saves in the copy. */
@@ -142,7 +171,7 @@ export interface Copied {
   /** In bytes, and how many of those were not there yet. */
   readonly size: number;
   readonly added: number;
-  /** How many workspaces there are. */
+  /** How many workspaces it is for. */
   readonly workspaces: number;
   /** Until when it has the work of each workspace. */
   readonly saved: Readonly<Record<string, number>>;
@@ -159,8 +188,8 @@ export const writePlaces = ({ write }: Pick<Records["files"], "write">, places: 
 
 /**
  * Makes `to` as `from` is. Until that is done, it only adds files, so the copy from before stays whole. It can stop at any
- * moment, and goes on from there. What a storage lost, a copy never loses: saves only go if their workspace was deleted, or if
- * the storage still has its last save, and then a week later.
+ * moment, and goes on from there. What a storage lost, a copy never loses: saves only go if their workspace was deleted or is not
+ * for this copy anymore, or if the storage still has its last save, and then a week later.
  */
 export const copyStorage = Effect.fn("copying.copyStorage")(function* (input: {
   readonly from: Records;
@@ -171,8 +200,10 @@ export const copyStorage = Effect.fn("copying.copyStorage")(function* (input: {
   readonly isKnown?: boolean;
   /** How much room there is, in bytes. */
   readonly room?: number;
-  /** Runs before the first change. */
-  readonly begin?: Effect.Effect<void, CopyError>;
+  /** Only these workspaces. What the copy has of others goes from it a week later, as if they were deleted. */
+  readonly only?: ReadonlyArray<string> | undefined;
+  /** Runs before the first change, and hears if there is a copy of this storage already. */
+  readonly begin?: (isThere: boolean) => Effect.Effect<void, CopyError>;
 }) {
   const { from, source, isKnown = false, room = Infinity } = input;
   const here = <A>(ask: Effect.Effect<A, StorageUnavailableError>) => patient(ask, "The storage does not answer");
@@ -205,14 +236,15 @@ export const copyStorage = Effect.fn("copying.copyStorage")(function* (input: {
   const missingIn = (wanted: ReadonlyMap<string, number>, have: ReadonlyMap<string, number>) => [...wanted].filter(([key, size]) => have.get(key) !== size);
   const sum = (files: Iterable<readonly [string, number]>) => [...files].reduce((total, [, size]) => total + size, 0);
 
-  const all = yield* Effect.forEach(names, (name) => Effect.map(here(from.read(name)), (stored) => ({ name, folder: stored && savesPrefix(stored.record.workspace) })));
-  const nameless = folders.filter((folder) => isRestic(folder) && !all.some((one) => one.folder === folder));
+  const listed = yield* Effect.forEach(names, (name) => Effect.map(here(from.read(name)), (stored) => ({ name, folder: stored && savesPrefix(stored.record.workspace) })));
+  const nameless = folders.filter((folder) => isRestic(folder) && !listed.some((one) => one.folder === folder));
+  const all = listed.filter(({ name }) => isInCopy(input, name));
   const plan = yield* Effect.forEach([...nameless, ...all.flatMap(({ folder }) => folder ?? [])], (folder) =>
     Effect.map(Effect.all([listIn(from.files, folder, here), listIn(to, folder, there)]), ([wanted, have]) => sum(missingIn(wanted, have))), AT_ONCE);
   const needed = plan.reduce((total, one) => total + one, 0);
   if (needed > room) return yield* refuse(`There is no room for it: it needs ${sizeOf(needed)} more, and only ${sizeOf(room)} are free.`);
 
-  if (input.begin !== undefined) yield* input.begin;
+  if (input.begin !== undefined) yield* input.begin(Boolean(before?.copy));
   if (!before?.copy) yield* mark(null);
   const far = yield* step("Copying the storage");
   let [size, added] = [0, 0];
@@ -330,6 +362,21 @@ export const copyStorage = Effect.fn("copying.copyStorage")(function* (input: {
     if (done.failure.cause !== undefined) return yield* done.failure;
     problems.push(`${name ?? folder.slice(0, -1)}: ${done.failure.message}`);
   }
+  for (const { name, folder } of listed.filter((one) => !isInCopy(input, one.name))) {
+    const at = `workspaces/${name}.json`;
+    const last = (yield* there(input.to.read(name)))?.record;
+    // Without a record, an earlier try stopped halfway.
+    if ((last === undefined && !gone.has(at)) || !isOver(at)) continue;
+    // First, so that it never names a save that is gone.
+    yield* there(to.remove(at));
+    for (const theirs of new Set([...(last === undefined ? [] : [savesPrefix(last.workspace)]), ...(folder === undefined ? [] : [folder])])) {
+      const have = [...(yield* listIn(to, theirs, there)).keys()];
+      for (const part of LAST_FIRST) yield* Effect.forEach(have.filter((key) => partOf(key) === part), (key) => there(to.remove(key)), { ...AT_ONCE, discard: true });
+      yield* there(to.remove(`${theirs}config`));
+      for (const key of [...gone.keys()]) if (key.startsWith(theirs)) gone.delete(key);
+    }
+    gone.delete(at);
+  }
   yield* there(to.write(GONE, new TextEncoder().encode(JSON.stringify(Object.fromEntries(gone)))));
   for (const { key } of small.filter(({ key }) => !OWN.has(key))) yield* copySmall(key);
   for (const folder of folders.filter((one) => !isRestic(one) && !APART.has(one)))
@@ -337,7 +384,7 @@ export const copyStorage = Effect.fn("copying.copyStorage")(function* (input: {
   const overdue = (yield* there(to.all(OLDER))).filter(({ key }) => key.slice(OLDER.length) < dayOf(until - GRACE_MS));
   yield* Effect.forEach(overdue, ({ key }) => there(to.remove(key)), { ...AT_ONCE, discard: true });
   yield* mark(until);
-  const records = yield* Effect.forEach(names, (name) => here(from.read(name)), AT_ONCE);
+  const records = yield* Effect.forEach(all, ({ name }) => here(from.read(name)), AT_ONCE);
   const workspaces = records.filter((stored) => stored !== undefined && stored.record.state !== "deleted" && stored.record.state !== "deleting").length;
   // From the copy itself, because one that failed is there as it was.
   const copied = yield* Effect.forEach(names, (name) => Effect.map(there(input.to.read(name)), (stored) => ({ name, record: stored?.record })), AT_ONCE);
