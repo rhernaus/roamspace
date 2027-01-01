@@ -126,6 +126,9 @@ COPY --chmod=755 doctor.sh /opt/roamspace/bin/workspace-doctor
 COPY --chmod=755 docker.sh /opt/roamspace/bin/docker
 COPY --chmod=755 apt.sh /opt/roamspace/bin/apt-get
 COPY --chmod=755 systemctl.sh /opt/roamspace/bin/systemctl
+# Twice, because an update brings no links to the workspaces that run.
+COPY --chmod=755 pkill.sh /opt/roamspace/bin/pkill
+COPY --chmod=755 pkill.sh /opt/roamspace/bin/killall
 COPY screen.html main.html sign-in.js /opt/roamspace/share/
 COPY chrome.desktop /opt/roamspace/share/applications/google-chrome.desktop
 COPY mimeapps.list /opt/roamspace/share/applications/

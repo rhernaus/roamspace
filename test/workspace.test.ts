@@ -531,7 +531,7 @@ describe.skipIf(IMAGE === undefined || DISK === undefined)("a workspace", () => 
     assert.isTrue(await until(() => sh("screens list | wc -l") === "1"), sh("screens list"));
     assert.strictEqual(sh("pgrep -fc 'xterm -T agai[n]'"), "0");
     // When the service restarts, the other one hears that its programs are gone.
-    sh("pkill -f 'screens serve'");
+    sh("/usr/bin/pkill -f 'screens serve'");
     const { content } = await two.ask("tools/call", { name: "windows", arguments: {} });
     assert.include(content[0].text, "Your screen was gone");
     assert.strictEqual((await two.use("windows")).text, "There are no windows.");
@@ -543,7 +543,7 @@ describe.skipIf(IMAGE === undefined || DISK === undefined)("a workspace", () => 
     assert.strictEqual(sh("pgrep -fc -- '--user-data-dir=(/state/browser|/tmp/cache/screens/[0-9]+)( |$)'"), "0");
     assert.include((await two.use("windows")).text, "mine1");
     two.child.kill("SIGKILL");
-    sh("pkill -KILL -f 'screens tools'");
+    sh("/usr/bin/pkill -KILL -f 'screens tools'");
     assert.isTrue(await until(() => sh("screens list | wc -l; pgrep -c Xtigervnc") === "0\n0"), sh("screens list; ps -eo args"));
   });
 

@@ -952,6 +952,8 @@ packages, change files in `/etc` and start services, as on a computer of their o
   command that is not there says how to get it.
 - **It has a system of its own,** which gets [security fixes by itself](#automatic-updates). A new roamspace version brings new versions of roamspace's own
   programs and T3 Code, and changes nothing else in it.
+- **Agents do not stop each other by mistake.** All of them are the same user, so `pkill node` would also end the programs of other agents. In a workspace, `pkill` and
+  `killall` only stop what the same thread started, and what belongs to no thread, to no service and not to T3 Code or roamspace. They say what they left alone. In a terminal of your own, add `--all` for all that fits. `kill` with a number works as always.
 - **Did an agent break the system?** Then [take the workspace back](#go-back-to-an-older-save) to a save of before that, or only [get some
   files back](#get-a-file-or-folder-back).
 - **Other machines get the packages too,** when [a command goes there](#what-goes-along), but not other changes.
