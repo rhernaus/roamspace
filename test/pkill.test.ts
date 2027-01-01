@@ -133,6 +133,21 @@ it("is the ordinary one where there are no other agents, as on a machine that le
   await until(() => ![other, ours].some(isThere));
 });
 
+it("stops nothing of others, however a signal is written", async () => {
+  const other = await start("two");
+  for (const args of [["-9q"], ["-s9"], ["-sKILL"], ["-KILL"], ["-s", "KILL"], ["-9", "-q"]]) {
+    run("one", "killall", ...args, name);
+    assert.isTrue(isThere(other), args.join(" "));
+  }
+});
+
+it("lets whoever logged in with SSH stop their own programs", async () => {
+  const mine = await start(undefined, "/opt/roamspace/tailscale/tailscaled --tun=userspace-networking");
+  const { status, errors } = run(undefined, "pkill", name);
+  assert.deepStrictEqual([status, errors], [0, ""]);
+  await until(() => !isThere(mine));
+});
+
 it("takes the options of the real ones", async () => {
   const begin = async () => {
     const child = spawn(at(name), ["300"], { env: envOf("one"), stdio: "ignore" });
@@ -146,7 +161,13 @@ it("takes the options of the real ones", async () => {
     ["pkill", ["--signal", "INT", "-f", `${name} 300`], "SIGINT"],
     ["pkill", ["--signal=SIGUSR1", "-u", String(process.getuid!()), name], "SIGUSR1"],
     ["pkill", ["-n", "-P", String(process.pid), name], "SIGTERM"],
+    ["pkill", ["-kill", name], "SIGKILL"],
+    ["pkill", ["-hup", "-fn", name], "SIGHUP"],
     ["killall", ["-s", "HUP", name], "SIGHUP"],
+    ["killall", ["-sKILL", name], "SIGKILL"],
+    ["killall", ["-s9", name], "SIGKILL"],
+    ["killall", ["-9q", name], "SIGKILL"],
+    ["killall", ["-qw", name], "SIGTERM"],
     ["killall", ["-9", "-q", name], "SIGKILL"],
     ["killall", ["-w", name], "SIGTERM"],
   ] as const) {
@@ -155,14 +176,14 @@ it("takes the options of the real ones", async () => {
     assert.deepStrictEqual([status, errors, await one.signal], [0, "", signal], `${tool} ${args.join(" ")}`);
   }
   const { pid } = await begin();
-  assert.strictEqual(run("one", "pkill", "-e", name).out, `${name} killed (pid ${pid})`);
+  assert.strictEqual(run("one", "pkill", "-ef", `${name} 300`).out, `${name} killed (pid ${pid})`);
   await until(() => !isThere(pid));
   await begin();
   assert.strictEqual(run("one", "pkill", "-c", name).out, "1");
   // Nothing fits, and a mistake.
   await until(() => spawnSync("pgrep", [name]).status === 1);
   assert.deepStrictEqual(run("one", "pkill", name), { out: "", errors: "", status: 1 });
-  assert.deepStrictEqual(run("one", "pkill", "-c", name), { out: "0", errors: "", status: 1 });
+  assert.deepStrictEqual(run("one", "pkill", "-cx", name), { out: "0", errors: "", status: 1 });
   assert.include(run("one", "killall", name).errors, "no process found");
   assert.strictEqual(run("one", "pkill").status, 2);
   assert.match(run("one", "pkill", "--version").out, /procps/u);

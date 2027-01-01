@@ -7,21 +7,30 @@ name=${0##*/} real=/usr/bin/${0##*/}
 [ -d "${AWAY_ASKS:-/run/away}" ] || exec "$real" "$@"
 # The service of the screens ends the browsers of agents with it, also one that runs since before an update.
 [[ $({ tr '\0' ' ' < "/proc/$PPID/cmdline"; } 2> /dev/null) != */bin/screens\ serve* ]] || exec "$real" "$@"
-signal=TERM words=() all='' count='' show='' wait='' next=''
+signal=TERM words=() given=() all='' count='' show='' wait='' next=''
+# Short options can be in one word, such as -ef. These have no value.
+if [ "$name" = pkill ]; then flags='[AcefiLnovx]'; else flags='[egIqrvw]'; fi
 for word; do
+  [[ ! $word =~ ^-[0-9]+${flags}+$ ]] || { given+=("${word%%[!-0-9]*}"); word=-${word##*[0-9]}; }
+  if [[ $word =~ ^-${flags}{2,}$ ]] && ! kill -l "${word#-}" > /dev/null 2>&1; then
+    for ((i = 1; i < ${#word}; i++)); do given+=("-${word:i:1}"); done
+  else given+=("$word"); fi
+done
+for word in "${given[@]}"; do
   if [ -n "$next" ]; then signal=$word next=''; continue; fi
-  case $word in
-    --all) all=1 ;;
-    --signal) next=1 ;;
-    --signal=*) signal=${word#*=} ;;
+  case $name:$word in
+    *:--all) all=1 ;;
+    *:--signal) next=1 ;;
+    *:--signal=*) signal=${word#*=} ;;
     # These only show something, or ask about each one.
-    -l | --list | -V | --version | -h | -\? | --help | -i | --interactive) [ "$name" = pkill ] && [ "$word" = -i ] && words+=("$word") || exec "$real" "$@" ;;
-    -s) if [ "$name" = killall ]; then next=1; else words+=("$word"); fi ;;
-    -c | --count) [ "$name" = pkill ] && count=1 || words+=("$word") ;;
-    -e | --echo) [ "$name" = pkill ] && show=1 || words+=("$word") ;;
-    -w | --wait) [ "$name" = killall ] && wait=1 || words+=("$word") ;;
-    # Such as -9 and -KILL. Of pkill, -P and others are no signals.
-    -[0-9A-Z]*) if kill -l "${word#-}" > /dev/null 2>&1; then signal=${word#-}; else words+=("$word"); fi ;;
+    *:-l | *:--list | *:-V | *:--version | *:-h | *:-\? | *:--help | killall:-i | killall:--interactive) exec "$real" "$@" ;;
+    killall:-s) next=1 ;;
+    killall:-s?*) signal=${word#-s} ;;
+    pkill:-c | pkill:--count) count=1 ;;
+    pkill:-e | pkill:--echo) show=1 ;;
+    killall:-w | killall:--wait) wait=1 ;;
+    # Such as -9, -KILL and -term. Of pkill, -P and others are no signals.
+    *:-[0-9A-Za-z]*) if kill -l "${word#-}" > /dev/null 2>&1; then signal=${word#-}; else words+=("$word"); fi ;;
     *) words+=("$word") ;;
   esac
 done
@@ -29,9 +38,9 @@ if [ -n "$all" ]; then
   words=(); for word; do [ "$word" = --all ] || words+=("$word"); done
   exec "$real" "${words[@]}"
 fi
-# With signal 0, they only say what fits.
-if [ "$name" = pkill ]; then said=$("$real" -0 -e "${words[@]}"); code=$?; found=$(sed -n 's/^.* killed (pid \([0-9]*\))$/\1/p' <<< "$said")
-else said=$("$real" -0 -v "${words[@]}" 2>&1); code=$?; found=$(sed -n 's/^Killed .*(\([0-9]*\)) with signal 0$/\1/p' <<< "$said"); fi
+# With signal 0, they only say what fits. With -A, pkill leaves out this script, which has the name in it too. Of killall, the last signal counts.
+if [ "$name" = pkill ]; then said=$("$real" -0 -e -A "${words[@]}"); code=$?; found=$(sed -n 's/^.* killed (pid \([0-9]*\))$/\1/p' <<< "$said")
+else said=$("$real" -v "${words[@]}" -s 0 2>&1); code=$?; found=$(sed -n 's/^Killed .*(\([0-9]*\)) with signal 0$/\1/p' <<< "$said"); fi
 if [ -z "$found" ]; then
   # A mistake in the command, or nothing that fits.
   [ "$name" = pkill ] || [ -z "$said" ] || echo "$said" >&2
@@ -61,6 +70,8 @@ whose() {
       *"/t3 serve --host 127.0.0.1 --port 3773"*) echo "T3 Code"; return ;;
       *"/opt/roamspace/bin/away"*) ;; # of an agent, or its job
       "/usr/lib/systemd/systemd --user"*) break ;;
+      # What someone runs who logged in with SSH.
+      *"/opt/roamspace/tailscale/tailscaled "*) [ "$pid" != "$1" ] || { echo "roamspace"; return; }; break ;;
       # The first one has everything below it that lost its parent.
       *"/opt/roamspace/"*) [ "$pid" = 1 ] && [ "$1" != 1 ] || { echo "roamspace"; return; } ;;
     esac
