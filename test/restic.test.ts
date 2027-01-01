@@ -18,7 +18,7 @@ import * as Layer from "effect/Layer";
 import * as Scope from "effect/Scope";
 
 import * as WorkspaceContainers from "../src/Containers.ts";
-import { copyStorage, GONE, GRACE_DAYS } from "../src/copying.ts";
+import { copyStorage, GONE, GRACE_DAYS, OLDER } from "../src/copying.ts";
 import * as ProcessRunner from "../src/ProcessRunner.ts";
 import * as WorkspaceSaves from "../src/Saves.ts";
 import { bytesOf, inFolder, recordsOn, textIn } from "./storage.ts";
@@ -402,7 +402,7 @@ describe.skipIf(RESTIC === undefined)("restic", () => {
     assert.deepStrictEqual(ids(to), ids(from));
     assert.notInclude(ids(to), old);
     restic(to, "check", "--read-data");
-    assert.sameMembers([...inFolder(to).keys()].filter((key) => key !== "places.json" && key !== GONE), [...inFolder(from).keys()].filter((key) => !key.includes("/locks/")));
+    assert.sameMembers([...inFolder(to).keys()].filter((key) => key !== "places.json" && key !== GONE && !key.startsWith(OLDER)), [...inFolder(from).keys()].filter((key) => !key.includes("/locks/")));
     const target = NodePath.join(root, "again");
     restic(to, "restore", `latest:${state}`, "--target", target);
     for (const name of ["large", "name"]) assert.isTrue(NodeFS.readFileSync(NodePath.join(target, name)).equals(NodeFS.readFileSync(at(name))), name);
