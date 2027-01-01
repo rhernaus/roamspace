@@ -136,6 +136,25 @@ Only the newest versions are here. [The page of each release](https://github.com
 
 <a id="to-0210"></a><a id="to-0200"></a><a id="to-0190"></a><a id="to-0180"></a>**From before 0.25.0?** Read [the notes for older versions](older-versions.md) too.
 
+### 0.29.0
+
+**You have to do**
+
+- Nothing, if your workspaces restarted for 0.28.0. One that still waits for that gets what is new after it: `roamspace status` shows that.
+
+**New**
+
+- **[Agents sign in to websites for you](guide.md#let-agents-sign-in-for-you),** also at night. Save a login once, on a card in the chat or with `roamspace secret add`.
+  roamspace fills it in on the right website only, and makes the codes of an app too. Agents do not see the password. With `--ask`, you approve each sign-in.
+- **[Agents get a passkey of their own](guide.md#let-agents-sign-in-for-you)** at a website that has passkeys, once you approved it. Its key stays on your machines, so
+  nobody in the workspace can take it.
+- **[A key for one command](guide.md#give-agents-a-key-for-one-command),** instead of an `.env`. `workspace-secret stripe -- stripe customers list` gives it to that command
+  and hides it in the output.
+- **One place to sign in.** Agents now use the browser on their screen for each website where you have an account, and T3 Code's own browser for local and
+  public pages. Were you signed in to a website in T3 Code's browser only? Then sign in once more, on an agent's screen.
+- **Once an agent ran `workspace-sign-in`, Chrome in that workspace can say that it is managed by your organization.** That is roamspace. Chrome then no longer offers to keep
+  passwords itself, because every program in the workspace could read those.
+
 ### 0.28.0
 
 **You have to do**
@@ -156,45 +175,3 @@ Only the newest versions are here. [The page of each release](https://github.com
 - **A new image is made in the background** after an update, so a start after a reboot does not wait for it. That takes some minutes of the CPUs, and about 1.5 GB more
   on the disk until the workspaces have restarted.
 - **If the disk is almost full, what is old in all of `/tmp` goes,** and not only in `/tmp/cache`.
-
-### 0.27.0
-
-**You have to do**
-
-- **Run this update the old way, once more:** `roamspace update --all --restart` on the machine where you added the others. A machine that it does not
-  reach over SSH needs `roamspace update` there, and after that the first command once more. [More about it](#from-0261-or-older). Later updates need
-  only one command, on any machine.
-- **Let each workspace restart once.** The command above does that as soon as no agent in it is busy. Most of what is new only works after that.
-- **Do you have [your own image](guide.md#your-own-image)?** After the update, build it again from the image of this version, push it under a new tag,
-  and run `roamspace start demo --image` with that tag for each workspace that uses it. After that, you only have to do so for something new in the
-  system.
-- **Does this machine keep the storage, and do you have no second copy?** Then `roamspace status` says that not all is well, until you [make
-  one](guide.md#a-second-copy).
-- **Did you write your own rules for Codex inside the note of roamspace,** in `/state/codex/AGENTS.md`? Put them below it: each start now replaces the
-  whole note.
-- **Does a project use Playwright without `channel: "chrome"`?** Run `npx playwright install chromium` in it, and again after each restart. A
-  workspace no longer downloads that browser by itself.
-
-**New**
-
-- **[One `roamspace status` for all your machines.](guide.md#check-your-machines)** It says what is wrong on each one, and which one is silent. It
-  also works in a workspace, so you can ask an agent: "is all well with roamspace?"
-- **[One command updates all machines](#roamspace-itself),** without SSH between them. Or ask an agent, and say yes in the chat. Most later versions
-  need no new image, and only restart the workspaces that need it.
-- **[A message on your phone](guide.md#a-message-on-your-phone)** when a workspace was not saved for 45 minutes, and when all are saved again. Turn it
-  on with `roamspace notify`, once all machines have this version.
-- **[You see which threads a restart waits for](#restart-while-an-agent-is-busy),** and can take it back with `--cancel`.
-- **[`away`](guide.md#run-commands-on-other-machines) fails if a program in a pipe fails,** so `away 'pnpm test | tail -20'` no longer hides a failed
-  test. A search that finds nothing now counts as failed too: `away 'grep x file | wc -l || true'` prevents that. Is the filter behind `away`, and
-  does the command fail on another machine? Then the last line names a file with all its output.
-- **[A machine lends the memory that is really free](guide.md#lend-your-own-machines),** so more workspaces can use it. If very large builds fill it
-  together, one can end with exit code 137.
-- **A borrowed machine stays ready for 12 hours,** also if nothing runs there, and `away --status` answers at once.
-- **[Codex can judge the commands of the relay too](guide.md#run-commands-where-only-you-can-log-in),** so that needs no sign-in for Claude anymore.
-  Did you choose a model of Claude Code or Codex for text generation in T3 Code? Then that one judges them now.
-- **Several threads can use one relay session.** Each one waits for its turn, and only gets its own answers.
-- **News and warnings come once,** in the thread that you read, and not in the one of a subagent. Codex always has the current note about its
-  workspace.
-- **`roamspace doctor` and `setup` say what is missing before the long steps,** such as a newer Podman, and name a disk size that fits.
-- **The log of the service only has roamspace's own lines.** What a workspace prints is in `podman logs`.
-- **Do you use an S3 bucket?** A machine with one workspace makes about 100,000 small reads and 4,500 small writes more in it each month.
