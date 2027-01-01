@@ -159,14 +159,19 @@ it.effect("whoever can only write in the bucket takes nothing from the copy for 
     // One that says it was deleted, and one of which only the last save is left.
     site.delete();
     demo.thin();
+    // A server takes these for other names, such as `saves-`, `gone.json` and `workspaces/`.
+    const strange = [`%73aves-${DEMO}/config`, "%67one.json", "%77orkspaces/demo.json", `settings/../saves-${DEMO}/config`, `settings/%2e%2e/saves-${DEMO}/config`, "settings//x", "a b.json"];
+    for (const key of strange) from.set(key, bytesOf("garbage"));
     for (let day = 0; day < GRACE_DAYS; day += 1) {
       yield* copy(from, to);
       mustHaveAll(`day ${day}`);
+      for (const key of strange) assert.isUndefined(to.get(key), key);
       // So that the copy can be used as it is.
       assert.strictEqual(textIn(to, "workspaces/site.json"), record);
       yield* TestClock.adjust("1 day");
     }
     yield* copy(from, to);
+    for (const key of strange) from.delete(key);
     assert.deepStrictEqual(plain(to), plain(from));
     assert.deepStrictEqual(JSON.parse(textIn(to, GONE)!), {});
 

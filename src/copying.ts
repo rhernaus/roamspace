@@ -121,6 +121,8 @@ export const GRACE_DAYS = 7;
 const GRACE_MS = GRACE_DAYS * 24 * 3_600_000;
 /** `copies.json` is about the copies of the storage, and not of this one. The next two are about what the machines do now. */
 const OWN = new Set([PLACES, GONE, "copies.json", "machines.json", "update.json", `${MOVED}.json`]);
+/** All names that roamspace and restic give. A server reads `%73` as an `s`, so another name could write over the saves in the copy. */
+const PLAIN = /^(?:[\w-][\w.-]*\/)*(?:[\w-][\w.-]*)?$/u;
 const AT_ONCE = { concurrency: 8 } as const;
 /** A deletion of old saves can get in between. The next round only copies what is new, so it is short. */
 const MOST_ROUNDS = 5;
@@ -188,7 +190,8 @@ export const copyStorage = Effect.fn("copying.copyStorage")(function* (input: {
 
   const until = yield* Clock.currentTimeMillis;
   const names = yield* atOnce(from.names, "The storage");
-  const { files: small, folders } = yield* here(from.files.top);
+  const top = yield* here(from.files.top);
+  const [small, folders] = [top.files.filter(({ key }) => PLAIN.test(key)), top.folders.filter((folder) => PLAIN.test(folder))];
   const mark = (at: number | null) => there(writePlaces(to, { from: [...new Set(known)], copy: { until: at } }));
 
   /** The last ones first, so that all that a listed one needs is in the list too. */
@@ -311,7 +314,7 @@ export const copyStorage = Effect.fn("copying.copyStorage")(function* (input: {
   yield* there(to.write(GONE, new TextEncoder().encode(JSON.stringify(Object.fromEntries(gone)))));
   for (const { key } of small.filter(({ key }) => !OWN.has(key))) yield* copyRaw(key);
   for (const folder of folders.filter((one) => !isRestic(one) && !APART.has(one)))
-    yield* Effect.forEach(yield* here(from.files.all(folder)), ({ key }: StoredFile) => copyRaw(key), { ...AT_ONCE, discard: true });
+    yield* Effect.forEach((yield* here(from.files.all(folder))).filter(({ key }) => PLAIN.test(key)), ({ key }: StoredFile) => copyRaw(key), { ...AT_ONCE, discard: true });
   yield* mark(until);
   const records = yield* Effect.forEach(names, (name) => here(from.read(name)), AT_ONCE);
   const workspaces = records.filter((stored) => stored !== undefined && stored.record.state !== "deleted" && stored.record.state !== "deleting").length;
