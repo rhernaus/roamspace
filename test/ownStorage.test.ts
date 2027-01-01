@@ -13,6 +13,7 @@ import * as NodeHttpClient from "@effect/platform-node/NodeHttpClient";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { afterEach, assert, beforeEach, it } from "@effect/vitest";
 import { AwsV4Signer } from "aws4fetch";
+import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import { HttpClient, HttpClientError, HttpClientResponse } from "effect/http";
@@ -118,6 +119,8 @@ const world = () => {
     const copies: Store[] = [];
     /** This machine has Docker, and in one test Podman later. */
     const engines = { hasPodman: false, inDocker: "" };
+    /** Whether the service runs what runs now. Then its restart ends that. */
+    const service = { isIt: false };
     let isStarted = false;
     let served: { at: number; to: string } | undefined;
     const run = (input: ProcessRunner.ProcessInput) => {
@@ -147,6 +150,7 @@ const world = () => {
         isStarted = true;
       }
       if (line === "systemctl --user disable --now roamspace-storage.service") mine.isOn = false;
+      if (line === "systemctl --user restart roamspace.service" && service.isIt) return Effect.interrupt;
       if (line === "systemctl --user is-active roamspace-storage.service") return done(mine.isOn ? 0 : 3);
       if (input.command === "tailscale") {
         if (tailscale === null) return Effect.fail(new ProcessRunner.ProcessError({ command: "tailscale", detail: "is not there" }));
@@ -192,7 +196,7 @@ const world = () => {
     const read = (file: string) => JSON.parse(fs.readFileSync(path.join(home, file), "utf8"));
     /** The objects in its storage. */
     const objects = () => inFolder(path.join(mine.data, read("storage/keys.json").bucket));
-    return { web, home, unit, ran, engines, use, setup, read, mine, objects, isServed: () => served !== undefined };
+    return { web, home, unit, ran, engines, service, use, setup, read, mine, objects, isServed: () => served !== undefined };
   };
   return { machine, bucketAt, cut };
 };
@@ -780,7 +784,17 @@ const start = (one: Machine, input: object = {}) => one.use((it) => Effect.flatM
 const primary = (one: Machine, name: string) => one.use((it) => it.makePrimary(name));
 const statesAt = (by: Machine) =>
   Effect.flatMap(recordsAt(by), ({ names, read }) => Effect.flatMap(names, (all) => Effect.forEach(all, (name) => Effect.map(read(name), (stored) => `${name} ${stored!.record.state}`))));
-const follow = (...all: ReadonlyArray<Machine>) => Effect.forEach(all, (one) => one.use((it) => it.follow));
+/** As the service does, which a switch can restart. */
+const follow = (...all: ReadonlyArray<Machine>) =>
+  Effect.forEach(all, (one) =>
+    Effect.suspend(() => {
+      one.service.isIt = true;
+      return one.use((it) => it.follow);
+    }).pipe(
+      Effect.catchCause((cause) => (Cause.hasInterruptsOnly(cause) ? Effect.void : Effect.failCause(cause))),
+      Effect.ensuring(Effect.sync(() => void (one.service.isIt = false))),
+    ),
+  );
 /** Changes a record as another machine would. */
 const change = Effect.fnUntraced(function* (one: Machine, name: string, to: object) {
   const records = yield* recordsAt(one);
@@ -860,6 +874,7 @@ it.live.skipIf(REAL !== undefined)("the storage goes to another disk of the same
     assert.deepStrictEqual(one.read("storage.json"), { ...before, name: "nas" });
     yield* follow(two);
     assert.deepStrictEqual([two.read("storage.json"), yield* statesAt(two)], [theirs, ["demo saved", "late saved"]]);
+    assert.strictEqual((yield* two.use((it) => it.main)).name, "nas");
     const copies = yield* two.use((it) => it.copies);
     assert.deepStrictEqual(Object.keys(copies), [os.hostname()]);
     assert.include(copies[os.hostname()]!.place, "storage-until-");
@@ -871,6 +886,24 @@ it.live.skipIf(REAL !== undefined)("the storage goes to another disk of the same
     assert.deepStrictEqual(yield* statesAt(two), ["demo saved", "late saved"]);
     assert.sameMembers(Object.keys(yield* two.use((it) => it.copies)), [os.hostname(), "nas"]);
     assert.isNull((yield* one.use((it) => it.copy("nas"))).problem);
+  }),
+);
+
+it.live.skipIf(REAL !== undefined)("one machine without Tailscale goes from a bucket to a folder and back", () =>
+  Effect.gen(function* () {
+    const { machine, bucketAt } = world();
+    const [one, bucket] = [machine("one", null), bucketAt("s3")];
+    yield* one.setup(bucket);
+    yield* makeWorkspace(one, "demo");
+    yield* change(one, "demo", { machine: os.hostname() });
+    yield* one.use((it) => it.copy("nas", { to: { folder: path.join(folder, "nas") } }));
+    yield* primary(one, "nas");
+    assert.deepStrictEqual(Object.keys(yield* one.use((it) => it.copies)), ["b"]);
+    yield* makeWorkspace(one, "late");
+    yield* change(one, "late", { machine: os.hostname() });
+    yield* primary(one, "b");
+    assert.deepStrictEqual([one.read("storage.json").endpoint, yield* statesAt(one)], [bucket.endpoint, ["demo saved", "late saved"]]);
+    assert.deepStrictEqual(Object.keys(yield* one.use((it) => it.copies)), ["nas"]);
   }),
 );
 
@@ -937,6 +970,7 @@ for (const to of ["a bucket", "another disk here", "a folder on another machine"
           assert.deepStrictEqual(by.read("storage.json"), before);
           assert.strictEqual(exit._tag, "Failure");
         }
+        for (const each of [one, two]) assert.deepStrictEqual(Object.keys(yield* each.use((it) => it.copies)), [isNext ? os.hostname() : "next"], `at ${at}`);
         // Each machine has the same, in a storage that is in use, and nothing waits for anything anymore.
         for (const each of [one, two]) {
           assert.deepStrictEqual(yield* statesAt(each), ["demo active"], `at ${at}`);

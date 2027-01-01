@@ -8,6 +8,8 @@ import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 import { HttpClient, HttpClientRequest } from "effect/http";
 
+/** What someone calls a place. It is in the name of a file too. */
+export const PlaceName = Schema.String.check(Schema.isPattern(/^[a-z0-9][\w.-]{0,62}$/iu));
 export const WorkspaceStorage = Schema.Struct({
   /** Without encryption only on this machine itself. */
   endpoint: Schema.String.check(Schema.isPattern(/^(?:https:\/\/[^/?#\s]+|http:\/\/127\.0\.0\.1:\d+)$/u)),
@@ -22,7 +24,7 @@ export const WorkspaceStorage = Schema.Struct({
   /** Where other machines reach it, if that is not the endpoint. */
   address: Schema.optionalKey(Schema.String.check(Schema.isPattern(/^https:\/\/[^/?#\s]+$/u))),
   /** What the owner calls it. Without one, it is called after its bucket, or after the machine that keeps it. */
-  name: Schema.optionalKey(Schema.String.check(Schema.isPattern(/^[a-z0-9][\w.-]{0,62}$/iu))),
+  name: Schema.optionalKey(PlaceName),
 });
 export type WorkspaceStorage = typeof WorkspaceStorage.Type;
 

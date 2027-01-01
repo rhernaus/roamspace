@@ -2465,12 +2465,12 @@ const storagePrimaryCommand = Command.make("primary", {
         }
         yield* machine.ownCopy(name);
         yield* mustFollow(machine);
+        if (!(yield* confirm(`All is copied to ${name}. Then all your machines use that, and ${before.name} becomes its nightly copy. Your workspaces go on. Go on?`, flags.yes))) return;
         yield* machine.ensureService;
         // Most of it, while saves go on.
         const made = yield* machine.copy(name, { only: null });
         yield* sayCopied(made);
         if (made.problem !== null) return yield* usage("So nothing else changed.");
-        if (!(yield* confirm(`From now on, all your machines use ${name}, and ${before.name} becomes its nightly copy. Your workspaces go on. Go on?`, flags.yes))) return;
         yield* machine.makePrimary(name);
         yield* Console.log(
           `✓ ${name} is the storage now.\nYour other machines go there by themselves, within some minutes, and one that is off once it is back. ${before.name} is a copy from now on. To go back: roamspace storage primary ${before.name}, on the machine that makes it.`,

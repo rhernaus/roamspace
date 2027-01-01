@@ -3053,6 +3053,8 @@ it.effect("after a loss of the storage, what runs goes on with all its work, wha
     /** What happened since the copy, and on which machine it runs then. */
     const since = {
       "it was made": "a",
+      // The same as no copy at all.
+      "it was made, saved and restarted": "a",
       "it restarted": "a",
       "it saved and restarted": "a",
       "it moved": "b",
@@ -3065,7 +3067,7 @@ it.effect("after a loss of the storage, what runs goes on with all its work, wha
           const world = yield* makeWorld;
           const [a, b, c] = [world.machine("a"), world.machine("b"), world.machine("c")];
           const label = `${what}, ${when} ${at}`;
-          const isNew = what === "it was made";
+          const isNew = what.startsWith("it was made");
           const copy = new Map(world.objects);
           yield* a.start({ create: { image } });
           yield* a.write("one");
@@ -3074,7 +3076,7 @@ it.effect("after a loss of the storage, what runs goes on with all its work, wha
             yield* a.supervise;
             copy.set(NAME, world.objects.get(NAME)!);
           }
-          if (what === "it saved and restarted") yield* a.save;
+          if (what.includes("saved")) yield* a.save;
           if (what.includes("restarted") && !what.includes("moved")) yield* a.start({ restart: true });
           if (what.includes("moved")) yield* Effect.andThen(a.release, b.start());
           if (what.includes("twice")) yield* Effect.all([b.release, a.start(), a.start({ restart: true })]);

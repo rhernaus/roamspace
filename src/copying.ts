@@ -9,7 +9,7 @@ import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 
-import { encodeRecord, type StorageUnavailableError, type StoredFile, type WorkspaceRecords, WorkspaceStorage } from "./Records.ts";
+import { encodeRecord, PlaceName, type StorageUnavailableError, type StoredFile, type WorkspaceRecords, WorkspaceStorage } from "./Records.ts";
 import { IMAGES, savesPrefix, sizeOf } from "./Saves.ts";
 import { seal, unseal } from "./secrets.ts";
 import { makeShared, type SharedRecords } from "./shared.ts";
@@ -31,6 +31,8 @@ const Places = Schema.Struct({
   from: Schema.Array(Schema.String),
   /** Until when it has all, or null before the first copy is complete. Null instead of this once it is in use as the storage. */
   copy: Schema.NullOr(Schema.Struct({ until: Schema.NullOr(Schema.Finite) })),
+  /** What the owner calls it, once it is the storage. */
+  name: Schema.optionalKey(PlaceName),
 });
 export type Places = typeof Places.Type;
 export const PLACES = "places.json";
@@ -189,9 +191,9 @@ export const readPlaces = Effect.fn("copying.readPlaces")(function* ({ read }: P
 export const writePlaces = ({ write }: Pick<Records["files"], "write">, places: Places) => write(PLACES, new TextEncoder().encode(encodePlaces(places)));
 
 /** Makes a copy the storage. After this, nobody may write over it. Is it not the `last` copy of a storage that still works? Then what it has of before, when it was the storage itself, is old. */
-export const takeIntoUse = Effect.fn("copying.takeIntoUse")(function* (files: Records["files"], places: Places, isLast: boolean) {
+export const takeIntoUse = Effect.fn("copying.takeIntoUse")(function* (files: Records["files"], { from }: Places, isLast: boolean, name: string | undefined) {
   for (const key of [`${MOVED}.json`, GONE, ...(isLast ? [] : NOW)]) yield* files.remove(key);
-  yield* writePlaces(files, { ...places, copy: null });
+  yield* writePlaces(files, { from, copy: null, ...(name === undefined ? {} : { name }) });
 });
 
 /**

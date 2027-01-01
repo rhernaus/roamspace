@@ -3,7 +3,7 @@
 **Was a machine stolen?** Then [begin there](#a-machine-is-stolen-or-sold). Otherwise you have time: leave what still runs as it is, and do not
 restart it.
 
-![First find what is lost. A machine without the storage: continue its workspaces on another one. The storage, or a machine that had it: use the second copy, and then continue the workspaces of that machine. Without a second copy, copy your work out of the workspaces that still run. All machines: with the save key, and a second copy or a bucket, start again on a new machine. Without those, only what is elsewhere is left, such as in Git. A machine that was stolen or sold: take its access away.](images/what-broke.svg)
+![First find what is lost. A machine without the storage: continue its workspaces on another one. The storage, or a machine that had it: use the second copy, and then continue the workspaces of that machine. Without a second copy, make a new storage: what still runs goes on, and is saved there. All machines: with the save key, and a second copy or a bucket, start again on a new machine. Without those, only what is elsewhere is left, such as in Git. A machine that was stolen or sold: take its access away.](images/what-broke.svg)
 
 | What happened | What you still have |
 | --- | --- |
@@ -88,26 +88,14 @@ has the storage now.
 
 ### No second copy
 
-The saves are gone. But each workspace that still runs has all its work, as long as you do not stop it. Copy it to a new one:
+The saves are gone. But each workspace that still runs has all its work, as long as you do not stop it:
 
 1. On each machine: `mv ~/.roamspace/storage.json ~/.roamspace/storage-old.json`. On the one that had the storage, also:
    `systemctl --user disable --now roamspace-storage && mv ~/.roamspace/storage ~/.roamspace/storage-broken`
 2. On the machine that will keep the new storage: `roamspace setup`. Then `roamspace machine add <machine>` for each of the others.
-3. On the machine where `demo` runs:
 
-   ```sh
-   roamspace create demo2
-   roamspace exec demo -- tar -c -C /state workspaces | roamspace exec demo2 -- tar -x -C /state
-   ```
-
-   **This takes only your projects.** Do you need more, such as files in your home folder? Copy them in the same way. A database: first
-   export it to a file in a project, such as with `pg_dump`.
-
-4. Give `demo2` [an address](guide.md#reach-a-workspace), sign in to your agents there, and [bring the threads
-   along](guide.md#bring-projects-and-threads-along).
-
-Use another name, as here: `roamspace create demo` would stop the old one. That one runs until the machine restarts, and saves nothing. So
-look first if all is in the new one.
+What runs goes on, and is saved in the new storage by itself. `roamspace status` shows when. [Logins](guide.md#let-agents-sign-in-for-you) and budgets were in the old
+storage, so save those again.
 
 ## Everything is lost
 

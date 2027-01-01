@@ -921,7 +921,11 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
         Effect.provideContext(context),
         Effect.scoped,
       );
+      const before = existing === undefined ? undefined : (yield* main).name;
       const old = own !== undefined && folder !== undefined ? yield* takeFolder(folder, kept!.bucket, own.bucket) : null;
+      // It is a copy from now on, unless it was lost. At once, because whoever goes on after a stop does not know of it anymore.
+      if (old !== null && places?.copy === null)
+        yield* keepCopy(before!, { to: { folder: old }, state: stateOfOld(machine.name, { folder: old }, yield* Clock.currentTimeMillis) });
       if (own !== undefined) {
         // With the keys, it counts as one that has saves.
         yield* fs
@@ -940,7 +944,7 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
         ),
       );
       // From now on, nobody may write over it.
-      if (places?.copy) yield* takeIntoUse(records.files, places, false);
+      if (places?.copy) yield* takeIntoUse(records.files, places, false, called);
       // Only with a new save key: whoever has one already has a setup, which goes on as it was.
       if (existing === undefined && invite.saveKey === null)
         yield* Effect.andThen(storeText(files.settled, ""), makePolicy(settingsFor(records)).begin).pipe(
@@ -952,7 +956,7 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
       const wasCopy = copies.some(([, copy]) => isNow(copy));
       // Before this machine forgets that one. Others can still use it, and it must never decide again who runs what.
       if (isNew && existing !== undefined && (wasHere ? own === undefined : wasCopy))
-        yield* store(files.left, Left, { ...(yield* load(files.left, Left)), [(yield* main).name]: { storage: existing, at: yield* Clock.currentTimeMillis } });
+        yield* store(files.left, Left, { ...(yield* load(files.left, Left)), [before!]: { storage: existing, at: yield* Clock.currentTimeMillis } });
       yield* store(files.storage, WorkspaceRecords.WorkspaceStorage, storage);
       if (invite.images !== undefined)
         yield* store(files.images, WorkspaceSaves.ImagesAccess, invite.images);
@@ -962,8 +966,8 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
         yield* storeText(files.login, "");
       yield* store(files.machine, Machine, machine);
       for (const [name, copy] of copies)
-        yield* Effect.ignore(isNow(copy) ? fs.remove(copyFile(name)) : copiesOn(records).set(name, copy.state));
-      // A running service keeps the settings it started with.
+        yield* Effect.ignore(isNow(copy) ? Effect.andThen(copiesOn(records).remove(name), fs.remove(copyFile(name))) : copiesOn(records).set(name, copy.state));
+      // A running service keeps the settings it started with. This ends what runs in the service itself, so it is the last thing.
       if (
         (yield* succeeds(["systemctl", "--user", "is-active", SERVICE])) &&
         !(yield* succeeds(["systemctl", "--user", "restart", SERVICE]))
@@ -1381,7 +1385,9 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
   const main = Effect.gen(function* () {
     const [{ storage }, keeps] = [yield* configured, yield* keeper];
     if (keeps === null) return { name: storage.name ?? storage.bucket, place: placeOf({ storage }) };
-    return { name: storage.name ?? keeps, place: !isLocal(storage) ? `a folder on ${keeps}` : NodeFS.existsSync(files.ownStorage) ? NodeFS.realpathSync(files.ownStorage) : files.ownStorage };
+    // That one can have put it in another folder, at the same address.
+    const said = isLocal(storage) ? undefined : yield* Effect.orElseSucceed(Effect.flatMap(built, (ports) => readPlaces(Context.get(ports, WorkspaceRecords.WorkspaceRecords).files)), () => undefined);
+    return { name: said?.name ?? storage.name ?? keeps, place: !isLocal(storage) ? `a folder on ${keeps}` : NodeFS.existsSync(files.ownStorage) ? NodeFS.realpathSync(files.ownStorage) : files.ownStorage };
   });
   /** Gives the only copy of 0.32.0 a name. Does that version still make it? Then this happens once it is done. */
   const takeOverCopy = Effect.gen(function* () {
@@ -1495,17 +1501,17 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
     const all = yield* Effect.orElseSucceed(copiesOf(yield* built).read, () => ({}) as Readonly<Record<string, CopyState>>);
     return yield* noCopy(name, all[name]?.by, all);
   });
+  const hasOthers = Effect.gen(function* () {
+    const { machine } = yield* configured;
+    const { machines, earlier } = yield* known;
+    return earlier.length > 0 || machines.some(({ name }) => name !== machine.name);
+  });
   const use = (to: To, named: string) =>
     setup({ ...("folder" in to ? { storage: null, folder: to.folder } : { storage: to.storage }), named, saveKey: null, login: null, dns: [], taken: [] });
-  const noLonger = (name: string) =>
-    Effect.gen(function* () {
-      yield* Effect.ignore(fs.remove(copyFile(name), { force: true }));
-      yield* Effect.ignore(copiesOf(yield* built).remove(name));
-    });
   /** What was the storage is a copy from now on, which this machine makes. `until` is null if it can lack something. */
+  const stateOfOld = (by: string, to: To, until: number | null): CopyState => ({ place: placeOf(to), every: "night", by, until, problem: null, ...("storage" in to ? { wasMain: true } : {}) });
   const addOld = Effect.fn("WorkspaceMachine.addOld")(function* (name: string, to: To, until: number | null) {
-    const { machine } = yield* configured;
-    const state: CopyState = { place: placeOf(to), every: "night", by: machine.name, until, problem: null, ...("storage" in to ? { wasMain: true } : {}) };
+    const state = stateOfOld((yield* configured).machine.name, to, until);
     yield* keepCopy(name, { to, state });
     yield* Effect.ignore(copiesOf(yield* built).set(name, state));
   });
@@ -1518,7 +1524,6 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
       copyFile(name),
       Effect.gen(function* () {
         const { machine, storage } = yield* configured;
-        const before = yield* main;
         const saveKey = yield* saveKeyText;
         const isHere = isFolder && isLocal(storage);
         // An earlier try, or the service, did all but the end.
@@ -1529,10 +1534,8 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
             Effect.gen(function* () {
               const from = Context.get(yield* built, WorkspaceRecords.WorkspaceRecords);
               const { place, target, copyNow } = yield* openPlace(to, false, true);
-              const { machines, earlier } = yield* known;
-              const isShared = earlier.length > 0 || machines.some((one) => one.name !== machine.name);
               // A folder on the machine that kept the storage gets its address and its keys. Else the others need one before all else, because later is too late.
-              const address = isHere ? undefined : isFolder && isShared ? yield* sharePort({ port: Number(new URL(place.endpoint).port) }) : undefined;
+              const address = isHere ? undefined : isFolder && (yield* hasOthers) ? yield* sharePort({ port: Number(new URL(place.endpoint).port) }) : undefined;
               const next = { ...(isHere ? storage : place), ...(address === undefined ? {} : { endpoint: address }), name };
               const isInUse = Effect.map(readPlaces(target.files), (places) => places?.copy === null);
               // Its key is a new one each time.
@@ -1543,7 +1546,7 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
                 yield* closeStorage(from, next, saveKey);
                 const { problems } = yield* copyNow({ isLast: true });
                 if (problems.length > 0) return yield* new CopyError({ detail: problems.join("\n") });
-                yield* takeIntoUse(target.files, (yield* readPlaces(target.files))!, true);
+                yield* takeIntoUse(target.files, (yield* readPlaces(target.files))!, true, name);
               }).pipe(
                 // Not if nobody can tell. Then the service tries again.
                 Effect.onExit((exit) =>
@@ -1554,9 +1557,7 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
           ).pipe(
             Effect.mapError((cause) => new CopyError({ detail: isClosed ? `${cause.message}\nThis is not done, and until it is, nothing is saved. This machine tries again each minute.` : `Nothing changed. ${cause.message}`, cause })),
           );
-        const { old } = yield* use(to, name);
-        yield* noLonger(name);
-        if (old !== null) yield* addOld(before.name, { folder: old }, yield* Clock.currentTimeMillis);
+        yield* use(to, name);
         yield* tellLeft;
       }).pipe(Effect.mapError(asCopyError)),
     );
@@ -1575,9 +1576,7 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
     return yield* aloneIn(
       copyFile(name),
       Effect.gen(function* () {
-        const { old } = yield* use(to, name);
-        yield* noLonger(name);
-        return old;
+        return (yield* use(to, name)).old;
       }).pipe(Effect.mapError(asCopyError)),
     );
   });
@@ -1610,7 +1609,8 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
       yield* Effect.gen(function* () {
         const [old, records] = [yield* recordsAt(one.storage), Context.get(yield* built, WorkspaceRecords.WorkspaceRecords)];
         const wasLost = !(yield* isMoved(old));
-        const { address, ...shared } = yield* shareStorage;
+        // One machine alone needs no Tailscale.
+        const { address, ...shared } = (yield* hasOthers) ? yield* shareStorage : storage;
         yield* sayMoved(old, address === undefined ? shared : { ...shared, endpoint: address }, yield* saveKeyText);
         // Another machine can have said it there already.
         const said = (yield* readPlaces(old.files))?.copy;

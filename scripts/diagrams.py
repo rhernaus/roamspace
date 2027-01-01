@@ -737,7 +737,7 @@ def primary():
 
 def broke():
     f = Fig("what-broke", 521, "What to do after something broke",
-            "Four things can have happened. A machine is lost: if it did not keep the storage, continue its workspaces on another machine. If it did, or if only the storage is lost, use the second copy, and then continue the workspaces of the lost machine. Without a second copy, copy your work out of the workspaces that still run. All machines are lost: with the save key, and a second copy or an S3 bucket, start again on a new machine. Without those, only what is elsewhere is left, such as in Git. A machine is stolen or sold: take its access away.")
+            "Four things can have happened. A machine is lost: if it did not keep the storage, continue its workspaces on another machine. If it did, or if only the storage is lost, use the second copy, and then continue the workspaces of the lost machine. Without a second copy, make a new storage: what still runs goes on, and is saved there. All machines are lost: with the save key, and a second copy or an S3 bucket, start again on a new machine. Without those, only what is elsewhere is left, such as in Git. A machine is stolen or sold: take its access away.")
     A, B, C = (16.5, 188.5), (262.5, 452.5), (531.5, 703.5)
     y = [16.5 + 84 * i for i in range(6)]
     mid = [one + 32 for one in y]
@@ -750,7 +750,7 @@ def broke():
     f.card("Save key and saves?", "A second copy, or a bucket", B[0], y[3], B[1])
     f.card("Continue", "On another machine", C[0], y[0], C[1], cls="space")
     f.card("Use the copy", "It becomes the storage", C[0], y[1], C[1], cls="space")
-    f.card("Copy your work", "Out of what still runs", C[0], y[2], C[1], cls="next")
+    f.card("A new storage", "What runs is saved there", C[0], y[2], C[1], cls="next")
     f.card("Start again", "On a new machine", C[0], y[3], C[1], cls="space")
     f.card("What is elsewhere", "Such as in Git", C[0], y[4], C[1], cls="off")
     f.card("Take access away", "And replace sign-ins", C[0], y[5], C[1], cls="space")

@@ -115,7 +115,7 @@ roamspace storage add nas --to /mnt/disk/roamspace
 roamspace storage primary nas
 ```
 
-- **Nothing stops.** It copies what is new and asks you. Then saves, starts and moves wait for a moment, mostly less than some minutes, and your workspaces go on.
+- **Nothing stops.** It asks you, and copies what is new. Then saves, starts and moves wait for a moment, mostly less than some minutes, and your workspaces go on.
 - **Your other machines follow by themselves** within some minutes. One that is off does so when it is back. They all need the same version of
   roamspace first, and the command says which ones do not have it.
 - **What was the storage becomes a copy,** made each night. So you can go back in the same way. Do you not want it? Then run `roamspace storage remove <name>`
