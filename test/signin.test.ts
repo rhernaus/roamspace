@@ -68,6 +68,8 @@ it.live("setup refuses the token of a Claude subscription", () =>
     yield* write("machine.json", { name: "m", engine: ["docker"], dns: [] });
     yield* write("storage.json", STORAGE);
     yield* fs.writeFileString(`${home}/save.key`, "k");
+    // It took over the older settings already, so it need not reach the storage.
+    yield* fs.writeFileString(`${home}/settings-encrypted`, "");
     const share = (withLogin: boolean) =>
       WorkspaceMachine.WorkspaceMachine.pipe(
         Effect.flatMap((machine) => machine.invite("other", withLogin)),

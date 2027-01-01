@@ -14,6 +14,7 @@ import { HttpClient, HttpClientResponse } from "effect/http";
 import { command } from "../src/cli.ts";
 import * as WorkspaceMachine from "../src/Machine.ts";
 import * as ProcessRunner from "../src/ProcessRunner.ts";
+import { seal, unseal } from "../src/secrets.ts";
 
 const rental = (cloud: string) => ({
   ...{ name: "demo", label: "rented-small", workspace: "w", machine: "roamspace-1a2b3c4d", cloud, id: "1", until: 9e15, startBy: 9e15 },
@@ -46,6 +47,8 @@ const withMachine = <A, E>(
   const home = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "roamspace-machine-"));
   const write = (file: string, value: unknown) => NodeFS.writeFileSync(NodePath.join(home, file), JSON.stringify(value));
   write("machine.json", { name: "home", engine: ["true"], dns: [] });
+  const key = "the save key";
+  NodeFS.writeFileSync(NodePath.join(home, "save.key"), key);
   write("storage.json", {
     ...{ endpoint: "https://s3.example.com", bucket: "b", prefix: "p", region: "auto" },
     ...{ accessKeyId: "id", secretAccessKey: "secret" },
@@ -58,21 +61,23 @@ const withMachine = <A, E>(
     Effect.sync(() => {
       const reply = (status: number, body: unknown) =>
         HttpClientResponse.fromWeb(asked, new Response(JSON.stringify(body), { status, headers: { etag: '"1"' } }));
-      const budget = /\/budgets\/(\w+)\.json/u.exec(asked.url)?.[1];
+      const budget = /\/settings\/budgets\/(\w+)\.json/u.exec(asked.url)?.[1];
       if (budget !== undefined && asked.method === "PUT") {
-        budgets.set(budget, JSON.parse(new TextDecoder().decode(asked.body._tag === "Uint8Array" ? asked.body.body : undefined)));
+        budgets.set(budget, JSON.parse(unseal(key, new TextDecoder().decode(asked.body._tag === "Uint8Array" ? asked.body.body : undefined), `settings budgets/${budget}`)!));
         return reply(200, {});
       }
-      if (budget !== undefined) return budgets.has(budget) ? reply(200, budgets.get(budget)) : reply(404, {});
+      if (budget !== undefined) return budgets.has(budget) ? reply(200, JSON.parse(seal(key, JSON.stringify(budgets.get(budget)), `settings budgets/${budget}`))) : reply(404, {});
+      // Up to 0.31.0, they were here.
+      if (asked.url.includes("/budgets/")) return reply(404, {});
       const name = /\/(?:workspaces|records)\/([\w-]+)\.json/u.exec(asked.url)?.[1];
       if (name !== undefined) return records.has(name) ? reply(200, records.get(name)) : reply(404, {});
       if (asked.url.includes("oauth2.googleapis")) return reply(200, { access_token: "t", expires_in: 3600 });
       if (asked.url.includes("/skus"))
         return reply(200, { skus: ["E2 Instance Core in", "E2 Instance Ram in", "Balanced PD Capacity in"].map(sku) });
       if (asked.url.includes("compute.googleapis")) return reply(asked.url.includes("/instances/") ? 404 : 200, {});
-      const key = asked.headers.authorization?.slice("Bearer ".length) ?? "";
-      if (!keys.has(key)) return reply(401, { message: "No." });
-      if (asked.url.includes("/servers")) return reply(200, { servers: servers.get(key) ?? [] });
+      const bearer = asked.headers.authorization?.slice("Bearer ".length) ?? "";
+      if (!keys.has(bearer)) return reply(401, { message: "No." });
+      if (asked.url.includes("/servers")) return reply(200, { servers: servers.get(bearer) ?? [] });
       if (asked.url.includes("/pricing"))
         return reply(200, {
           pricing: {

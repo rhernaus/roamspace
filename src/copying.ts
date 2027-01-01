@@ -106,12 +106,25 @@ const LAST_FIRST = PARTS.toReversed();
 const partOf = (key: string) => NAMED.exec(key)?.[1];
 /** Of restic: the saves of each workspace, those from before 0.3.0, and the images. */
 const isRestic = (folder: string) => folder === IMAGES || folder === "saves/" || folder.startsWith("saves-");
+/** In a copy: the small files as they were before they changed, such as a record or the saved logins. So that week is for those too. */
+export const OLDER = "older/";
 /** Messages that nobody needs later, and what is copied after the saves that it names. */
-const APART = new Set(["workspaces/", "relay/", "reports/", "probe/"]);
+const APART = new Set([OLDER, "workspaces/", "relay/", "reports/", "probe/"]);
 /** In a storage that is not used anymore, because all of it is at another place. */
 const MOVED = "moved";
+/** In a copy: since when the storage does not have a file anymore. */
+const Gone = Schema.fromJsonString(Schema.Record(Schema.String, Schema.Finite));
+export const GONE = "gone.json";
+/**
+ * So long, a copy keeps what went from the storage. Whoever has the key of the bucket can delete saves there, or let a record say that a
+ * workspace was deleted. A workspace that runs then stops or cannot save, which its owner hears the same hour.
+ */
+export const GRACE_DAYS = 7;
+const GRACE_MS = GRACE_DAYS * 24 * 3_600_000;
 /** `copies.json` is about the copies of the storage, and not of this one. The next two are about what the machines do now. */
-const OWN = new Set([PLACES, "copies.json", "machines.json", "update.json", `${MOVED}.json`]);
+const OWN = new Set([PLACES, GONE, "copies.json", "machines.json", "update.json", `${MOVED}.json`]);
+/** All names that roamspace and restic give. A server reads `%73` as an `s`, so another name could write over the saves in the copy. */
+const PLAIN = /^(?:[\w-][\w.-]*\/)*(?:[\w-][\w.-]*)?$/u;
 const AT_ONCE = { concurrency: 8 } as const;
 /** A deletion of old saves can get in between. The next round only copies what is new, so it is short. */
 const MOST_ROUNDS = 5;
@@ -147,7 +160,7 @@ export const writePlaces = ({ write }: Pick<Records["files"], "write">, places: 
 /**
  * Makes `to` as `from` is. Until that is done, it only adds files, so the copy from before stays whole. It can stop at any
  * moment, and goes on from there. What a storage lost, a copy never loses: saves only go if their workspace was deleted, or if
- * the storage still has its last save.
+ * the storage still has its last save, and then a week later.
  */
 export const copyStorage = Effect.fn("copying.copyStorage")(function* (input: {
   readonly from: Records;
@@ -179,7 +192,8 @@ export const copyStorage = Effect.fn("copying.copyStorage")(function* (input: {
 
   const until = yield* Clock.currentTimeMillis;
   const names = yield* atOnce(from.names, "The storage");
-  const { files: small, folders } = yield* here(from.files.top);
+  const top = yield* here(from.files.top);
+  const [small, folders] = [top.files.filter(({ key }) => PLAIN.test(key)), top.folders.filter((folder) => PLAIN.test(folder))];
   const mark = (at: number | null) => there(writePlaces(to, { from: [...new Set(known)], copy: { until: at } }));
 
   /** The last ones first, so that all that a listed one needs is in the list too. */
@@ -203,10 +217,40 @@ export const copyStorage = Effect.fn("copying.copyStorage")(function* (input: {
   const far = yield* step("Copying the storage");
   let [size, added] = [0, 0];
 
-  const copyRaw = Effect.fnUntraced(function* (key: string) {
-    const bytes = yield* here(from.files.read(key));
-    if (bytes !== undefined) yield* there(to.write(key, bytes));
+  // Unreadable is as if all went just now.
+  const gone = new Map(Object.entries(yield* Effect.orElseSucceed(Effect.flatMap(there(to.read(GONE)), (bytes) => Schema.decodeEffect(Gone)(bytes === undefined ? "{}" : new TextDecoder().decode(bytes))), () => ({}))));
+  /** Whether a week passed since this file went, and remembers when that was. */
+  const isOver = (key: string) => {
+    const since = Math.min(gone.get(key) ?? until, until);
+    gone.set(key, since);
+    return until - since >= GRACE_MS;
+  };
+  /**
+   * A folder that was set up anew has another config, and its files cannot be read beside the older ones. Read only once, because it can change
+   * during the copy. `config` is what the copy does not have yet.
+   */
+  const configOf = Effect.fnUntraced(function* (folder: string) {
+    const key = `${folder}config`;
+    const [config, before] = [yield* here(from.files.read(key)), yield* there(to.read(key))];
+    if (config === undefined || (before !== undefined && Buffer.from(config).equals(before))) return { isSame: true };
+    if (before === undefined) return { isSame: true, config };
+    if (isOver(key)) return { isSame: false, config };
+    return yield* refuse(
+      `its saves in the storage were made anew. This copy keeps the older ones until ${new Date(gone.get(key)! + GRACE_MS).toISOString().slice(0, 10)}, and then takes the new ones. Did you do that yourself? To take them now, delete ${folder} in the copy`,
+    );
   });
+  const dayOf = (at: number) => new Date(at).toISOString().slice(0, 10);
+  /** Keeps what was there. Of more in one day, the first. */
+  const replace = Effect.fnUntraced(function* (key: string, bytes: Uint8Array) {
+    const before = yield* there(to.read(key));
+    if (before !== undefined) {
+      if (Buffer.from(before).equals(bytes)) return;
+      const older = `${OLDER}${dayOf(until)}/${key}`;
+      if ((yield* there(to.read(older))) === undefined) yield* there(to.write(older, before));
+    }
+    yield* there(to.write(key, bytes));
+  });
+  const copySmall = (key: string) => Effect.flatMap(here(from.files.read(key)), (bytes) => (bytes === undefined ? Effect.void : replace(key, bytes)));
   /** False if it is gone. */
   const copyNamed = Effect.fnUntraced(function* (key: string) {
     const bytes = yield* here(from.files.read(key));
@@ -231,14 +275,18 @@ export const copyStorage = Effect.fn("copying.copyStorage")(function* (input: {
       const writeRecord =
         record === undefined
           ? Effect.void
-          : Effect.flatMap(Effect.orDie(encodeRecord(record.state === "moved" ? { ...record, state: "saved" } : record)), (text) => there(to.write(`workspaces/${name}.json`, new TextEncoder().encode(text))));
+          : Effect.flatMap(Effect.orDie(encodeRecord(record.state === "moved" ? { ...record, state: "saved" } : record)), (text) => replace(`workspaces/${name}.json`, new TextEncoder().encode(text)));
+      // The one in the copy names the saves that it still has.
+      const last = name === undefined ? undefined : (yield* there(input.to.read(name)))?.record;
+      const isKept = last !== undefined && last.state !== "deleted" && last.snapshot !== null;
       // Its saves are on their way out. The next copy knows how that went.
-      if (record?.state === "deleting") return yield* writeRecord;
+      if (record?.state === "deleting") return isKept ? undefined : yield* writeRecord;
       const wanted = yield* listIn(from.files, folder, here);
       if (record?.state !== "deleted" && typeof record?.snapshot === "string" && !wanted.has(`${folder}snapshots/${record.snapshot}`)) {
         why = "the storage does not have its last save";
         continue;
       }
+      const { isSame, config } = yield* configOf(folder);
       const have = yield* listIn(to, folder, there);
       const missing = missingIn(wanted, have);
       let isWhole = true;
@@ -249,13 +297,25 @@ export const copyStorage = Effect.fn("copying.copyStorage")(function* (input: {
         why = "its saves in the storage keep changing";
         continue;
       }
-      yield* copyRaw(`${folder}config`);
-      yield* writeRecord;
+      const old = record?.state === "deleted" || wanted.size > 0 ? [...have.keys()].filter((key) => !now.has(key)) : [];
+      const over = old.filter((key) => isOver(key) || !isSame);
+      const removeOver = Effect.forEach(LAST_FIRST, (part) => Effect.forEach(over.filter((key) => partOf(key) === part), (key) => there(to.remove(key)), { ...AT_ONCE, discard: true }), { discard: true });
+      // After a stop halfway, the older config says that this is not done.
+      if (!isSame) yield* removeOver;
+      if (config !== undefined) yield* there(to.write(`${folder}config`, config));
+      // One that names no save waits too, for as long as the save of the one in the copy is there.
+      const at = `workspaces/${name}.json`;
+      const isLess = isKept && record !== undefined && (record.state === "deleted" || record.snapshot === null);
+      if (!isLess || isOver(at) || over.includes(`${savesPrefix(last.workspace)}snapshots/${last.snapshot}`)) {
+        yield* writeRecord;
+        gone.delete(at);
+      }
       size += sum(wanted);
       // Only now, because it has all that takes their place.
-      if (record?.state === "deleted" || wanted.size > 0)
-        for (const part of LAST_FIRST)
-          yield* Effect.forEach([...have.keys()].filter((key) => partOf(key) === part && !now.has(key)), (key) => there(to.remove(key)), { ...AT_ONCE, discard: true });
+      if (isSame) yield* removeOver;
+      // What came back, or went from here too, has to begin anew.
+      const waits = new Set(old.filter((key) => !over.includes(key)));
+      for (const key of [...gone.keys()]) if (key.startsWith(folder) && !waits.has(key)) gone.delete(key);
       return;
     }
     return yield* refuse(why);
@@ -270,9 +330,12 @@ export const copyStorage = Effect.fn("copying.copyStorage")(function* (input: {
     if (done.failure.cause !== undefined) return yield* done.failure;
     problems.push(`${name ?? folder.slice(0, -1)}: ${done.failure.message}`);
   }
-  for (const { key } of small.filter(({ key }) => !OWN.has(key))) yield* copyRaw(key);
+  yield* there(to.write(GONE, new TextEncoder().encode(JSON.stringify(Object.fromEntries(gone)))));
+  for (const { key } of small.filter(({ key }) => !OWN.has(key))) yield* copySmall(key);
   for (const folder of folders.filter((one) => !isRestic(one) && !APART.has(one)))
-    yield* Effect.forEach(yield* here(from.files.all(folder)), ({ key }: StoredFile) => copyRaw(key), { ...AT_ONCE, discard: true });
+    yield* Effect.forEach((yield* here(from.files.all(folder))).filter(({ key }) => PLAIN.test(key)), ({ key }: StoredFile) => copySmall(key), { ...AT_ONCE, discard: true });
+  const overdue = (yield* there(to.all(OLDER))).filter(({ key }) => key.slice(OLDER.length) < dayOf(until - GRACE_MS));
+  yield* Effect.forEach(overdue, ({ key }) => there(to.remove(key)), { ...AT_ONCE, discard: true });
   yield* mark(until);
   const records = yield* Effect.forEach(names, (name) => here(from.read(name)), AT_ONCE);
   const workspaces = records.filter((stored) => stored !== undefined && stored.record.state !== "deleted" && stored.record.state !== "deleting").length;

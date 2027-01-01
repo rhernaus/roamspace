@@ -77,7 +77,7 @@ export class SecretsError extends Schema.TaggedError<SecretsError>()("SecretsErr
 const refuse = (detail: string) => new SecretsError({ detail, refused: true });
 
 /** What is encrypted with a key made from the save key. In `aboutOf`, so that nobody can put one of them in the place of another. */
-type Purpose = "secrets" | "lending";
+type Purpose = "secrets" | "lending" | `settings ${string}`;
 const aboutOf = (purpose: Purpose) => Buffer.from(`roamspace ${purpose} 1`);
 const keyFrom = (saveKey: string, purpose: Purpose) => NodeCrypto.createHmac("sha256", saveKey.trim()).update(purpose).digest();
 
@@ -104,6 +104,26 @@ export const sealed = (records: SharedRecords, saveKey: Effect.Effect<string, St
   readShared: (key) => Effect.flatMap(saveKey, (own) => Effect.map(records.readShared(key), (stored) => stored && { ...stored, text: unseal(own, stored.text, purpose) ?? "" })),
   writeShared: (key, text, etag) => Effect.flatMap(saveKey, (own) => records.writeShared(key, seal(own, text, purpose), etag)),
 });
+
+/**
+ * What the owner chose for all machines, such as budgets. Up to 0.31.0, it was not encrypted, and whoever could write in the bucket could change it.
+ * Each of those is taken over once: `isDone` says that this machine, or the one that added it, did that for all. After that, the older ones count
+ * for nothing, also if someone deletes the new ones.
+ */
+export const settingsOn = (records: SharedRecords, saveKey: Effect.Effect<string, StorageUnavailableError>, isDone: Effect.Effect<boolean>): SharedRecords => {
+  const own = (key: string) => sealed(records, saveKey, `settings ${key}`);
+  const at = (key: string) => `settings/${key}`;
+  const readShared: SharedRecords["readShared"] = Effect.fnUntraced(function* (key) {
+    const stored = yield* own(key).readShared(at(key));
+    if (stored !== undefined || (yield* isDone)) return stored;
+    const before = yield* records.readShared(key);
+    if (before === undefined) return undefined;
+    // Another machine can be first. Then that one counts.
+    yield* own(key).writeShared(at(key), before.text, null);
+    return yield* own(key).readShared(at(key));
+  });
+  return { readShared, writeShared: (key, text, etag) => own(key).writeShared(at(key), text, etag) };
+};
 
 /** The host of what someone typed or copied, such as `https://github.com/login`. Undefined if it is none. */
 export const siteFrom = (text: string): string | undefined => {

@@ -168,6 +168,7 @@ const service = (wanted: Wanted | null) => {
     NodeFS.writeFileSync(NodePath.join(home, file), text);
   };
   write("machine.json", JSON.stringify({ name: "here", engine: ["podman"], dns: [] }));
+  write("save.key", "key");
   write("storage.json", JSON.stringify({ endpoint: "https://s3.example.com", bucket: "b", prefix: "p", region: "auto", accessKeyId: "id", secretAccessKey: "secret" }));
   for (const name of ["demo", "fresh"]) NodeFS.mkdirSync(NodePath.join(home, "workspaces", name), { recursive: true });
   const [commands, started]: [string[], string[]] = [[], []];

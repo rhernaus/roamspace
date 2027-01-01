@@ -219,8 +219,8 @@ it.live.skipIf(REAL !== undefined)("only a new setup begins with a choice of old
     assert.deepStrictEqual(yield* keep, { days: 2, daily: 30, monthly: 12 });
     // As if it was set up with an older version, which left no choice.
     const objects = one.objects();
-    assert.isDefined(objects.get("home/keep.json"));
-    objects.delete("home/keep.json");
+    assert.isDefined(objects.get("home/settings/keep.json"));
+    objects.delete("home/settings/keep.json");
     yield* one.setup(null);
     const invite = yield* one.use((it) => it.invite("two", false));
     yield* two.setup(invite.storage, saveKey);
@@ -471,10 +471,10 @@ it.live.skipIf(REAL !== undefined)("whoever has a bucket keeps it, also without 
   Effect.gen(function* () {
     const { machine } = world();
     const [one, two] = [machine("one"), machine("two")];
-    yield* one.setup(null);
+    const { saveKey } = yield* one.setup(null);
     const { storage } = yield* one.use((it) => it.invite("two", false));
     const { own, ...bucket } = storage;
-    yield* two.setup(bucket);
+    yield* two.setup(bucket, saveKey);
     assert.isNull((yield* two.setup(null)).keeps);
     assert.deepStrictEqual(two.read("storage.json"), bucket);
     assert.isNull(yield* two.use((it) => it.notPublic));

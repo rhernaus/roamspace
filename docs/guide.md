@@ -79,7 +79,8 @@ roamspace storage copy --to /mnt/disk/roamspace --nightly
   late or fails, your agents tell you too.
 - **In a bucket instead?** Use `--storage bucket.json` with [an empty one](#an-s3-bucket-instead).
 - **The disk needs ext4 or btrfs.** Most USB sticks have exFAT or FAT, which cannot keep it.
-- **It is no history.** It follows the storage: a workspace that you delete also goes from the copy at the next run.
+- **It follows the storage, a week later.** What you delete, or someone else with the key of your bucket, stays in the copy for a week. So use
+  another key for a copy in a bucket. After that week, it is gone there too.
 - **Now, and once more:** `roamspace storage copy`. **End it:** `roamspace storage copy --off`, which leaves the files.
 
 You need [the save key](#set-up-the-first-machine) to use the copy, and it is not in it. So keep that somewhere else too.
