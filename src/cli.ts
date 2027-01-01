@@ -1670,7 +1670,9 @@ const secretListCommand = Command.make("list", homeFlag).pipe(
   ),
 );
 
-const secretChangeCommand = Command.make("change", { ...homeFlag, name: secretName, site: siteFlag, for: secretForFlag, ask: askFlag, account: accountFlag, env: envFlag, file: valueFileFlag }).pipe(
+const passkeyFlag = Flag.Boolean("passkey").pipe(Flag.withDescription("--no-passkey forgets the passkey, and keeps the password."), Flag.optional);
+
+const secretChangeCommand = Command.make("change", { ...homeFlag, name: secretName, site: siteFlag, for: secretForFlag, ask: askFlag, account: accountFlag, env: envFlag, file: valueFileFlag, passkey: passkeyFlag }).pipe(
   Command.withDescription("Change what the options say. Without options, it asks for a new user name, password and secret for codes, or for a new key."),
   Command.withHandler((flags) =>
     withMachine(
@@ -1679,6 +1681,17 @@ const secretChangeCommand = Command.make("change", { ...homeFlag, name: secretNa
         const secrets = yield* machine.secrets;
         const known = (yield* secrets.list).find(({ name }) => name === flags.name);
         if (known === undefined) return yield* usage(`There is no secret ${flags.name}. See \`roamspace secret list\`.`);
+        if (Option.isSome(flags.passkey)) {
+          if (flags.passkey.value) return yield* usage("Only an agent can get a passkey, at the website: ask it to add one for itself. --no-passkey forgets it.");
+          if (!isLogin(known) || known.passkey === undefined) return yield* usage(`${flags.name} has no passkey.`);
+          if (known.password === undefined) return yield* usage(`${flags.name} has nothing else. Use: roamspace secret remove ${flags.name}`);
+          yield* secrets.change(flags.name, (one) => {
+            if (!isLogin(one)) return one;
+            const { passkey: _, ...rest } = one;
+            return rest;
+          });
+          return yield* Console.log(`✓ ${flags.name} has no passkey anymore. Delete it at ${known.passkey.rp} too, in the settings of your account.`);
+        }
         if (!isLogin(known)) {
           if (Option.isSome(flags.site) || Option.isSome(flags.ask) || Option.isSome(flags.account)) return yield* usage(`${flags.name} is for commands. --site, --ask and --account are for a login.`);
           if (Option.isSome(flags.env) && !ENV_NAME.test(flags.env.value)) return yield* usage(`${flags.env.value} is not the name of a variable. Use one such as STRIPE_API_KEY.`);
