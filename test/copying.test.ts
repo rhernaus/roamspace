@@ -2,11 +2,12 @@
 import * as NodeCrypto from "node:crypto";
 
 import { assert, it } from "@effect/vitest";
+import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as TestClock from "effect/testing/TestClock";
 
-import { type CopyState, copyStorage, GONE, GRACE_DAYS, isDue, PLACES } from "../src/copying.ts";
+import { type CopyState, copyStorage, GONE, GRACE_DAYS, isDue, OLDER, PLACES } from "../src/copying.ts";
 import { bytesOf, type Objects, recordsOn, textIn } from "./storage.ts";
 
 const DEMO = "00000000-0000-4000-8000-00000000000d";
@@ -71,7 +72,7 @@ const mustBeWhole = (objects: Objects, label: string) => {
   }
 };
 const plain = (objects: Objects) =>
-  Object.fromEntries([...objects.keys()].filter((key) => ![PLACES, GONE, "copies.json", "machines.json", "update.json"].includes(key)).sort().map((key) => [key, textIn(objects, key)]));
+  Object.fromEntries([...objects.keys()].filter((key) => !key.startsWith(OLDER) && ![PLACES, GONE, "copies.json", "machines.json", "update.json"].includes(key)).sort().map((key) => [key, textIn(objects, key)]));
 const copy = (from: Objects, to: Objects, more: Partial<Parameters<typeof copyStorage>[0]> = {}) =>
   copyStorage({ from: recordsOn(from), to: recordsOn(to), source: SOURCE, ...more });
 const begun = () => {
@@ -294,6 +295,35 @@ it.effect("a deleted workspace goes from the copy, also if its name is in use ag
     yield* copy(from, to);
     assert.deepStrictEqual([has(to, SITE), has(to, DEMO)], [false, false]);
     assert.deepStrictEqual(plain(to), plain(from));
+  }),
+);
+
+it.effect("whoever changes only the small files in the bucket takes nothing from the copy for a week", () =>
+  Effect.gen(function* () {
+    const at = "workspaces/demo.json";
+    for (const change of [{ state: "deleted" }, { state: "deleted", workspace: "00000000-0000-4000-8000-0000000000ff" }, { state: "saved", snapshot: null }]) {
+      const { from, to } = begun();
+      from.set("secrets.json", bytesOf("the logins"));
+      from.set("settings/keep.json", bytesOf("the choice"));
+      yield* copy(from, to);
+      const before = textIn(to, at)!;
+      from.set(at, bytesOf(JSON.stringify({ ...JSON.parse(before), ...change })));
+      for (const key of ["secrets.json", "settings/keep.json"]) from.set(key, bytesOf("{}"));
+      const label = JSON.stringify(change);
+      const first = new Date(yield* Clock.currentTimeMillis).toISOString().slice(0, 10);
+      for (let day = 0; day < GRACE_DAYS; day += 1) {
+        yield* copy(from, to);
+        assert.strictEqual(textIn(to, at), before, `${label}, day ${day}`);
+        for (const [key, text] of [["secrets.json", "the logins"], ["settings/keep.json", "the choice"]]) assert.strictEqual(textIn(to, `${OLDER}${first}/${key}`), text);
+        mustBeWhole(to, label);
+        yield* TestClock.adjust("1 day");
+      }
+      yield* copy(from, to);
+      assert.notStrictEqual(textIn(to, at), before, label);
+      yield* TestClock.adjust("8 days");
+      yield* copy(from, to);
+      assert.deepStrictEqual([...to.keys()].filter((key) => key.startsWith(OLDER)), []);
+    }
   }),
 );
 

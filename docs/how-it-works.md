@@ -174,7 +174,8 @@ After [a lost machine](what-broke.md#a-machine-is-lost), two more rules hold for
 - **A storage that lost something takes nothing from the copy.** Saves only go if their workspace was deleted, or if the storage still has
   the last one. The name of each file is the hash of what is in it, so a damaged one is refused.
 - **What goes from the storage stays in the copy for a week.** So someone who has only the key of your bucket cannot make the copy delete anything before that, also not
-  with a record that says that a workspace was deleted. In `gone.json`, the copy keeps since when each file is gone. Are the saves of a workspace
+  with a record that says that a workspace was deleted. In `gone.json`, the copy keeps since when each file is gone. Small files change at once, such as your saved logins, budgets and
+  the record of a workspace. How they were before, is in `older/<date>/` for a week. Are the saves of a workspace
   made anew, with other keys? Then the copy waits a week with the new ones, because both together could not be read, and `roamspace status` says so.
 - **A folder is served by the same small S3 server,** only while the copy runs, and with a new key each time. A machine that you removed never has that.
 - **Nobody writes over a storage that is in use.** A copy says of itself what it is a copy of, and `setup` ends that when it becomes the storage.
