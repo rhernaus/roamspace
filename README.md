@@ -15,7 +15,8 @@ A **workspace** is a container with T3 Code, your agents, their tools and your p
 [Your other machines](#use-your-other-machines-for-free) · [Rented machines](#rent-a-machine-when-you-need-more) ·
 [Move](#move-a-workspace-to-another-machine) · [Restore](#restore-a-workspace-when-its-machine-dies) · [Go
 back](#go-back-when-something-went-wrong) · [Several on one machine](#run-several-workspaces-on-one-machine) · [Own
-screens](#give-each-agent-its-own-screen) · [Docker](#use-docker-in-each-workspace) · [Links](#open-what-an-agent-makes-on-your-phone) ·
+screens](#give-each-agent-its-own-screen) · [Sign-ins](#let-agents-sign-in-for-you) ·
+[Docker](#use-docker-in-each-workspace) · [Links](#open-what-an-agent-makes-on-your-phone) ·
 [Where only you can log in](#run-commands-where-only-you-can-log-in) · **[Set it up](#set-it-up)**
 
 ### Use your other machines for free
@@ -141,6 +142,16 @@ roamspace screens demo
 ```
 
 [Watch a screen, and what agents can do there](docs/guide.md#screens-for-agents)
+
+### Let agents sign in for you
+
+![You save a login once. An agent in the workspace demo asks roamspace to sign in. roamspace fills the login in, in the browser on the agent's screen, and only on the right website. The agent does not see the password.](docs/images/feature-sign-in.svg)
+
+Say "Save my login for shop.example" in the chat, and fill in the card. From then on, agents sign in there by themselves, also at night.
+API keys work in a similar way: a key goes to one command, and is in no `.env`.
+
+[Save a login, or use a passkey](docs/guide.md#let-agents-sign-in-for-you) · [A key for one
+command](docs/guide.md#give-agents-a-key-for-one-command)
 
 ### Use Docker in each workspace
 

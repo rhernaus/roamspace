@@ -8,6 +8,11 @@
 
 <!-- What people notice. Then how it works, if that is not clear from the code. -->
 
+## Docs
+
+<!-- Which docs and pictures you added or changed: the guide, the README, the pictures of scripts/diagrams.py.
+A new feature needs a picture. See "Docs and pictures" in CONTRIBUTING.md. Nothing to change? Then say why. -->
+
 ## Screenshots
 
 <!-- Before and after, for everything that people see: what a command prints, a page, a picture in the docs.

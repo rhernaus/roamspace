@@ -1,0 +1,60 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="720" height="235" viewBox="0 0 720 235" role="img" aria-labelledby="title desc">
+  <title id="title">Let agents sign in for you</title>
+  <desc id="desc">You save a login once, on a card in the chat or in a terminal. When an agent in the workspace demo has to sign in to shop.example, it asks roamspace. roamspace looks which website is in front in the browser, and fills the login in there, only if it is the right one. The agent does not see the password.</desc>
+  <style>
+    text { font-family: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", system-ui, sans-serif; fill: #f5f5f5; }
+    .label { font-size: 16px; font-weight: 600; }
+    .note { font-size: 13px; fill: #a3a3a3; }
+    .word { font-size: 13px; font-weight: 600; fill: #d4d4d4; }
+    .no { font-size: 13px; font-weight: 600; fill: #f87171; }
+    .name { fill: #f5f5f5; font-weight: 600; }
+    .num { font-size: 12px; font-weight: 600; text-anchor: middle; }
+    .code { font-size: 12.5px; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; fill: #d4d4d4; }
+    .good { font-size: 13px; font-weight: 600; fill: #2dd4bf; }
+    .paid { font-size: 13px; font-weight: 600; fill: #fbbf24; }
+    .card { fill: #141414; stroke: #3a3a3a; }
+    .space { fill: #10201d; stroke: #2dd4bf; }
+    .next { fill: #080808; stroke: #2dd4bf; stroke-dasharray: 4 4; }
+    .off { fill: #080808; stroke: #3a3a3a; stroke-dasharray: 4 4; }
+    .host { fill: #080808; stroke: #2a2a2a; }
+    .lost { fill: #080808; stroke: #4a4a4a; stroke-dasharray: 4 4; }
+    .money { fill: #1c1608; stroke: #fbbf24; stroke-dasharray: 4 4; }
+    .step { fill: #000; stroke: #737373; }
+    .empty { fill: #262626; }
+    .full { fill: #2dd4bf; }
+    .busy { fill: #f87171; }
+    .spent { fill: #fbbf24; }
+    .dot { fill: #2dd4bf; }
+    .go { fill: none; stroke: #2dd4bf; stroke-width: 2.5; stroke-linecap: round; }
+    .bad { fill: none; stroke: #f87171; stroke-width: 2.5; stroke-linecap: round; }
+    .line { fill: none; stroke: #737373; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
+    .later { fill: none; stroke: #737373; stroke-width: 1.5; stroke-dasharray: 4 5; stroke-linecap: round; }
+  </style>
+  <rect width="720" height="235" rx="16" fill="#000"/>
+  <rect x="16.5" y="16.5" width="246" height="202" rx="14" class="space"/>
+  <text x="32.5" y="41" class="note">Workspace demo</text>
+  <rect x="32.5" y="56.5" width="214" height="64" rx="10" class="card"/>
+  <text x="46" y="82.5" class="label">Agent</text>
+  <text x="46" y="102.5" class="note">Does not see the password</text>
+  <rect x="32.5" y="138.5" width="214" height="64" rx="10" class="next"/>
+  <text x="46" y="164.5" class="label">Browser</text>
+  <text x="46" y="184.5" class="note">shop.example, signed in</text>
+  <rect x="340.5" y="56.5" width="168" height="146" rx="10" class="card"/>
+  <text x="354" y="82.5" class="label">roamspace</text>
+  <text x="354" y="102.5" class="note">Keeps your logins</text>
+  <text x="354" y="167" class="good">Only on the right</text>
+  <text x="354" y="186" class="good">website</text>
+  <rect x="601.5" y="56.5" width="102" height="82" rx="10" class="card"/>
+  <text x="615" y="82.5" class="label">You</text>
+  <text x="615" y="102.5" class="note">On a card in</text>
+  <text x="615" y="121" class="note">the chat</text>
+  <path d="M600.5 88.5 L509.5 88.5" class="line"/>
+  <path d="M515 94 L509.5 88.5 L515 83" class="line"/>
+  <text x="557" y="80" class="word" text-anchor="middle">save once</text>
+  <path d="M247.5 88.5 L339.5 88.5" class="line"/>
+  <path d="M334 83 L339.5 88.5 L334 94" class="line"/>
+  <text x="301" y="80" class="word" text-anchor="middle">asks</text>
+  <path d="M339.5 170.5 L247.5 170.5" class="line"/>
+  <path d="M253 176 L247.5 170.5 L253 165" class="line"/>
+  <text x="301" y="162" class="word" text-anchor="middle">fills in</text>
+</svg>

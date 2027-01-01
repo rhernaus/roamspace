@@ -4,7 +4,8 @@ This is what happens inside. To use roamspace, you only need the [guide](guide.m
 
 [Parts](#the-parts) · [The disk](#the-disk-of-a-workspace) · [Docker](#docker-beside-a-workspace) · [Ownership](#one-owner-at-a-time) · [Old saves](#restoring-and-deleting-old-saves) ·
 [Moving](#moving) · [Extra machines](#extra-machines) ·
-[Relay](#commands-where-only-you-can-log-in) · [Root and screens](#root-and-screens) · [Memory](#memory) · [Limits](#limits) · [Security](#security)
+[Relay](#commands-where-only-you-can-log-in) · [Root and screens](#root-and-screens) ·
+[Logins and keys](#logins-and-keys-for-agents) · [Memory](#memory) · [Limits](#limits) · [Security](#security)
 
 ## The parts
 
@@ -350,17 +351,6 @@ Agents are root in the container, and nothing on your machine:
 - **OpenCode has one server with tools for all its sessions** in a folder. It says with each call which session asks, so each still
   gets a screen of its own. [A plugin](https://github.com/rhernaus/roamspace/blob/main/image/opencode.js), linked in `/etc/opencode/plugins`, gives OpenCode these tools, the note
   for agents and the news. It also says when a session stops, so that its screen begins to wait.
-- **A saved login or key** is in one object in the storage, `secrets.json`, which is encrypted as a whole with a key made from the save key. So only your
-  machines can read it. From a card, it first is in files of the workspace, which `workspace-sign-in` deletes once the login is saved.
-- **A key goes to one command:** `workspace-secret` sends a new key of its own with its question, and only that opens the answer. The command gets the secret
-  in a variable, or as a file in memory. In a terminal, a person sees all that it prints. For an agent, a filter hides the secret.
-- **A passkey for agents** is made and used by the service. The extension hands over what the website asks, with the address that Chrome gives, and gets a
-  signature back. The private key never leaves your machines. A website can only make one within five minutes after you approved that.
-- **To sign in with a password,** the service asks a small extension in the browser on that screen which site is in front. The agent does not say that. If the login is
-  for that site, the extension gets it on its standard input, looks once more if the page is still the same, and fills it in. Codes are made on the machine.
-- **The extension comes at the first sign-in,** with a policy of Chrome in `/etc/opt/chrome`, also in a browser that is open. Chrome then says that it is
-  managed by your organization, and does not offer to keep passwords itself: each program in the workspace could read those. It talks over a
-  socket, because Tailscale would pass on a port.
 - **The main screen** is a page of the same service, with a password of its own. It gets the passwords of all others, so whoever has its
   address can open all of them. The names of the threads come from T3 Code's database, which the service only reads.
 - **The page to watch it** has [noVNC](https://novnc.com), and comes from the same service, on port 5910. It passes
@@ -373,6 +363,25 @@ Agents are root in the container, and nothing on your machine:
   session for 30 minutes, because T3 Code ends an agent that does nothing for two minutes. Meanwhile, new shells do not get
   it. Then the browser gets time to write down its sign-ins, and what the agent's shell showed on the screen ends too. Other
   agents, tmux and programs without a window there are left alone.
+
+## Logins and keys for agents
+
+![Seven steps: you save a login or a key, and roamspace encrypts it and keeps it in your storage. An agent asks for it. For a login, roamspace checks which website is in front in the browser, and fills it in there. For a passkey, it signs for the website. A key goes to one command only.](images/secrets.svg)
+
+How to save and use them is in the guide, for [websites](guide.md#let-agents-sign-in-for-you) and for [commands](guide.md#give-agents-a-key-for-one-command).
+Some details:
+
+- **A saved login or key** is in one object in the storage, `secrets.json`, which is encrypted as a whole with a key made from the save key. So only your
+  machines can read it. From a card, it first is in files of the workspace, which `workspace-sign-in` deletes once the login is saved.
+- **A key goes to one command:** `workspace-secret` sends a new key of its own with its question, and only that opens the answer. The command gets the secret
+  in a variable, or as a file in memory. In a terminal, a person sees all that it prints. For an agent, a filter hides the secret.
+- **A passkey for agents** is made and used by the service. The extension hands over what the website asks, with the address that Chrome gives, and gets a
+  signature back. The private key never leaves your machines. A website can only make one within five minutes after you approved that.
+- **To sign in with a password,** the service asks a small extension in the browser on that screen which site is in front. The agent does not say that. If the login is
+  for that site, the extension gets it on its standard input, looks once more if the page is still the same, and fills it in. Codes are made on the machine.
+- **The extension comes at the first sign-in,** with a policy of Chrome in `/etc/opt/chrome`, also in a browser that is open. Chrome then says that it is
+  managed by your organization, and does not offer to keep passwords itself: each program in the workspace could read those. It talks over a
+  socket, because Tailscale would pass on a port.
 
 ## Memory
 
