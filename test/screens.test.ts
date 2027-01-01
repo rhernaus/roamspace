@@ -7,6 +7,7 @@ import { type ChildProcess, spawn, spawnSync } from "node:child_process";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import * as readline from "node:readline";
 
 import { afterAll, assert, beforeAll, beforeEach, describe, it } from "@effect/vitest";
@@ -712,16 +713,31 @@ describe.skipIf(!able)("the pages for a person", { timeout: 300_000 }, () => {
 
   it("show all screens on the main one, which opens them", async () => {
     await stop();
-    await serve({ SCREENS_KEEP: "0" });
+    // As T3 Code has them.
+    const db = new DatabaseSync(file("threads.sqlite"));
+    db.exec(`CREATE TABLE orchestration_v2_projection_threads (thread_id TEXT, title TEXT);
+      CREATE TABLE orchestration_v2_projection_provider_threads (thread_id TEXT, updated_at TEXT, payload_json TEXT);
+      INSERT INTO orchestration_v2_projection_threads VALUES ('a', 'New thread'), ('b', 'Another one');
+      INSERT INTO orchestration_v2_projection_provider_threads VALUES ('a', '1', '{"nativeThreadRef":{"nativeId":"first"}}'), ('b', '1', '{"nativeThreadRef":{"nativeId":"other"}}')`);
+    const rename = (title: string) => db.prepare("UPDATE orchestration_v2_projection_threads SET title = ? WHERE thread_id = 'a'").run(title);
+    await serve({ SCREENS_KEEP: "0", SCREENS_THREADS: file("threads.sqlite") });
     const one = agent("first");
     const first = await addressOf(one);
     const [, main] = /^Main screen: http:\/\/[^/]+(\/\d+#\w{8})$/mu.exec(sh("screens main"))!;
     const user = await person(main!, true);
     const shown = `[...document.querySelectorAll("main a")].map((link) => link.getAttribute("href")).sort().join(" ")`;
     await user.shows(`${shown} === "${first}" && document.querySelector("main canvas")?.width === 1440`);
+    const names = `[...document.querySelectorAll("main a span")].map((name) => name.textContent.replace(/^Screen \\d+, /, "")).sort().join("|")`;
+    await user.shows(`${names} === "New thread"`);
+    rename(`Fix\u001b[2J the\nlogin ${"x".repeat(60)}`);
+    await user.shows(`${names} === "Fix [2J the login ${"x".repeat(41)}…"`);
+    rename("Fix the login");
     const two = agent("second");
     const second = await addressOf(two);
     await user.shows(`${shown} === "${[first, second].sort().join(" ")}"`);
+    // The second has no thread.
+    await user.shows(`${names} === "${["Fix the login", path.basename(folder)].sort().join("|")}"`);
+    db.close();
     await one.end();
     await user.shows(`${shown} === "${second}"`);
     await user.tap("main a div");

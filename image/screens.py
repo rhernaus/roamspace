@@ -35,6 +35,7 @@ import shutil
 import signal
 import socket
 import socketserver
+import sqlite3
 import struct
 import subprocess
 import sys
@@ -62,6 +63,12 @@ SHARE = os.environ.get("SCREENS_SHARE", "/opt/roamspace/share")
 OPENBOX = "/opt/roamspace/lib/openbox.xml"
 XTERM = "/opt/roamspace/lib/xterm"
 OWN_OPENBOX = (os.environ.get("XDG_CONFIG_HOME") or os.path.expanduser("~/.config")) + "/openbox/rc.xml"
+# T3 Code's database, and how it knows the title of the thread that has a session. See src/t3.ts.
+THREADS = os.environ.get("SCREENS_THREADS", "/state/t3/userdata/statev2.sqlite")
+TITLE_OF_SESSION = """SELECT thread.title FROM orchestration_v2_projection_provider_threads AS its
+JOIN orchestration_v2_projection_threads AS thread USING (thread_id)
+WHERE json_extract(its.payload_json, '$.nativeThreadRef.nativeId') = ? ORDER BY its.updated_at DESC LIMIT 1"""
+LONGEST_TITLE = 60
 MOST = 40
 MAIN = FIRST + MOST  # the page with all screens has a number too, but no screen
 WALLPAPER = os.path.expanduser("~/.config/roamspace/wallpaper.png")
@@ -98,6 +105,17 @@ PAGES = port(FIRST - 1)  # the web page's
 def new_password() -> str:
     """VNC uses no more than 8 characters."""
     return "".join(secrets.choice("abcdefghijkmnopqrstuvwxyz23456789") for _ in range(8))
+
+
+def title_of(session: str) -> str:
+    """Of its thread, as it is now: T3 Code thinks of one during the first turn, and the user can change it. Empty if there is none,
+    such as for an agent that someone started in a terminal."""
+    row = None
+    with contextlib.suppress(sqlite3.Error), contextlib.closing(sqlite3.connect(f"file:{THREADS}?mode=ro", uri=True, timeout=1)) as db:
+        row = db.execute(TITLE_OF_SESSION, (session,)).fetchone()
+    # An agent can choose a title too, and this also goes to the user's terminal.
+    title = " ".join("".join(sign if sign.isprintable() else " " for sign in str(row[0] if row else "")).split())
+    return title if len(title) <= LONGEST_TITLE else f"{title[:LONGEST_TITLE - 1]}…"
 
 
 def erase(path: str) -> None:
@@ -554,8 +572,10 @@ class Screens:
             self.leaving.discard(n)
 
     def names(self) -> dict[int, str]:
+        """Each has the title of its thread, or else the name of its folder."""
         with self.lock:
-            return {n: f"{label}, waits for its agent" if n in self.waiting else label for n, label in self.live.items()}
+            known = [(n, label, self.sessions.get(n, ""), n in self.waiting) for n, label in self.live.items()]
+        return {n: (title_of(session) or label) + (", waits for its agent" if waits else "") for n, label, session, waits in known}
 
     def all(self) -> list[tuple[int, str, str]]:
         """With their names and passwords."""

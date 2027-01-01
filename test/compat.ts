@@ -17,6 +17,9 @@ switch (check) {
     const { asks, works, awaits } = T3.readWork(open(true));
     process.exit(works.length === 1 && works[0] !== "" && asks.length + awaits.length === 0 ? 0 : 1);
   }
+  case "title":
+    // Of the thread that has this session of its agent.
+    process.exit(open(true).prepare(T3.TITLE_OF_SESSION).get(process.argv[4]!)?.title ? 0 : 1);
   case "awaited":
     process.exit(T3.countAwaited(open(true)) === 0 ? 0 : 1);
   case "awaits":
