@@ -42,6 +42,8 @@ export interface ContainerSpec {
   readonly directory: string;
   /** Its `/tmp`, which no save has. */
   readonly tmp: string;
+  /** The folder of this machine for its large files, at `LOCAL`. No save has it either. */
+  readonly local?: string | undefined;
   readonly docker: boolean;
   /** Gives it KVM and the GPU, as far as this machine has them. */
   readonly devices?: boolean | undefined;
@@ -57,6 +59,8 @@ export interface Devices {
   readonly problems: ReadonlyArray<string>;
 }
 
+/** Where a workspace has `local`. Not one of the folders in its disk, so a snapshot only has the empty place of it. */
+export const LOCAL = "/state/local";
 /** In the workspace's `/tmp`, which the helper has at another place. The image's DOCKER_HOST names it too. */
 const DOCKER_SOCKET = "docker.sock";
 const SHARED = "/shared";
@@ -145,7 +149,7 @@ export class WorkspaceContainers extends Context.Service<
     /** What a workspace with `devices` gets on this machine. */
     readonly devices: Effect.Effect<Devices, ContainerError>;
     /** Starts the Docker helper of a running workspace, unless it runs. Never waits for it. Fails with why it stopped. */
-    readonly attachDocker: (spec: Pick<ContainerSpec, "id" | "directory" | "tmp">) => Effect.Effect<DockerState, ContainerError>;
+    readonly attachDocker: (spec: Pick<ContainerSpec, "id" | "directory" | "tmp" | "local">) => Effect.Effect<DockerState, ContainerError>;
     /** Deletes the images and containers that a workspace's helper kept here. Its volumes are on the disk of the workspace. */
     readonly forgetDocker: (id: string) => Effect.Effect<void, ContainerError>;
     /**
@@ -223,7 +227,7 @@ export interface ContainerOptions {
 const containerName = (id: string) => `roamspace-${id}`;
 const helperName = (id: string) => `${containerName(id)}-docker`;
 /** Of all that `launch` and `attachDocker` give the engine, so that nobody changes that without a look at `NEEDS`. test/tidy.test.ts says what goes here. */
-export const OPTIONS = "05167e7a6a";
+export const OPTIONS = "96636174ed";
 /**
  * What a container has to be made with for this version to work in it. Each has the number that it was made with as a label. One without
  * the label is of 0.27.0 or older. With another number, a workspace has to restart, and keeps its older scripts until then. So only raise it
@@ -489,7 +493,7 @@ const make = Effect.fn("WorkspaceContainers.make")(function* (options: Container
 
   /** The pauses before a Docker that stopped starts again. They get longer, because each try costs the machine a few seconds of work. */
   const pauses = new Map<string, { readonly count: number; readonly until?: number }>();
-  const attachDocker: WorkspaceContainers["Service"]["attachDocker"] = Effect.fn("WorkspaceContainers.attachDocker")(function* ({ id, directory, tmp }) {
+  const attachDocker: WorkspaceContainers["Service"]["attachDocker"] = Effect.fn("WorkspaceContainers.attachDocker")(function* ({ id, directory, tmp, local }) {
     const name = helperName(id);
     const socket = path.join(tmp, DOCKER_SOCKET);
     const failed = (detail: string) => new ContainerError({ operation: "start Docker in the workspace", detail });
@@ -536,6 +540,7 @@ const make = Effect.fn("WorkspaceContainers.make")(function* (options: Container
       // The same path as in the workspace, so a project can mount its own folders.
       "-v",
       `${path.join(directory, "state")}:/state`,
+      ...(local === undefined ? [] : ["-v", `${local}:${LOCAL}`]),
       "-v",
       `${tmp}:${SHARED}`,
       HELPER_IMAGE,
@@ -823,6 +828,7 @@ const make = Effect.fn("WorkspaceContainers.make")(function* (options: Container
             `${state}:/state`,
             // On the disk of this machine, because agents put large files there.
             `${spec.tmp}:/tmp`,
+            ...(spec.local === undefined ? [] : [`${spec.local}:${LOCAL}`]),
             `${programs}:${PROGRAMS}:ro`,
             `${options.programsDir}:${ALL_PROGRAMS}:ro`,
             // `away` asks the service here. It can only read the answers.

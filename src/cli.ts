@@ -29,9 +29,10 @@ import { sizeIn } from "./disk.ts";
 import { judge, show } from "./doctor.ts";
 import { isNewer, newest, notesOf } from "./update.ts";
 import { UpdateError, updateOthers } from "./updates.ts";
+import { LOCAL } from "./Containers.ts";
 import type { WorkspaceHost, WorkspaceStatus } from "./Host.ts";
 import { describeImage, imageForT3 } from "./image.ts";
-import { type AllSaid, clockTime, hear, isGone, lastSave, noNews, SAYS, whereIs, withoutCopy } from "./machines.ts";
+import { type AllSaid, clockTime, hear, isGone, lastSave, noNews, notSaved, SAYS, whereIs, withoutCopy } from "./machines.ts";
 import { OWN, SILENT_MS, whyNot } from "./pool.ts";
 import { CLOUDS } from "./providers.ts";
 import { problemOfRental, type Rental } from "./Rentals.ts";
@@ -59,6 +60,7 @@ const t3Flag = Flag.String("t3").pipe(Flag.withMetavar("version"));
 const CONTINUE_FLAG = "continue-from-last-save";
 const dockerFlag = Flag.Boolean("docker");
 const devicesFlag = Flag.Boolean("devices");
+const localFlag = Flag.String("local").pipe(Flag.withMetavar("folder"));
 const timeZoneFlag = Flag.String("time-zone").pipe(Flag.withMetavar("zone"));
 
 const usage = (message: string) =>
@@ -231,6 +233,19 @@ const tellDevices = Effect.fn("cli.tellDevices")(function* (host: WorkspaceHost[
   ].join("\n");
 });
 
+/** The folder here that it has at `/state/local`, and how large that is. */
+const localOf = Effect.fn("cli.localOf")(function* (host: WorkspaceHost["Service"], name: string) {
+  const folder = yield* host.localFolder(name);
+  if (folder === undefined) return undefined;
+  const bytes = yield* host.measure(folder);
+  return { folder, size: bytes === undefined ? "files that take long to count" : sizeOf(bytes) };
+});
+/** Before it leaves this machine. */
+const tellStays = Effect.fn("cli.tellStays")(function* (host: WorkspaceHost["Service"], name: string) {
+  const stays = yield* localOf(host, name);
+  if (stays !== undefined) yield* Console.log(`${LOCAL} stays on this machine, and is in no save: ${stays.size} in ${stays.folder}. On another machine, ${name} has another folder there.`);
+});
+
 /** Only who asks for it by name gets an error, and then before anything changes. */
 const mustHaveDocker = (host: WorkspaceHost["Service"], flag: Option.Option<boolean>) =>
   Option.getOrElse(flag, () => false) ? host.prepareDocker : Effect.void;
@@ -259,6 +274,10 @@ const createCommand = Command.make("create", {
     Flag.withDescription("Let agents use KVM and the GPU of the machine where it runs, for Android emulators and VMs."),
     Flag.withDefault(false),
   ),
+  local: localFlag.pipe(
+    Flag.withDescription(`Give it this folder of the machine at ${LOCAL}, for large files. It stays after a restart, but is in no save and does not move along.`),
+    Flag.optional,
+  ),
   timeZone: timeZoneFlag.pipe(
     Flag.withDescription("Its time zone, such as Europe/Amsterdam, also for scheduled tasks. Default: this machine's."),
     Flag.optional,
@@ -275,10 +294,11 @@ const createCommand = Command.make("create", {
         yield* machine.ensureService;
         const host = yield* machine.host;
         const image = Option.getOrElse(flags.image, () => imageForT3(flags.t3));
+        const local = Option.getOrUndefined(Option.map(flags.local, (folder) => NodePath.resolve(folder)));
         yield* mustHaveDocker(host, flags.docker);
-        yield* host.start({ name: flags.name, create: { image, docker: Option.getOrElse(flags.docker, () => true), devices: flags.devices, ...(timeZone === undefined ? {} : { timeZone }) } });
+        yield* host.start({ name: flags.name, create: { image, docker: Option.getOrElse(flags.docker, () => true), devices: flags.devices, local, ...(timeZone === undefined ? {} : { timeZone }) } });
         yield* Console.log(
-          `✓ ${flags.name} is running here, with ${describeImage(image)}.${flags.devices ? `\n${yield* tellDevices(host, flags.name)}` : ""}\n\nReach it from your devices with:\n  roamspace connect ${flags.name} --for you@example.com   (T3 Connect)\n  roamspace connect ${flags.name} --tailscale             (your tailnet)${(yield* machine.hasApiKeys) ? "" : "\n\nThen sign in to your agents in T3 Code, under Settings → Providers."}`,
+          `✓ ${flags.name} is running here, with ${describeImage(image)}.${flags.devices ? `\n${yield* tellDevices(host, flags.name)}` : ""}${local === undefined ? "" : `\n${sayLocal(local)}`}\n\nReach it from your devices with:\n  roamspace connect ${flags.name} --for you@example.com   (T3 Connect)\n  roamspace connect ${flags.name} --tailscale             (your tailnet)${(yield* machine.hasApiKeys) ? "" : "\n\nThen sign in to your agents in T3 Code, under Settings → Providers."}`,
         );
         yield* tellDocker(host, flags.name);
       }),
@@ -286,11 +306,14 @@ const createCommand = Command.make("create", {
   ),
 );
 
+const sayLocal = (folder: string) => `Its ${LOCAL} is ${folder} on this machine. That is in no save, and does not move along.`;
 const tellRunning = (host: WorkspaceHost["Service"], name: string) =>
   Effect.gen(function* () {
     const { record } = yield* host.status(name);
     yield* Console.log(`✓ ${name} is running here${record ? `, with ${describeImage(record.image)}` : ""}.`);
     if (record?.devices === true) yield* Console.log(yield* tellDevices(host, name));
+    const folder = record?.local === true ? yield* host.localFolder(name) : undefined;
+    if (folder !== undefined) yield* Console.log(sayLocal(folder));
   });
 
 const interruptFlag = Flag.Boolean("interrupt").pipe(
@@ -346,6 +369,11 @@ const startCommand = Command.make("start", {
     Flag.withDescription("Let agents use KVM and the GPU of its machine, or not anymore with --no-devices."),
     Flag.optional,
   ),
+  local: localFlag.pipe(
+    Flag.withDescription(`Give it this folder of the machine at ${LOCAL}, for large files, or another one than before. It stays after a restart, but is in no save and does not move along.`),
+    Flag.optional,
+  ),
+  noLocal: Flag.Boolean("no-local").pipe(Flag.withDescription("Take that folder away from it. What is in the folder stays on the machine."), Flag.withDefault(false)),
   timeZone: timeZoneFlag.pipe(
     Flag.withDescription("Change its time zone, such as Europe/Amsterdam, also for scheduled tasks."),
     Flag.optional,
@@ -364,7 +392,7 @@ const startCommand = Command.make("start", {
   wait: waitFlag,
   interrupt: interruptFlag,
 }).pipe(
-  Command.withDescription("Run a saved workspace on this machine, or take one back to an older save. Or change the T3 Code version, image, Docker, devices or time zone of one that runs here."),
+  Command.withDescription("Run a saved workspace on this machine, or take one back to an older save. Or change the T3 Code version, image, Docker, devices, folder for large files or time zone of one that runs here."),
   Command.withHandler((flags) =>
     withMachine(
       flags,
@@ -373,13 +401,15 @@ const startCommand = Command.make("start", {
         const timeZone = yield* timeZoneIn(flags.timeZone);
         const which = yield* saveIn(flags);
         if (flags.wait && flags.interrupt) return yield* usage("Use --wait or --interrupt, not both.");
+        if (flags.noLocal && Option.isSome(flags.local)) return yield* usage("Use --local or --no-local, not both.");
+        const local = flags.noLocal ? (false as const) : Option.getOrUndefined(Option.map(flags.local, (folder) => NodePath.resolve(folder)));
         if (which !== undefined && flags.continueFromLastSave) return yield* usage(`First continue it with --${CONTINUE_FLAG}, and then go back.`);
         yield* machine.ensureService;
         const host = yield* machine.host;
         const before = yield* host.status(flags.name);
         const back = which === undefined ? undefined : yield* host.pick(flags.name, which);
         const image = Option.getOrUndefined(Option.orElse(flags.image, () => Option.map(flags.t3, imageForT3)));
-        const isSame = Option.isNone(flags.docker) && Option.isNone(flags.devices) && Option.isNone(flags.timeZone);
+        const isSame = Option.isNone(flags.docker) && Option.isNone(flags.devices) && local === undefined && Option.isNone(flags.timeZone);
         if (back === undefined && image === undefined && isSame && before.owned && before.container === "running")
           return yield* Console.log(
             `${flags.name} runs here already. To restart it:\n  roamspace restart ${flags.name}`,
@@ -393,6 +423,7 @@ const startCommand = Command.make("start", {
           image,
           docker: Option.getOrUndefined(flags.docker),
           devices: Option.getOrUndefined(flags.devices),
+          local,
           timeZone,
           interrupt: flags.interrupt,
         });
@@ -445,6 +476,7 @@ const releaseCommand = Command.make("release", {
         yield* checkName(flags.name);
         const extra = yield* extraOf(machine, flags.name);
         const host = yield* machine.host;
+        yield* tellStays(host, flags.name);
         yield* orWait(flags.wait, host, flags.name, host.release(flags.name));
         yield* Console.log(`✓ ${flags.name} is saved and released.`);
         yield* tellEnded(extra);
@@ -567,8 +599,15 @@ const deleteCommand = Command.make("delete", {
         );
         yield* Console.log([what, ...unsaved].join("\n"));
         if (!(yield* confirm(`Delete ${name}?`, flags.yes, "nothing was deleted"))) return;
+        // Each has its own question, because someone can have put other files there.
+        const large = yield* localOf(host, name);
+        const alsoLarge =
+          large !== undefined && !flags.yes && (yield* agrees(`Also delete its ${LOCAL}? That is ${large.size} in ${large.folder} on this machine, and in no save.`, false));
         yield* host.remove({ name, force, planned });
         yield* (yield* machine.relay).forget(name);
+        if (alsoLarge) yield* host.erase(large.folder);
+        if (large !== undefined && NodeFS.existsSync(large.folder))
+          yield* Console.log(`What it had at ${LOCAL} is still on this machine: ${large.folder}. To delete that too: podman unshare rm -rf ${quote(large.folder)}`);
         if (scope === "files") return yield* Console.log("✓ The old files are gone.");
         yield* Console.log(
           `✓ ${name} is deleted.\n\nIf you connected it, also remove it from T3 Connect in the app or from your Tailscale machines.\nAnother machine that ran it keeps its old files until you run this there too.`,
@@ -700,6 +739,7 @@ const moveCommand = Command.make("move", {
           if ((yield* showOn(from, "release", name, ...(flags.wait ? ["--wait"] : []))) !== 0) return yield* usage(`${name} did not move. Solve that, and run this again.`);
         } else if (owned) {
           const extra = yield* extraOf(machine, name);
+          yield* tellStays(host, name);
           yield* orWait(flags.wait, host, name, host.release(name));
           yield* Console.log("✓ Saved.");
           yield* tellEnded(extra);
@@ -1029,6 +1069,7 @@ const listCommand = Command.make("list", {
         for (const workspace of workspaces) {
           const { name, record, kept, old } = workspace;
           const { wrong, waits, isTakenBack } = yield* machine.look(workspace);
+          const large = yield* localOf(host, name);
           const others = heard.of(workspace);
           if (wrong.length > 0 || others.isUnwell || record === undefined || record?.state === "deleting") unwell.add(name);
           yield* Console.log(
@@ -1042,6 +1083,7 @@ const listCommand = Command.make("list", {
               ...wrong.flatMap(({ detail }) => (detail === undefined ? [] : [`  problem: ${detail}`])),
               ...(waits === undefined ? [] : [`  ${waits.here}`]),
               ...(isTakenBack ? [`  ${TAKEN_BACK} To restart it: roamspace restart ${name} --wait`] : []),
+              ...(large === undefined ? notSaved(workspace) : [`  in no save: ${LOCAL}, with ${large.size} in ${large.folder} on this machine`]),
               ...kept.map((directory) => `  unsaved work: ${directory}`),
               ...others.lines,
               ...old.map((directory) => `  old copy, with all its work in the saves: ${directory}`),

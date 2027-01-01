@@ -368,6 +368,35 @@ describe.skipIf(IMAGE === undefined || DISK === undefined || RESTIC === undefine
     execFileSync("podman", ["volume", "exists", `roamspace-${b!.read("docker").id}-docker`]);
   });
 
+  it("has a folder for large files that stays on the machine, and is in no save", { timeout: 900_000 }, async () => {
+    const folder = path.join(root, "large");
+    await a!.use((host) => host.start({ name: "large", create: { image, local: folder } }));
+    assert.strictEqual(a!.inside("large", "cd /state/local && echo mine > mine && sudo sh -c 'mkdir -m 700 roots && echo theirs > roots/file' && sudo stat -c %U mine roots/file && findmnt -no TARGET /state/local"), "t3\nroot\n/state/local");
+    assert.strictEqual(fs.readFileSync(path.join(folder, "mine"), "utf8"), "mine\n");
+    // Docker gets the same one, and not the empty place on the disk.
+    assert.strictEqual(await a!.docker("large"), "ready");
+    assert.strictEqual(a!.inside("large", "docker run --rm -v /state/local:/w docker.io/library/busybox:stable cat /w/mine 2> /dev/null"), "mine");
+    assert.isAbove((await a!.use((host) => host.measure(folder))) ?? 0, 0);
+
+    await a!.use((host) => host.save("large"));
+    assert.isUndefined((await a!.use((host) => host.history("large", "/state/local/mine"))).newest);
+    await a!.use((host) => host.start({ name: "large", restart: true }));
+    assert.strictEqual(a!.inside("large", "sudo cat /state/local/mine /state/local/roots/file"), "mine\ntheirs");
+
+    await a!.use((host) => host.release("large"));
+    await b!.use((host) => host.start({ name: "large" }));
+    assert.strictEqual(b!.inside("large", "ls -A /state/local; findmnt -no TARGET /state/local; echo there > /state/local/there"), "/state/local");
+    await b!.use((host) => host.release("large"));
+    await a!.use((host) => host.start({ name: "large" }));
+    assert.strictEqual(a!.inside("large", "ls /state/local"), "mine\nroots");
+
+    await a!.use((host) => host.start({ name: "large", local: false }));
+    assert.strictEqual(a!.inside("large", "ls -A /state/local"), "");
+    // Also what belongs to others in the workspace.
+    await a!.use((host) => host.erase(folder));
+    assert.isFalse(fs.existsSync(folder));
+  });
+
   it("takes the volumes along that Docker had before 0.20.0, and can go without Docker", { timeout: 900_000 }, async () => {
     const BUSYBOX = "docker.io/library/busybox:stable";
     const asRoot = (script: string, ...args: string[]) => execFileSync("podman", ["unshare", "sh", "-ec", script, "sh", ...args], { encoding: "utf8" }).trim();

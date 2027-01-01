@@ -552,6 +552,64 @@ it.live("old copies go after a question, and ones with work that no save has onl
   }),
 );
 
+it.live("the folder for large files is named before a workspace leaves, and only goes after a question of its own", () =>
+  Effect.gen(function* () {
+    const folder = at("large files");
+    services();
+    const did: string[] = [];
+    const act = (what: string) => Effect.sync(() => void did.push(what));
+    stand.host = {
+      localFolder: () => Effect.sync(() => (NodeFS.existsSync(folder) ? folder : undefined)),
+      measure: () => Effect.succeed(190e9),
+      status: () => Effect.succeed({ name: "demo", owned: true, container: "running", record: { ...RECORD, local: true } }),
+      start: ({ local }: { local?: string | false }) => Effect.as(act(`start ${local}`), { continuedFrom: null }),
+      docker: () => Effect.succeed("ready"),
+      release: () => act("release"),
+      planRemoval: () => Effect.succeed({ scope: "everything", record: RECORD, kept: [], workspace: RECORD.workspace }),
+      remove: () => act("remove"),
+      erase: (directory: string) => Effect.andThen(act(`erase ${directory}`), Effect.sync(() => NodeFS.rmSync(directory, { recursive: true }))),
+    };
+    const make = () => put("large files/render", "");
+    make();
+    assert.include(yield* run(["start", "demo", "--local", folder]), `Its /state/local is ${folder} on this machine. That is in no save, and does not move along.`);
+    yield* run(["start", "demo", "--local", "some/../large"]);
+    yield* run(["start", "demo", "--no-local"]);
+    assert.include(yield* run(["start", "demo", "--no-local", "--local", folder]), "refused: Use --local or --no-local, not both.");
+    assert.deepStrictEqual(did.splice(0), [`start ${folder}`, `start ${NodePath.resolve("large")}`, "start false"]);
+
+    const stays = `/state/local stays on this machine, and is in no save: 190.0 GB in ${folder}.`;
+    assert.match(yield* run(["release", "demo"]), new RegExp(`^${stays}.*\\n✓ demo is saved and released`, "u"));
+    did.length = 0;
+
+    const left = `is still on this machine: ${folder}. To delete that too: podman unshare rm -rf '${folder}'`;
+    assert.include(yield* run(["delete", "demo", "--yes"]), left);
+    terminal(true);
+    const shown: string[] = [];
+    const answer = (...answers: string[]) => run(["delete", "demo"], { platform: Layer.merge(NodeServices.layer, typing(answers, shown)) });
+    assert.include(yield* answer("y", "n"), left);
+    assert.include(shown.join(""), `190.0 GB in ${folder}`);
+    assert.deepStrictEqual(did.splice(0), ["remove", "remove"]);
+    assert.notInclude(yield* answer("y", "y"), "is still on this machine");
+    assert.deepStrictEqual(did, ["remove", `erase ${folder}`]);
+  }),
+);
+
+it.live("status says how large the folder is that no save has", () =>
+  Effect.gen(function* () {
+    put("large/render", "x".repeat(50_000));
+    put("home/workspaces/demo/lease.json", JSON.stringify({
+      ...{ id: "c", phase: "running", pending: [], saved: ["a".repeat(64)], kept: [], deleting: null },
+      current: { claim: "one", workspace: RECORD.workspace, state: "s", from: null, disk: true, local: at("large") },
+    }));
+    program("bin/podman", `[ "$1" != unshare ] || { shift; exec "$@"; }`);
+    assert.match(yield* run(["list", "demo"]), new RegExp(`\\n  in no save: /state/local, with [\\d.]+ kB in ${at("large")} on this machine`, "u"));
+    // From a machine that never had it.
+    NodeFS.rmSync(at("home/workspaces/demo"), { recursive: true });
+    const records = { demo: { ...RECORD, machine: "other", local: true } };
+    assert.include(yield* run(["list", "demo"], { records }), "\n  in no save: /state/local on other. `roamspace status` there says how large it is");
+  }),
+);
+
 it.live("an update never waits for an answer that nobody can give", () =>
   Effect.gen(function* () {
     // It looks where the workspaces run.
@@ -630,6 +688,7 @@ const quietAfter = (looks: number, acts: string[]) => {
     start: () => Effect.sync(() => (acts.push(`start after ${count}`), { continuedFrom: null })),
     release: () => Effect.sync(() => void acts.push(`release after ${count}`)),
     docker: () => Effect.succeed("ready"),
+    localFolder: () => Effect.succeed(undefined),
   };
 };
 
@@ -1154,6 +1213,7 @@ esac
     prepare: () => here("prepare"),
     start: () => Effect.as(here("start"), { continuedFrom: null }),
     docker: () => Effect.succeed("ready"),
+    localFolder: () => Effect.succeed(undefined),
     local: Effect.succeed([]),
     weighMost: () => Effect.succeed(1),
     weigh: () => Effect.succeed(1),
@@ -1207,6 +1267,10 @@ it.live("a move says each step, also those on the other machine", () =>
     put("fails", "server start");
     assert.include(yield* run(["move", "demo", "server"]), "refused: server answered: No, because.");
     assert.deepStrictEqual(what().slice(-3), ["home: release", "server: start demo", "home: start"]);
+
+    NodeFS.rmSync(at("fails"));
+    Object.assign(stand.host!, { localFolder: () => Effect.succeed("/large"), measure: () => Effect.succeed(190e9) });
+    assert.match(yield* run(["move", "demo", "server"]), /\n\/state\/local stays on this machine, and is in no save: 190\.0 GB in \/large\..*\n✓ Saved\./u);
   }),
 );
 

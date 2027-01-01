@@ -33,6 +33,8 @@ const Claim = Schema.Struct({
   made: Schema.optionalKey(Schema.String),
   /** It was started with Docker, or without. Missing in one of before 0.20.0. */
   docker: Schema.optionalKey(Schema.Boolean),
+  /** The folder of this machine that it has at `/state/local`. It stays here after a move, and the next start here gets it again. */
+  local: Schema.optionalKey(Schema.String),
 });
 
 /**
@@ -57,6 +59,8 @@ const Lease = Schema.Struct({
   kept: Schema.Array(Schema.String),
   /** The workspace whose deletion began here. The name can belong to a newer one before it ends. */
   deleting: Schema.NullOr(Schema.String),
+  /** The folder that it had at `/state/local`, while that deletion is not done: a repeated one asks about it again. */
+  local: Schema.optionalKey(Schema.String),
 });
 type Lease = typeof Lease.Type;
 
@@ -98,7 +102,7 @@ export interface StartInput {
   readonly name: string;
   /** Only `create` may write a workspace's first record. */
   readonly create?:
-    | { readonly image: string; readonly docker?: boolean; readonly devices?: boolean; readonly timeZone?: string }
+    | { readonly image: string; readonly docker?: boolean; readonly devices?: boolean; readonly local?: string | undefined; readonly timeZone?: string }
     | undefined;
   /** Switches to this image, which is how T3 Code inside is updated. */
   readonly image?: string | undefined;
@@ -106,6 +110,8 @@ export interface StartInput {
   readonly docker?: boolean | undefined;
   /** Gives it KVM and the GPU of its machine, or takes them away. */
   readonly devices?: boolean | undefined;
+  /** Gives it this folder of the machine at `/state/local`, for files that no save has, or takes that away. The folder itself stays. */
+  readonly local?: string | false | undefined;
   /** Switches to this time zone. */
   readonly timeZone?: string | undefined;
   /** Also if it runs here already, with nothing to change. */
@@ -253,6 +259,10 @@ export class WorkspaceHost extends Context.Service<
     readonly docker: (name: string) => Effect.Effect<"off" | WorkspaceContainers.DockerState, WorkspaceHostError>;
     /** What a workspace with `devices` gets on this machine. */
     readonly devices: Effect.Effect<WorkspaceContainers.Devices, WorkspaceHostError>;
+    /** The folder here that a workspace has at `/state/local`, or had until it moved away. Undefined if there is none. */
+    readonly localFolder: (name: string) => Effect.Effect<string | undefined, WorkspaceHostError>;
+    /** How many bytes are in a folder that agents write in. Undefined if that takes too long to count. */
+    readonly measure: (directory: string) => Effect.Effect<number | undefined>;
     /** Gives the bucket a copy of an image that is built here, once this machine has it. */
     readonly shareImage: (
       image: string,
@@ -294,7 +304,7 @@ export class WorkspaceHost extends Context.Service<
       readonly before?: number | undefined;
       readonly target: string;
     }) => Effect.Effect<WorkspaceSaves.Save, WorkspaceHostError>;
-    /** Deletes what `bring` brought. */
+    /** Deletes what `bring` brought, or a folder that a workspace had at `/state/local`. */
     readonly erase: (directory: string) => Effect.Effect<void>;
     /** How many saves there are, and how many of them `keep` would delete. */
     readonly weighKeep: (
@@ -580,6 +590,7 @@ const make = Effect.fn("WorkspaceHost.make")(function* (options: {
     image: record.image,
     directory: stateDir(name, lease.current!.state),
     tmp: tmpDir(name),
+    local: lease.current!.local,
     docker: record.docker !== false,
     devices: record.devices === true,
     timeZone: record.timeZone,
@@ -632,6 +643,31 @@ const make = Effect.fn("WorkspaceHost.make")(function* (options: {
     Effect.ignore(changeStates(name, discard(stateDir(name, state))));
 
   /**
+   * The folder for `/state/local`: `wanted`, or the one of last time here, or one of its own on a machine that never had any. A folder
+   * that is gone can be on a disk that is not mounted, and an empty one in its place would look as if all files were lost.
+   */
+  const prepareLocal = Effect.fn("WorkspaceHost.prepareLocal")(function* (name: string, { current }: Lease, workspace: string, wanted: string | undefined) {
+    const last = current?.workspace === workspace ? current.local : undefined;
+    const folder = wanted ?? last ?? path.join(root(name), "local");
+    if (wanted === undefined && last !== undefined && !(yield* local(fs.exists(folder))))
+      return yield* refuse(
+        "local-state",
+        `The folder that ${name} has at ${WorkspaceContainers.LOCAL} is gone: ${folder}. Is it on a disk that is not mounted? If it is lost, choose an empty one with \`roamspace start ${name} --local <folder>\`.`,
+      );
+    const real = yield* fs.makeDirectory(folder, { recursive: true, mode: 0o700 }).pipe(
+      Effect.andThen(fs.access(folder, { readable: true, writable: true })),
+      Effect.andThen(fs.realPath(folder)),
+      Effect.mapError(({ message }) => refuse("local-state", `This user cannot make ${folder}, or cannot write in it. ${message}`)),
+    );
+    const all = yield* local(fs.realPath(options.directory));
+    const holds = (outer: string, inner: string) => path.join(inner, path.sep).startsWith(path.join(outer, path.sep));
+    // Agents can do anything in it, and that folder decides what runs here.
+    if (wanted !== undefined && wanted !== last && (holds(real, all) || holds(all, real)))
+      return yield* refuse("local-state", `${folder} has the files of roamspace itself in it, or is one of those. Choose a folder with nothing else in it.`);
+    return folder;
+  });
+
+  /**
    * Takes a new claim on the files in `from`. Every launch goes through here. Files from before 0.18.0 get a disk of their
    * own first, which is `ready` if it has its system already. They stay as they are until a save has the new disk, so a stop
    * at any moment loses nothing, and the next start does it again. `instead` is a directory whose work is all in a save: the next
@@ -644,10 +680,11 @@ const make = Effect.fn("WorkspaceHost.make")(function* (options: {
     stored: WorkspaceRecords.StoredRecord | undefined,
     base: Pick<
       WorkspaceRecords.WorkspaceRecord,
-      "workspace" | "image" | "docker" | "devices" | "timeZone" | "snapshot" | "savedAt" | "saves"
+      "workspace" | "image" | "docker" | "devices" | "local" | "timeZone" | "snapshot" | "savedAt" | "saves"
     >,
-    { ready, instead }: { readonly ready?: string | undefined; readonly instead?: string | undefined } = {},
+    { ready, instead, wanted }: { readonly ready?: string | undefined; readonly instead?: string | undefined; readonly wanted?: string | undefined } = {},
   ) {
+    const folder = base.local === true ? yield* prepareLocal(name, lease, base.workspace, wanted) : undefined;
     // A claim on an image that cannot run would take the workspace from a machine that can.
     yield* prepare(base.image);
     const { workspace } = base;
@@ -665,7 +702,7 @@ const make = Effect.fn("WorkspaceHost.make")(function* (options: {
       );
     }
     const made = instead ?? (from.disk === true ? undefined : from.state);
-    const mine = { claim: yield* uuid, workspace, state, from: base.snapshot, disk: true, docker: base.docker !== false, ...(made === undefined ? {} : { made }) };
+    const mine = { claim: yield* uuid, workspace, state, from: base.snapshot, disk: true, docker: base.docker !== false, ...(made === undefined ? {} : { made }), ...(folder === undefined ? {} : { local: folder }) };
     const waiting = yield* keep(name, { ...lease, pending: [...lease.pending, mine] });
     const record: WorkspaceRecords.WorkspaceRecord = {
       version: 2,
@@ -678,6 +715,7 @@ const make = Effect.fn("WorkspaceHost.make")(function* (options: {
       image: base.image,
       ...(base.docker === false ? { docker: false } : {}),
       ...(base.devices === true ? { devices: true } : {}),
+      ...(base.local === true ? { local: true } : {}),
       ...(base.timeZone === undefined ? {} : { timeZone: base.timeZone }),
       snapshot: base.snapshot,
       savedAt: base.savedAt,
@@ -863,19 +901,23 @@ const make = Effect.fn("WorkspaceHost.make")(function* (options: {
               );
             // The deleted workspace may still run here. Its container must not pass for the new one.
             yield* containers.stop(lease.id);
+            const workspace = yield* uuid;
+            // Before the image, which can take minutes.
+            if (input.create.local !== undefined) yield* prepareLocal(name, lease, workspace, input.create.local);
             yield* prepare(input.create.image);
             const state = yield* furnish(name, lease, input.create.image);
             const disk = { state, disk: true };
             yield* local(fs.makeDirectory(homeDir(name, disk), { mode: 0o700 }));
             yield* claim(name, lease, disk, stored, {
-              workspace: yield* uuid,
+              workspace,
               image: input.create.image,
               docker: input.create.docker !== false,
               devices: input.create.devices === true,
+              local: input.create.local !== undefined,
               ...(input.create.timeZone === undefined ? {} : { timeZone: input.create.timeZone }),
               snapshot: null,
               savedAt: null,
-            });
+            }, { wanted: input.create.local });
             return { continuedFrom: null };
           }
           // Repeating one that was interrupted is fine.
@@ -886,6 +928,7 @@ const make = Effect.fn("WorkspaceHost.make")(function* (options: {
             input.create?.image === stored.record.image &&
             (input.create.docker !== false) === (stored.record.docker !== false) &&
             (input.create.devices === true) === (stored.record.devices === true) &&
+            input.create.local === lease.current?.local &&
             input.create.timeZone === stored.record.timeZone;
           if (input.create !== undefined && !isRepeated)
             return yield* refuse("exists", `A workspace named ${name} already exists.`);
@@ -895,8 +938,13 @@ const make = Effect.fn("WorkspaceHost.make")(function* (options: {
             image: input.image ?? stored.record.image,
             docker: input.docker ?? stored.record.docker !== false,
             devices: input.devices ?? stored.record.devices === true,
+            local: input.local === undefined ? stored.record.local === true : input.local !== false,
             ...(input.timeZone === undefined ? {} : { timeZone: input.timeZone }),
           };
+          const wanted = input.local === false ? undefined : input.local;
+          const { workspace } = stored.record;
+          // Also before it stops, or before a save is downloaded.
+          const mustHaveLocal = Effect.suspend(() => (record.local ? prepareLocal(name, lease, workspace, wanted) : Effect.void));
           // Repeating a takeover that worked must not roll back the work since.
           if (record.state === "active" && owned && input.save === undefined) {
             const container = yield* containers.status(lease.id);
@@ -912,6 +960,8 @@ const make = Effect.fn("WorkspaceHost.make")(function* (options: {
                 input.restart === true ||
                 record.docker !== (stored.record.docker !== false) ||
                 record.devices !== (stored.record.devices === true) ||
+                record.local !== (stored.record.local === true) ||
+                (wanted !== undefined && wanted !== lease.current!.local) ||
                 record.timeZone !== stored.record.timeZone;
               if (!isWhole && image === undefined && input.onlyT3 !== true) return { continuedFrom: null };
               if (image !== undefined) yield* prepare(image);
@@ -924,6 +974,7 @@ const make = Effect.fn("WorkspaceHost.make")(function* (options: {
                 return { continuedFrom: null, onlyT3: true };
               }
               yield* prepare(record.image);
+              yield* mustHaveLocal;
               // Most of the work, while the workspace still runs.
               if (lease.current!.disk !== true) ready = yield* furnish(name, lease, record.image);
               yield* (
@@ -932,7 +983,7 @@ const make = Effect.fn("WorkspaceHost.make")(function* (options: {
                   : stopIdle(name, lease, CONTINUES)
               ).pipe(Effect.onError(() => (ready === undefined ? Effect.void : forget(name, ready))));
             }
-            yield* claim(name, lease, lease.current!, stored, record, { ready });
+            yield* claim(name, lease, lease.current!, stored, record, { ready, wanted });
             return { continuedFrom: null };
           }
           const mine = isOlder(record, lease) && lease.phase !== "running" && lease.current?.workspace === record.workspace ? lease.current : undefined;
@@ -956,6 +1007,7 @@ const make = Effect.fn("WorkspaceHost.make")(function* (options: {
 
           const back = input.save === undefined ? undefined : yield* pick(name, { save: input.save });
           yield* prepare(record.image);
+          yield* mustHaveLocal;
           let before: string | undefined;
           if (back !== undefined) {
             if (record.state === "active") {
@@ -992,7 +1044,7 @@ const make = Effect.fn("WorkspaceHost.make")(function* (options: {
           }
           // A newer container of a database would start by itself, on the older volume. As after a move, `docker compose up` makes it again.
           if (back !== undefined && lease.current?.docker === true) yield* containers.forgetDocker(lease.id);
-          yield* claim(name, lease, from, stored, record, { instead });
+          yield* claim(name, lease, from, stored, record, { instead, wanted });
           return { continuedFrom: record.state === "active" && !owned ? record.machine : null, ...(before === undefined ? {} : { before }) };
         }),
       ).pipe(
@@ -1061,7 +1113,7 @@ const make = Effect.fn("WorkspaceHost.make")(function* (options: {
       Effect.gen(function* () {
         const lease = yield* running;
         if (lease === undefined) return "off" as const;
-        return yield* containers.attachDocker({ id: lease.id, directory: stateDir(name, lease.current!.state), tmp: tmpDir(name) });
+        return yield* containers.attachDocker({ id: lease.id, directory: stateDir(name, lease.current!.state), tmp: tmpDir(name), local: lease.current!.local });
       }),
     );
   });
@@ -1481,6 +1533,7 @@ const make = Effect.fn("WorkspaceHost.make")(function* (options: {
     }
     // Not earlier: no save has it, and until here the workspace can go on.
     yield* containers.forgetDocker(lease.id);
+    const folder = localIn(lease);
     const nothing = yield* keep(name, {
       id: lease.id,
       phase: "released",
@@ -1489,6 +1542,7 @@ const make = Effect.fn("WorkspaceHost.make")(function* (options: {
       saved: [],
       kept: [],
       deleting: plan.workspace,
+      ...(folder === undefined ? {} : { local: folder }),
     });
     // One by one, because that is how subvolumes go at once.
     yield* removeUnused(name, nothing);
@@ -1523,6 +1577,12 @@ const make = Effect.fn("WorkspaceHost.make")(function* (options: {
         yield* keep(name, now.without);
       }),
     );
+  });
+
+  const localIn = (lease: Lease | undefined) => (lease?.current == null ? lease?.local : lease.current.local);
+  const localFolder = Effect.fn("WorkspaceHost.localFolder")(function* (name: string) {
+    const folder = localIn(yield* readLease(name));
+    return folder !== undefined && (yield* local(fs.exists(folder))) ? folder : undefined;
   });
 
   const requireLocal = Effect.fn("WorkspaceHost.requireLocal")(function* (name: string) {
@@ -1622,6 +1682,8 @@ const make = Effect.fn("WorkspaceHost.make")(function* (options: {
     prepareDocker: containers.prepareDocker,
     docker,
     devices: containers.devices,
+    localFolder,
+    measure: (directory) => contents.measure(directory, containers.asRoot),
     shareImage,
     start,
     release,

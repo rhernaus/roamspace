@@ -86,7 +86,7 @@ agent busy? Then add [`--wait` or `--interrupt`](#restart-while-an-agent-is-busy
 | | Only T3 Code | The whole workspace |
 | --- | --- | --- |
 | **With** | `roamspace start demo --t3 0.1.18`, or `workspace-restart` in the workspace | `roamspace restart demo`, or `workspace-restart --all` in the workspace |
-| **You need it for** | Another T3 Code, or a setting that it only reads at its start | New API keys of `roamspace setup --login`, a change in `/state/startup.sh`, or a version of roamspace that needs it. `start` does it by itself for `--devices`, `--docker` and `--time-zone` |
+| **You need it for** | Another T3 Code, or a setting that it only reads at its start | New API keys of `roamspace setup --login`, a change in `/state/startup.sh`, or a version of roamspace that needs it. `start` does it by itself for `--devices`, `--docker`, `--local` and `--time-zone` |
 | **It is away for** | Some seconds | About half a minute |
 | **Ends** | T3 Code, its agents and terminals, and what those started, also with `&` or `nohup` | All that runs. `/tmp` is empty after it |
 | **Goes on** | Services, jobs of `systemd-run`, Docker, screens, Tailscale and `/tmp` | Nothing. Services that you enabled start again |
