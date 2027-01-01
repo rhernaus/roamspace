@@ -1,0 +1,95 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="720" height="456" viewBox="0 0 720 456" role="img" aria-labelledby="title desc">
+  <title id="title">How another place becomes the storage</title>
+  <desc id="desc">Seven steps, while the workspaces run. Machine A copies all from the old storage to the new one. It closes the old one, which then says where the new one is, encrypted. It copies the rest, says in the new one that it is in use, and uses it. Machine B looks in the old storage each minute, and goes to the new one too. Then the old one is a copy.</desc>
+  <style>
+    text { font-family: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", system-ui, sans-serif; fill: #f5f5f5; }
+    .label { font-size: 16px; font-weight: 600; }
+    .note { font-size: 13px; fill: #a3a3a3; }
+    .word { font-size: 13px; font-weight: 600; fill: #d4d4d4; }
+    .no { font-size: 13px; font-weight: 600; fill: #f87171; }
+    .name { fill: #f5f5f5; font-weight: 600; }
+    .num { font-size: 12px; font-weight: 600; text-anchor: middle; }
+    .code { font-size: 12.5px; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; fill: #d4d4d4; }
+    .good { font-size: 13px; font-weight: 600; fill: #2dd4bf; }
+    .paid { font-size: 13px; font-weight: 600; fill: #fbbf24; }
+    .card { fill: #141414; stroke: #3a3a3a; }
+    .space { fill: #10201d; stroke: #2dd4bf; }
+    .next { fill: #080808; stroke: #2dd4bf; stroke-dasharray: 4 4; }
+    .off { fill: #080808; stroke: #3a3a3a; stroke-dasharray: 4 4; }
+    .host { fill: #080808; stroke: #2a2a2a; }
+    .lost { fill: #080808; stroke: #4a4a4a; stroke-dasharray: 4 4; }
+    .money { fill: #1c1608; stroke: #fbbf24; stroke-dasharray: 4 4; }
+    .step { fill: #000; stroke: #737373; }
+    .empty { fill: #262626; }
+    .full { fill: #2dd4bf; }
+    .busy { fill: #f87171; }
+    .spent { fill: #fbbf24; }
+    .dot { fill: #2dd4bf; }
+    .go { fill: none; stroke: #2dd4bf; stroke-width: 2.5; stroke-linecap: round; }
+    .bad { fill: none; stroke: #f87171; stroke-width: 2.5; stroke-linecap: round; }
+    .line { fill: none; stroke: #737373; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
+    .later { fill: none; stroke: #737373; stroke-width: 1.5; stroke-dasharray: 4 5; stroke-linecap: round; }
+  </style>
+  <rect width="720" height="456" rx="16" fill="#000"/>
+  <rect x="16.5" y="24.5" width="210" height="226" rx="10" class="next"/>
+  <text x="30" y="50.5" class="label">Old storage</text>
+  <text x="30" y="70.5" class="note">Says where the new one is</text>
+  <rect x="493.5" y="24.5" width="210" height="226" rx="10" class="space"/>
+  <text x="507" y="50.5" class="label">New storage</text>
+  <text x="507" y="70.5" class="note">The same saves</text>
+  <rect x="275.5" y="24.5" width="169" height="134" rx="10" class="card"/>
+  <text x="289" y="50.5" class="label">Machine A</text>
+  <text x="289" y="70.5" class="note">You run the command</text>
+  <rect x="275.5" y="186.5" width="169" height="64" rx="10" class="card"/>
+  <text x="289" y="212.5" class="label">Machine B</text>
+  <text x="289" y="232.5" class="note">Follows by itself</text>
+  <path d="M274.5 104.5 L227.5 104.5" class="line"/>
+  <path d="M233 110 L227.5 104.5 L233 99" class="line"/>
+  <circle cx="251" cy="104.5" r="10" class="step"/>
+  <text x="251" y="108.7" class="num">2</text>
+  <path d="M445.5 50.5 L492.5 50.5" class="line"/>
+  <path d="M487 45 L492.5 50.5 L487 56" class="line"/>
+  <circle cx="469" cy="50.5" r="10" class="step"/>
+  <text x="469" y="54.7" class="num">1</text>
+  <path d="M445.5 86.5 L492.5 86.5" class="line"/>
+  <path d="M487 81 L492.5 86.5 L487 92" class="line"/>
+  <circle cx="469" cy="86.5" r="10" class="step"/>
+  <text x="469" y="90.7" class="num">3</text>
+  <path d="M445.5 122.5 L492.5 122.5" class="line"/>
+  <path d="M487 117 L492.5 122.5 L487 128" class="line"/>
+  <circle cx="469" cy="122.5" r="10" class="step"/>
+  <text x="469" y="126.7" class="num">4</text>
+  <path d="M274.5 218.5 L227.5 218.5" class="line"/>
+  <path d="M233 224 L227.5 218.5 L233 213" class="line"/>
+  <circle cx="251" cy="218.5" r="10" class="step"/>
+  <text x="251" y="222.7" class="num">5</text>
+  <path d="M445.5 218.5 L492.5 218.5" class="line"/>
+  <path d="M487 213 L492.5 218.5 L487 224" class="line"/>
+  <circle cx="469" cy="218.5" r="10" class="step"/>
+  <text x="469" y="222.7" class="num">6</text>
+  <path d="M598.5 251.5 L598.5 276.5 Q598.5 284.5 590.5 284.5 L129.5 284.5 Q121.5 284.5 121.5 276.5 L121.5 251.5" class="later"/>
+  <path d="M127 257 L121.5 251.5 L116 257" class="line"/>
+  <circle cx="360" cy="284.5" r="10" class="step"/>
+  <text x="360" y="288.7" class="num">7</text>
+  <circle cx="26.5" cy="330" r="10" class="step"/>
+  <text x="26.5" y="334.2" class="num">1</text>
+  <text x="46.5" y="334.5" class="note">Copies all, while saves go on</text>
+  <circle cx="26.5" cy="355" r="10" class="step"/>
+  <text x="26.5" y="359.2" class="num">2</text>
+  <text x="46.5" y="359.5" class="note">Closes the old one: saves wait</text>
+  <circle cx="26.5" cy="380" r="10" class="step"/>
+  <text x="26.5" y="384.2" class="num">3</text>
+  <text x="46.5" y="384.5" class="note">Copies what is new</text>
+  <circle cx="26.5" cy="405" r="10" class="step"/>
+  <text x="26.5" y="409.2" class="num">4</text>
+  <text x="46.5" y="409.5" class="note">Says that it is in use, and uses it</text>
+  <circle cx="376.5" cy="330" r="10" class="step"/>
+  <text x="376.5" y="334.2" class="num">5</text>
+  <text x="396.5" y="334.5" class="note">Asks each minute where the storage is</text>
+  <circle cx="376.5" cy="355" r="10" class="step"/>
+  <text x="376.5" y="359.2" class="num">6</text>
+  <text x="396.5" y="359.5" class="note">Uses the new one, and saves again</text>
+  <circle cx="376.5" cy="380" r="10" class="step"/>
+  <text x="376.5" y="384.2" class="num">7</text>
+  <text x="396.5" y="384.5" class="note">Copies all back, each night</text>
+</svg>

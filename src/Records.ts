@@ -8,6 +8,8 @@ import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 import { HttpClient, HttpClientRequest } from "effect/http";
 
+/** What someone calls a place. It is in the name of a file too. */
+export const PlaceName = Schema.String.check(Schema.isPattern(/^[a-z0-9][\w.-]{0,62}$/iu));
 export const WorkspaceStorage = Schema.Struct({
   /** Without encryption only on this machine itself. */
   endpoint: Schema.String.check(Schema.isPattern(/^(?:https:\/\/[^/?#\s]+|http:\/\/127\.0\.0\.1:\d+)$/u)),
@@ -21,6 +23,8 @@ export const WorkspaceStorage = Schema.Struct({
   own: Schema.optionalKey(Schema.Boolean),
   /** Where other machines reach it, if that is not the endpoint. */
   address: Schema.optionalKey(Schema.String.check(Schema.isPattern(/^https:\/\/[^/?#\s]+$/u))),
+  /** What the owner calls it. Without one, it is called after its bucket, or after the machine that keeps it. */
+  name: Schema.optionalKey(PlaceName),
 });
 export type WorkspaceStorage = typeof WorkspaceStorage.Type;
 
@@ -54,7 +58,7 @@ export const WorkspaceRecord = Schema.Struct({
   timeZone: Schema.optionalKey(plain(/^[A-Za-z][\w+-]*(?:\/[\w+-]+)*$/u)),
   /**
    * `deleting` still has saves to remove. `deleted` stays in the bucket, so a machine that was
-   * away learns about it. `moved` is one that was `saved` when the whole storage went to another place, and is so there.
+   * away learns about it. `moved` is one of a storage that 0.32.0 or older moved to another place. It is `saved` there.
    */
   state: Schema.Literals(["active", "saved", "moved", "deleting", "deleted"]),
   snapshot: Schema.NullOr(plain(/^[0-9a-f]{64}$/u)),
@@ -62,6 +66,10 @@ export const WorkspaceRecord = Schema.Struct({
   savedAt: Schema.NullOr(Schema.String),
   /** How many saves were published. Missing in a record of before 0.18.0. */
   saves: Schema.optionalKey(Schema.Int),
+  /** The last claims before this one. So a machine knows whether an older copy of the storage is from before what it runs. */
+  before: Schema.optionalKey(Schema.Array(Schema.NonEmptyString)),
+  /** When the whole storage went to another place. Nobody reads it: it only changes the record, so that what someone writes over an older one fails. */
+  closed: Schema.optionalKey(Schema.Finite),
 });
 /** Stricter than what a record can have, for what someone types: after a colon comes a port or a version. */
 export const isImage = (image: string) => IMAGE.test(image) && !/:(?!\w)/u.test(image);

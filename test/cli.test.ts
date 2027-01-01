@@ -908,62 +908,55 @@ it.live("removing a machine gives the storage new keys, and says who still needs
   }),
 );
 
-it.live("moving the storage says what is in the way, tells all machines, and names those that have to hear it later", () =>
+it.live("a copy becomes the storage once all machines can follow, and after a loss it says what it has and tells them", () =>
   Effect.gen(function* () {
+    services();
     const objects = machines("/b/p");
     const bucket = bucketOf(objects);
+    const storage = (...args: string[]) => run(["storage", ...args], { bucket });
     const now = NodeFS.readFileSync(at("home/storage.json"), "utf8");
     const next = { ...JSON.parse(now), endpoint: "https://next.example.com", bucket: "n" };
     put("next.json", JSON.stringify(next));
-    const move = (...args: string[]) => run(["storage", "move", ...args], { bucket });
-    const to = ["--storage", at("next.json")];
-    for (const args of [["--yes"], [...to, "--here", "--yes"]]) assert.include(yield* move(...args), "refused: Say where to: --here, or --storage <file>.");
-    assert.include(yield* move(...to), "refused: Not a terminal, so nothing changed. Confirm with --yes.");
-    const answer = NodeFS.readFileSync(at("roamspace"), "utf8");
-    program("roamspace", `case "$*" in *--version) echo "roamspace v0.0.1";; esac`);
-    assert.include(yield* move(...to, "--yes"), "has roamspace 0.0.1, and this machine has");
-    assert.isFalse([...objects.keys()].some((key) => key.startsWith("/n/")));
-    put("roamspace", answer.replace('case "$*" in', `case "$*" in *--version) echo "roamspace v${version}";;`), 0o755);
-
-    // The name of a save is the hash of what it has.
     const text = "a save";
     const snapshot = createHash("sha256").update(text).digest("hex");
     objects.set(`/b/p/saves-${RECORD.workspace}/snapshots/${snapshot}`, text);
     const set = (name: string, machine: string, state: string) => objects.set(`/b/p/workspaces/${name}.json`, JSON.stringify({ ...RECORD, snapshot, machine, state }));
-    set("demo", "home-pc", "saved");
+    set("demo", "home-pc", "active");
     set("lab", "office-pc", "active");
-    set("archive", "attic-pc", "saved");
+    set("archive", "attic-pc", "active");
+    assert.include(yield* storage("add", "nas", "--storage", at("next.json"), "--only", "lab"), "has all saves of 1 workspace");
+
+    assert.strictEqual(yield* storage("primary", "b"), "b is the storage already, in b at s3.example.com.");
+    assert.include(yield* storage("primary", "nas"), "refused: Not a terminal, so nothing changed. Confirm with --yes.");
+    assert.include(yield* storage("primary", "usb", "--yes"), "refused: There is no copy named usb. You have: nas.");
+    const everyone = { "my-server": {}, "office-pc": {}, "old-pc": {}, "attic-pc": {} };
+    saying(objects, { ...everyone, "office-pc": { version: "0.0.1" } });
+    assert.include(yield* storage("primary", "nas", "--yes"), `refused: Nothing changed, because office-pc does not have roamspace ${version} yet, and would not follow to the new place. Update it: roamspace update --all`);
+    assert.deepStrictEqual([NodeFS.readFileSync(at("home/storage.json"), "utf8"), objects.has("/b/p/moved.json")], [now, false]);
+    saying(objects, everyone);
+    const shown = yield* storage("primary", "nas", "--yes");
+    assert.include(shown, "has all saves of 3 workspaces");
+    assert.include(shown, "✓ nas is the storage now.\nYour other machines go there by themselves, within some minutes, and one that is off once it is back. b is a copy from now on. To go back: roamspace storage primary b");
+    assert.strictEqual(invites(), "");
+    assert.deepStrictEqual(JSON.parse(NodeFS.readFileSync(at("home/storage.json"), "utf8")), { ...next, name: "nas" });
+    assert.match(yield* storage(), /^Storage nas: in n at next\.example\.com, .*\nCopy b: .*until .*night/u);
+    // Nobody else can read where it went.
+    assert.notInclude(objects.get("/b/p/moved.json"), "next");
+    // A machine that had that key.
+    put("new.json", JSON.stringify({ ...next, accessKeyId: "id-2", secretAccessKey: "secret-2" }));
     assert.include(
-      yield* move(...to, "--yes"),
-      "refused: Not moved yet. Most is copied, and this is still in the way:\n  - lab runs on office-pc. Release it there: roamspace release lab\nThen run this again. It only copies what is new.",
+      yield* run(["machine", "remove", "office-pc", "--yes", "--storage", at("new.json")], { bucket }),
+      "office-pc knows the key of the copy b in b at s3.example.com too, because that was your storage. Make a new one at your provider, delete the old one, and run on ",
     );
-    assert.deepStrictEqual([NodeFS.readFileSync(at("home/storage.json"), "utf8"), invites()], [now, ""]);
 
-    set("lab", "office-pc", "saved");
-    const shown = yield* move(...to, "--yes");
-    for (const line of [
-      "✓ The storage is at n at next.example.com now.",
-      "✓ my-server uses it too.",
-      "✓ office-pc uses it too.",
-      "✗ old-pc does not know that yet: old-pc does not answer: ssh: connect to host old-pc port 22: Connection timed out\n  Solve that, and run here: roamspace machine add old-pc",
-      // Only the record of a released workspace names this one.
-      "✗ attic-pc does not know that yet: it was not added from here. Is it still yours? Then run here: roamspace machine add <ssh-target>",
-      "Do you have another machine? Run `roamspace machine add <machine>` for it.",
-      "The old storage is not used anymore: b at s3.example.com. Once old-pc, attic-pc know the new place, you can delete it.",
-    ])
-      assert.include(shown, line);
-    assert.deepStrictEqual(JSON.parse(NodeFS.readFileSync(at("home/storage.json"), "utf8")), next);
-    assert.strictEqual(invites().split('"bucket":"n"').length - 1, 2);
-    assert.include(objects.get("/n/p/workspaces/lab.json"), '"state":"saved"');
-
-    // Once more, such as for one that was off. It names no old storage, because this is the one in use.
-    const again = yield* move(...to, "--yes");
-    assert.include(again, "✓ my-server uses it too.");
-    assert.notInclude(again, "delete");
-
-    // Whoever still looks at the old one.
-    put("home/storage.json", now);
-    assert.include(yield* run(["list"], { bucket }), "demo: moved with the whole storage. To use that here, run `roamspace machine add` for this machine on one that has it");
+    // That one breaks.
+    assert.include(yield* storage("primary", "b", "--lost", "--yes"), "refused: Your storage nas still works, so nothing changed.");
+    yield* storage("copy", "b");
+    for (const key of [...objects.keys()]) if (key.startsWith("/n/")) objects.delete(key);
+    const lost = yield* storage("primary", "b", "--lost", "--yes");
+    assert.match(lost, /^nas does not answer, or is empty\. b in b at s3\.example\.com has all until .*:\n {2}archive: work until .*\n {2}demo: work until .*\n {2}lab: work until /u);
+    for (const line of ["✓ b is the storage now.", "✓ my-server uses it too.", "✗ old-pc does not know that yet: old-pc does not answer", "Does nas work again later? Then it hears that b took its place."]) assert.include(lost, line);
+    assert.strictEqual(JSON.parse(NodeFS.readFileSync(at("home/storage.json"), "utf8")).bucket, "b");
   }),
 );
 

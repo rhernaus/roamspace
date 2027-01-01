@@ -20,7 +20,7 @@ containers or disks**, and only count them as skipped. GitHub runs all but D for
 | `src/threads.ts` | Reads T3 Code's database in a process of its own, which starts from this program. So after a change, also try it in the built one: `pnpm build`, and then a question on the input of `dist/roamspace read-threads`. `test/Contents.test.ts` | A |
 | `src/Saves.ts`, `src/saved.ts`, `src/checking.ts`, `image/saves.mjs` | Saves with restic, their weekly check, and getting files back. `image/saves.mjs` is `roamspace` in a workspace too | A, C |
 | `src/Records.ts`, `src/shared.ts`, `src/ownStorage.ts` | The objects in the bucket, and roamspace's own storage | A |
-| `src/copying.ts` | The second copy, and moving the storage: `test/copying.test.ts`, with a stop at every step. `node scripts/check-bucket.ts <file>` tries on a real bucket what they need | A, C |
+| `src/copying.ts` | The copies, and another storage for all: `test/copying.test.ts`, `test/ownStorage.test.ts` and `test/Host.test.ts`, with a stop at every step. `node scripts/check-bucket.ts <file>` tries on a real bucket what they need | A, C |
 | `src/pool.ts`, `src/lending.ts`, `image/lent.sh` | Machines that lend: `test/lent.test.ts` | A |
 | `src/reviewer.ts` | Which AI judges a command of the relay, and what it is told: `test/reviewer.test.ts` | A, D |
 | `src/secrets.ts`, `src/signIns.ts`, `src/passkeys.ts`, `image/fill.mjs`, `image/sign-in.js` | Logins that agents use without seeing them, and keys for one command (`workspace-secret` in `image/saves.mjs`): `test/secrets.test.ts`, `test/signIns.test.ts`, `test/passkeys.test.ts`, and in a real browser `test/screens.test.ts`. No answer, log or argument may have a password | A |

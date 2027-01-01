@@ -13,11 +13,11 @@ import * as NodeHttpClient from "@effect/platform-node/NodeHttpClient";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { afterEach, assert, beforeEach, it } from "@effect/vitest";
 import { AwsV4Signer } from "aws4fetch";
+import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import { HttpClient, HttpClientError, HttpClientResponse } from "effect/http";
 
-import { closeStorage } from "../src/copying.ts";
 import { acquireLock } from "../src/lock.ts";
 import * as WorkspaceMachine from "../src/Machine.ts";
 import { isOnInternet, readServe } from "../src/ownStorage.ts";
@@ -65,6 +65,8 @@ const isSigned = async (url: string, method: string, headers: Readonly<Record<st
 
 /** All machines of one owner, with one tailnet. The storage behind each address is that of the machine that has it. */
 const world = () => {
+  /** After this many requests, all machines have no access to any storage, as if the one who asks was killed there. */
+  const cut = { left: Infinity };
   const tailnet = new Map<string, Store>();
   /** One of a provider. */
   const bucketAt = (name: string) => {
@@ -81,7 +83,8 @@ const world = () => {
     return Effect.promise(async () => {
       const reply = (status: number, text = "", etag = "") =>
         HttpClientResponse.fromWeb(asked, new Response([204, 304].includes(status) ? null : text, { status, headers: { etag } }));
-      const at = url.hostname === "127.0.0.1" ? [mine, ...copies].find((one) => one.isOn && one.port === url.port) : tailnet.get(url.origin);
+      const at = url.hostname === "127.0.0.1" ? [...copies, mine].find((one) => one.isOn && one.port === url.port) : tailnet.get(url.origin);
+      if ((cut.left -= 1) < 0) return reply(403);
       if (at?.isOn !== true) return reply(503);
       if (!(await isSigned(asked.url, asked.method, asked.headers, at.secret!))) return reply(403);
       const [, bucket, key] = /^\/([^/]+)\/?(.*)$/u.exec(decodeURIComponent(url.pathname))!;
@@ -116,6 +119,8 @@ const world = () => {
     const copies: Store[] = [];
     /** This machine has Docker, and in one test Podman later. */
     const engines = { hasPodman: false, inDocker: "" };
+    /** Whether the service runs what runs now. Then its restart ends that. */
+    const service = { isIt: false };
     let isStarted = false;
     let served: { at: number; to: string } | undefined;
     const run = (input: ProcessRunner.ProcessInput) => {
@@ -145,6 +150,7 @@ const world = () => {
         isStarted = true;
       }
       if (line === "systemctl --user disable --now roamspace-storage.service") mine.isOn = false;
+      if (line === "systemctl --user restart roamspace.service" && service.isIt) return Effect.interrupt;
       if (line === "systemctl --user is-active roamspace-storage.service") return done(mine.isOn ? 0 : 3);
       if (input.command === "tailscale") {
         if (tailscale === null) return Effect.fail(new ProcessRunner.ProcessError({ command: "tailscale", detail: "is not there" }));
@@ -185,14 +191,14 @@ const world = () => {
           ),
         );
       });
-    const setup = (storage: typeof WorkspaceStorage.Type | null, saveKey: string | null = null) =>
-      use((one) => one.setup({ storage, saveKey, login: "", dns: [], taken: [] }));
+    const setup = (storage: typeof WorkspaceStorage.Type | null, saveKey: string | null = null, folder?: string) =>
+      use((one) => one.setup({ storage, saveKey, login: "", dns: [], taken: [], ...(folder === undefined ? {} : { folder }) }));
     const read = (file: string) => JSON.parse(fs.readFileSync(path.join(home, file), "utf8"));
     /** The objects in its storage. */
     const objects = () => inFolder(path.join(mine.data, read("storage/keys.json").bucket));
-    return { web, home, unit, ran, engines, use, setup, read, mine, objects, isServed: () => served !== undefined };
+    return { web, home, unit, ran, engines, service, use, setup, read, mine, objects, isServed: () => served !== undefined };
   };
-  return { machine, bucketAt };
+  return { machine, bucketAt, cut };
 };
 
 it.live("setup changes from Docker to Podman, but not while a workspace runs with Docker", () =>
@@ -378,10 +384,12 @@ it.live.skipIf(REAL !== undefined)("the storage can move, and the machine that h
     yield* two.setup(invite.storage, saveKey);
     // Whoever tries before the copy is whole gets no empty storage in its place.
     fs.cpSync(path.join(one.home, "storage/keys.json"), path.join(two.home, "storage/keys.json"));
-    assert.include((yield* Effect.flip(two.setup(null))).message, "is not complete");
+    const mine = path.join(two.home, "storage");
+    assert.include((yield* Effect.flip(two.setup(null, null, mine))).message, "is not complete");
     // A copy of the folder is all it takes.
-    fs.cpSync(path.join(one.home, "storage"), path.join(two.home, "storage"), { recursive: true });
-    assert.strictEqual((yield* two.setup(null)).keeps, path.join(two.home, "storage"));
+    fs.cpSync(path.join(one.home, "storage"), mine, { recursive: true });
+    assert.isNull((yield* two.setup(null)).keeps, "only if someone names the folder");
+    assert.strictEqual((yield* two.setup(null, null, mine)).keeps, mine);
     assert.match(two.read("storage.json").endpoint, /^http:\/\/127/u);
 
     const back = yield* two.use((it) => it.invite("one", false));
@@ -390,10 +398,8 @@ it.live.skipIf(REAL !== undefined)("the storage can move, and the machine that h
     yield* Effect.flip(one.setup({ ...back.storage, endpoint: "https://nowhere.example.ts.net" }, saveKey));
     assert.isTrue(fs.existsSync(path.join(one.home, "storage")));
     assert.isNull((yield* one.setup(back.storage, saveKey)).keeps);
-    assert.include(one.ran, "systemctl --user disable --now roamspace-storage.service");
-    assert.isFalse(fs.existsSync(path.join(one.home, "storage")));
-    assert.deepStrictEqual([one.mine.isOn, one.isServed()], [false, false]);
-    assert.lengthOf(fs.readdirSync(one.home).filter((name) => name.startsWith("storage-until-")), 1);
+    yield* one.use((it) => it.follow);
+    assert.include(textIn(one.objects(), "home/moved.json"), "sealed");
     assert.isNull((yield* one.setup(null)).keeps);
     assert.strictEqual(one.read("storage.json").endpoint, back.storage.endpoint);
   }),
@@ -640,7 +646,7 @@ it.live.skipIf(REAL !== undefined)("a disk that cannot keep a storage is refused
   }),
 );
 
-for (const how of ["moved", "linked"]) it.live.skipIf(REAL !== undefined)(`after a loss, a folder that is ${how} becomes the storage, and is no second copy anymore`, () =>
+it.live.skipIf(REAL !== undefined)("after a loss, the copy in a folder becomes the storage where it is, and the machine that is back hears of it", () =>
   Effect.gen(function* () {
     const { machine } = world();
     const [one, two] = [machine("one"), machine("two")];
@@ -648,31 +654,66 @@ for (const how of ["moved", "linked"]) it.live.skipIf(REAL !== undefined)(`after
     yield* makeWorkspace(one, "demo");
     yield* two.setup((yield* one.use((it) => it.invite("two", false))).storage, saveKey);
     const place = path.join(folder, "roamspace");
-    yield* two.use((it) => it.copy("second", { to: { folder: place } }));
+    yield* two.use((it) => it.copy("nas", { to: { folder: place } }));
+    yield* makeWorkspace(one, "late");
     // While the storage works, nothing takes its place by accident.
-    const mine = path.join(two.home, "storage");
-    const take = () => (how === "moved" ? fs.renameSync(place, mine) : fs.symlinkSync(place, mine));
-    const putBack = () => (how === "moved" ? fs.renameSync(mine, place) : fs.rmSync(mine));
-    take();
-    assert.include((yield* Effect.flip(two.setup(null, saveKey))).message, "still works, so this second copy cannot take its place");
-    putBack();
+    assert.include((yield* Effect.flip(two.use((it) => it.afterLoss("nas")))).message, "still works, so nothing changed. To use nas from now on, without losing anything: roamspace storage primary nas");
+    for (const act of [two.use((it) => it.replaceLost("nas")), two.setup(null, null, place)] as ReadonlyArray<Effect.Effect<unknown, Error>>)
+      assert.include((yield* Effect.flip(act)).message, "still works, so this copy cannot take its place");
+    assert.isFalse(fs.existsSync(path.join(two.home, "storage")));
+    assert.include((yield* Effect.flip(two.setup(null, null, path.join(folder, "other")))).message, "There is no storage in");
 
     one.mine.isOn = false;
-    take();
-    const done = yield* two.setup(null, saveKey);
-    assert.deepStrictEqual([done.keeps, done.wasCopy], [mine, true]);
+    assert.deepStrictEqual(Object.keys((yield* two.use((it) => it.afterLoss("nas"))).saved ?? {}), []);
+    assert.isNull(yield* two.use((it) => it.replaceLost("nas")));
+    assert.strictEqual(fs.realpathSync(path.join(two.home, "storage")), place);
+    assert.deepStrictEqual(yield* two.use((it) => it.main), { name: "nas", place });
     assert.deepStrictEqual(yield* two.use((it) => it.ownCopies), {});
     assert.deepStrictEqual(yield* two.use((it) => it.copies), {});
     assert.deepStrictEqual(yield* (yield* recordsAt(two)).names, ["demo"]);
-    const keys = two.read("storage/keys.json");
-    if (how === "linked") assert.include((yield* Effect.flip(two.use((it) => it.copy("second", { to: { folder: place }, every: "never" })))).message, "is the storage itself");
-    assert.deepStrictEqual(two.read("storage/keys.json"), keys);
-    // The one that is back gets the new place, and stops its own.
+    assert.include((yield* Effect.flip(two.use((it) => it.copy("again", { to: { folder: place }, every: "never" })))).message, "is the storage itself");
+    // The one before does not answer yet.
+    yield* two.use((it) => it.follow);
+    assert.property(two.read("left.json"), "one");
+
+    // It is back, with its old storage, and nobody told that machine.
     one.mine.isOn = true;
-    const back = yield* two.use((it) => it.invite("one", false));
-    assert.isNull((yield* one.setup(back.storage, saveKey)).keeps);
-    assert.isFalse(one.mine.isOn);
+    yield* one.use((it) => it.follow);
+    assert.isTrue(one.read("storage.json").endpoint.startsWith("http://127.0.0.1"));
+    yield* two.use((it) => it.follow);
+    assert.deepStrictEqual(two.read("left.json"), {});
+    yield* one.use((it) => it.follow);
+    assert.deepStrictEqual(one.read("storage.json").endpoint, "https://two.example.ts.net:8443");
+    assert.deepStrictEqual(yield* one.use((it) => it.main), { name: "nas", place: "a folder on two" });
+    // What it kept is a copy now, and gets all that it lacks. Until that is done, nobody says that it has all.
+    yield* one.use((it) => it.follow);
+    assert.deepInclude((yield* one.use((it) => it.ownCopies))[os.hostname()], { every: "night", until: null });
+    assert.isNull((yield* one.use((it) => it.copy(os.hostname()))).problem);
     assert.deepStrictEqual(yield* (yield* recordsAt(one)).names, ["demo"]);
+  }),
+);
+
+it.live.skipIf(REAL !== undefined)("after the disk with the storage broke, the copy on the same machine takes its place, and the others notice nothing", () =>
+  Effect.gen(function* () {
+    const { machine } = world();
+    const [one, two] = [machine("one"), machine("two")];
+    const { saveKey } = yield* one.setup(null);
+    yield* makeWorkspace(one, "demo");
+    yield* two.setup((yield* one.use((it) => it.invite("two", false))).storage, saveKey);
+    const place = path.join(folder, "nas");
+    yield* one.use((it) => it.copy("nas", { to: { folder: place } }));
+    const before = one.read("storage.json");
+    fs.rmSync(path.join(one.home, "storage"), { recursive: true });
+    fs.mkdirSync(path.join(one.home, "storage"));
+    assert.include(yield* one.use((it) => it.replaceLost("nas")), "storage-until-");
+    assert.deepStrictEqual(one.read("storage.json"), { ...before, name: "nas" });
+    yield* two.use((it) => it.follow);
+    assert.deepStrictEqual(yield* (yield* recordsAt(two)).names, ["demo"]);
+    // A new machine, with only the disk and the save key.
+    fs.rmSync(one.home, { recursive: true });
+    const next = machine("next");
+    assert.strictEqual((yield* next.setup(null, saveKey, place)).keeps, path.join(next.home, "storage"));
+    assert.deepStrictEqual(yield* (yield* recordsAt(next)).names, ["demo"]);
   }),
 );
 
@@ -719,9 +760,10 @@ it.live.skipIf(REAL !== undefined)("after a loss, a bucket with the copy becomes
     const told = yield* two.setup(bucket);
     assert.isTrue(told.wasCopy);
     assert.deepStrictEqual(yield* two.use((it) => it.ownCopies), {});
-    // The first one gets the bucket, and its own storage stops.
+    // The first one gets the bucket, and its own storage is a copy from then on.
     yield* one.setup(bucket);
-    assert.isFalse(one.mine.isOn);
+    yield* one.use((it) => it.follow);
+    assert.property(yield* one.use((it) => it.ownCopies), os.hostname());
     // From a bucket to a folder is the same.
     yield* three.use((it) => it.copy("second", { to: { folder: path.join(folder, "next") }, every: "never" }));
     assert.include(textIn(inFolder(path.join(folder, "next")), "keys.json"), "roamspace-");
@@ -738,143 +780,228 @@ it.live.skipIf(REAL !== undefined)("a copy that was never complete does not beco
   }),
 );
 
-/** What `roamspace storage move` does here. */
-const move = (one: Machine, to: typeof WorkspaceStorage.Type | null, agree: Effect.Effect<boolean, any> = Effect.succeed(true)) => one.use((it) => it.moveStorage(to, true, agree));
 const start = (one: Machine, input: object = {}) => one.use((it) => Effect.flatMap(it.host, (host) => host.start({ name: "demo", ...input })));
+const primary = (one: Machine, name: string) => one.use((it) => it.makePrimary(name));
+const statesAt = (by: Machine) =>
+  Effect.flatMap(recordsAt(by), ({ names, read }) => Effect.flatMap(names, (all) => Effect.forEach(all, (name) => Effect.map(read(name), (stored) => `${name} ${stored!.record.state}`))));
+/** As the service does, which a switch can restart. */
+const follow = (...all: ReadonlyArray<Machine>) =>
+  Effect.forEach(all, (one) =>
+    Effect.suspend(() => {
+      one.service.isIt = true;
+      return one.use((it) => it.follow);
+    }).pipe(
+      Effect.catchCause((cause) => (Cause.hasInterruptsOnly(cause) ? Effect.void : Effect.failCause(cause))),
+      Effect.ensuring(Effect.sync(() => void (one.service.isIt = false))),
+    ),
+  );
+/** Changes a record as another machine would. */
+const change = Effect.fnUntraced(function* (one: Machine, name: string, to: object) {
+  const records = yield* recordsAt(one);
+  const { record, etag } = (yield* records.read(name))!;
+  assert.isTrue(yield* records.write(name, { ...record, ...to }, etag));
+});
 
-it.live.skipIf(REAL !== undefined)("the storage moves to a bucket, to another machine, to the next one and back, and nobody uses an old place", () =>
+it.live.skipIf(REAL !== undefined)("the storage goes to a bucket, to another machine and back, while workspaces run, and each machine follows, also one that was off", () =>
   Effect.gen(function* () {
     const { machine, bucketAt } = world();
     const [one, two, off] = [machine("one"), machine("two"), machine("off")];
     const { saveKey } = yield* one.setup(null);
-    const invited = (by: Machine) => Effect.map(by.use((it) => it.invite("other", false)), ({ storage }) => storage);
-    for (const other of [two, off]) yield* other.setup(yield* invited(one), saveKey);
-    yield* makeWorkspace(one, "demo");
-    yield* makeWorkspace(one, "site");
-    /** The one that a machine makes each night goes on in the same place, wherever the storage is. */
+    for (const other of [two, off]) yield* other.setup((yield* one.use((it) => it.invite("other", false))).storage, saveKey);
+    for (const name of ["demo", "site", "gone"]) yield* makeWorkspace(one, name);
+    yield* change(one, "demo", { state: "active" });
+    const bucket = bucketAt("s3");
     const second = path.join(folder, "second");
-    const copyAgain = (by: Machine) => Effect.map(by.use((it) => it.copy("second")), ({ problem }) => problem);
+    // One copy is made by another machine than the one that switches.
     yield* two.use((it) => it.copy("second", { to: { folder: second } }));
-    const first = yield* recordsAt(one);
-    const site = (yield* first.read("site"))!;
-    yield* first.write("site", { ...site.record, state: "deleted", snapshot: null }, site.etag);
-    const statesAt = (by: Machine) =>
-      Effect.flatMap(recordsAt(by), ({ names, read }) => Effect.flatMap(names, (all) => Effect.forEach(all, (name) => Effect.map(read(name), (stored) => `${name} ${stored!.record.state}`))));
-    const all = ["demo saved", "site deleted"];
-    const bucket = bucketAt("s3");
-    const inBucket = inFolder(path.join(folder, "s3/b/home"));
+    yield* one.use((it) => it.copy("r2", { to: { storage: bucket } }));
+    // Since that copy. The copy itself would only believe the deletion after a week.
+    yield* change(one, "gone", { state: "deleted", snapshot: null });
+    const all = ["demo active", "gone deleted", "site saved"];
+    const own = os.hostname();
 
-    const done = yield* move(one, bucket);
-    assert.deepStrictEqual([one.read("storage.json").endpoint, yield* statesAt(one)], [bucket.endpoint, all]);
-    assert.isTrue(typeof done === "object" && "old" in done && done.bucket === null && fs.existsSync(path.join(done.old!, "keys.json")));
-    assert.deepStrictEqual([one.mine.isOn, one.isServed(), fs.existsSync(path.join(one.home, "storage"))], [false, false, false]);
-    assert.isUndefined(textIn(inBucket, "moved.json"));
-    assert.isNull((yield* two.setup(bucket)).old);
-    assert.isNull(yield* copyAgain(two));
+    yield* primary(one, "r2");
+    assert.deepStrictEqual([one.read("storage.json").endpoint, one.read("storage.json").name, yield* statesAt(one)], [bucket.endpoint, "r2", all]);
+    assert.deepStrictEqual(Object.keys(yield* one.use((it) => it.ownCopies)), [own]);
+    // Nobody starts or copies anything in the old place, which still answers.
+    const acts: ReadonlyArray<Effect.Effect<unknown, Error>> = [start(two), start(two, { create: { image: "i:1" } }), two.use((it) => it.copy("second"))];
+    for (const act of acts) assert.include((yield* Effect.flip(act)).message, "Your storage goes to another place, or did.");
+    yield* follow(two);
+    assert.deepStrictEqual([two.read("storage.json").endpoint, yield* statesAt(two)], [bucket.endpoint, all]);
+    assert.deepStrictEqual(Object.entries(yield* two.use((it) => it.copies)).map(([name, { by: _, place }]) => [name, place]), [["second", second], [own, path.join(one.home, "storage")]]);
+    for (const [by, name] of [[two, "second"], [one, own]] as const) assert.isNull((yield* by.use((it) => it.copy(name))).problem);
 
-    // From the bucket to a machine that never had it. One that nobody told starts and makes nothing in the bucket, and does not copy it.
-    yield* off.setup(bucket);
-    assert.deepInclude(yield* move(two, null), { old: null, bucket: "b at s3.example.com" });
+    // To a folder on a machine that never had it. What was the bucket is a copy, of which all machines had the key.
+    yield* two.use((it) => it.copy("second", { every: "hour" }));
+    yield* primary(two, "second");
     assert.deepStrictEqual([two.mine.isOn, two.isServed(), yield* statesAt(two)], [true, true, all]);
-    assert.isNull(yield* copyAgain(two));
-    const acts: ReadonlyArray<Effect.Effect<unknown, Error>> = [start(off), start(off, { create: { image: "i:1" } }), off.use((it) => it.copy("second", { to: { folder: path.join(folder, "copy") }, every: "never" })), move(off, bucketAt("other"))];
-    for (const act of acts)
-      assert.include((yield* Effect.flip(act)).message, `Your storage is at ${os.hostname()} now. Run \`roamspace machine add\``);
-    assert.deepStrictEqual(yield* statesAt(off), ["demo moved", "site deleted"]);
-    yield* one.setup(yield* invited(two));
+    assert.deepInclude((yield* two.use((it) => it.copies)).r2, { every: "night", wasMain: true });
+    yield* follow(one);
+    assert.strictEqual(one.read("storage.json").endpoint, "https://two.example.ts.net:8443");
+    yield* change(one, "demo", { saves: 7 });
+    // This one missed all of it, and goes on with the newest.
+    yield* follow(off);
+    assert.strictEqual(off.read("storage.json").endpoint, "https://two.example.ts.net:8443");
+    assert.strictEqual((yield* (yield* recordsAt(off)).read("demo"))!.record.saves, 7);
 
-    // To another machine. The one that kept it stops, once it hears of it.
-    yield* move(one, null);
-    assert.deepStrictEqual([one.mine.isOn, yield* statesAt(one)], [true, all]);
-    const told = yield* two.setup(yield* invited(one));
-    assert.isTrue(fs.existsSync(told.old!));
-    assert.deepStrictEqual([two.mine.isOn, two.isServed(), yield* statesAt(two)], [false, false, all]);
-
-    // Back to the bucket, which still has what it had.
-    yield* makeWorkspace(one, "new");
-    yield* move(one, bucket);
-    assert.deepStrictEqual(yield* statesAt(off), ["demo saved", "new saved", "site deleted"]);
-    assert.isUndefined(textIn(inBucket, "moved.json"));
-    // And it is no second copy.
-    assert.include(textIn(inBucket, "places.json"), '"copy":null');
+    // And back to where it was.
+    yield* primary(one, own);
+    yield* follow(two, off, two);
+    for (const by of [one, two, off]) {
+      assert.deepStrictEqual(yield* statesAt(by), all);
+      assert.strictEqual((yield* (yield* recordsAt(by)).read("demo"))!.record.saves, 7);
+      assert.strictEqual((yield* by.use((it) => it.main)).name, own);
+    }
+    assert.sameMembers(Object.keys(yield* off.use((it) => it.copies)), ["r2", "second"]);
+    // A new key for the bucket, which a removed machine does not know.
+    yield* two.use((it) => it.copy("r2", { to: { storage: bucket } }));
+    assert.notProperty((yield* off.use((it) => it.copies)).r2, "wasMain");
   }),
 );
 
-it.live.skipIf(REAL !== undefined)("a move changes nothing while a workspace runs, without a yes, without Tailscale, or if it fails halfway", () =>
-  Effect.gen(function* () {
-    const { machine, bucketAt } = world();
-    const [one, two] = [machine("one"), machine("two", null)];
-    const { saveKey } = yield* one.setup(null);
-    for (const name of ["demo", "site"]) yield* makeWorkspace(one, name);
-    const records = yield* recordsAt(one);
-    const set = Effect.fnUntraced(function* (state: "active" | "saved" | "deleting") {
-      const { record, etag } = (yield* records.read("site"))!;
-      yield* records.write("site", { ...record, state }, etag);
-    });
-    const before = one.read("storage.json");
-    const asItWas = Effect.gen(function* () {
-      assert.deepStrictEqual(one.read("storage.json"), before);
-      assert.strictEqual((yield* records.read("demo"))!.record.state, "saved");
-      assert.isUndefined(textIn(one.objects(), "home/moved.json"));
-    });
-    const bucket = bucketAt("s3");
-    yield* set("active");
-    assert.deepStrictEqual(yield* move(one, bucket, Effect.die("it asked")), ["site runs on m. Release it there: roamspace release site"]);
-    yield* set("deleting");
-    assert.deepStrictEqual(yield* move(one, bucket, Effect.die("it asked")), ["The deletion of site was interrupted. Finish it: roamspace delete site"]);
-    yield* asItWas;
-    yield* set("saved");
-    assert.isFalse(yield* move(one, bucket, Effect.succeed(false)));
-    yield* asItWas;
-    // Someone starts one while it asks. Or the second round finds a damaged save.
-    assert.include((yield* Effect.flip(move(one, bucket, Effect.as(set("active"), true)))).message, "Nothing moved. site runs on m.");
-    yield* asItWas;
-    yield* set("saved");
-    const { workspace } = (yield* records.read("demo"))!.record;
-    const damaged = `saves-${workspace}/data/ab/${"ab".repeat(32)}`;
-    const failed = yield* Effect.flip(move(one, bucket, Effect.as(records.files.write(damaged, bytesOf("x")), true)));
-    assert.match(failed.message, /^Nothing moved\. demo: .* is damaged in the storage\./u);
-    yield* asItWas;
-    yield* records.files.remove(damaged);
-
-    // Others could not reach it there.
-    const { storage } = yield* one.use((it) => it.invite("two", false));
-    yield* two.setup(storage, saveKey);
-    assert.include((yield* Effect.flip(move(two, null))).message, "over Tailscale, which does not work here");
-    assert.strictEqual(two.read("storage.json").endpoint, storage.endpoint);
-    assert.deepStrictEqual([...inFolder(path.join(two.home, "storage/data")).keys()].filter((key) => key.includes("workspaces")), []);
-  }),
-);
-
-it.live.skipIf(REAL !== undefined)("a move that was killed goes on with the same command, wherever it was", () =>
+it.live.skipIf(REAL !== undefined)("the storage goes to another disk of the same machine, and the others notice nothing", () =>
   Effect.gen(function* () {
     const { machine, bucketAt } = world();
     const [one, two] = [machine("one"), machine("two")];
     const { saveKey } = yield* one.setup(null);
     yield* makeWorkspace(one, "demo");
     yield* two.setup((yield* one.use((it) => it.invite("two", false))).storage, saveKey);
-    const [bucket, next] = [bucketAt("s3"), bucketAt("next")];
-    // The storage is closed, and nothing else is done.
-    yield* closeStorage(yield* recordsAt(one), "b at s3.example.com");
-    assert.include((yield* Effect.flip(start(two))).message, "Did `roamspace storage move` not finish? Run it again.");
-    assert.include((yield* Effect.flip(move(one, next))).message, "Your storage is at b at s3.example.com now.");
-    const done = (yield* move(one, bucket)) as { old: string };
-    assert.strictEqual((yield* (yield* recordsAt(one)).read("demo"))!.record.state, "saved");
-    // It uses the bucket, and still has the old storage.
-    fs.renameSync(done.old, path.join(one.home, "storage"));
-    const again = (yield* move(one, bucket, Effect.die("it asked"))) as { old: string };
-    assert.isTrue(fs.existsSync(again.old));
-    assert.isFalse(fs.existsSync(path.join(one.home, "storage")));
-
-    // Another machine did all of it, and this one missed that. The new place has newer work, which stays.
-    yield* two.setup(bucket);
-    yield* move(one, next);
-    const records = yield* recordsAt(one);
-    const { record, etag } = (yield* records.read("demo"))!;
-    yield* records.write("demo", { ...record, epoch: 7 }, etag);
-    yield* move(two, next, Effect.die("it asked"));
-    assert.strictEqual(two.read("storage.json").endpoint, next.endpoint);
-    assert.strictEqual((yield* records.read("demo"))!.record.epoch, 7);
-    assert.strictEqual(textIn(inFolder(path.join(folder, "s3/b/home")), "moved.json"), '{"to":"b at next.example.com"}');
+    const [before, theirs] = [one.read("storage.json"), two.read("storage.json")];
+    const place = path.join(folder, "nas");
+    yield* one.use((it) => it.copy("nas", { to: { folder: place } }));
+    yield* makeWorkspace(one, "late");
+    yield* primary(one, "nas");
+    assert.deepStrictEqual(one.read("storage.json"), { ...before, name: "nas" });
+    yield* follow(two);
+    assert.deepStrictEqual([two.read("storage.json"), yield* statesAt(two)], [theirs, ["demo saved", "late saved"]]);
+    assert.strictEqual((yield* two.use((it) => it.main)).name, "nas");
+    const copies = yield* two.use((it) => it.copies);
+    assert.deepStrictEqual(Object.keys(copies), [os.hostname()]);
+    assert.include(copies[os.hostname()]!.place, "storage-until-");
+    assert.isNull((yield* one.use((it) => it.copy(os.hostname()))).problem);
+    // And from there to a bucket: nothing is set aside, because the folder on the other disk stays where it is.
+    yield* one.use((it) => it.copy("s3", { to: { storage: bucketAt("s3") } }));
+    yield* primary(one, "s3");
+    yield* follow(two);
+    assert.deepStrictEqual(yield* statesAt(two), ["demo saved", "late saved"]);
+    assert.sameMembers(Object.keys(yield* two.use((it) => it.copies)), [os.hostname(), "nas"]);
+    assert.isNull((yield* one.use((it) => it.copy("nas"))).problem);
   }),
 );
+
+it.live.skipIf(REAL !== undefined)("one machine without Tailscale goes from a bucket to a folder and back", () =>
+  Effect.gen(function* () {
+    const { machine, bucketAt } = world();
+    const [one, bucket] = [machine("one", null), bucketAt("s3")];
+    yield* one.setup(bucket);
+    yield* makeWorkspace(one, "demo");
+    yield* change(one, "demo", { machine: os.hostname() });
+    yield* one.use((it) => it.copy("nas", { to: { folder: path.join(folder, "nas") } }));
+    yield* primary(one, "nas");
+    assert.deepStrictEqual(Object.keys(yield* one.use((it) => it.copies)), ["b"]);
+    yield* makeWorkspace(one, "late");
+    yield* change(one, "late", { machine: os.hostname() });
+    yield* primary(one, "b");
+    assert.deepStrictEqual([one.read("storage.json").endpoint, yield* statesAt(one)], [bucket.endpoint, ["demo saved", "late saved"]]);
+    assert.deepStrictEqual(Object.keys(yield* one.use((it) => it.copies)), ["nas"]);
+  }),
+);
+
+for (const from of ["a folder", "a bucket"])
+  it.live.skipIf(REAL !== undefined)(`from ${from} to a folder on a machine that never added another one, the one that added it follows`, () =>
+    Effect.gen(function* () {
+      const { machine, bucketAt } = world();
+      const [one, two] = [machine("one"), machine("two")];
+      const { saveKey } = yield* one.setup(from === "a folder" ? null : bucketAt("s3"));
+      yield* makeWorkspace(one, "demo");
+      yield* change(one, "demo", { machine: os.hostname() });
+      yield* two.setup((yield* one.use((it) => it.invite("two", false))).storage, saveKey);
+      // Here, all machines have the same name.
+      yield* (yield* recordsAt(one)).files.write("machines.json", bytesOf(JSON.stringify({ one: { at: 1, version: "1.0.0", problems: [], waits: [] } })));
+      yield* two.use((it) => it.copy("nas", { to: { folder: path.join(folder, "nas") } }));
+      yield* primary(two, "nas");
+      yield* follow(one);
+      assert.deepStrictEqual([one.read("storage.json").endpoint, yield* statesAt(one)], ["https://two.example.ts.net:8443", ["demo saved"]]);
+    }),
+  );
+
+it.live.skipIf(REAL !== undefined)("a switch that cannot be done changes nothing", () =>
+  Effect.gen(function* () {
+    const { machine, bucketAt } = world();
+    const [one, two] = [machine("one"), machine("two", null)];
+    const { saveKey } = yield* one.setup(null);
+    for (const name of ["demo", "site"]) yield* makeWorkspace(one, name);
+    yield* one.use((it) => it.copy("r2", { to: { storage: bucketAt("s3") } }));
+    const before = one.read("storage.json");
+    const asItWas = Effect.gen(function* () {
+      assert.deepStrictEqual(one.read("storage.json"), before);
+      assert.isUndefined(textIn(one.objects(), "home/moved.json"));
+      assert.notProperty(one.read("copies/r2.json"), "becomesPrimary");
+      yield* follow(one);
+      assert.deepStrictEqual(one.read("storage.json"), before);
+    });
+    const failure = Effect.map(Effect.flip(primary(one, "r2")), ({ message }) => message);
+    yield* change(one, "site", { state: "deleting" });
+    assert.match(yield* failure, /^Nothing changed\. The deletion of site is not done\..* roamspace delete site$/u);
+    yield* asItWas;
+    yield* change(one, "site", { state: "saved" });
+    const { record } = (yield* (yield* recordsAt(one)).read("demo"))!;
+    const damaged = `saves-${record.workspace}/data/ab/${"ab".repeat(32)}`;
+    yield* (yield* recordsAt(one)).files.write(damaged, bytesOf("x"));
+    assert.match(yield* failure, /^Nothing changed\. demo: .* is damaged in the storage\./u);
+    yield* asItWas;
+    assert.include((yield* Effect.flip(primary(one, "usb"))).message, "There is no copy named usb. You have: r2.");
+
+    // Others could not reach it there.
+    yield* two.setup((yield* one.use((it) => it.invite("two", false))).storage, saveKey);
+    yield* (yield* recordsAt(one)).files.remove(damaged);
+    yield* two.use((it) => it.copy("nas", { to: { folder: path.join(folder, "nas") } }));
+    assert.include((yield* Effect.flip(primary(two, "nas"))).message, "over Tailscale, which does not work here");
+    yield* follow(two);
+    assert.strictEqual(two.read("storage.json").endpoint, "https://one.example.ts.net:8443");
+  }),
+);
+
+for (const to of ["a bucket", "another disk here", "a folder on another machine"])
+  it.live.skipIf(REAL !== undefined)(`a switch to ${to} that is killed at any moment is done by the service, or was never there`, () =>
+    Effect.gen(function* () {
+      let [done, undone] = [0, 0];
+      for (let at = 1; ; at += 3) {
+        const { machine, bucketAt, cut } = world();
+        const [one, two] = [machine(`one-${at}`), machine(`two-${at}`)];
+        const { saveKey } = yield* one.setup(null);
+        yield* makeWorkspace(one, "demo");
+        yield* change(one, "demo", { state: "active" });
+        yield* two.setup((yield* one.use((it) => it.invite("two", false))).storage, saveKey);
+        const by = to === "a folder on another machine" ? two : one;
+        yield* by.use((it) => it.copy("next", { to: to === "a bucket" ? { storage: bucketAt(`s3-${at}`) } : { folder: path.join(folder, `next-${at}`) } }));
+        const before = by.read("storage.json");
+        cut.left = at;
+        const exit = yield* Effect.exit(primary(by, "next"));
+        const wasCut = cut.left < 0;
+        cut.left = Infinity;
+        yield* follow(by, one, two, one, two);
+        const isNext = (yield* by.use((it) => it.main)).name === "next";
+        if (isNext) done += 1;
+        else {
+          undone += 1;
+          assert.deepStrictEqual(by.read("storage.json"), before);
+          assert.strictEqual(exit._tag, "Failure");
+        }
+        for (const each of [one, two]) assert.deepStrictEqual(Object.keys(yield* each.use((it) => it.copies)), [isNext ? os.hostname() : "next"], `at ${at}`);
+        // Each machine has the same, in a storage that is in use, and nothing waits for anything anymore.
+        for (const each of [one, two]) {
+          assert.deepStrictEqual(yield* statesAt(each), ["demo active"], `at ${at}`);
+          const records = yield* recordsAt(each);
+          assert.isUndefined(yield* records.readShared("moved"), `at ${at}`);
+          assert.notMatch(new TextDecoder().decode((yield* records.files.read("places.json")) ?? new Uint8Array()), /until/u);
+          yield* records.write("demo", { ...(yield* records.read("demo"))!.record, epoch: each === one ? 8 : 9 }, (yield* records.read("demo"))!.etag);
+          assert.strictEqual((yield* (yield* recordsAt(one)).read("demo"))!.record.epoch, each === one ? 8 : 9);
+        }
+        for (const child of [`one-${at}`, `two-${at}`]) fs.rmSync(path.join(folder, child), { recursive: true });
+        if (!wasCut) break;
+      }
+      assert.isAbove(done, 1);
+      assert.isAbove(undone, 1);
+    }),
+  );

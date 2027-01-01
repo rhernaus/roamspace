@@ -325,6 +325,20 @@ def feature_copy():
     f.save()
 
 
+def feature_primary():
+    f = Fig("feature-primary", 269, "Use another storage",
+            "Your workspaces save in my-server, which is the storage. Each night, all of it is copied to nas. After one command, the workspaces save in nas, and my-server is the copy. The workspaces go on meanwhile.")
+    for y, first, second, a, b in ((16.5, "The storage", "A copy", "space", "next"), (143.5, "A copy", "The storage", "next", "space")):
+        f.card("Your workspaces", "They go on", 16.5, y, 186.5, y + 64, cls="space")
+        f.card("my-server", first, 286.5, y, 446.5, y + 64, cls=a); f.card("nas", second, 543.5, y, 703.5, y + 64, cls=b)
+    f.line((187.5, 48.5), (285.5, 48.5)); f.word("save", 236, 52)
+    f.line((447.5, 48.5), (542.5, 48.5), cls="later"); f.word("copied", 494, 52)
+    f.line((101.5, 208.5), (101.5, 240.5), (623.5, 240.5), (623.5, 208.5)); f.word("save", 236, 244)
+    f.line((542.5, 175.5), (447.5, 175.5), cls="later"); f.word("copied", 494, 179)
+    f.line((366.5, 81.5), (366.5, 142.5)); f.word("one command", 358, 112, "right")
+    f.save()
+
+
 def feature_links():
     f = Fig("feature-links", 239, "Open what an agent makes, on your phone",
             "In the workspace demo, an agent made a website and runs it on port 3000. It sends you a link in the chat. You open the link on your phone, over your own tailnet, and see the website live.")
@@ -703,9 +717,27 @@ def secrets():
     f.save()
 
 
+def primary():
+    f = Fig("primary", 456, "How another place becomes the storage",
+            "Seven steps, while the workspaces run. Machine A copies all from the old storage to the new one. It closes the old one, which then says where the new one is, encrypted. It copies the rest, says in the new one that it is in use, and uses it. Machine B looks in the old storage each minute, and goes to the new one too. Then the old one is a copy.")
+    f.card("Old storage", "Says where the new one is", 16.5, 24.5, 226.5, 250.5, cls="next")
+    f.card("New storage", "The same saves", 493.5, 24.5, 703.5, 250.5, cls="space")
+    f.card("Machine A", "You run the command", 275.5, 24.5, 444.5, 158.5); f.card("Machine B", "Follows by itself", 275.5, 186.5, 444.5, 250.5)
+    f.line((274.5, 104.5), (227.5, 104.5)); f.step(2, 251, 104.5)
+    f.line((445.5, 50.5), (492.5, 50.5)); f.step(1, 469, 50.5)
+    f.line((445.5, 86.5), (492.5, 86.5)); f.step(3, 469, 86.5)
+    f.line((445.5, 122.5), (492.5, 122.5)); f.step(4, 469, 122.5)
+    f.line((274.5, 218.5), (227.5, 218.5)); f.step(5, 251, 218.5)
+    f.line((445.5, 218.5), (492.5, 218.5)); f.step(6, 469, 218.5)
+    f.line((598.5, 251.5), (598.5, 284.5), (121.5, 284.5), (121.5, 251.5), cls="later"); f.step(7, 360, 284.5)
+    f.steps(16.5, 330, [(1, "Copies all, while saves go on"), (2, "Closes the old one: saves wait"), (3, "Copies what is new"), (4, "Says that it is in use, and uses it"), ])
+    f.steps(366.5, 330, [(5, "Asks each minute where the storage is"), (6, "Uses the new one, and saves again"), (7, "Copies all back, each night")])
+    f.save()
+
+
 def broke():
     f = Fig("what-broke", 521, "What to do after something broke",
-            "Four things can have happened. A machine is lost: if it did not keep the storage, continue its workspaces on another machine. If it did, or if only the storage is lost, use the second copy, and then continue the workspaces of the lost machine. Without a second copy, copy your work out of the workspaces that still run. All machines are lost: with the save key, and a second copy or an S3 bucket, start again on a new machine. Without those, only what is elsewhere is left, such as in Git. A machine is stolen or sold: take its access away.")
+            "Four things can have happened. A machine is lost: if it did not keep the storage, continue its workspaces on another machine. If it did, or if only the storage is lost, use the second copy, and then continue the workspaces of the lost machine. Without a second copy, make a new storage: what still runs goes on, and is saved there. All machines are lost: with the save key, and a second copy or an S3 bucket, start again on a new machine. Without those, only what is elsewhere is left, such as in Git. A machine is stolen or sold: take its access away.")
     A, B, C = (16.5, 188.5), (262.5, 452.5), (531.5, 703.5)
     y = [16.5 + 84 * i for i in range(6)]
     mid = [one + 32 for one in y]
@@ -718,7 +750,7 @@ def broke():
     f.card("Save key and saves?", "A second copy, or a bucket", B[0], y[3], B[1])
     f.card("Continue", "On another machine", C[0], y[0], C[1], cls="space")
     f.card("Use the copy", "It becomes the storage", C[0], y[1], C[1], cls="space")
-    f.card("Copy your work", "Out of what still runs", C[0], y[2], C[1], cls="next")
+    f.card("A new storage", "What runs is saved there", C[0], y[2], C[1], cls="next")
     f.card("Start again", "On a new machine", C[0], y[3], C[1], cls="space")
     f.card("What is elsewhere", "Such as in Git", C[0], y[4], C[1], cls="off")
     f.card("Take access away", "And replace sign-ins", C[0], y[5], C[1], cls="space")
@@ -735,6 +767,6 @@ def broke():
 
 
 overview(); feature_move(); feature_restore(); feature_several(); feature_lend(); feature_rent(); feature_screens(); feature_watch(); feature_relay()
-feature_detach(); feature_back(); feature_docker(); feature_copy(); feature_links(); feature_sign_in(); feature_key()
+feature_detach(); feature_back(); feature_docker(); feature_copy(); feature_primary(); feature_links(); feature_sign_in(); feature_key()
 setup(); moving(); saves(); machines(); files()
-parts(); owner(); move(); lost(); broke(); command(); agents(); rented(); relay(); secrets()
+parts(); owner(); move(); lost(); broke(); command(); agents(); rented(); relay(); secrets(); primary()

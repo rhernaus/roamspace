@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="720" height="521" viewBox="0 0 720 521" role="img" aria-labelledby="title desc">
   <title id="title">What to do after something broke</title>
-  <desc id="desc">Four things can have happened. A machine is lost: if it did not keep the storage, continue its workspaces on another machine. If it did, or if only the storage is lost, use the second copy, and then continue the workspaces of the lost machine. Without a second copy, copy your work out of the workspaces that still run. All machines are lost: with the save key, and a second copy or an S3 bucket, start again on a new machine. Without those, only what is elsewhere is left, such as in Git. A machine is stolen or sold: take its access away.</desc>
+  <desc id="desc">Four things can have happened. A machine is lost: if it did not keep the storage, continue its workspaces on another machine. If it did, or if only the storage is lost, use the second copy, and then continue the workspaces of the lost machine. Without a second copy, make a new storage: what still runs goes on, and is saved there. All machines are lost: with the save key, and a second copy or an S3 bucket, start again on a new machine. Without those, only what is elsewhere is left, such as in Git. A machine is stolen or sold: take its access away.</desc>
   <style>
     text { font-family: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", system-ui, sans-serif; fill: #f5f5f5; }
     .label { font-size: 16px; font-weight: 600; }
@@ -59,8 +59,8 @@
   <text x="545" y="126.5" class="label">Use the copy</text>
   <text x="545" y="146.5" class="note">It becomes the storage</text>
   <rect x="531.5" y="184.5" width="172" height="64" rx="10" class="next"/>
-  <text x="545" y="210.5" class="label">Copy your work</text>
-  <text x="545" y="230.5" class="note">Out of what still runs</text>
+  <text x="545" y="210.5" class="label">A new storage</text>
+  <text x="545" y="230.5" class="note">What runs is saved there</text>
   <rect x="531.5" y="268.5" width="172" height="64" rx="10" class="space"/>
   <text x="545" y="294.5" class="label">Start again</text>
   <text x="545" y="314.5" class="note">On a new machine</text>
