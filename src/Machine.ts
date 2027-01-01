@@ -950,7 +950,7 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
         yield* Effect.andThen(storeText(files.settled, ""), makePolicy(settingsFor(records)).begin).pipe(
           Effect.mapError((cause) => new WorkspaceSetupError({ detail: cause.message, cause })),
         );
-      const copies = isNew ? Object.entries(yield* ownCopies) : [];
+      const copies = Object.entries(yield* ownCopies);
       const isNow = ({ to }: Copy) =>
         "storage" in to ? at(to.storage) === at(storage) : own !== undefined && NodeFS.existsSync(to.folder) && NodeFS.realpathSync(to.folder) === NodeFS.realpathSync(files.ownStorage);
       const wasCopy = copies.some(([, copy]) => isNow(copy));
@@ -1107,6 +1107,7 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
       missing,
     };
   });
+  const said = Effect.flatMap(built, (ports) => makeMachines(Context.get(ports, WorkspaceRecords.WorkspaceRecords)).read);
   const replaceKey = Effect.fn("WorkspaceMachine.replaceKey")(function* (
     storage: WorkspaceRecords.WorkspaceStorage | null,
   ) {
@@ -1501,10 +1502,11 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
     const all = yield* Effect.orElseSucceed(copiesOf(yield* built).read, () => ({}) as Readonly<Record<string, CopyState>>);
     return yield* noCopy(name, all[name]?.by, all);
   });
+  /** Also those that only say so themselves, such as the one that added this machine. */
   const hasOthers = Effect.gen(function* () {
     const { machine } = yield* configured;
     const { machines, earlier } = yield* known;
-    return earlier.length > 0 || machines.some(({ name }) => name !== machine.name);
+    return [...machines.map(({ name }) => name), ...earlier, ...Object.keys(yield* said)].some((name) => name !== machine.name);
   });
   const use = (to: To, named: string) =>
     setup({ ...("folder" in to ? { storage: null, folder: to.folder } : { storage: to.storage }), named, saveKey: null, login: null, dns: [], taken: [] });
@@ -1513,7 +1515,7 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
   const addOld = Effect.fn("WorkspaceMachine.addOld")(function* (name: string, to: To, until: number | null) {
     const state = stateOfOld((yield* configured).machine.name, to, until);
     yield* keepCopy(name, { to, state });
-    yield* Effect.ignore(copiesOf(yield* built).set(name, state));
+    yield* copiesOf(yield* built).set(name, state);
   });
 
   const makePrimary: WorkspaceMachine["Service"]["makePrimary"] = Effect.fn("WorkspaceMachine.makePrimary")(function* (name) {
@@ -1609,8 +1611,8 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
       yield* Effect.gen(function* () {
         const [old, records] = [yield* recordsAt(one.storage), Context.get(yield* built, WorkspaceRecords.WorkspaceRecords)];
         const wasLost = !(yield* isMoved(old));
-        // One machine alone needs no Tailscale.
-        const { address, ...shared } = (yield* hasOthers) ? yield* shareStorage : storage;
+        // One machine alone needs no Tailscale. After a loss, the others said nothing yet.
+        const { address, ...shared } = wasLost || (yield* hasOthers) ? yield* shareStorage : storage;
         yield* sayMoved(old, address === undefined ? shared : { ...shared, endpoint: address }, yield* saveKeyText);
         // Another machine can have said it there already.
         const said = (yield* readPlaces(old.files))?.copy;
@@ -3020,7 +3022,7 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
     restarts,
     cancelRestart,
     look,
-    said: Effect.flatMap(built, (ports) => makeMachines(Context.get(ports, WorkspaceRecords.WorkspaceRecords)).read),
+    said,
     notifies: Effect.flatMap(built, (ports) => Effect.map(makeNotify(settingsOf(ports)).read, (settings) => settings?.address ?? null)),
     notifyAt,
     addCloud,

@@ -907,6 +907,24 @@ it.live.skipIf(REAL !== undefined)("one machine without Tailscale goes from a bu
   }),
 );
 
+for (const from of ["a folder", "a bucket"])
+  it.live.skipIf(REAL !== undefined)(`from ${from} to a folder on a machine that never added another one, the one that added it follows`, () =>
+    Effect.gen(function* () {
+      const { machine, bucketAt } = world();
+      const [one, two] = [machine("one"), machine("two")];
+      const { saveKey } = yield* one.setup(from === "a folder" ? null : bucketAt("s3"));
+      yield* makeWorkspace(one, "demo");
+      yield* change(one, "demo", { machine: os.hostname() });
+      yield* two.setup((yield* one.use((it) => it.invite("two", false))).storage, saveKey);
+      // Here, all machines have the same name.
+      yield* (yield* recordsAt(one)).files.write("machines.json", bytesOf(JSON.stringify({ one: { at: 1, version: "1.0.0", problems: [], waits: [] } })));
+      yield* two.use((it) => it.copy("nas", { to: { folder: path.join(folder, "nas") } }));
+      yield* primary(two, "nas");
+      yield* follow(one);
+      assert.deepStrictEqual([one.read("storage.json").endpoint, yield* statesAt(one)], ["https://two.example.ts.net:8443", ["demo saved"]]);
+    }),
+  );
+
 it.live.skipIf(REAL !== undefined)("a switch that cannot be done changes nothing", () =>
   Effect.gen(function* () {
     const { machine, bucketAt } = world();
@@ -948,7 +966,7 @@ for (const to of ["a bucket", "another disk here", "a folder on another machine"
   it.live.skipIf(REAL !== undefined)(`a switch to ${to} that is killed at any moment is done by the service, or was never there`, () =>
     Effect.gen(function* () {
       let [done, undone] = [0, 0];
-      for (let at = 1; ; at += 5) {
+      for (let at = 1; ; at += 3) {
         const { machine, bucketAt, cut } = world();
         const [one, two] = [machine(`one-${at}`), machine(`two-${at}`)];
         const { saveKey } = yield* one.setup(null);
