@@ -38,7 +38,7 @@ All other commands of roamspace run on the user's machine itself, and not in a w
        workspace-sign-in --list
        workspace-sign-in --save <name> --site <website> --user <file> --password <file> [--code <file>] [--account <text>] [--ask]
        workspace-sign-in --change <name> [--user <file>] [--password <file>] [--code <file>]
-       workspace-sign-in --passkey <name> [--site <website>]
+       workspace-sign-in --passkey <name> [--site <website>] [--ask]
        workspace-sign-in --no-passkey [<name>]
 
 Fills in a login that the user saved, on the page that is in front in the browser on your screen, and sends it. You do not see the
