@@ -953,6 +953,8 @@ it.live("a copy becomes the storage once all machines can follow, and after a lo
     assert.include(yield* storage("primary", "b", "--lost", "--yes"), "refused: Your storage nas still works, so nothing changed.");
     yield* storage("copy", "b");
     for (const key of [...objects.keys()]) if (key.startsWith("/n/")) objects.delete(key);
+    const closed = HttpClient.make((request) => Effect.succeed(HttpClientResponse.fromWeb(request, new Response("", { status: 403 }))));
+    assert.match(yield* run(["storage", "primary", "b", "--yes"], { bucket: closed }), /refused: Nothing changed\. .*\nIs your storage gone for good\? Then go on with what b has: roamspace storage primary b --lost$/u);
     const lost = yield* storage("primary", "b", "--lost", "--yes");
     assert.match(lost, /^nas does not answer, or is empty\. b in b at s3\.example\.com has all until .*:\n {2}archive: work until .*\n {2}demo: work until .*\n {2}lab: work until /u);
     for (const line of ["✓ b is the storage now.", "✓ my-server uses it too.", "✗ old-pc does not know that yet: old-pc does not answer", "Does nas work again later? Then it hears that b took its place."]) assert.include(lost, line);
@@ -1442,6 +1444,7 @@ it.live("a copy says what it has and how to use it, and status says how it is, a
     assert.strictEqual(yield* shows({ until: Date.now() - 2.5 * day }), "Copy nas: 2 days old. home-pc: It made no newer one. Is that machine on?");
     assert.include(yield* status(), "✗ Not all is well. Look above at: the copy nas.");
     assert.strictEqual(yield* shows({ until: null, problem: "No." }), "Copy nas: not complete yet. home-pc: No.");
+    assert.strictEqual(yield* shows({ until: null }), "Copy nas: not complete yet. home-pc: It still has to make the first one. Is that machine on?");
     assert.strictEqual(yield* shows({ until: Date.now() - 1.5 * day, every: "hour" }), "Copy nas: 1 day old. home-pc: It made no newer one. Is that machine on?");
     // Whoever makes one by hand decides when.
     assert.match(yield* shows({ until: Date.now() - 9 * day, every: "never" }), /^Copy nas: all until .*, only when you ask, /u);

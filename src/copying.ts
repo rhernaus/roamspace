@@ -122,7 +122,7 @@ export const wrongWithCopy = (name: string, { every, until, problem, by }: CopyS
   const days = until === null ? 0 : Math.floor((now - until) / DAY_MS);
   if (problem === null && until !== null && (every === "never" || days < (every === "hour" ? 1 : 2))) return undefined;
   const age = until === null ? "not complete yet" : days === 0 ? "less than a day old" : `${days} ${days === 1 ? "day" : "days"} old`;
-  return `Copy ${name}: ${age}. ${by}: ${problem ?? "It made no newer one. Is that machine on?"}`;
+  return `Copy ${name}: ${age}. ${by}: ${problem ?? `It ${until === null ? "still has to make the first one" : "made no newer one"}. Is that machine on?`}`;
 };
 /** Whether this workspace goes in it. */
 export const isInCopy = ({ only }: { readonly only?: ReadonlyArray<string> | undefined }, workspace: string) => only === undefined || only.includes(workspace);

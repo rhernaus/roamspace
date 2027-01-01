@@ -355,6 +355,8 @@ describe.skipIf(RESTIC === undefined)("restic", () => {
     // Nothing to delete, as after an attempt that stopped halfway.
     await Effect.runPromise(saves.thin("w1", []));
     await save();
+    // One that was never saved.
+    await Effect.runPromise(saves.thin("new", []));
   });
 
   it("a copy of the storage has the same saves, without errors, also after old ones are deleted", async () => {
