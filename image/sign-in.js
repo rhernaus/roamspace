@@ -13,7 +13,9 @@ const inPage = async (values) => {
   };
   const text = inputs.filter(({ type }) => ["text", "email", "tel", "number"].includes(type));
   const password = inputs.find(({ type }) => type === "password");
-  const isCode = (one) => one.autocomplete === "one-time-code" || /\b(otp|totp|2fa|mfa|one.?time|verification|authenticator|security.?code|code)\b/u.test(about(one).replace(/[_-]/gu, " "));
+  // Such as the one of Red Hat, with the ID "username-verification".
+  const isUser = (one) => /\busername\b/u.test(one.autocomplete) || /^(user[_-]?name|user|login|email)$/iu.test(one.name);
+  const isCode = (one) => one.autocomplete === "one-time-code" || !isUser(one) && /\b(otp|totp|2fa|mfa|one.?time|verification|authenticator|security.?code|code)\b/u.test(about(one).replace(/[_-]/gu, " "));
   const boxes = inputs.filter(({ maxLength, type }) => maxLength === 1 && type !== "password");
   const code = password ? [] : boxes.length === 6 ? boxes : text.filter(isCode).slice(0, 1);
   const account = text.find((one) => /\baccount\b/u.test(about(one)) && !/user|email/u.test(about(one)));
