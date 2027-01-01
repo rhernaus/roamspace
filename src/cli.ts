@@ -1985,9 +1985,9 @@ const relayCommand = Command.make("relay", {
         yield* machine.ensureService;
         if (problem !== null) yield* Console.log(`The other machine has to be on your tailnet. ${problem}\n`);
         const { id, line, code, minutes, hours, unknown } = yield* relay.start(name, flags.request.value, program);
-        if (unknown !== undefined)
+        if (unknown.length > 0)
           yield* Console.log(
-            `The session before this one is over. Nobody here knows whether its last command ran, so look on the other side:\n  ${unknown}\n`,
+            `The session before this one is over. Nobody here knows whether ${unknown.length === 1 ? "its last command" : "these commands"} ran, so look on the other side:\n${unknown.join("\n").replace(/^/gmu, "  ")}\n`,
           );
         yield* Console.log(
           `1. Paste this line on the other machine. It gets a program from your storage, checks it, and starts it:\n\n${line}\n\n   Does it say \"Permission denied\"? Then programs may not start in that folder. Go to another one, and paste it again.\n\n2. Type this code there. It works once, in the next ${minutes} minutes. Keep it to yourself until then:\n\n   ${code}\n\nWaiting for the other machine. Ctrl-C stops only this waiting.`,

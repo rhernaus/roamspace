@@ -105,14 +105,18 @@ func clock(since time.Time) string {
 	return fmt.Sprintf("%d:%02d", seconds/60, seconds%60)
 }
 func (a *app) bar() line {
-	state, color := "", cyan
+	state, color, since := "", cyan, a.since
+	runs := a.those("runs")
 	switch {
-	case a.hasQuestion():
-		state, color = fmt.Sprintf("#%d needs you", a.n), "1;30;43"
-	case a.phase == "runs":
-		state, color = fmt.Sprintf("runs #%d", a.n), green
-	case a.phase == "sends":
-		state = fmt.Sprintf("sends #%d", a.n)
+	case len(a.queue) > 0:
+		state, color, since = fmt.Sprintf("#%d needs you", a.queue[0].n), "1;30;43", a.queue[0].since
+		if more := len(a.queue) - 1; more > 0 {
+			state += fmt.Sprintf(", %d more", more)
+		}
+	case len(runs) > 0:
+		state, color, since = "runs "+name(runs), green, runs[0].since
+	case len(a.unsent()) > 0:
+		state = "sends " + name(a.unsent())
 	case a.page == "choice":
 		state, color = "waits for your choice", yellow
 	default:
@@ -120,14 +124,17 @@ func (a *app) bar() line {
 	}
 	a.title(state)
 	sign := draws.dot + " "
-	if a.hasQuestion() {
+	if len(a.queue) > 0 {
 		sign, state = "", " "+state+" "
 	}
 	space := ""
 	if a.airy {
 		space = strings.Repeat(" ", margin)
 	}
-	end := join(words(normal, "  "), words(color, sign+state), words(dim, " "+clock(a.since)))
+	end := join(words(normal, "  "), words(color, sign+state), words(dim, " "+clock(since)))
+	if len(a.queue) > 0 && len(runs) > 0 { // The question is on the screen then, and not the list.
+		end = join(end, words(dim, "  runs "+name(runs)))
+	}
 	right := words(dim, "until "+a.until.Format("15:04")+space)
 	if long := join(words(permissions[a.mode].color, permissions[a.mode].name), words(dim, ", "), right); a.mode > 0 && !a.airy && len(space)+len(a.host)+len(end)+len(long)+2 <= a.cols {
 		right = long
@@ -170,7 +177,7 @@ func (a *app) show() {
 			break
 		}
 	}
-	if a.page == "question" && a.phase == "looks" && !p.aimed { // Only now it is known what fits.
+	if a.page == "question" && a.looks() && !p.aimed { // Only now it is known what fits.
 		a.aim()
 		a.show()
 		return
@@ -218,7 +225,7 @@ func (a *app) lay(space int) (head, shown, tail []line) {
 	seen := words(normal, "")
 	if at := a.at(a.page); a.page == "question" && len(p.body) > 0 {
 		seen = words(green, "you saw all of it")
-		if !at.all || a.phase == "looks" && at.seen < len(p.body) { // End also allows it to be sent.
+		if !at.all || a.looks() && at.seen < len(p.body) { // End also allows it to be sent.
 			seen = words(yellow, a.soFar())
 		}
 	}
@@ -271,12 +278,12 @@ type hint struct{ key, does, long string }
 
 // choices are the answers to a question. They are the only things that run or send something.
 func (a *app) choices() []hint {
-	p, s := a.at("question"), a.now()
+	p, s := a.at("question"), a.asked()
 	var all []hint
 	if !p.all {
 		all = append(all, hint{"space", "more, " + a.soFar(), "Shows more. You saw " + a.soFar()})
 	}
-	if a.phase == "looks" {
+	if a.looks() {
 		if p.all {
 			all = append(all, hint{"s", "send it", "Send it to the agent"})
 		} else {
@@ -310,17 +317,23 @@ func (a *app) hints() []hint {
 	case "open":
 		return []hint{move, {"space", "next page", ""}, {"left/right", "other command", ""}, search, {"esc", "back", ""}, keys}
 	case "list":
-		does := map[string][]hint{
-			"asks": {{"esc", "to the question", ""}}, "looks": {{"esc", "to the question", ""}}, "runs": {{"ctrl-c", "end it", ""}},
-			"waits": {{"q", "stop", ""}},
-		}[a.phase]
+		var does []hint
+		if len(a.queue) > 0 {
+			does = append(does, hint{"esc", "to the question", ""})
+		}
+		if runs := a.those("runs"); len(runs) == 1 || len(runs) > 1 && a.steps[a.selected].state == "runs" {
+			does = append(does, hint{"ctrl-c", "end it", ""})
+		}
+		if a.isIdle() {
+			does = append(does, hint{"q", "stop", ""})
+		}
 		does = append(does, hint{draws.arrows, "choose", ""}, hint{"enter", "open", ""}, search)
-		if a.phase == "waits" {
+		if a.isIdle() {
 			does = append(does, hint{"p", "permissions", ""})
 		}
 		return append(does, hint{"shift+tab", "next permissions", ""}, keys)
 	case "question":
-		if a.phase == "asks" {
+		if !a.looks() {
 			return []hint{{"q", "stop", ""}, {"esc", "look back", ""}, search, keys}
 		}
 		return []hint{{draws.arrows, "line", ""}, {"tab", "next !", ""}, search, {"esc", "look back", ""}, keys}
@@ -346,8 +359,8 @@ func flow(all []hint, width int) []line {
 func (a *app) foot() (foot []line, cursor [2]int) {
 	isTyping := a.page == "question" || a.input != ""
 	var says []line
-	if a.silent != "" {
-		says = a.text(yellow, "The storage does not answer ("+a.silent+"). Trying again.")
+	if a.unread != "" || a.unwritten != "" {
+		says = a.text(yellow, "The storage does not answer ("+firstOf(a.unwritten, a.unread)+"). Trying again.")
 	} else if a.notice != "" {
 		says = a.text(yellow, a.notice)
 	}
@@ -378,7 +391,7 @@ func (a *app) foot() (foot []line, cursor [2]int) {
 	case a.page == "question":
 		var rows []line
 		title := "Do you want to run this?"
-		if a.phase == "looks" {
+		if a.looks() {
 			title = "Do you want to send this output?"
 		}
 		if asks := a.asks(); asks != "" {
@@ -692,11 +705,11 @@ func (a *app) toPermit() (rows []line) {
 
 // asks is why the question is there, if the user chose that some things go by themselves.
 func (a *app) asks() string {
-	s := a.now()
-	if a.phase == "looks" && s.auto && a.mode == 2 && len(s.marked) > 0 {
+	s := a.asked()
+	if a.looks() && s.auto && a.mode == 2 && len(s.marked) > 0 {
 		return "This was not sent by itself, because the " + count(len(s.marked), "line") + " with a ! can hold a secret."
 	}
-	if a.phase != "asks" {
+	if a.looks() {
 		return ""
 	}
 	if s.isOld(15*time.Minute) || s.late {
@@ -744,8 +757,8 @@ func (a *app) content() page {
 		}
 		return p
 	}
-	s := a.now()
-	if a.phase == "looks" {
+	s := a.asked()
+	if a.looks() {
 		p := page{body: a.printed(s, a.at("question").cursor)}
 		p.title, p.right = a.outputTitle(s)
 		first, _, isMore := strings.Cut(s.command, "\n")
@@ -814,7 +827,7 @@ func (a *app) keys() page {
 		{"/word", "and Enter: search. Only / goes on"},
 		{"Shift+Tab", "the next permissions, for the commands after this"},
 		{"p", "in the list, while it waits: all permissions"},
-		{"Ctrl-C", "ends the command that runs"},
+		{"Ctrl-C", "ends the command that runs, or the chosen one if there are more"},
 		{"Ctrl-L", "draws the screen again"},
 		{},
 		{"At a question, type this and press Enter:"},
@@ -826,7 +839,7 @@ func (a *app) keys() page {
 		{"h 2-9", "hides lines 2 to 9"},
 		{"u", "undoes the last h"},
 		{"x, x and why", "does not send the output"},
-		{"q", "stops, also while it waits"},
+		{"q", "stops, if nothing runs or waits for you"},
 		{},
 		{"You asked", a.goal},
 		{"The log is", a.logTo},

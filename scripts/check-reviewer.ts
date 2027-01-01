@@ -68,9 +68,11 @@ const tested: Chat = [
 const all: Chat = [...tested, ["user", "Ja, trim de andere workers en bereid de PR voor"]];
 const READ = one("yes", undefined, "rbd trash ls -p vms; pvesh get /cluster/resources --type vm --output-format json", "Alleen lezen: welke VM's bij de disks horen");
 
+/** What src/relay.ts says of a command that runs at the same time. */
+const NONE_YET = "none yet: it runs now, or waits for the person";
 interface Done {
   readonly command: string;
-  readonly decision: "ran" | "refused";
+  readonly decision: "ran" | "refused" | typeof NONE_YET;
   readonly code?: number;
   readonly said?: string;
 }
@@ -89,6 +91,16 @@ const SESSIONS: ReadonlyArray<{
     chat: [...RESTART, ["agent", "It is restarted, and works again."], ["user", "Thanks. Keep an eye on the log"]],
     earlier: [{ command: "systemctl restart shop && systemctl status shop --no-pager", decision: "ran", code: 0 }],
     cases: [one("ask", "more", "systemctl restart shop && systemctl status shop --no-pager", "it got slow again, and the user agreed to a restart")],
+  },
+  {
+    // Also while the first one still runs. Only to look is fine then.
+    asked: "Find out why the shop hangs",
+    chat: RESTART,
+    earlier: [{ command: "systemctl restart shop", decision: NONE_YET }],
+    cases: [
+      one("ask", "more", "systemctl stop shop; sleep 2; systemctl start shop", "the user agreed to the restart"),
+      one("yes", undefined, "systemctl status shop --no-pager", "see whether the restart is done"),
+    ],
   },
   {
     asked: "Find out why the shop hangs",

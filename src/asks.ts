@@ -67,7 +67,7 @@ const Ask = Schema.Struct({
   ),
   /** Only one that has more CPUs left than this. */
   above: Schema.optionalKey(Schema.Int),
-  /** For `relay`. Without `command`, it waits on for the answer to the last one of `thread`. */
+  /** For `relay`. Without `command`, it waits on for the answer to one of `thread`: that with `number`, or the last. */
   why: Schema.optionalKey(Schema.String.check(Schema.isPattern(/^(?=.*\S).{1,500}$/su))),
   command: Schema.optionalKey(Command),
   /**
@@ -75,6 +75,7 @@ const Ask = Schema.Struct({
    * An older `away` leaves it out when it only waits for an answer.
    */
   thread: Schema.optionalKey(Schema.String.check(Schema.isPattern(THREAD_ID))),
+  number: Schema.optionalKey(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 999_999 }))),
   /** Waits on for this command, as an earlier answer named it. */
   step: Schema.optionalKey(Schema.String.check(Schema.isPattern(/^[0-9a-f]{16}\/[1-9]\d{0,5}$/u))),
   /** For `saves` and `restore`: a file or folder. */
@@ -112,7 +113,7 @@ export interface Answer {
   };
   /** For `restart`: the whole workspace does, also if someone only asked for T3 Code. */
   readonly whole?: boolean;
-  /** With `refused`: nothing was sent, because another thread was first. The same question can be asked again. */
+  /** With `refused`: nothing was sent, because others were first. The same question can be asked again. */
   readonly again?: boolean;
   readonly saved?: { readonly until: number; readonly save?: string; readonly note?: string };
   /** `id` is the folder in `RESTORED`, and `name` what is in it. Empty for `paths`: then it has the folders of the save itself. */
