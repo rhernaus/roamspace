@@ -36,71 +36,62 @@ DigitalOcean, delete that machine on their website, or it goes on costing money.
 or on any if that is a bucket. Until then, `roamspace status` says that nothing was heard of it, and each update names it.
 
 **Does it come back?** Then it stops its old copies and keeps their files. `roamspace list` there shows where, and [how to delete
-them](guide.md#make-room-on-a-machine). If it had the storage, [first do this](#the-old-machine-comes-back).
+them](guide.md#make-room-on-a-machine). It can take some minutes if [it had the storage](#the-old-machine-comes-back).
 
 ## The storage is lost
 
 Is its machine only off, or is its disk not mounted? Then solve that. Until then, work goes on, and saves wait.
 
 **Does only the disk of that machine still work?** Its `~/.roamspace/storage` is newer than any copy. Copy that folder to
-`~/.roamspace/storage` on another machine with `cp -a`, and run `roamspace setup` there. Then do the steps
-[under "Then, on that same machine"](#use-the-second-copy).
+another machine with `cp -a`, such as to `/mnt/disk/roamspace`, and run `roamspace setup --to /mnt/disk/roamspace` there. Then run `roamspace machine add
+<machine>` there for each of your others, and [continue the workspaces](#a-machine-is-lost) of the machine that broke.
 
 ### Use the second copy
 
-`roamspace status` says where each copy is and until when, on the machine that made it. Choose the newest one that has all. **Does the machine that had the storage still run?** Then first set the old
-one aside there:
+`roamspace status` says which copies there are, and until when each has the work of your workspaces. Choose the newest one that has all. On the machine that
+makes it:
 
 ```sh
-systemctl --user disable --now roamspace-storage && mv ~/.roamspace/storage ~/.roamspace/storage-broken
+roamspace storage primary nas --lost
 ```
 
-**In a folder:** on the machine with that disk. `mv` moves the copy, so it is then the storage, and no second copy anymore.
+It says what the copy has, and asks. Then it tells your other machines, and says for which ones you have to run `roamspace machine add`. After that:
 
-```sh
-mkdir -p -m 700 ~/.roamspace && mv -T /mnt/disk/roamspace ~/.roamspace/storage && roamspace setup
-```
+1. [Continue the workspaces](#a-machine-is-lost) of the machine that broke.
+2. [Make a new copy](guide.md#a-second-copy).
 
-**No room on the main disk?** Use `ln -s /mnt/disk/roamspace ~/.roamspace/storage` instead of `mv`. That disk then has to be there after
-each restart.
+**What is in the workspaces then:**
 
-**In a bucket:** on any machine, with the file for the bucket of the copy:
+| A workspace that | Has |
+| --- | --- |
+| **runs on a machine that you still have** | All its work. It goes on, and is saved again |
+| **was released after the copy was made** | The work until the copy. What is newer is still on the machine where it ran last: `roamspace list` there says where |
+| **ran on the machine that broke** | The work until the copy |
 
-```sh
-roamspace setup --storage bucket.json
-```
+**Is the machine that made the copy gone too?** With a copy in a bucket, run `roamspace setup --storage bucket.json` on any of your others, with the file for that bucket.
+With one in a folder, connect the disk to one of them, and run `roamspace setup --to /mnt/disk/roamspace` there. Then run `roamspace machine add <machine>` there for each of the others.
 
-**Then, on that same machine:**
-
-1. Run `roamspace machine add <machine>` for each of your others.
-2. [Continue the workspaces](#a-machine-is-lost) of the machine that broke.
-3. [Make a new copy](guide.md#a-second-copy).
-
-**Did someone else change your bucket?** Then also saved logins, budgets or the record of a workspace can be wrong in the copy. In `older/` in the copy are those files as they were, in a folder for each day of the
-last week. Before you use the copy:
+**Did someone else change your bucket?** Then first delete its key at your provider, so that it does not answer anymore. Saved logins, budgets or the record of a workspace can also be wrong in the copy.
+In `older/` in the copy are those files as they were, in a folder for each day of the last week. Before you use the copy:
 
 1. Put the ones from before the change back in their place, such as `older/2027-01-05/secrets.json` to `secrets.json`.
 2. In the folders `index/` and `snapshots/` of each `saves-…/` of the copy, delete the files that came since the change. One bad file there can make all saves of a workspace unreadable. Those from before the change are
    still there, and are enough for the saves from before it.
 
-**The copy is older than your work.** A workspace on another machine goes on and saves again. One that you created, moved or restarted
-after the copy cannot: it stops, or says that its record is gone. Its files stay on its machine, and `roamspace list` there shows where.
-
 ### The old machine comes back
 
-It would start its old copies, with its old storage. So first run this there, and then `roamspace machine add` for it, on the machine that
-has the storage now:
+It starts its old copies, with its old storage. Within some minutes, it hears where the storage is now, and goes there. Did you continue a workspace elsewhere? Then it
+stops its own copy of that, and keeps the files. If not, the workspace goes on there with all its work. What was the storage is a copy from then on.
 
-```sh
-systemctl --user disable --now roamspace roamspace-storage
-```
+For this, the machine that has the new storage must be on and reach the old one. Did nothing happen after ten minutes? Then run `roamspace machine add <machine>` for it on the machine that
+has the storage now.
 
 ### No second copy
 
 The saves are gone. But each workspace that still runs has all its work, as long as you do not stop it. Copy it to a new one:
 
-1. On each machine: `mv ~/.roamspace/storage.json ~/.roamspace/storage-old.json`. On the one that had the storage, also [set that
-   aside](#use-the-second-copy).
+1. On each machine: `mv ~/.roamspace/storage.json ~/.roamspace/storage-old.json`. On the one that had the storage, also:
+   `systemctl --user disable --now roamspace-storage && mv ~/.roamspace/storage ~/.roamspace/storage-broken`
 2. On the machine that will keep the new storage: `roamspace setup`. Then `roamspace machine add <machine>` for each of the others.
 3. On the machine where `demo` runs:
 
@@ -134,10 +125,10 @@ pushed.
 
 1. [Install roamspace](https://github.com/rhernaus/roamspace#set-it-up), and install what `roamspace doctor` misses. **Do not run
    `roamspace setup` yet,** also not if it says so: that would make a new, empty storage. Put the save key in a file, such as `save.key`.
-2. With the saves in a folder:
+2. With the saves in a folder, which then stays the storage:
 
    ```sh
-   mkdir -p -m 700 ~/.roamspace && cp -a /mnt/disk/roamspace ~/.roamspace/storage && roamspace setup --save-key save.key
+   roamspace setup --to /mnt/disk/roamspace --save-key save.key
    ```
 
    Or in a bucket. Make a new key for it at your provider if you lost that, and use [the same `prefix`](guide.md#an-s3-bucket-instead) as before:
@@ -187,4 +178,5 @@ and [remove roamspace](guide.md#remove-roamspace). Then do step 2, and erase its
 | The key of the bucket with a copy, if it made that | At the provider. Then `roamspace storage add <name> --storage <file>` on the machine that makes it now |
 
 **Did it have the storage or a second copy?** Then it has the saves of all your workspaces, and the key that opens them. So replace the
-sign-ins of all of them. The save key itself stays the same: without the storage's new keys, nobody can get your newer saves with it.
+sign-ins of all of them. The save key itself stays the same: without the storage's new keys, nobody can get your newer saves with it. Is there a copy that was the storage once? Then that
+machine knows the key of that too, and `roamspace machine remove` says what to do.

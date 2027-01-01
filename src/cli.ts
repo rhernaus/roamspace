@@ -133,6 +133,11 @@ const setupCommand = Command.make("setup", {
     ),
     Flag.optional,
   ),
+  to: Flag.String("to").pipe(
+    Flag.withMetavar("folder"),
+    Flag.withDescription("The saves are in this folder, such as a copy on a disk that you connected. It stays there, and becomes the storage."),
+    Flag.optional,
+  ),
   saveKey: Flag.String("save-key").pipe(
     Flag.withDescription(
       "File with the key an earlier setup printed, to open existing saves when no other machine is left.",
@@ -159,6 +164,7 @@ const setupCommand = Command.make("setup", {
     withMachine(
       flags,
       Effect.fnUntraced(function* (machine) {
+        if (Option.isSome(flags.to) && Option.isSome(flags.storage)) return yield* usage("Use --to or --storage, and not both.");
         const size = Option.map(flags.disk, sizeIn);
         if (Option.isSome(size) && size.value === undefined) return yield* usage(`${Option.getOrThrow(flags.disk)} is not a size. Use one such as 100G.`);
         const disk = Option.isNone(size) ? null : yield* machine.planDisk(size.value!);
@@ -171,6 +177,7 @@ const setupCommand = Command.make("setup", {
           : yield* readStorage(flags.storage.value);
         const { name, saveKey, first, keeps, wasCopy } = yield* machine.setup({
           storage,
+          ...(Option.isNone(flags.to) ? {} : { folder: NodePath.resolve(flags.to.value) }),
           saveKey: Option.isSome(flags.saveKey)
             ? (yield* readFile(flags.saveKey.value)).trim()
             : null,
@@ -447,7 +454,7 @@ const startCommand = Command.make("start", {
         }
         if (started.continuedFrom !== null)
           yield* Console.log(
-            `\nIt continues from the last save. If ${started.continuedFrom} comes back, it stops its copy and keeps that copy's files. Only if it also had the storage of all, first do what the guide says under Use the second copy.\n\nThis copy has no address yet, because the old one may still answer there. To give it one:\n  1. Remove ${flags.name} from T3 Connect in the app, or from your Tailscale machines. Skipping this leaves both copies reachable.\n  2. Run \`roamspace connect ${flags.name}\` again with --for or --tailscale.\n  3. If a device still shows it as offline, press Reconnect.`,
+            `\nIt continues from the last save. If ${started.continuedFrom} comes back, it stops its copy and keeps that copy's files. If it also had the storage of all, it first hears where that is now.\n\nThis copy has no address yet, because the old one may still answer there. To give it one:\n  1. Remove ${flags.name} from T3 Connect in the app, or from your Tailscale machines. Skipping this leaves both copies reachable.\n  2. Run \`roamspace connect ${flags.name}\` again with --for or --tailscale.\n  3. If a device still shows it as offline, press Reconnect.`,
           );
         yield* tellDocker(host, flags.name);
       }),
@@ -2026,8 +2033,6 @@ const JoinReply = Schema.fromJsonString(
     lacks: Schema.optionalKey(Schema.Array(Schema.String)),
     /** The storage is now what was the second copy that it made. */
     wasCopy: Schema.optionalKey(Schema.Boolean),
-    /** Where it set the storage aside that it kept until now. */
-    old: Schema.optionalKey(Schema.String),
   }),
 );
 
@@ -2095,7 +2100,6 @@ const machineAddCommand = Command.make("add", {
         const joined = yield* decodeJoinReply(reply.split("\n").at(-1) ?? "");
         yield* machine.addPeer(joined.name, { target: flags.target, command: joined.command });
         if (joined.wasCopy === true) yield* Console.log(`${WAS_COPY}\n`);
-        if (joined.old !== undefined) yield* Console.log(`${joined.name} kept the storage before. That is not used anymore, and is in ${joined.old} there.\n`);
         const { lacks } = joined;
         if (lacks === undefined)
           return yield* Console.log(`✓ ${joined.name} is added. Its roamspace is older, and does not say if it can run workspaces. \`roamspace doctor\` there does.`);
@@ -2211,15 +2215,13 @@ const tellOthers = Effect.fnUntraced(function* (
   removed?: string,
 ) {
   const left: string[] = [];
-  const told: Array<{ readonly name: string } & typeof JoinReply.Type> = [];
   for (const { name, peer } of others)
     yield* (
       peer === undefined
         ? Effect.fail(texts.byHand)
         : Effect.gen(function* () {
             const invite = yield* encodeInvite({ ...(yield* machine.invite(peer.target, false)), ...(removed === undefined ? {} : { removed }) });
-            const reply = yield* runOn(peer.target, `${peer.command} join`, invite);
-            told.push({ ...(yield* decodeJoinReply(reply.split("\n").at(-1) ?? "")), name });
+            yield* runOn(peer.target, `${peer.command} join`, invite);
           }).pipe(Effect.mapError((error) => `${reasonOf(error).slice(-300)}\n  Solve that, and ${fixFor(peer.target)}`))
     ).pipe(
       Effect.andThen(Console.log(`✓ ${name} ${texts.has}.`)),
@@ -2228,7 +2230,7 @@ const tellOthers = Effect.fnUntraced(function* (
         return Console.log(`✗ ${name} ${texts.needs}: ${how}`);
       }),
     );
-  return { left, told };
+  return left;
 });
 
 const machineRemoveCommand = Command.make("remove", {
@@ -2299,10 +2301,15 @@ const machineRemoveCommand = Command.make("remove", {
         const made = yield* Effect.orElseSucceed(Effect.map(machine.copies, (all) => Object.entries(all).filter(([, { by }]) => by === name)), () => []);
         yield* machine.forgetMachine(name);
         yield* Console.log(`✓ ${isBucket ? "This machine has the new key" : "The storage has new keys"}, and ${name} is removed.`);
-        const { left } = yield* tellOthers(machine, rest, { has: `has ${theirs}`, needs: `still needs ${theirs}`, byHand }, name);
+        const left = yield* tellOthers(machine, rest, { has: `has ${theirs}`, needs: `still needs ${theirs}`, byHand }, name);
         for (const [copy, { place, every, only }] of made)
           yield* Console.log(
             `Nobody makes the copy ${copy} in ${place} now. To let another machine do that, run there:\n  roamspace storage add ${copy} ${place.startsWith("/") ? "--to <folder>" : "--storage <file>"} --every ${every}${(only ?? []).map((one) => ` --only ${one}`).join("")}`,
+          );
+        const known = yield* Effect.orElseSucceed(Effect.map(machine.copies, (all) => Object.entries(all).filter(([, { wasMain }]) => wasMain === true)), () => []);
+        for (const [copy, { place, by }] of known)
+          yield* Console.log(
+            `${name} knows the key of the copy ${copy} in ${place} too, because that was your storage. Make a new one at your provider, delete the old one, and run on ${by}:\n  roamspace storage add ${copy} --storage <file>`,
           );
         for (const one of has)
           yield* Console.log(`Continue ${one} from its last save: roamspace start ${one} --${CONTINUE_FLAG}`);
@@ -2403,47 +2410,71 @@ const storageRemoveCommand = Command.make("remove", { ...homeFlag, name: copyNam
   ),
 );
 
-const storageMoveCommand = Command.make("move", {
+/** The machines that would not follow: those with an older version, and those that never said theirs. */
+const mustFollow = Effect.fnUntraced(function* (machine: WorkspaceMachine.WorkspaceMachine["Service"]) {
+  const [{ here, machines, missing }, said] = [yield* machine.known, yield* machine.said];
+  if (missing !== null) return yield* usage(`Nothing changed. ${missing}`);
+  const late = [...new Set([...machines.map(({ name }) => name), ...Object.keys(said)])].filter((name) => name !== here && (said[name] === undefined || isNewer(version, said[name].version)));
+  if (late.length === 0) return;
+  const one = late.length === 1;
+  return yield* usage(
+    `Nothing changed, because ${late.join(", ")} ${one ? "does" : "do"} not have roamspace ${version} yet, and would not follow to the new place. Update ${one ? "it" : "them"}: roamspace update --all\nFor a machine that you do not have anymore: roamspace machine remove <name>`,
+  );
+});
+
+const storagePrimaryCommand = Command.make("primary", {
   ...homeFlag,
-  storage: Flag.String("storage").pipe(Flag.withMetavar("file"), Flag.withDescription("To an S3 bucket: a file as for `setup`."), Flag.optional),
-  here: Flag.Boolean("here").pipe(Flag.withDescription("To this machine, which keeps it from then on."), Flag.withDefault(false)),
+  name: copyName,
+  lost: Flag.Boolean("lost").pipe(Flag.withDescription("The storage does not work anymore. Go on with what this copy has."), Flag.withDefault(false)),
   yes: Flag.Boolean("yes").pipe(Flag.withDescription("Without asking first. Required from a script."), Flag.withDefault(false)),
 }).pipe(
-  Command.withDescription("Move the storage of all your workspaces to another place, and tell your other machines. Work goes on until the most is copied. Then release all workspaces, and run it again."),
+  Command.withDescription("Make this copy the storage for all your machines. Your workspaces go on meanwhile, and what was the storage becomes a copy, so that you can go back."),
   Command.withHandler((flags) =>
     withMachine(
       flags,
       Effect.fnUntraced(function* (machine) {
-        if (flags.here === Option.isSome(flags.storage)) return yield* usage("Say where to: --here, or --storage <file>.");
+        const { name } = flags;
+        const before = yield* machine.main;
+        if (name === before.name) return yield* Console.log(`${name} is the storage already, in ${before.place}.`);
         if (!flags.yes && !isTerminal()) return yield* usage("Not a terminal, so nothing changed. Confirm with --yes.");
-        const storage = Option.isNone(flags.storage) ? null : yield* readStorage(flags.storage.value);
-        const { here, machines, earlier } = yield* machine.known;
-        // Now, because the new storage does not know who kept the old one.
-        const others = [...machines.filter(({ name }) => name !== here), ...earlier.map((name) => ({ name, peer: undefined }))];
-        // One that does not answer now can be told later.
-        yield* Effect.forEach(
-          others.flatMap(({ name, peer }) => (peer === undefined ? [] : [{ name, peer }])),
-          ({ name, peer }) => Effect.flatMap(Effect.option(versionOf(peer)), Option.match({ onNone: () => Effect.void, onSome: (there) => isSame(name, there) })),
-          { concurrency: "unbounded" },
-        );
-        const to = storage === null ? here : `${storage.bucket} at ${new URL(storage.endpoint).host}`;
-        const agree = Effect.provideContext(
-          agrees(`All is copied. From now on, all your machines use the storage at ${to}. Go on?`, flags.yes),
-          yield* Effect.context<Prompt.Environment>(),
-        );
-        const done = yield* machine.moveStorage(storage, others.length > 0, agree);
-        if (done === false) return yield* Console.log("Left as is.");
-        if ("length" in done)
-          return yield* usage(`Not moved yet. Most is copied, and this is still in the way:\n${done.map((one) => `  - ${one}`).join("\n")}\nThen run this again. It only copies what is new.`);
-        yield* Console.log(`✓ The storage is at ${to} now.`);
-        const { left, told } = yield* tellOthers(machine, others, { has: "uses it too", needs: "does not know that yet", byHand: `it was not added from here. Is it still yours? Then ${fixFor("<ssh-target>")}` });
-        yield* Console.log("Do you have another machine? Run `roamspace machine add <machine>` for it.");
-        for (const [name, { wasCopy }] of [[here, done] as const, ...told.map((one) => [one.name, one] as const)]) if (wasCopy === true) yield* Console.log(`\nOn ${name}: ${WAS_COPY}`);
-        const old = [done.bucket ?? [], done.old === null ? [] : `${done.old} on ${here}`, ...told.map((one) => (one.old === undefined ? [] : `${one.old} on ${one.name}`))].flat();
-        if (old.length > 0)
+        if (flags.lost) {
+          const { place, until, saved = {}, only } = yield* machine.afterLoss(name);
+          const local = yield* Effect.flatMap(machine.host, (host) => host.local);
+          const times = Object.entries(saved).sort(([one], [other]) => one.localeCompare(other)).map(([workspace, at]) => `  ${workspace}: work until ${clockTime(at)}`);
           yield* Console.log(
-            `\nThe old storage is not used anymore: ${old.join(", ")}. ${left.length === 0 ? "Do all your machines know the new place? Then you" : `Once ${left.join(", ")} ${left.length === 1 ? "knows" : "know"} the new place, you`} can delete it.`,
+            [
+              `${before.name} does not answer, or is empty. ${name} in ${place} has all until ${clockTime(until!)}${only === undefined ? "" : `, only of ${only.join(", ")}`}:`,
+              ...(times.length === 0 ? ["  no workspaces"] : times),
+              ...local.filter((one) => saved[one] === undefined).map((one) => `  ${one}: not in it. If it runs here now, it goes on and is saved again`),
+              "A workspace that runs now goes on with all its work. One that does not, goes back to these times.",
+              `Will ${before.name} work again soon, such as after a restart? Then wait for that.`,
+            ].join("\n"),
           );
+          if (!(yield* confirm(`Go on with ${name}?`, flags.yes))) return;
+          const old = yield* machine.replaceLost(name);
+          yield* machine.ensureService;
+          yield* Console.log(`✓ ${name} is the storage now.${old === null ? "" : ` The one before is in ${old}.`}`);
+          const { here, machines, earlier } = yield* machine.known;
+          const others = [...machines.filter((one) => one.name !== here), ...earlier.map((one) => ({ name: one, peer: undefined }))];
+          // It has the address of the one before.
+          if (old === null)
+            yield* tellOthers(machine, others, { has: "uses it too", needs: "does not know that yet", byHand: `it was not added from here. Is it still yours? Then ${fixFor("<ssh-target>")}` });
+          return yield* Console.log(
+            `Do you have another machine? Run \`roamspace machine add <machine>\` for it.\nContinue the workspaces of a machine that is lost: roamspace start <name> --${CONTINUE_FLAG}\nDoes ${before.name} work again later? Then it hears that ${name} took its place. And make a new copy: roamspace storage add <name> --to <folder>`,
+          );
+        }
+        yield* machine.ownCopy(name);
+        yield* mustFollow(machine);
+        yield* machine.ensureService;
+        // Most of it, while saves go on.
+        const made = yield* machine.copy(name, { only: null });
+        yield* sayCopied(made);
+        if (made.problem !== null) return yield* usage("So nothing else changed.");
+        if (!(yield* confirm(`From now on, all your machines use ${name}, and ${before.name} becomes its nightly copy. Your workspaces go on. Go on?`, flags.yes))) return;
+        yield* machine.makePrimary(name);
+        yield* Console.log(
+          `✓ ${name} is the storage now.\nYour other machines go there by themselves, within some minutes, and one that is off once it is back. ${before.name} is a copy from now on. To go back: roamspace storage primary ${before.name}, on the machine that makes it.`,
+        );
       }),
     ),
   ),
@@ -2464,7 +2495,7 @@ const storageCommand = Command.make("storage", homeFlag).pipe(
       }),
     ),
   ),
-  Command.withSubcommands([storageAddCommand, storageCopyCommand, storageRemoveCommand, storageMoveCommand]),
+  Command.withSubcommands([storageAddCommand, storageCopyCommand, storageRemoveCommand, storagePrimaryCommand]),
 );
 
 const machineCommand = Command.make("machine").pipe(
@@ -2492,10 +2523,10 @@ const joinCommand = Command.make("join", homeFlag).pipe(
               }),
           ),
         );
-        const { name, wasCopy, old } = yield* machine.setup(invite);
+        const { name, wasCopy } = yield* machine.setup(invite);
         if (invite.removed !== undefined) yield* machine.forgetMachine(invite.removed);
         if (invite.rented !== true) yield* machine.ensureService;
-        yield* Console.log(yield* encodeJoinReply({ name, command: machine.command, ...(invite.rented === true ? {} : { lacks: yield* machine.lacks }), ...(wasCopy ? { wasCopy } : {}), ...(old === null ? {} : { old }) }));
+        yield* Console.log(yield* encodeJoinReply({ name, command: machine.command, ...(invite.rented === true ? {} : { lacks: yield* machine.lacks }), ...(wasCopy ? { wasCopy } : {}) }));
       }),
     ),
   ),

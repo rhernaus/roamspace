@@ -23,6 +23,7 @@ roamspace itself runs [on your first machine](guide.md#your-own-storage), or one
 | **Who runs which workspace**, and from which image | No. But nobody can [choose another image](#security) there |
 | **What you chose for all machines**: budgets, with what agents rented, which old saves to keep, and where messages for your phone go | Yes, with a key made from the save key |
 | **Which copies there are**, where, and how each one goes. Never the key of their place | Yes, in the same way |
+| **In a storage that is not used anymore**: where the new one is, with its key | Yes, in the same way |
 | **Machines that lend**, how busy they are, who uses them and how to reach them | Yes, in the same way |
 | **What each machine says of itself**: its version, which workspaces or extra machines have a problem, what restarts soon, and how many threads hold that up | No |
 | **Which version all machines have to get**, once you asked for an update | No |
@@ -184,9 +185,27 @@ After [a lost machine](what-broke.md#a-machine-is-lost), two more rules hold for
 - **A workspace that is left out** with `--only` goes from the copy like a deleted one: after a week, first its record and then its saves.
 - **A folder is served by the same small S3 server,** only while the copy runs, and with a new key each time. A machine that you removed never has that.
 - **Nobody writes over a storage that is in use.** A copy says of itself what it is a copy of, and `setup` ends that when it becomes the storage.
-- **`roamspace storage move` is such a copy, and then a switch.** Before the last round, the old storage says where the new one is, and each
-  released workspace is marked as moved there. So a machine that missed it starts and makes nothing in the old place. A start at the same
-  moment wins, and then the move stops. If it fails before the switch, it takes the marks away. If it was killed, the same command goes on.
+
+### Another storage
+
+![Seven steps, while the workspaces run. Machine A copies all from the old storage to the new one. It closes the old one, which then says where the new one is, encrypted. It copies the rest, says in the new one that it is in use, and uses it. Machine B looks in the old storage each minute, and goes to the new one too. Then the old one is a copy.](images/primary.svg)
+
+- **From step 2 on, nothing changes in the old storage.** Each record there gets a mark. A start, a save, a release or a deletion at the same moment then
+  fails or is copied too, because the bucket only takes a write from who saw the current record. Work goes on, and the next save comes after step 6.
+- **In step 4, all machines change at once.** Before it, the switch can be undone, and nobody uses the new place. After it, it only goes forward. If the command is
+  cut off, the service of that machine does one of the two.
+- **Only a machine with the save key can say where the storage is.** That message is encrypted, so whoever has only the key of your old bucket cannot send your
+  machines to another place.
+- **To look each minute** costs 43,000 small reads a month for each machine.
+- **A folder on the machine that kept the storage** takes the place, the address and the keys of the one before. So the other machines notice nothing.
+
+**After a loss,** there are no steps 1 to 3. The copy can then be older than what runs:
+
+- **A record names the last 20 starts before its own.** Does a machine run a workspace, and does the storage name one of those earlier starts? Then the storage is an
+  older copy. The machine writes its own record again, and the next save has all work. This also goes for a workspace that was made after the copy.
+- **Did you continue that workspace on another machine?** Then the record names a start that the old one does not know. So that one stops, and keeps its files.
+- **The old storage can come back,** such as with its machine. The machine that made the switch tries each minute to say there where the storage is now. So who still uses the old one
+  follows within some minutes. Then it is a copy.
 
 ### Going back to an older save
 

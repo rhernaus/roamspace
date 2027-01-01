@@ -95,20 +95,34 @@ You need [the save key](#set-up-the-first-machine) to use the copy, and it is no
 
 ### Use the second copy
 
-[What to do when the storage is lost](what-broke.md#the-storage-is-lost).
+Is the storage lost? Then this makes a copy the storage, on the machine that makes that copy:
+
+```sh
+roamspace storage primary nas --lost
+```
+
+It first says until when the copy has the work of each workspace, and then asks. What runs goes on with all its work. [All that you have to
+do](what-broke.md#the-storage-is-lost).
 
 ### Move the storage
 
+![Your workspaces save in my-server, which is the storage. Its copy is nas. After one command, they save in nas, and my-server is the copy. The workspaces go on meanwhile.](images/feature-primary.svg)
+
+First [make a copy](#a-second-copy) at the new place: in a folder on any of your machines, or in a bucket. Then make that the storage, on the same machine:
+
 ```sh
-roamspace storage move --here                   # this machine keeps it from now on
-roamspace storage move --storage bucket.json    # or it goes to an S3 bucket
+roamspace storage add nas --to /mnt/disk/roamspace
+roamspace storage primary nas
 ```
 
-It first copies everything, while your work goes on. Then it says which workspaces you have to release. After that, run it again: it
-only copies what is new, asks you, and tells your other machines.
-
-**Was one of them off?** It starts nothing until you run `roamspace machine add` for it. Once all machines know the new place, you can
-delete the old one. The command says where it is. A session of `roamspace relay` has to be started again.
+- **Nothing stops.** It copies what is new and asks you. Then saves, starts and moves wait for a moment, mostly less than some minutes, and your workspaces go on.
+- **Your other machines follow by themselves** within some minutes. One that is off does so when it is back. They all need the same version of
+  roamspace first, and the command says which ones do not have it.
+- **What was the storage becomes a copy,** made each night. So you can go back in the same way. Do you not want it? Then run `roamspace storage remove <name>`
+  where it is made, and delete the files. But leave them for your machines that are off: those find the new place there. In a folder, they can do that for a week.
+- **A folder stays where it is.** The machine with that disk keeps the storage from then on, so leave it on. Your other machines need
+  [Tailscale](#your-own-storage) for that.
+- **A session of `roamspace relay`** has to be started again.
 
 ### An address on the internet
 

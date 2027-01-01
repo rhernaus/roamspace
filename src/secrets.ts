@@ -77,7 +77,7 @@ export class SecretsError extends Schema.TaggedError<SecretsError>()("SecretsErr
 const refuse = (detail: string) => new SecretsError({ detail, refused: true });
 
 /** What is encrypted with a key made from the save key. In `aboutOf`, so that nobody can put one of them in the place of another. */
-type Purpose = "secrets" | "lending" | `settings ${string}`;
+type Purpose = "secrets" | "lending" | "moved" | `settings ${string}`;
 const aboutOf = (purpose: Purpose) => Buffer.from(`roamspace ${purpose} 1`);
 const keyFrom = (saveKey: string, purpose: Purpose) => NodeCrypto.createHmac("sha256", saveKey.trim()).update(purpose).digest();
 

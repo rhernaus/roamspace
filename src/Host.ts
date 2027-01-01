@@ -13,7 +13,7 @@ import * as Semaphore from "effect/Semaphore";
 import { acquireLock } from "./lock.ts";
 import * as WorkspaceContainers from "./Containers.ts";
 import * as WorkspaceContents from "./Contents.ts";
-import { movedTo, sayMoved } from "./copying.ts";
+import { isMoved, MOVED_AWAY } from "./copying.ts";
 import { isRelease } from "./image.ts";
 import * as WorkspaceRecords from "./Records.ts";
 import * as WorkspaceSaves from "./Saves.ts";
@@ -56,6 +56,8 @@ const Lease = Schema.Struct({
   saved: Schema.Array(Schema.String),
   /** The number of the last published one, as in the record. Missing in a lease of before 0.18.0. */
   saves: Schema.optionalKey(Schema.Int),
+  /** The record of `current`, as the service last saw it in the storage. An older copy of the storage can have another one, or none. */
+  last: Schema.optionalKey(Schema.Struct({ etag: Schema.String, record: WorkspaceRecords.WorkspaceRecord })),
   /** Directories with work that no save contains. */
   kept: Schema.Array(Schema.String),
   /** The workspace whose deletion began here. The name can belong to a newer one before it ends. */
@@ -241,6 +243,8 @@ const MOST_SEARCHED = 1000;
 const RESTS_MS = 24 * 3_600_000;
 /** Often enough that a save reads few pieces, and seldom enough that this writes much less than the saves read. */
 const GATHER_EVERY_MS = 6 * 3_600_000;
+/** More than a workspace starts between two copies of the storage. */
+const MOST_BEFORE = 20;
 /** What the last save has, for a message. */
 const untilOf = ({ savedAt }: Pick<WorkspaceRecords.WorkspaceRecord, "savedAt">) => (savedAt === null ? "none" : `work until ${savedAt}`);
 /** For everything else on the disk. */
@@ -484,8 +488,11 @@ const make = Effect.fn("WorkspaceHost.make")(function* (options: {
     (stored.record.state !== "active" || lease.phase === "running") &&
     ([lease.current.from, ...lease.saved].includes(stored.record.snapshot) || wentBack(stored, lease));
 
-  /** After `roamspace storage move`, nothing starts in the old place anymore. */
-  const mustBeInUse = Effect.flatMap(movedTo(records), (to) => (to === undefined ? Effect.void : refuse("moved", sayMoved(to))));
+  /**
+   * From `roamspace storage primary` on, nothing changes in the old place anymore. This comes after the read of the record, and before its
+   * write: each record gets a mark once the storage says that it moves, so that a write from before that no longer fits.
+   */
+  const mustBeInUse = Effect.flatMap(isMoved(records), (moved) => (moved ? refuse("moved", MOVED_AWAY) : Effect.void));
 
   /**
    * The storage is an older copy, as after its machine broke: it has this claim, with a save from before the last one
@@ -497,6 +504,25 @@ const make = Effect.fn("WorkspaceHost.make")(function* (options: {
     lease.phase === "running" &&
     lease.saves !== undefined &&
     (record.saves ?? 0) < lease.saves;
+
+  /**
+   * The storage is an older copy, with a claim from before the one of what runs here, or none. Nobody else can have gone on from it:
+   * that would be a claim which this one did not come after. So this takes its place, and the next save repairs the rest.
+   */
+  const repair = Effect.fn("WorkspaceHost.repair")(function* (name: string, lease: Lease, stored: WorkspaceRecords.StoredRecord | undefined) {
+    const last = lease.last?.record;
+    if (last === undefined || lease.phase !== "running" || last.claim !== lease.current?.claim) return undefined;
+    if (stored !== undefined && last.before?.includes(stored.record.claim) !== true) return undefined;
+    yield* mustBeInUse;
+    const known = stored?.record.workspace === last.workspace ? stored.record : undefined;
+    const { saves: count, ...rest } = last;
+    const record = { ...rest, snapshot: known?.snapshot ?? null, savedAt: known?.savedAt ?? null, ...(known?.saves === undefined ? {} : { saves: known.saves }) };
+    const saves = lease.saves ?? count;
+    const next = yield* keep(name, { ...lease, saved: [...lease.saved, ...(record.snapshot === null ? [] : [record.snapshot])], ...(saves === undefined ? {} : { saves }) });
+    if (!(yield* records.write(name, record, stored?.etag ?? null))) return undefined;
+    yield* Effect.logInfo("The storage is an older copy, and hears again that this workspace is here", { name });
+    return { lease: next, stored: yield* records.read(name) };
+  });
 
   /**
    * The storage went back to before this machine released it. Then nobody can tell which files are the newest. By the
@@ -751,6 +777,7 @@ const make = Effect.fn("WorkspaceHost.make")(function* (options: {
       snapshot: base.snapshot,
       savedAt: base.savedAt,
       ...(base.saves === undefined ? {} : { saves: base.saves }),
+      ...(stored === undefined ? {} : { before: [...(stored.record.before ?? []), stored.record.claim].slice(-MOST_BEFORE) }),
     };
     // Again: getting an image can take minutes.
     yield* mustBeInUse;
@@ -1000,6 +1027,7 @@ const make = Effect.fn("WorkspaceHost.make")(function* (options: {
               if (!isWhole && (yield* containers.canRestartT3(lease.id, image))) {
                 yield* input.interrupt === true ? mustNotAsk(name, lease) : Effect.asVoid(mustBeIdle(name, lease, CONTINUES, true));
                 // The claim and its number stay, because it is the same start for all else, such as a relay.
+                yield* mustBeInUse;
                 if (image !== undefined && !(yield* records.write(name, { ...known, ...(yield* choice(known.workspace, image)) }, stored.etag)))
                   return yield* refuse("claimed-first", `${name} changed hands before its T3 Code restarted.`);
                 yield* containers.restartT3(specOf(name, lease, record), image);
@@ -1107,11 +1135,15 @@ const make = Effect.fn("WorkspaceHost.make")(function* (options: {
           const answer = yield* Effect.result(records.read(name));
           if (answer._tag === "Failure")
             return answer.failure.rejected ? ("storage-refused" as const) : ("offline" as const);
-          const stored = answer.success;
+          let stored = answer.success;
+          lease = yield* settle(name, lease, stored);
+          if (stored === undefined || (lease.phase === "running" && !owns(stored, lease))) {
+            const repaired = yield* repair(name, lease, stored);
+            if (repaired !== undefined) ({ lease, stored } = repaired);
+          }
           // A deleted record proves nothing about ownership.
           if (stored === undefined)
             return lease.phase === "running" ? ("record-missing" as const) : ("not-here" as const);
-          lease = yield* settle(name, lease, stored);
           if (lease.phase !== "running") return "not-here" as const;
           if (!owns(stored, lease)) {
             yield* containers.stop(lease.id);
@@ -1125,6 +1157,7 @@ const make = Effect.fn("WorkspaceHost.make")(function* (options: {
             yield* keep(name, releasedAs(lease, stored.record));
             return "released" as const;
           }
+          if (lease.last?.etag !== stored.etag) lease = yield* keep(name, { ...lease, last: stored });
           if ((yield* containers.status(lease.id)) === "running") return "running" as const;
           yield* mustHaveFiles(name, lease, stored);
           yield* claim(name, lease, lease.current!, stored, stored.record);
@@ -1185,6 +1218,7 @@ const make = Effect.fn("WorkspaceHost.make")(function* (options: {
     const noted = yield* keep(name, { ...lease, saved: [...new Set([...lease.saved, snapshot])] });
     // The first save after an update from 0.30.0 adds the code, so that other machines take the image too. A wrong image stops no save.
     const chosen = yield* Effect.orElseSucceed(mustBeChosen(name, stored.record), () => ({}));
+    yield* mustBeInUse;
     if (!(yield* records.write(name, { ...stored.record, ...chosen, state, snapshot, savedAt, saves: count }, stored.etag)))
       return yield* changed;
     return yield* keep(name, { ...noted, saved: [snapshot], saves: count });
@@ -1203,6 +1237,7 @@ const make = Effect.fn("WorkspaceHost.make")(function* (options: {
     const { stored, lease } = yield* owned(name);
     if (stored.record.state !== "active")
       return yield* refuse("claimed-first", `${name} is already saved and released.`);
+    yield* mustBeInUse;
     yield* mustHaveFiles(name, lease, stored);
     return { record: stored.record, whole: lease.current!.disk === true, directory: stateDir(name, lease.current!.state), home: homeDir(name, lease.current!) };
   });
@@ -1431,6 +1466,8 @@ const make = Effect.fn("WorkspaceHost.make")(function* (options: {
         yield* keep(name, releasedAs(lease, stored.record));
         return;
       }
+      // Before it stops.
+      yield* mustBeInUse;
       const { lease: noted } = yield* saveStopped(name, { stored, lease }, "saved", { hint: { turn: WAITS, job: WAITS } });
       yield* keep(name, { ...noted, phase: "released" });
     });
@@ -1474,7 +1511,7 @@ const make = Effect.fn("WorkspaceHost.make")(function* (options: {
         ? yield* refuse("missing", `${name} is already deleted.`)
         : covers("files");
     if (record.state === "deleting") return covers("rest");
-    if (record.state === "moved") yield* mustBeInUse;
+    yield* mustBeInUse;
     if (record.state === "active" && !owns(stored, lease) && !force)
       return yield* refuse(
         "owned-elsewhere",
@@ -1555,6 +1592,7 @@ const make = Effect.fn("WorkspaceHost.make")(function* (options: {
     yield* keep(name, { ...lease, deleting: plan.workspace });
     // From here no machine can start it, and a repeated command finishes the rest.
     if (plan.scope === "everything" && stored !== undefined) {
+      yield* mustBeInUse;
       const deleting = {
         ...stored.record,
         claim: yield* uuid,
