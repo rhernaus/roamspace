@@ -15,8 +15,9 @@ const at = (one: string) => path.join(folder, one);
 beforeEach(() => {
   name = `x${randomBytes(6).toString("hex")}`;
   folder = fs.mkdtempSync(path.join(os.tmpdir(), "pkill-"));
-  fs.copyFileSync("/usr/bin/sleep", at(name));
-  fs.chmodSync(at(name), 0o755);
+  // Not a copy of `sleep`: that of Ubuntu 26.04 does not work with another name. This waits without a program of its own.
+  fs.writeFileSync(at(name), `#!/bin/bash\nread -t 300 <> "${at("wait")}"\n`, { mode: 0o755 });
+  spawnSync("mkfifo", [at("wait")]);
   for (const one of ["pkill", "killall"]) fs.writeFileSync(at(one), fs.readFileSync("image/pkill.sh"), { mode: 0o755 });
 });
 afterEach(() => {
