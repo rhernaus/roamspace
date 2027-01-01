@@ -136,6 +136,22 @@ Only the newest versions are here. [The page of each release](https://github.com
 
 <a id="to-0210"></a><a id="to-0200"></a><a id="to-0190"></a><a id="to-0180"></a>**From before 0.25.0?** Read [the notes for older versions](older-versions.md) too.
 
+### 0.32.0
+
+**You have to do**
+
+- Nothing. Your budgets, the address for messages and which old saves to keep are taken over by themselves.
+- **Do you have [a second copy](guide.md#a-second-copy)?** It needs some more room: what went from the storage in the last week stays in it.
+- **Is the second copy in a bucket?** Give that a key of its own, which the storage does not have. Only then does the copy help if someone gets the key of your storage.
+
+**New**
+
+- **Who can write in your bucket cannot change your settings:** budgets for agents, the address for messages on your phone, and which old saves to keep. They are [encrypted](how-it-works.md#the-parts) with your save key now.
+- **The second copy keeps for a week what goes from the storage.** So whoever deletes saves there, or says that a workspace was deleted, does not reach the copy before you notice. The saved logins, settings and records
+  from before a change are in `older/` for a week. [What to do if someone else changed your bucket](what-broke.md#use-the-second-copy)
+- **Agents do not stop each other by mistake.** In a workspace, [`pkill` and `killall`](guide.md#what-agents-can-change) only stop what the same agent started. They leave alone what other agents, T3 Code and roamspace
+  run, and say so. With `--all`, they are the ordinary ones.
+
 ### 0.31.0
 
 **You have to do**
@@ -157,20 +173,3 @@ Only the newest versions are here. [The page of each release](https://github.com
 - **`roamspace doctor` and `roamspace screens` leave out signs that your terminal would act on,** because an agent can change what a workspace prints.
 - **[The screens of agents](guide.md#screens-for-agents) have the name of their thread.**
 - **Signing in works on more websites,** such as the one of Red Hat, where the field for the user name counted as one for a code.
-
-### 0.30.0
-
-**You have to do**
-
-- Nothing, if your workspaces restarted for 0.28.0. One that still waits for that gets what is new after it: `roamspace status` shows that.
-- **Do you have an open relay session?** It goes on, with one command at a time. Start a new one with `roamspace relay` to run more at once.
-- **Update all your machines before you use `--local`,** because an older version drops that setting.
-
-**New**
-
-- **[The relay runs up to 4 commands at the same time](guide.md#run-commands-where-only-you-can-log-in),** from one thread or several. A long command, or a question that
-  waits for you, no longer holds up the rest. You still get one question at a time, and the bar at the top says what runs in the meantime. Two threads can now
-  change the same thing at the same moment, as in two terminals.
-- **Ctrl-C in the relay ends the command that you chose in the list,** if more than one runs. `q` does not end the session while something runs or has output for you.
-- **[A folder for large files](guide.md#large-files-that-stay-on-one-machine),** such as video or simulation data: `roamspace start demo --local ~/demo-local` puts it at `/state/local`, and restarts the workspace for
-  that. The folder stays after a restart, and is in no save. It does not move along: another machine has a folder of its own there.
