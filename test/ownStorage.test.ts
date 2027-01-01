@@ -712,6 +712,7 @@ it.live.skipIf(REAL !== undefined)("after the disk with the storage broke, the c
     // A new machine, with only the disk and the save key.
     fs.rmSync(one.home, { recursive: true });
     const next = machine("next");
+    assert.include((yield* Effect.flip(next.setup(null, null, place))).message, `The saves in ${place} only open with their own save key.`);
     assert.strictEqual((yield* next.setup(null, saveKey, place)).keeps, path.join(next.home, "storage"));
     assert.deepStrictEqual(yield* (yield* recordsAt(next)).names, ["demo"]);
   }),

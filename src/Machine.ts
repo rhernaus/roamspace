@@ -890,7 +890,7 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
       // Only on a machine that never had these saves. A new key could not open them, and would be in the way of the right one.
       if (storedKey === undefined && invite.saveKey === null && own !== undefined && kept !== undefined)
         return yield* new WorkspaceSetupError({
-          detail: `The saves in ${files.ownStorage} only open with their own save key. Put it in a file, and try again with \`--save-key <file>\`.`,
+          detail: `The saves in ${folder ?? files.ownStorage} only open with their own save key. Put it in a file, and try again with \`--save-key <file>\`.`,
         });
       const isNew = invite.rented !== true && named !== undefined && !isSame;
       const places = isNew ? yield* placesAt(named, invite.storage === null ? (folder ?? files.ownStorage) : undefined) : undefined;
