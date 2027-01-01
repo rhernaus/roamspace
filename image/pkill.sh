@@ -64,8 +64,6 @@ whose() {
   [[ $({ tr '\0' ' ' < "/proc/$pid/cmdline"; } 2> /dev/null) != */bin/screens\ * ]] || { echo "roamspace"; return; }
   thread=$(thread "$pid") unit=$(unit "$pid")
   if [ -n "$thread" ]; then [ "$thread" = "$mine" ] || echo "another thread"; return; fi
-  # A long job has no ID. What it started itself, it can stop.
-  [ -z "$unit" ] || [ "$unit" != "$job" ] || return
   # A job has fewer rights than an agent, so it cannot see whose program that is.
   head -c 1 "/proc/$pid/environ" > /dev/null 2>&1 || { echo "another program"; return; }
   for (( ; pid > 0; pid = $(parent "$pid" || echo 0))); do
@@ -80,7 +78,8 @@ whose() {
       *"/opt/roamspace/"*) [ "$pid" = 1 ] && [ "$1" != 1 ] || { echo "roamspace"; return; } ;;
     esac
   done
-  [ -z "$unit" ] || echo "the service $unit"
+  # A long job has no ID. What it started itself, it can stop.
+  [ -z "$unit" ] || [ "$unit" = "$job" ] || echo "the service $unit"
 }
 stop=() left=()
 for pid in $found; do

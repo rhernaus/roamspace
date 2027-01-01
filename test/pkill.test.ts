@@ -178,9 +178,9 @@ it("takes the options of the real ones", async () => {
     const { status, errors } = run("one", tool, ...args);
     assert.deepStrictEqual([status, errors, await one.signal], [0, "", signal], `${tool} ${args.join(" ")}`);
   }
-  const { pid } = await begin();
+  const { pid, signal } = await begin();
   assert.strictEqual(run("one", "pkill", "-ef", `${name} 300`).out, `${name} killed (pid ${pid})`);
-  await until(() => !isThere(pid));
+  assert.strictEqual(await signal, "SIGTERM");
   await begin();
   assert.strictEqual(run("one", "pkill", "-c", name).out, "1");
   // Nothing fits, and a mistake.
