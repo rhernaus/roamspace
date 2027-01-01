@@ -34,9 +34,17 @@ const isThere = (pid: number) => {
 const until = async (isSo: () => boolean) => {
   for (const end = performance.now() + 300_000; !isSo(); await new Promise((resolve) => setTimeout(resolve, 20))) assert.isBelow(performance.now(), end);
 };
+/** Right after its start, nobody may read the environment of a program yet. */
+const isReady = (pid: number) => {
+  try {
+    return fs.readFileSync(`/proc/${pid}/comm`, "utf8").trim() === name && fs.readFileSync(`/proc/${pid}/environ`).length > 0;
+  } catch {
+    return false;
+  }
+};
 const envOf = (thread?: string) => {
   const { T3CODE_THREAD_ID: _, ...env } = process.env;
-  return { ...env, ...(thread === undefined ? {} : { T3CODE_THREAD_ID: thread }) };
+  return { ...env, AWAY_ASKS: folder, ...(thread === undefined ? {} : { T3CODE_THREAD_ID: thread }) };
 };
 /** A program of this thread, or of none. `above` is the command line of what started it. Without that, whoever started it is gone. */
 const start = async (thread?: string, above = "") => {
@@ -47,7 +55,7 @@ const start = async (thread?: string, above = "") => {
   await until(() => fs.existsSync(file));
   const pid = Number(fs.readFileSync(file, "utf8"));
   started.push(pid);
-  await until(() => fs.readFileSync(`/proc/${pid}/comm`, "utf8").trim() === name);
+  await until(() => isReady(pid));
   return pid;
 };
 const run = (thread: string | undefined, tool: string, ...args: string[]) => {
@@ -77,6 +85,14 @@ it.each(["pkill", "killall"])("%s stops what its own thread started, and says wh
   await until(() => ![other, t3, ours].some(isThere));
 });
 
+it("is the ordinary one for the service of the screens", async () => {
+  const other = await start("two");
+  const script = `"${at("pkill")}" ${name}; exit $?`;
+  const { status, stderr } = spawnSync("bash", ["-c", script, "/opt/roamspace/bin/screens", "serve"], { env: envOf(), encoding: "utf8" });
+  assert.deepStrictEqual([status, stderr], [0, ""]);
+  await until(() => !isThere(other));
+});
+
 it("leaves the tools for the screen of the same agent alone", async () => {
   // The script has the command line that they have.
   const child = spawn("bash", ["-c", `exec -a "${name}" bash -c 'exec 3<> <(:); read -t 300 -u 3' /usr/local/bin/screens tools`], { env: envOf("one"), stdio: "ignore" });
@@ -96,11 +112,18 @@ it("a command that has the name in it does not end itself", async () => {
   await until(() => !isThere(mine));
 });
 
+it("is the ordinary one where there are no other agents, as on a machine that lends", async () => {
+  const [other, ours] = [await start("two"), await start(undefined, "/opt/roamspace/bin/start-lent")];
+  const { stderr, status } = spawnSync(at("pkill"), [name], { env: { ...envOf("one"), AWAY_ASKS: at("none") }, encoding: "utf8" });
+  assert.deepStrictEqual([status, stderr], [0, ""]);
+  await until(() => ![other, ours].some(isThere));
+});
+
 it("takes the options of the real ones", async () => {
   const begin = async () => {
     const child = spawn(at(name), ["300"], { env: envOf("one"), stdio: "ignore" });
     started.push(child.pid!);
-    await until(() => isThere(child.pid!) && fs.readFileSync(`/proc/${child.pid}/comm`, "utf8").trim() === name);
+    await until(() => isReady(child.pid!));
     return { pid: child.pid!, signal: new Promise((resolve) => child.on("exit", (_, signal) => resolve(signal))) };
   };
   for (const [tool, args, signal] of [

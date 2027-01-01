@@ -2,7 +2,12 @@
 # pkill and killall. All agents of a workspace are the same user, so a name such as `node` also fits programs of other agents, of
 # T3 Code and of roamspace. This stops what the thread that asks started, and says what it left alone. Only against mistakes: an
 # agent can use `kill`, or --all.
-name=${0##*/} real=/usr/bin/${0##*/} signal=TERM words=() all='' count='' show='' wait='' next=''
+name=${0##*/} real=/usr/bin/${0##*/}
+# On a machine that lends, there are no other agents.
+[ -d "${AWAY_ASKS:-/run/away}" ] || exec "$real" "$@"
+# The service of the screens ends the browsers of agents with it, also one that runs since before an update.
+[[ $({ tr '\0' ' ' < "/proc/$PPID/cmdline"; } 2> /dev/null) != */bin/screens\ serve* ]] || exec "$real" "$@"
+signal=TERM words=() all='' count='' show='' wait='' next=''
 for word; do
   if [ -n "$next" ]; then signal=$word next=''; continue; fi
   case $word in
@@ -41,11 +46,11 @@ for ((pid = $$; pid > 1; pid = $(parent "$pid" || echo 0))); do own[$pid]=1; don
 whose() {
   local pid=$1 thread unit command
   # The tools of an agent for its screen. Without them, it has to begin anew.
-  [[ $(tr '\0' ' ' < "/proc/$pid/cmdline" 2> /dev/null) != */bin/screens\ * ]] || { echo "roamspace"; return; }
-  thread=$(tr '\0' '\n' < "/proc/$pid/environ" 2> /dev/null | sed -n 's/^T3CODE_THREAD_ID=//p' | head -n 1)
+  [[ $({ tr '\0' ' ' < "/proc/$pid/cmdline"; } 2> /dev/null) != */bin/screens\ * ]] || { echo "roamspace"; return; }
+  thread=$({ tr '\0' '\n' < "/proc/$pid/environ"; } 2> /dev/null | sed -n 's/^T3CODE_THREAD_ID=//p' | head -n 1)
   if [ -n "$thread" ]; then [ "$thread" = "${T3CODE_THREAD_ID:-}" ] || echo "another thread"; return; fi
   for (( ; pid > 0; pid = $(parent "$pid" || echo 0))); do
-    command=$(tr '\0' ' ' < "/proc/$pid/cmdline" 2> /dev/null)
+    command=$({ tr '\0' ' ' < "/proc/$pid/cmdline"; } 2> /dev/null)
     case $command in
       *"/t3 serve --host 127.0.0.1 --port 3773"*) echo "T3 Code"; return ;;
       *"/opt/roamspace/bin/away"*) ;; # of an agent, or its job
