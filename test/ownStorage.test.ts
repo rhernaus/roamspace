@@ -595,7 +595,7 @@ it.live.skipIf(REAL !== undefined)("each copy has its own place, time and worksp
     // One change leaves the other choices as they are, and also counts if the copy fails.
     yield* one.use((it) => it.copy("usb", { every: "never" }));
     yield* one.use((it) => it.copy("nas", { only: null }));
-    assert.deepStrictEqual(yield* about, [["usb", "one", "never", undefined], ["nas", "one", "hour", undefined]]);
+    assert.deepStrictEqual(yield* about, [["nas", "one", "hour", undefined], ["usb", "one", "never", undefined]]);
 
     // While it is being made, a change is kept too.
     const done = yield* Effect.promise(() => acquireLock(path.join(one.home, "copies/nas.json")));
@@ -617,6 +617,15 @@ it.live.skipIf(REAL !== undefined)("each copy has its own place, time and worksp
     assert.deepStrictEqual(Object.keys(yield* one.use((it) => it.ownCopies)), ["nas"]);
     yield* one.use((it) => it.forgetMachine("two"));
     assert.deepStrictEqual(Object.keys(yield* one.use((it) => it.copies)), ["nas"]);
+
+    // Whoever can only write in the storage cannot end a copy, also not by making the list unreadable.
+    const list = Object.fromEntries(Object.entries(yield* one.use((it) => it.copies)).map(([name, state]) => [name, { ...state, by: "two" }]));
+    const { files } = yield* recordsAt(one);
+    yield* files.write("settings/copies.json", bytesOf(JSON.stringify(list)));
+    assert.isNull((yield* one.use((it) => it.copy("nas"))).problem);
+    yield* files.remove("settings/copies.json");
+    yield* one.use((it) => it.copy("nas"));
+    assert.deepStrictEqual(yield* about, [["nas", "one", "hour", undefined]]);
   }),
 );
 

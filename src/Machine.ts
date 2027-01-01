@@ -57,15 +57,13 @@ import {
   isSamePlace,
   makeCopies,
   movedTo,
+  OldCopy,
   openStorage,
-  type OwnCopy,
   placeOf,
   PLACES,
-  readCopy,
   readPlaces,
   sayMoved,
   type To,
-  writeCopy,
   writePlaces,
   wrongWithCopy,
 } from "./copying.ts";
@@ -928,13 +926,13 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
       yield* store(files.machine, Machine, machine);
       const copies = isNew ? Object.entries(yield* ownCopies) : [];
       // A folder that is gone was moved to where this machine keeps the storage. Without that, its disk can just be away.
-      const isNow = ({ to }: OwnCopy) =>
+      const isNow = ({ to }: Copy) =>
         "storage" in to
           ? at(to.storage) === at(storage)
           : own !== undefined && (!NodeFS.existsSync(to.folder) || NodeFS.realpathSync(to.folder) === NodeFS.realpathSync(files.ownStorage));
       const wasCopy = copies.some(([, copy]) => isNow(copy));
       for (const [name, copy] of copies)
-        yield* Effect.ignore(isNow(copy) ? fs.remove(copyFile(name)) : makeCopies(records).set(name, copy.state));
+        yield* Effect.ignore(isNow(copy) ? fs.remove(copyFile(name)) : copiesOn(records).set(name, copy.state));
       // A running service keeps the settings it started with.
       if (
         (yield* succeeds(["systemctl", "--user", "is-active", SERVICE])) &&
@@ -966,6 +964,9 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
   );
   const isSettled = Effect.sync(() => NodeFS.existsSync(files.settled));
   const settingsFor = (records: SharedRecords) => settingsOn(records, ownKey, isSettled);
+  /** Nothing of this was in the storage before it was encrypted. */
+  const copiesOn = (records: SharedRecords) => makeCopies(settingsOn(records, ownKey, Effect.succeed(true)));
+  const copiesOf = (ports: Effect.Success<typeof built>) => copiesOn(Context.get(ports, WorkspaceRecords.WorkspaceRecords));
   const settingsOf = (ports: Effect.Success<typeof built>) => settingsFor(Context.get(ports, WorkspaceRecords.WorkspaceRecords));
   /** Takes over all settings from before 0.32.0, once. */
   const settle = Effect.gen(function* () {
@@ -1054,9 +1055,8 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
     if (gone !== undefined) yield* store(files.peers, Peers, others);
     const ports = yield* built;
     yield* poolOf(ports).change(name, () => undefined);
-    const records = Context.get(ports, WorkspaceRecords.WorkspaceRecords);
-    yield* Effect.ignore(makeCopies(records).forget(name));
-    yield* Effect.ignore(makeMachines(records).set(name, undefined));
+    yield* Effect.ignore(copiesOf(ports).forget(name));
+    yield* Effect.ignore(makeMachines(Context.get(ports, WorkspaceRecords.WorkspaceRecords)).set(name, undefined));
     yield* Effect.ignore(makeNotify(settingsOf(ports)).forget(name));
   });
 
@@ -1317,7 +1317,7 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
     );
 
   const copyFile = (name: string) => path.join(files.copies, `${name}.json`);
-  const keepCopy = (name: string, copy: OwnCopy) => store(copyFile(name), Copy, writeCopy(copy));
+  const keepCopy = (name: string, copy: Copy) => store(copyFile(name), Copy, copy);
   const main = Effect.gen(function* () {
     const [{ storage }, keeps] = [yield* configured, yield* keeper];
     if (keeps === null) return { name: storage.bucket, place: placeOf({ storage }) };
@@ -1329,21 +1329,21 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
     const { machine } = yield* configured;
     const { name } = yield* main;
     yield* aloneIn(files.copy, Effect.gen(function* () {
-      const before = yield* load(files.copy, Copy);
+      const before = yield* load(files.copy, OldCopy);
       if (before === undefined) return;
       const bucket = "storage" in before.to ? before.to.storage.bucket : name;
-      yield* keepCopy(bucket === name ? `copy-${machine.name}` : bucket, readCopy(machine.name, { ...before, state: { ...before.state, by: machine.name } }));
+      const { nightly, ...state } = before.state;
+      yield* keepCopy(bucket === name ? `copy-${machine.name}` : bucket, { to: before.to, state: { ...state, every: nightly ? "night" : "never", by: machine.name } });
       yield* fs.remove(files.copy).pipe(Effect.mapError(failed(`Could not remove ${files.copy}.`)));
     }));
   });
   const ownCopies = Effect.gen(function* () {
     yield* Effect.ignore(takeOverCopy);
     if (!NodeFS.existsSync(files.copies)) return {};
-    const { machine } = yield* configured;
-    const all: Record<string, OwnCopy> = {};
+    const all: Record<string, Copy> = {};
     for (const file of NodeFS.readdirSync(files.copies).filter((one) => one.endsWith(".json")).sort()) {
       const found = yield* load(path.join(files.copies, file), Copy);
-      if (found !== undefined) all[file.slice(0, -".json".length)] = readCopy(machine.name, found);
+      if (found !== undefined) all[file.slice(0, -".json".length)] = found;
     }
     return all;
   });
@@ -1357,7 +1357,7 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
     const last = (yield* ownCopies)[name];
     const to = asked.to ?? last?.to;
     const from = Context.get(yield* built, WorkspaceRecords.WorkspaceRecords);
-    const list = makeCopies(from);
+    const list = copiesOn(from);
     /** This machine knows it too, for when the storage is gone. Meanwhile, someone can have changed or removed it. */
     const tell = (more: Partial<CopyState>) =>
       Effect.gen(function* () {
@@ -1372,10 +1372,10 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
     const work = Effect.gen(function* () {
       const moved = yield* movedTo(from);
       if (moved !== undefined) return yield* new CopyError({ detail: sayMoved(moved) });
-      const all = yield* list.read;
+      // Whoever can write in the storage can make this unreadable. That must not hold up a copy.
+      const all = yield* last !== undefined && asked.to === undefined ? Effect.orElseSucceed(list.read, () => ({}) as Effect.Success<typeof list.read>) : list.read;
       const other = all[name]?.by;
-      // One from before copies had a name.
-      const isOthers = other !== undefined && other !== machine.name && other !== name;
+      const isOthers = other !== undefined && other !== machine.name;
       if (asked.to === undefined && last !== undefined && isOthers) {
         isOwn = false;
         yield* Effect.ignore(fs.remove(copyFile(name)));
@@ -1479,7 +1479,7 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
     );
   });
   const removeCopy = Effect.fn("WorkspaceMachine.removeCopy")(function* (name: string) {
-    const list = makeCopies(Context.get(yield* built, WorkspaceRecords.WorkspaceRecords));
+    const list = copiesOf(yield* built);
     const [all, last, { machine }] = [yield* list.read, (yield* ownCopies)[name], yield* configured];
     const place = last?.state.place ?? (all[name]?.by === machine.name ? all[name].place : undefined);
     if (place === undefined) return yield* noCopy(name, all[name]?.by, all);
@@ -2380,16 +2380,16 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
       Effect.forever,
       Effect.forkDetach,
     );
-    // The others then know the name of one from before 0.33.0.
+    // The others do not know of one from before 0.33.0 yet.
     yield* Effect.gen(function* () {
-      const list = makeCopies(Context.get(ports, WorkspaceRecords.WorkspaceRecords));
+      const list = copiesOf(ports);
       const all = yield* list.read;
       for (const [name, { state }] of Object.entries(yield* ownCopies)) if (all[name] === undefined) yield* list.set(name, state);
     }).pipe(Effect.retry(Schedule.spaced("1 minute")), Effect.ignore, Effect.forkDetach);
 
     // Agents hear it too if a copy is late or fails, also one that another machine makes.
     yield* Effect.gen(function* () {
-      const all = Object.entries(yield* makeCopies(Context.get(ports, WorkspaceRecords.WorkspaceRecords)).read);
+      const all = Object.entries(yield* copiesOf(ports).read);
       const now = yield* Clock.currentTimeMillis;
       const wrong = all.flatMap(([name, state]) => wrongWithCopy(name, state, now) ?? []).join(" ");
       for (const name of yield* workspaces.local) yield* asks.tell(name, "copy", wrong.replaceAll("\n", " "));
@@ -2492,7 +2492,7 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
     const answerOverview = (name: string, reply: (answer: Answer) => Effect.Effect<void>) =>
       Effect.gen(function* () {
         const [all, { workspaces: found, missing }, copies, lending, keeps] = yield* Effect.all(
-          [machines.read, workspaces.all, makeCopies(Context.get(ports, WorkspaceRecords.WorkspaceRecords)).read, lenders, keeper],
+          [machines.read, workspaces.all, copiesOf(ports).read, lenders, keeper],
           { concurrency: "unbounded" },
         );
         if (missing !== null) return yield* new WorkspaceSetupError({ detail: missing });
@@ -2821,7 +2821,7 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
     removeCopy,
     ownCopies: Effect.map(ownCopies, (all) => Object.fromEntries(Object.entries(all).map(([name, { state }]) => [name, state]))),
     main,
-    copies: Effect.flatMap(built, (ports) => makeCopies(Context.get(ports, WorkspaceRecords.WorkspaceRecords)).read),
+    copies: Effect.flatMap(built, (ports) => copiesOf(ports).read),
     hasApiKeys: fs.readFileString(files.login).pipe(
       Effect.map((login) => /^\s*\w+\s*=\s*\S/mu.test(login)),
       Effect.orElseSucceed(() => false),

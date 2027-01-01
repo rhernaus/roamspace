@@ -20,6 +20,7 @@ import * as ProcessRunner from "../src/ProcessRunner.ts";
 import { codeOfImage } from "../src/Records.ts";
 import { RESTIC_VERSION } from "../src/Saves.ts";
 import { passing } from "./clock.ts";
+import { unseal } from "../src/secrets.ts";
 import { bytesOf, inFolder, textIn } from "./storage.ts";
 
 const NOW = Date.parse("2026-12-27T12:00:00Z");
@@ -361,7 +362,7 @@ it.effect(
         const tried = yield* now;
         assert.isAtLeast(tried, start + 10 * 60_000, "not before 3:00");
         assert.include(known().problem ?? "", `${folder} is not there. Is its disk connected?`);
-        yield* until(() => textIn(objects, "p/copies.json")?.includes("is not there") === true);
+        yield* until(() => (unseal("key", textIn(objects, "p/settings/copies.json") ?? "", "settings copies") ?? "").includes("is not there"));
         assert.isFalse(NodeFS.existsSync(folder));
         yield* until(() => heard()?.startsWith(`Copy copy-here: less than a day old. here: ${folder} is not there.`) === true);
         // It is back, and the next hour has the copy.

@@ -7,7 +7,7 @@ import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as TestClock from "effect/testing/TestClock";
 
-import { copyStorage, type Every, GONE, GRACE_DAYS, isDue, makeCopies, OLDER, PLACES } from "../src/copying.ts";
+import { copyStorage, type Every, GONE, GRACE_DAYS, isDue, OLDER, PLACES } from "../src/copying.ts";
 import { bytesOf, type Objects, recordsOn, textIn } from "./storage.ts";
 
 const DEMO = "00000000-0000-4000-8000-00000000000d";
@@ -72,7 +72,7 @@ const mustBeWhole = (objects: Objects, label: string) => {
   }
 };
 const plain = (objects: Objects) =>
-  Object.fromEntries([...objects.keys()].filter((key) => !key.startsWith(OLDER) && ![PLACES, GONE, "copies.json", "machines.json", "update.json"].includes(key)).sort().map((key) => [key, textIn(objects, key)]));
+  Object.fromEntries([...objects.keys()].filter((key) => !key.startsWith(OLDER) && ![PLACES, GONE, "copies.json", "settings/copies.json", "machines.json", "update.json"].includes(key)).sort().map((key) => [key, textIn(objects, key)]));
 const copy = (from: Objects, to: Objects, more: Partial<Parameters<typeof copyStorage>[0]> = {}) =>
   copyStorage({ from: recordsOn(from), to: recordsOn(to), source: SOURCE, ...more });
 const begun = () => {
@@ -108,12 +108,12 @@ it.effect("a copy has all, a second one only what is new, and messages of the mo
     const { from, to, demo } = begun();
     from.set(`saves-${DEMO}/locks/${"a".repeat(64)}`, bytesOf("who works there now"));
     from.set("relay/1/in", bytesOf("a message"));
-    for (const key of ["copies.json", "machines.json", "update.json", "moved.json"]) from.set(key, bytesOf("{}"));
+    for (const key of ["copies.json", "settings/copies.json", "machines.json", "update.json", "moved.json"]) from.set(key, bytesOf("{}"));
     const first = yield* copy(from, to);
     assert.deepStrictEqual([first.workspaces, first.problems, first.added], [2, [], first.size]);
     const { [`saves-${DEMO}/locks/${"a".repeat(64)}`]: _lock, "relay/1/in": _message, "moved.json": _moved, ...all } = plain(from);
     assert.deepStrictEqual(plain(to), all);
-    for (const key of ["copies.json", "machines.json", "update.json"]) assert.isUndefined(to.get(key));
+    for (const key of ["copies.json", "settings/copies.json", "machines.json", "update.json"]) assert.isUndefined(to.get(key));
     assert.deepStrictEqual(JSON.parse(textIn(to, PLACES)!), { from: [SOURCE], copy: { until: first.until } });
     assert.strictEqual((yield* copy(from, to)).added, 0);
     demo.save();
@@ -436,21 +436,20 @@ it("a copy is made each hour, or each night by the clock of the machine, or only
   assert.isTrue(isDue(state("2026-12-28T09:00", "hour"), at("2026-12-28T10:00")));
 });
 
-it.effect("the list of copies is the one of 0.32.0, which has one for each machine, and a name takes its place", () =>
+it.effect("whoever changes the record of a workspace that is left out takes nothing else from the copy", () =>
   Effect.gen(function* () {
-    const objects: Objects = new Map<string, Uint8Array>();
-    const before = { place: "/mnt/disk", nightly: true, until: 5, problem: null };
-    objects.set("copies.json", bytesOf(JSON.stringify({ home: before, office: before })));
-    const list = makeCopies(recordsOn(objects));
-    const state = { place: "/mnt/disk", every: "night" as const, until: 5, problem: null };
-    assert.deepStrictEqual(yield* list.read, { home: { ...state, by: "home" }, office: { ...state, by: "office" } });
-    yield* list.set("nas", { ...state, every: "hour", by: "home", only: ["demo"] });
-    assert.deepStrictEqual(yield* list.read, { office: { ...state, by: "office" }, nas: { ...state, every: "hour", by: "home", only: ["demo"] } });
-    // What that version needs is still there.
-    assert.deepInclude(JSON.parse(textIn(objects, "copies.json")!).nas, before);
-    yield* list.forget("office");
-    assert.deepStrictEqual(Object.keys(yield* list.read), ["nas"]);
-    yield* list.forget("home");
-    assert.deepStrictEqual(yield* list.read, {});
+    const { from, to } = begun();
+    yield* copy(from, to);
+    const site = JSON.parse(textIn(to, "workspaces/site.json")!);
+    const demos = () => [...to.keys()].filter((key) => key.startsWith(`saves-${DEMO}/`)).length;
+    const all = demos();
+    // Both before and after it is in the copy, it can name the saves of another one.
+    for (const objects of [from, to]) objects.set("workspaces/site.json", bytesOf(JSON.stringify({ ...site, workspace: DEMO })));
+    yield* copy(from, to, { only: ["demo"] });
+    yield* week;
+    for (const key of [...from.keys()]) if (key.startsWith(`saves-${DEMO}/`)) from.delete(key);
+    yield* copy(from, to, { only: ["demo"] });
+    assert.deepStrictEqual([demos(), textIn(to, "workspaces/site.json")], [all, undefined]);
+    mustBeWhole(to, "after the week");
   }),
 );

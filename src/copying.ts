@@ -41,65 +41,57 @@ const To = Schema.Union([Schema.Struct({ folder: Schema.NonEmptyString }), Schem
 export type To = typeof To.Type;
 export const EVERY = ["hour", "night", "never"] as const;
 export type Every = (typeof EVERY)[number];
-/** What all machines may know of it. Version 0.32.0 reads and writes this too, without what is optional here. */
-const Stored = Schema.Struct({
+/** What all machines may know of it. */
+const State = Schema.Struct({
   /** For people. */
   place: Schema.NonEmptyString,
-  nightly: Schema.Boolean,
+  every: Schema.Literals(EVERY),
+  /** The machine that makes it. */
+  by: Schema.NonEmptyString,
+  /** Only these workspaces. Without this, all. */
+  only: Schema.optionalKey(Schema.Array(Schema.String)),
   /** It has all work of which the save was done by then. Null before the first one is complete. */
   until: Schema.NullOr(Schema.Finite),
   /** Why there is no newer one. */
   problem: Schema.NullOr(Schema.String),
-  /** Until when it has the work of each workspace. Missing in one from before 0.27.0. */
+  /** Until when it has the work of each workspace. Missing before the first one is complete, or in one from before 0.27.0. */
   saved: Schema.optionalKey(Schema.Record(Schema.String, Schema.Finite)),
-  every: Schema.optionalKey(Schema.Literals(EVERY)),
-  /** The machine that makes it. Without this, the copy has the name of that machine. */
-  by: Schema.optionalKey(Schema.String),
-  /** Only these workspaces. Without this, all. */
-  only: Schema.optionalKey(Schema.Array(Schema.String)),
 });
-export interface CopyState extends Omit<typeof Stored.Type, "nightly" | "every" | "by"> {
-  readonly every: Every;
-  readonly by: string;
-}
-const stateOf = (name: string, { nightly, ...state }: typeof Stored.Type): CopyState => ({ every: nightly ? "night" : "never", by: name, ...state });
-const storedOf = (state: CopyState): typeof Stored.Type => ({ ...state, nightly: state.every !== "never" });
-
+export type CopyState = typeof State.Type;
 /** In the file of a copy, on the machine that makes it. */
-export const Copy = Schema.Struct({ to: To, state: Stored });
-export interface OwnCopy {
-  readonly to: To;
-  readonly state: CopyState;
-}
-export const readCopy = (by: string, { to, state }: typeof Copy.Type): OwnCopy => ({ to, state: stateOf(by, state) });
-export const writeCopy = ({ to, state }: OwnCopy): typeof Copy.Type => ({ to, state: storedOf(state) });
+export const Copy = Schema.Struct({ to: To, state: State });
+export type Copy = typeof Copy.Type;
+/** The only one of 0.32.0 and before. */
+export const OldCopy = Schema.Struct({
+  to: To,
+  state: Schema.Struct({ place: State.fields.place, nightly: Schema.Boolean, until: State.fields.until, problem: State.fields.problem, saved: State.fields.saved }),
+});
 
 export const placeOf = (to: To) => ("folder" in to ? to.folder : `${to.storage.bucket} at ${new URL(to.storage.endpoint).host}`);
 export const isSamePlace = (one: To, other: To) =>
   "folder" in one ? "folder" in other && one.folder === other.folder : "storage" in other && idOf(one.storage) === idOf(other.storage);
 
-/** All copies, by name. */
-export const makeCopies = (records: SharedRecords) => {
+/** All copies, by name. `settings` are encrypted, because a machine makes a copy no more if this says that another one does. */
+export const makeCopies = (settings: SharedRecords) => {
   const shared = makeShared({
-    records,
+    records: settings,
     key: "copies",
     what: "list of copies",
-    schema: Schema.Record(Schema.String, Stored),
+    schema: Schema.Record(Schema.String, State),
     empty: {},
     failed: (detail, _refused, cause) => refuse(detail, cause),
   });
-  const without = (gone: (name: string, state: typeof Stored.Type) => boolean, next: Readonly<Record<string, typeof Stored.Type>> = {}) =>
+  const without = (isGone: (name: string, state: CopyState) => boolean) =>
     shared.change((all) => {
-      const left = Object.entries(all).filter(([name, state]) => !gone(name, state));
-      return Effect.succeed(left.length === Object.keys(all).length && Object.keys(next).length === 0 ? all : { ...Object.fromEntries(left), ...next });
+      const left = Object.entries(all).filter(([name, state]) => !isGone(name, state));
+      return Effect.succeed(left.length === Object.keys(all).length ? all : Object.fromEntries(left));
     });
   return {
-    read: Effect.map(shared.read, (all) => Object.fromEntries(Object.entries(all).map(([name, state]) => [name, stateOf(name, state)]))),
-    /** Also takes out what this machine wrote before copies had a name. */
-    set: (name: string, state: CopyState) => without((one, { by }) => one === name || (one === state.by && by === undefined), { [name]: storedOf(state) }),
+    read: shared.read,
+    set: (name: string, state: CopyState) => shared.change((all) => Effect.succeed({ ...all, [name]: state })),
     remove: (name: string) => without((one) => one === name),
     /** Those that this machine made. */
-    forget: (machine: string) => without((one, { by }) => (by ?? one) === machine),
+    forget: (machine: string) => without((_, { by }) => by === machine),
   };
 };
 
@@ -150,8 +142,8 @@ export const GONE = "gone.json";
  */
 export const GRACE_DAYS = 7;
 const GRACE_MS = GRACE_DAYS * DAY_MS;
-/** `copies.json` is about the copies of the storage, and not of this one. The next two are about what the machines do now. */
-const OWN = new Set([PLACES, GONE, "copies.json", "machines.json", "update.json", `${MOVED}.json`]);
+/** `copies.json` is about the copies of the storage, and not of this one, also where 0.32.0 had it. The next two are about what the machines do now. */
+const OWN = new Set([PLACES, GONE, "settings/copies.json", "copies.json", "machines.json", "update.json", `${MOVED}.json`]);
 /** All names that roamspace and restic give. A server reads `%73` as an `s`, so another name could write over the saves in the copy. */
 const PLAIN = /^(?:[\w-][\w.-]*\/)*(?:[\w-][\w.-]*)?$/u;
 const AT_ONCE = { concurrency: 8 } as const;
@@ -362,25 +354,30 @@ export const copyStorage = Effect.fn("copying.copyStorage")(function* (input: {
     if (done.failure.cause !== undefined) return yield* done.failure;
     problems.push(`${name ?? folder.slice(0, -1)}: ${done.failure.message}`);
   }
-  for (const { name, folder } of listed.filter((one) => !isInCopy(input, one.name))) {
+  // Only by what the copy says itself: a record in the storage can name the saves of another workspace.
+  const inCopy = (name: string) => Effect.map(there(input.to.read(name)), (stored) => stored?.record);
+  for (const { name } of listed.filter((one) => !isInCopy(input, one.name))) {
     const at = `workspaces/${name}.json`;
-    const last = (yield* there(input.to.read(name)))?.record;
-    // Without a record, an earlier try stopped halfway.
-    if ((last === undefined && !gone.has(at)) || !isOver(at)) continue;
+    const last = yield* inCopy(name);
+    if (last === undefined) gone.delete(at);
+    if (last === undefined || !isOver(at)) continue;
     // First, so that it never names a save that is gone.
-    yield* there(to.remove(at));
-    for (const theirs of new Set([...(last === undefined ? [] : [savesPrefix(last.workspace)]), ...(folder === undefined ? [] : [folder])])) {
-      const have = [...(yield* listIn(to, theirs, there)).keys()];
+    yield* there(to.write(at, new TextEncoder().encode(yield* Effect.orDie(encodeRecord({ ...last, state: "deleted", snapshot: null })))));
+    const folder = savesPrefix(last.workspace);
+    const others = (yield* there(to.all("workspaces/"))).flatMap(({ key }) => (key === at ? [] : [key.slice("workspaces/".length, -".json".length)]));
+    if (!(yield* Effect.forEach(others, inCopy, AT_ONCE)).some((one) => one !== undefined && savesPrefix(one.workspace) === folder)) {
+      const have = [...(yield* listIn(to, folder, there)).keys()];
       for (const part of LAST_FIRST) yield* Effect.forEach(have.filter((key) => partOf(key) === part), (key) => there(to.remove(key)), { ...AT_ONCE, discard: true });
-      yield* there(to.remove(`${theirs}config`));
-      for (const key of [...gone.keys()]) if (key.startsWith(theirs)) gone.delete(key);
+      yield* there(to.remove(`${folder}config`));
+      for (const key of [...gone.keys()]) if (key.startsWith(folder)) gone.delete(key);
     }
+    yield* there(to.remove(at));
     gone.delete(at);
   }
   yield* there(to.write(GONE, new TextEncoder().encode(JSON.stringify(Object.fromEntries(gone)))));
   for (const { key } of small.filter(({ key }) => !OWN.has(key))) yield* copySmall(key);
   for (const folder of folders.filter((one) => !isRestic(one) && !APART.has(one)))
-    yield* Effect.forEach((yield* here(from.files.all(folder))).filter(({ key }) => PLAIN.test(key)), ({ key }: StoredFile) => copySmall(key), { ...AT_ONCE, discard: true });
+    yield* Effect.forEach((yield* here(from.files.all(folder))).filter(({ key }) => PLAIN.test(key) && !OWN.has(key)), ({ key }: StoredFile) => copySmall(key), { ...AT_ONCE, discard: true });
   const overdue = (yield* there(to.all(OLDER))).filter(({ key }) => key.slice(OLDER.length) < dayOf(until - GRACE_MS));
   yield* Effect.forEach(overdue, ({ key }) => there(to.remove(key)), { ...AT_ONCE, discard: true });
   yield* mark(until);

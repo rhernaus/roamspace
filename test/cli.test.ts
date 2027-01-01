@@ -97,6 +97,8 @@ afterEach(() => {
 
 /** The list of machines that lend, as only who has the save key can write and read it. */
 const lent = (pool: object, key = "key") => seal(key, JSON.stringify(pool), "lending");
+/** The list of copies, as it is in the bucket. */
+const copiesAs = (all: object) => seal("key", JSON.stringify(all), "settings copies");
 const opened = (text: string, key = "key") => JSON.parse(unseal(key, text, "lending")!);
 const CHOSEN = { workspace: "00000000-0000-4000-8000-00000000000d", image: "own:1" };
 const RECORD = {
@@ -483,11 +485,11 @@ it.live("status says that all saves are only on one machine, as long as its stor
     put("home/workspaces/demo/problem.json", JSON.stringify({ detail: "No room." }));
     assert.include(yield* status(), `\n${only}✗ Not all is well. Look above at: demo, the copies.\n`);
     NodeFS.rmSync(at("home/workspaces/demo/problem.json"));
-    objects.set("/b/p/copies.json", JSON.stringify({ "home-pc": { place: "/mnt/disk", nightly: true, until: Date.now(), problem: null } }));
+    objects.set("/b/p/settings/copies.json", copiesAs({ usb: { place: "/mnt/disk", every: "night", by: "home-pc", until: Date.now(), problem: null } }));
     saying(objects, { "my-server": {} });
-    assert.match(yield* status(), /^Copy home-pc: all until .*\n✓ All is well/mu);
+    assert.match(yield* status(), /^Copy usb: all until .*\n✓ All is well/mu);
     // Nothing is saved yet, so nothing can be lost.
-    objects.delete("/b/p/copies.json");
+    objects.delete("/b/p/settings/copies.json");
     objects.set("/b/p/workspaces/demo.json", JSON.stringify({ ...RECORD, snapshot: null, savedAt: null }));
     assert.notInclude(yield* status(), "Copies:");
     assert.notInclude(yield* run(["status"]), "Copies:");
@@ -1429,15 +1431,17 @@ it.live("a copy says what it has and how to use it, and status says how it is, a
     assert.match(yield* storage(), /\nCopy nas: demo until \d.*, each hour, by home-pc in second at s3\.example\.com$/u);
     assert.match(yield* storage("copy", "nas", "--every", "night", "--only", "all"), /\nFrom now on: all, each night\.$/u);
 
-    const known = JSON.parse(objects.get("/b/p/copies.json")!).nas;
+    const known = JSON.parse(unseal("key", objects.get("/b/p/settings/copies.json")!, "settings copies")!).nas;
     // Each workspace says until when the copies have its work. An older roamspace does not write that down.
     const withCopies = (all: Record<string, object>) => {
-      objects.set("/b/p/copies.json", JSON.stringify(Object.fromEntries(Object.entries(all).map(([name, more]) => [name, { ...known, saved: undefined, ...more }]))));
+      objects.set("/b/p/settings/copies.json", copiesAs(Object.fromEntries(Object.entries(all).map(([name, more]) => [name, { ...known, saved: undefined, ...more }]))));
       return status();
     };
     const late = Date.parse("2026-12-31T02:56:00Z");
     assert.match(yield* withCopies({ nas: { saved: { demo: late } }, usb: { saved: {} }, old: {}, shop: { saved: {}, only: ["shop"] } }), /^demo: here .*\n {2}last save: .*\n {2}copies: nas until 31 Dec 2026, .*, not in usb yet$/mu);
     assert.match(yield* withCopies({ shop: { saved: {}, only: ["shop"] } }), /^ {2}copies: none$/mu);
+    // Left out since less than a week.
+    assert.match(yield* withCopies({ shop: { saved: { demo: late }, only: ["shop"] } }), /^ {2}copies: shop until 31 Dec 2026, /mu);
     assert.notInclude(yield* withCopies({ old: {} }), "  copies:");
     const day = 24 * 3_600_000;
     const shows = (more: object) => Effect.map(withCopies({ nas: more }), (text) => text.split("\n").find((line) => line.startsWith("Copy nas"))!);
@@ -1447,7 +1451,7 @@ it.live("a copy says what it has and how to use it, and status says how it is, a
     assert.strictEqual(yield* shows({ until: null, problem: "No." }), "Copy nas: not complete yet. home-pc: No.");
     assert.strictEqual(yield* shows({ until: Date.now() - 1.5 * day, every: "hour" }), "Copy nas: 1 day old. home-pc: It made no newer one. Is that machine on?");
     // Whoever makes one by hand decides when.
-    assert.match(yield* shows({ until: Date.now() - 9 * day, every: "never", nightly: false }), /^Copy nas: all until .*, only when you ask, /u);
+    assert.match(yield* shows({ until: Date.now() - 9 * day, every: "never" }), /^Copy nas: all until .*, only when you ask, /u);
 
     const silent = yield* run(["status"]);
     assert.match(silent, /\nThe copy nas has all until \d.*\. It is in second at s3\.example\.com\.\nIs the storage gone\? This says how to use a copy:\n {2}https:.*what-broke\.md#the-storage-is-lost$/u);

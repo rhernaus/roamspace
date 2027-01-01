@@ -1056,7 +1056,7 @@ const listCommand = Command.make("list", {
         // Those from an older roamspace do not say it.
         const inCopies = copies?._tag === "Success" ? Object.entries(copies.success).filter(([, { saved }]) => saved !== undefined) : [];
         const copiesOf = (workspace: string) => {
-          const its = inCopies.filter(([, state]) => isInCopy(state, workspace));
+          const its = inCopies.filter(([, state]) => isInCopy(state, workspace) || state.saved?.[workspace] !== undefined);
           return its.map(([copy, { saved }]) => (saved![workspace] === undefined ? `not in ${copy} yet` : `${copy} until ${clockTime(saved![workspace]!)}`)).join(", ") || "none";
         };
         const lenders = rest === undefined ? [] : yield* Fiber.join(rest.lenders);
@@ -2300,8 +2300,10 @@ const machineRemoveCommand = Command.make("remove", {
         yield* machine.forgetMachine(name);
         yield* Console.log(`✓ ${isBucket ? "This machine has the new key" : "The storage has new keys"}, and ${name} is removed.`);
         const { left } = yield* tellOthers(machine, rest, { has: `has ${theirs}`, needs: `still needs ${theirs}`, byHand }, name);
-        for (const [copy, { place }] of made)
-          yield* Console.log(`Nobody makes the copy ${copy} in ${place} now. To let another machine do that, run there: roamspace storage add ${copy}, with that place.`);
+        for (const [copy, { place, every, only }] of made)
+          yield* Console.log(
+            `Nobody makes the copy ${copy} in ${place} now. To let another machine do that, run there:\n  roamspace storage add ${copy} ${place.startsWith("/") ? "--to <folder>" : "--storage <file>"} --every ${every}${(only ?? []).map((one) => ` --only ${one}`).join("")}`,
+          );
         for (const one of has)
           yield* Console.log(`Continue ${one} from its last save: roamspace start ${one} --${CONTINUE_FLAG}`);
         yield* Console.log(
