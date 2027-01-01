@@ -151,7 +151,7 @@ it.live("signs in with a passkey only for its website, and after the user's yes 
     yield* secrets.add({ ...login!, name: "shop-work", ask: true });
     assert.include((yield* passkey("get")).text, "There is more than one passkey for this website.");
     // The password stays, for a page without a button for it.
-    assert.include((yield* ask({ ask: "sign-in", screen: 3, secret: "shop" })).text, "Is there no such button? Run: workspace-sign-in --no-passkey");
+    assert.include((yield* ask({ ask: "sign-in", screen: 3, secret: "shop" })).text, "Is there no such button, or does the page want the password first? Run: workspace-sign-in --no-passkey");
     assert.isTrue(browser.asked.every(({ op }) => op === "look"));
     assert.include((yield* ask({ ask: "sign-in", screen: 3, secret: "shop", noPasskey: true })).text, "Filled in the user name and the password of shop");
 
@@ -162,6 +162,12 @@ it.live("signs in with a passkey only for its website, and after the user's yes 
     assert.isDefined((yield* passkey("get")).passkey);
     yield* secrets.remove("shop");
     assert.isDefined((yield* passkey("get")).passkey);
+    // `--ask` also counts for a login that was there.
+    yield* secrets.change("shop-work", (one) => ({ ...one, ask: false }) as Login);
+    const again = () => ask({ ask: "secret-passkey", secret: "shop-work", screen: 3, thread: "t1", approve: true });
+    approve((yield* again()).text!);
+    assert.strictEqual((yield* again()).state, "done");
+    assert.isTrue(((yield* secrets.list) as Login[])[0]!.ask);
   }),
 );
 

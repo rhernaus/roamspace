@@ -32,7 +32,7 @@ const BUSY = 15;
 const env = {
   ...process.env, XDG_RUNTIME_DIR: RUN, PATH: `${file("bin")}:${process.env.PATH}`, BASH_ENV: file("bash-env"),
   SCREENS_DIR: file("run"), SCREENS_CACHE: file("cache"), SCREENS_BROWSER: file("browser"), SCREENS_FIRST: `${FIRST}`,
-  SCREENS_BUSY: `${BUSY}`, SCREENS_SHARE: file("share"), AWAY_ASKS: file("asks"),
+  SCREENS_BUSY: `${BUSY}`, SCREENS_SHARE: file("share"),
 } as Record<string, string | undefined>;
 for (const name of ["DISPLAY", "ROAMSPACE_DISPLAY", "ROAMSPACE_SESSION", "ROAMSPACE_SESSIONS", "CLAUDE_CODE_SESSION_ID", "CODEX_THREAD_ID", "OPENCODE_SESSION_ID", "XDG_DATA_DIRS"]) delete env[name];
 
@@ -503,7 +503,7 @@ describe.skipIf(!able)("a screen whose agent is away", { timeout: 300_000 }, () 
     try {
       const one = agent("passkey");
       const screen = Number((await one.display()).slice(2));
-      await one.use("launch", { command: `google-chrome --ozone-platform=x11 ${site.flags} ${site.url}` });
+      await one.use("launch", { command: `AWAY_ASKS=${file("asks")} google-chrome --ozone-platform=x11 ${site.flags} ${site.url}` });
       await one.sees("Ready");
       const press = async (button: "add" | "use", then: string) => {
         const [x, y, width, height] = await one.place(" - Google Chrome");

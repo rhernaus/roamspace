@@ -891,7 +891,8 @@ and sends it. Does the next page want a code? It makes that too.
 | **Google, and your main mail** | Do not save those: with your mail, someone can reset all other passwords. Sign in once on the screen |
 
 **Does the website have passkeys? Then that is better than a password.** Ask an agent that is signed in there: "Add a passkey for yourself." You approve it on
-a card, and the website then has a passkey for agents beside your own. They sign in with it without a password, and on most websites without a code. Its key
+a card, and the website then has a passkey for agents beside your own. They sign in with it, on most websites without a password or a code. Some, such as AWS, want it after the
+password, in place of the code. Its key
 stays on your machines, so nobody in the workspace can take it. To end it, delete that passkey at the website, and run `roamspace secret remove shop`. The
 passkeys on your own phone and computer cannot be used: those do not leave there.
 

@@ -90,11 +90,12 @@ const signIn = Effect.fn("signIns.signIn")(function* (ports: SignInPorts, name: 
       ports.approved.set(JSON.stringify([name, null, login.name]), now + APPROVED_MS);
     }
   }
+  // Also with the password: some websites ask for the passkey after it.
+  ports.chosen.set(name, { secret: login.name, until: now + APPROVED_MS });
   if (isPasskey) {
-    ports.chosen.set(name, { secret: login.name, until: now + APPROVED_MS });
     return {
       state: "done",
-      text: `${login.name} has a passkey for ${login.passkey!.rp}, and it is ready. Press the button on the page to sign in with a passkey, within five minutes. Nobody has to confirm it. ${login.password === undefined ? "This login has no password." : "Is there no such button? Run: workspace-sign-in --no-passkey"}`,
+      text: `${login.name} has a passkey for ${login.passkey!.rp}, and it is ready. Press the button on the page to sign in with a passkey, within five minutes. Nobody has to confirm it. ${login.password === undefined ? "This login has no password." : "Is there no such button, or does the page want the password first? Run: workspace-sign-in --no-passkey"}`,
     } satisfies Answer;
   }
   const values = {
@@ -130,9 +131,10 @@ const allowPasskey = Effect.fn("signIns.allowPasskey")(function* (ports: SignInP
   const chat = ports.approvals.waits(name, thread) ? yield* ports.chat(name, thread) : [];
   const approval = ports.approvals.ask({ workspace: name, thread, what: `a new passkey for ${sites.join(", ")} as ${secret}`, short: secret }, now);
   if (!isApproved(chat, approval))
-    return refused(`With a passkey, agents in this workspace can sign in to ${sites.join(", ")} without a password, until the user removes it. ${howToAsk(approval, "Say that")}`);
+    return refused(`With a passkey, agents in this workspace can sign in to ${sites.join(", ")}, on most websites without a password, until the user removes it. ${howToAsk(approval, "Say that")}`);
   const secrets = yield* ports.secrets;
   if (known === undefined) yield* secrets.add({ kind: "login", name: secret, sites, user: "", ask: question.approve === true, for: [{ name, workspace }] });
+  else if (question.approve === true) yield* secrets.change(secret, (one) => (isLogin(one) ? { ...one, ask: true } : one));
   // This also brings the extension, if this is the first time.
   const page = yield* Effect.flatMap(ports.fill(name, screen, JSON.stringify({ op: "look" })), Schema.decodeEffect(Look));
   if ("error" in page) return refused(page.error);

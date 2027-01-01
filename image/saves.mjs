@@ -55,9 +55,10 @@ password, and nobody can read it back. Run it again if the next page asks for mo
   --ask             the user approves each sign-in, on a card. Use it if they want that
   --change <name>   saves another password, user name or secret for codes, from a card like that
   --passkey <name>  lets a website make a passkey for this login. The user approves that on a card, and this says how. Then press the button
-                    to add a passkey in the settings of the account. From then on, no password or code is needed. For a login that is
-                    not there yet, name the website too. Suggest this if the website has passkeys: nobody can take one from here
-  --no-passkey      signs in with the password, if a page has no button for a passkey
+                    to add a passkey in the settings of the account. From then on, most websites need no password or code. Some want it
+                    after the password, such as AWS: then first use --no-passkey. For a login that is not there yet, name the website
+                    too. Suggest this if the website has passkeys: nobody can take one from here
+  --no-passkey      fills in the password, if a page has no button for a passkey or wants the password first
 
 The user can let other workspaces use a login, and remove it, on a machine: \`roamspace secret\`. Keys for commands: \`workspace-secret --help\``
   : isSecret
