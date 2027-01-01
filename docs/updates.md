@@ -136,6 +136,23 @@ Only the newest versions are here. [The page of each release](https://github.com
 
 <a id="to-0210"></a><a id="to-0200"></a><a id="to-0190"></a><a id="to-0180"></a>**From before 0.25.0?** Read [the notes for older versions](older-versions.md) too.
 
+### 0.30.0
+
+**You have to do**
+
+- Nothing, if your workspaces restarted for 0.28.0. One that still waits for that gets what is new after it: `roamspace status` shows that.
+- **Do you have an open relay session?** It goes on, with one command at a time. Start a new one with `roamspace relay` to run more at once.
+- **Update all your machines before you use `--local`,** because an older version drops that setting.
+
+**New**
+
+- **[The relay runs up to 4 commands at the same time](guide.md#run-commands-where-only-you-can-log-in),** from one thread or several. A long command, or a question that
+  waits for you, no longer holds up the rest. You still get one question at a time, and the bar at the top says what runs in the meantime. Two threads can now
+  change the same thing at the same moment, as in two terminals.
+- **Ctrl-C in the relay ends the command that you chose in the list,** if more than one runs. `q` does not end the session while something runs or has output for you.
+- **[A folder for large files](guide.md#large-files-that-stay-on-one-machine),** such as video or simulation data: `roamspace start demo --local ~/demo-local` puts it at `/state/local`, and restarts the workspace for
+  that. The folder stays after a restart, and is in no save. It does not move along: another machine has a folder of its own there.
+
 ### 0.29.0
 
 **You have to do**
@@ -154,24 +171,3 @@ Only the newest versions are here. [The page of each release](https://github.com
   public pages. Were you signed in to a website in T3 Code's browser only? Then sign in once more, on an agent's screen.
 - **Once an agent ran `workspace-sign-in`, Chrome in that workspace can say that it is managed by your organization.** That is roamspace. Chrome then no longer offers to keep
   passwords itself, because every program in the workspace could read those.
-
-### 0.28.0
-
-**You have to do**
-
-- **Let each workspace restart one last time:** `roamspace update --all --restart` does that, each one as soon as no agent in it is busy. Until then, a workspace
-  keeps all of its older version. After that, most updates need no restart anymore.
-- **Do you use `workspace-restart` for more than T3 Code,** such as after a change in `/state/startup.sh`? Then add `--all`. Without that, it now only
-  restarts T3 Code.
-
-**New**
-
-- **[An update goes into the workspaces that run](#roamspace-itself),** within a minute, and nothing in them stops. A workspace only restarts if a version cannot
-  work without that, which is rare.
-- **[T3 Code restarts alone](#what-restarts),** for another version of it, for a setting that it only reads at its start, or if it crashed. It is away for some
-  seconds. Your services, jobs of `systemd-run`, Docker, screens, Tailscale, the relay and `/tmp` go on.
-- **`roamspace start demo --t3 <version>` has `--wait`,** and then does it as soon as no agent is busy.
-- **[Hear on your phone that an agent waits](guide.md#hear-on-your-phone-that-an-agent-waits),** also if your workspace is only on Tailscale. The guide says how.
-- **A new image is made in the background** after an update, so a start after a reboot does not wait for it. That takes some minutes of the CPUs, and about 1.5 GB more
-  on the disk until the workspaces have restarted.
-- **If the disk is almost full, what is old in all of `/tmp` goes,** and not only in `/tmp/cache`.
