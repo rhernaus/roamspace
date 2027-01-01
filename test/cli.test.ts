@@ -97,6 +97,8 @@ afterEach(() => {
 
 /** The list of machines that lend, as only who has the save key can write and read it. */
 const lent = (pool: object, key = "key") => seal(key, JSON.stringify(pool), "lending");
+/** The list of copies, as it is in the bucket. */
+const copiesAs = (all: object) => seal("key", JSON.stringify(all), "settings copies");
 const opened = (text: string, key = "key") => JSON.parse(unseal(key, text, "lending")!);
 const CHOSEN = { workspace: "00000000-0000-4000-8000-00000000000d", image: "own:1" };
 const RECORD = {
@@ -470,27 +472,27 @@ it.live("notify sends a first message before it keeps an address, and status say
   }),
 );
 
-it.live("status says that all saves are only on one machine, as long as its storage has no second copy", () =>
+it.live("status says that all saves are only on one machine, as long as its storage has no copy", () =>
   Effect.gen(function* () {
     program("bin/podman", `case "$*" in ps*) printf 'roamspace-c\\trunning\\n' ;; esac`);
     put("home/storage.json", JSON.stringify({ ...JSON.parse(NodeFS.readFileSync(at("home/storage.json"), "utf8")), endpoint: "https://my-server.example.ts.net:8443", own: true }));
     const objects = new Map([["/b/p/workspaces/demo.json", JSON.stringify(RECORD)]]);
     const status = () => run(["status"], { bucket: bucketOf(objects) });
-    const only = "Second copy: none, so all saves are only on my-server. If its disk breaks, they are gone. Make a copy on another disk, or better on another machine:\n  roamspace storage copy --to <folder> --nightly\n";
+    const only = "Copies: none, so all saves are only on my-server. If its disk breaks, they are gone. Make a copy on another disk, or better on another machine:\n  roamspace storage add <name> --to <folder>\n";
     const alone = yield* status();
-    assert.include(alone, `\n${only}✗ Not all is well. Look above at: the second copy.\n`);
+    assert.include(alone, `\n${only}✗ Not all is well. Look above at: the copies.\n`);
     assert.notInclude(alone, "All is well");
     put("home/workspaces/demo/problem.json", JSON.stringify({ detail: "No room." }));
-    assert.include(yield* status(), `\n${only}✗ Not all is well. Look above at: demo, the second copy.\n`);
+    assert.include(yield* status(), `\n${only}✗ Not all is well. Look above at: demo, the copies.\n`);
     NodeFS.rmSync(at("home/workspaces/demo/problem.json"));
-    objects.set("/b/p/copies.json", JSON.stringify({ "home-pc": { place: "/mnt/disk", nightly: true, until: Date.now(), problem: null } }));
+    objects.set("/b/p/settings/copies.json", copiesAs({ usb: { place: "/mnt/disk", every: "night", by: "home-pc", until: Date.now(), problem: null } }));
     saying(objects, { "my-server": {} });
-    assert.match(yield* status(), /^Second copy: until .*\n✓ All is well/mu);
+    assert.match(yield* status(), /^Copy usb: all until .*\n✓ All is well/mu);
     // Nothing is saved yet, so nothing can be lost.
-    objects.delete("/b/p/copies.json");
+    objects.delete("/b/p/settings/copies.json");
     objects.set("/b/p/workspaces/demo.json", JSON.stringify({ ...RECORD, snapshot: null, savedAt: null }));
-    assert.notInclude(yield* status(), "Second copy");
-    assert.notInclude(yield* run(["status"]), "Second copy");
+    assert.notInclude(yield* status(), "Copies:");
+    assert.notInclude(yield* run(["status"]), "Copies:");
   }),
 );
 
@@ -1394,7 +1396,7 @@ it.live("save, restart and burst run on the machine that has the workspace", () 
   }),
 );
 
-it.live("a second copy says what it has and how to use it, and status says how it is, also without the storage", () =>
+it.live("a copy says what it has and how to use it, and status says how it is, also without the storage", () =>
   Effect.gen(function* () {
     services();
     const objects = machines("/b/p");
@@ -1402,51 +1404,59 @@ it.live("a second copy says what it has and how to use it, and status says how i
     objects.set("/b/p/workspaces/demo.json", JSON.stringify({ ...RECORD, machine: "home-pc", snapshot: null }));
     for (const name of ["lab", "archive"]) objects.delete(`/b/p/workspaces/${name}.json`);
     const bucket = bucketOf(objects);
-    const copy = (...args: string[]) => run(["storage", "copy", ...args], { bucket });
+    const storage = (...args: string[]) => run(["storage", ...args], { bucket });
     const status = () => run(["status"], { bucket });
-    assert.notInclude(yield* status(), "copy");
-    assert.include(yield* copy(), "refused: Say where, with --to <folder> or --storage <file>.");
-    assert.include(yield* copy("--to", at("a"), "--storage", at("b")), "refused: Use --to or --storage, not both.");
-    assert.include(yield* copy("--off", "--nightly"), "refused: Use --off alone.");
-    assert.strictEqual(yield* copy("--off"), "This machine makes no second copy.");
+    assert.notInclude(yield* status(), "cop");
+    assert.match(yield* storage(), /^Storage b: in b at s3\.example\.com, with .*\nNo copies\. To make one: roamspace storage add <name> --to <folder>$/u);
+    assert.include(yield* storage("add", "nas"), "refused: Say where, with --to <folder> or --storage <file>.");
+    assert.include(yield* storage("add", "nas", "--to", at("a"), "--storage", at("b")), "refused: Say where");
+    assert.include(yield* storage("add", "../nas", "--to", at("a")), "refused: ../nas is not a name for a copy.");
     put("storage.json", NodeFS.readFileSync(at("home/storage.json"), "utf8"));
-    assert.include(yield* copy("--storage", at("storage.json")), "refused: b at s3.example.com is the storage itself.");
+    assert.include(yield* storage("add", "b", "--storage", at("storage.json")), "refused: b is the storage itself.");
+    assert.include(yield* storage("add", "nas", "--storage", at("storage.json")), "refused: b at s3.example.com is the storage itself.");
+    assert.include(yield* storage("copy", "nas"), "refused: There is no copy named nas. You have none.");
+    assert.include(yield* storage("remove", "nas"), "refused: There is no copy named nas.");
+    assert.include(yield* storage("remove", "b"), "refused: b is the storage itself, so it has to stay.");
 
     put("second.json", JSON.stringify({ ...JSON.parse(NodeFS.readFileSync(at("home/storage.json"), "utf8")), bucket: "second" }));
-    const made = yield* copy("--storage", at("second.json"), "--nightly");
-    assert.match(made, /^Copying the storage…\n✓ second at s3\.example\.com has all saves of your workspace, until \d.*: 0 bytes, of which 0 bytes is new\.\nThis machine does it every night now\. End that with: roamspace storage copy --off\nYou need the save key/mu);
+    const made = yield* storage("add", "nas", "--storage", at("second.json"));
+    assert.match(made, /^Copying the storage…\n✓ second at s3\.example\.com has all saves of 1 workspace, until \d.*: 0 bytes, of which 0 bytes is new\.\nThis machine makes it each night now\. To change that: roamspace storage copy nas --every <hour\|night\|never>\nYou need the save key/mu);
     assert.isTrue(ran().some((line) => /enable --now roamspace\.service/u.test(line)), "the service has to run for that");
-    // To the same place again, without a word about how it works.
-    assert.strictEqual((yield* copy()).split("\n").length, 2);
+    // The same again, without a word about how it works.
+    assert.strictEqual((yield* storage("copy", "nas")).split("\n").length, 2);
     saying(objects, { "my-server": {}, "office-pc": {} });
-    assert.match(yield* status(), /^Second copy: until \d.*, on home-pc in second at s3\.example\.com\n✓ All is well/mu);
+    assert.match(yield* status(), /^Copy nas: all until \d.*, each night, by home-pc in second at s3\.example\.com\n✓ All is well/mu);
+    assert.include(yield* storage("copy", "nas", "--only", "dmeo"), "refused: There is no workspace named dmeo. You have: demo.");
+    assert.match(yield* storage("copy", "nas", "--every", "hour", "--only", "demo"), /\nFrom now on: demo, each hour\.$/u);
+    assert.match(yield* storage(), /\nCopy nas: demo until \d.*, each hour, by home-pc in second at s3\.example\.com$/u);
+    assert.match(yield* storage("copy", "nas", "--every", "night", "--only", "all"), /\nFrom now on: all, each night\.$/u);
 
-    const known = JSON.parse(objects.get("/b/p/copies.json")!);
-    // Each workspace says until when the newest copy has its work. An older roamspace does not write that down.
-    const withSaved = (...all: ReadonlyArray<object | undefined>) => {
-      objects.set("/b/p/copies.json", JSON.stringify(Object.fromEntries(all.map((saved, index) => [`pc-${index}`, { ...known["home-pc"], saved }]))));
+    const known = JSON.parse(unseal("key", objects.get("/b/p/settings/copies.json")!, "settings copies")!).nas;
+    // Each workspace says until when the copies have its work. An older roamspace does not write that down.
+    const withCopies = (all: Record<string, object>) => {
+      objects.set("/b/p/settings/copies.json", copiesAs(Object.fromEntries(Object.entries(all).map(([name, more]) => [name, { ...known, saved: undefined, ...more }]))));
       return status();
     };
-    const [early, late] = ["2026-12-30T02:56:00Z", "2026-12-31T02:56:00Z"].map((one) => Date.parse(one));
-    assert.match(yield* withSaved({ demo: early }, { demo: late }, undefined), /^demo: here .*\n {2}last save: .*\n {2}second copy: work until 31 Dec 2026, /mu);
-    assert.match(yield* withSaved({ lab: late }), /^ {2}second copy: not in it yet$/mu);
-    assert.notInclude(yield* withSaved(undefined), "  second copy:");
+    const late = Date.parse("2026-12-31T02:56:00Z");
+    assert.match(yield* withCopies({ nas: { saved: { demo: late } }, usb: { saved: {} }, old: {}, shop: { saved: {}, only: ["shop"] } }), /^demo: here .*\n {2}last save: .*\n {2}copies: nas until 31 Dec 2026, .*, not in usb yet$/mu);
+    assert.match(yield* withCopies({ shop: { saved: {}, only: ["shop"] } }), /^ {2}copies: none$/mu);
+    // Left out since less than a week.
+    assert.match(yield* withCopies({ shop: { saved: { demo: late }, only: ["shop"] } }), /^ {2}copies: shop until 31 Dec 2026, /mu);
+    assert.notInclude(yield* withCopies({ old: {} }), "  copies:");
     const day = 24 * 3_600_000;
-    const shows = (more: object) => {
-      objects.set("/b/p/copies.json", JSON.stringify({ "home-pc": { ...known["home-pc"], ...more } }));
-      return Effect.map(status(), (text) => text.split("\n").find((line) => line.startsWith("Second copy"))!);
-    };
-    assert.strictEqual(yield* shows({ until: Date.now() - 5.5 * day, problem: "/mnt/disk is not there. Is its disk connected?" }), "Second copy: 5 days old. home-pc: /mnt/disk is not there. Is its disk connected?");
-    assert.strictEqual(yield* shows({ until: Date.now() - 2.5 * day }), "Second copy: 2 days old. home-pc: It made no newer one. Is that machine on?");
-    assert.include(yield* status(), "✗ Not all is well. Look above at: the second copy.");
-    assert.strictEqual(yield* shows({ until: null, problem: "No." }), "Second copy: not complete yet. home-pc: No.");
+    const shows = (more: object) => Effect.map(withCopies({ nas: more }), (text) => text.split("\n").find((line) => line.startsWith("Copy nas"))!);
+    assert.strictEqual(yield* shows({ until: Date.now() - 5.5 * day, problem: "/mnt/disk is not there. Is its disk connected?" }), "Copy nas: 5 days old. home-pc: /mnt/disk is not there. Is its disk connected?");
+    assert.strictEqual(yield* shows({ until: Date.now() - 2.5 * day }), "Copy nas: 2 days old. home-pc: It made no newer one. Is that machine on?");
+    assert.include(yield* status(), "✗ Not all is well. Look above at: the copy nas.");
+    assert.strictEqual(yield* shows({ until: null, problem: "No." }), "Copy nas: not complete yet. home-pc: No.");
+    assert.strictEqual(yield* shows({ until: Date.now() - 1.5 * day, every: "hour" }), "Copy nas: 1 day old. home-pc: It made no newer one. Is that machine on?");
     // Whoever makes one by hand decides when.
-    assert.match(yield* shows({ until: Date.now() - 9 * day, nightly: false }), /^Second copy: until /u);
+    assert.match(yield* shows({ until: Date.now() - 9 * day, every: "never" }), /^Copy nas: all until .*, only when you ask, /u);
 
     const silent = yield* run(["status"]);
-    assert.match(silent, /\nThe second copy has all until \d.*\. It is in second at s3\.example\.com\. Is the storage gone\? This says how to use the copy:\n {2}https:.*what-broke\.md#the-storage-is-lost$/u);
-    assert.strictEqual(yield* copy("--off"), "✓ This machine makes no second copy anymore. The files stay in second at s3.example.com.");
-    assert.notInclude(yield* status(), "copy");
+    assert.match(silent, /\nThe copy nas has all until \d.*\. It is in second at s3\.example\.com\.\nIs the storage gone\? This says how to use a copy:\n {2}https:.*what-broke\.md#the-storage-is-lost$/u);
+    assert.strictEqual(yield* storage("remove", "nas"), "✓ This machine does not make the copy nas anymore. Its files stay in second at s3.example.com.");
+    assert.notInclude(yield* status(), "cop");
     assert.include(yield* run(["status"]), "Run `roamspace status` on the machine that makes that.");
   }),
 );

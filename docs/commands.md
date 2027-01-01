@@ -31,7 +31,10 @@ You run `roamspace` on a machine itself. Only `roamspace status` and `roamspace 
 | `roamspace machine list` | [Shows your machines](guide.md#check-your-machines) and what they can do | Any |
 | `roamspace machine lend` | [Lets your other machines use this one](guide.md#lend-your-own-machines) | The one that lends |
 | `roamspace machine remove my-server` | [Takes its access to your saves away](what-broke.md#a-machine-is-stolen-or-sold) | The one that keeps the storage. With an S3 bucket, any |
-| `roamspace storage copy --to <folder>` | [Makes a second copy](guide.md#a-second-copy) of the storage, also every night | The one that has the disk for it |
+| `roamspace storage` | [Shows where your saves are](guide.md#a-second-copy), and all copies | Any |
+| `roamspace storage add nas --to <folder>` | [Keeps a copy](guide.md#a-second-copy) at one more place, each night | The one that has to make it, such as the one with the disk |
+| `roamspace storage copy nas` | [Makes it now](guide.md#a-second-copy), or changes what is in it and when | The one that makes it |
+| `roamspace storage remove nas` | [Ends it](guide.md#a-second-copy), and leaves the files | The one that makes it |
 | `roamspace storage move --here` | [Moves the storage](guide.md#move-the-storage), once | The one that will keep it. To an S3 bucket, any |
 | `roamspace secret add shop --site shop.example --for demo` | [Saves a login](guide.md#let-agents-sign-in-for-you), so that agents sign in without you, or [a key](guide.md#give-agents-a-key-for-one-command) for their commands | Any, once for all of them |
 | `roamspace secret list` | [Shows what is saved](guide.md#let-agents-sign-in-for-you), without passwords and keys | Any |

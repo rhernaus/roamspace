@@ -18,6 +18,7 @@ import * as Layer from "effect/Layer";
 import { HttpClient, HttpClientError, HttpClientResponse } from "effect/http";
 
 import { closeStorage } from "../src/copying.ts";
+import { acquireLock } from "../src/lock.ts";
 import * as WorkspaceMachine from "../src/Machine.ts";
 import { isOnInternet, readServe } from "../src/ownStorage.ts";
 import * as ProcessRunner from "../src/ProcessRunner.ts";
@@ -526,20 +527,20 @@ it.live("a second copy in a folder is made with a key of its own, and gets only 
     yield* one.setup(null);
     yield* makeWorkspace(one, "demo");
     const to = { folder: path.join(folder, "disk", "roamspace") };
-    const copy = (nightly = false) => one.use((it) => it.copy(to, nightly));
+    const copy = (every?: "hour" | "night") => one.use((it) => it.copy("usb", { to, ...(every === undefined ? {} : { every }) }));
     assert.include((yield* Effect.flip(copy())).message, `There is no folder ${path.join(folder, "disk")}. Is its disk connected?`);
     fs.mkdirSync(path.join(folder, "disk"));
     fs.writeFileSync(path.join(folder, "disk", "photo"), "");
-    assert.include((yield* Effect.flip(one.use((it) => it.copy({ folder: path.join(folder, "disk") }, false)))).message, "has other files. Name a new folder in it.");
+    assert.include((yield* Effect.flip(one.use((it) => it.copy("second", { to: { folder: path.join(folder, "disk") }, every: "never" })))).message, "has other files. Name a new folder in it.");
     const link = path.join(folder, "link");
     fs.symlinkSync(path.join(one.home, "storage"), link);
     const keys = one.read("storage/keys.json");
-    assert.include((yield* Effect.flip(one.use((it) => it.copy({ folder: link }, false)))).message, "is the storage itself");
+    assert.include((yield* Effect.flip(one.use((it) => it.copy("second", { to: { folder: link }, every: "never" })))).message, "is the storage itself");
     assert.deepStrictEqual(one.read("storage/keys.json"), keys);
-    assert.isUndefined(yield* one.use((it) => it.ownCopy));
+    assert.deepStrictEqual(yield* one.use((it) => it.ownCopies), {});
 
     const first = yield* copy();
-    assert.deepInclude(first, { workspaces: 1, problem: null, nightly: false, place: to.folder });
+    assert.deepInclude(first, { workspaces: 1, problem: null, every: "night", by: os.hostname(), place: to.folder });
     const theirs = () => JSON.parse(fs.readFileSync(path.join(to.folder, "keys.json"), "utf8"));
     const before = theirs();
     assert.strictEqual(before.bucket, keys.bucket);
@@ -548,27 +549,83 @@ it.live("a second copy in a folder is made with a key of its own, and gets only 
     const [source, target] = [one.objects(), inFolder(path.join(to.folder, "data", keys.bucket))];
     for (const key of source.keys()) if (!key.endsWith("/copies.json")) assert.deepStrictEqual(target.get(key), source.get(key), key);
     yield* makeWorkspace(one, "site");
-    const next = yield* copy(true);
-    assert.deepInclude(next, { workspaces: 2, nightly: true });
+    const next = yield* copy("hour");
+    assert.deepInclude(next, { workspaces: 2, every: "hour" });
     assert.isBelow(next.added, next.size);
     assert.notStrictEqual(theirs().secretAccessKey, before.secretAccessKey);
-    // All machines know of it. Without a place, it goes there again, and each night still.
-    assert.deepStrictEqual(yield* one.use((it) => it.copies), { [os.hostname()]: { place: to.folder, nightly: true, until: next.until, problem: null, saved: next.saved } });
-    assert.isTrue((yield* one.use((it) => it.copy(undefined, false))).nightly);
+    // All machines know of it. By its name, it goes there again, and each hour still.
+    assert.deepStrictEqual(yield* one.use((it) => it.copies), { usb: { place: to.folder, every: "hour", by: os.hostname(), until: next.until, problem: null, saved: next.saved } });
+    assert.strictEqual((yield* one.use((it) => it.copy("usb"))).every, "hour");
 
     // Its disk is away. That fills no other disk.
     fs.renameSync(to.folder, `${to.folder}-away`);
-    assert.include((yield* Effect.flip(one.use((it) => it.copy(undefined, false)))).message, `${to.folder} is not there. Is its disk connected?`);
+    assert.include((yield* Effect.flip(one.use((it) => it.copy("usb")))).message, `${to.folder} is not there. Is its disk connected?`);
     assert.isFalse(fs.existsSync(to.folder));
-    const { problem, until } = (yield* one.use((it) => it.copies))[os.hostname()]!;
+    const { problem, until } = (yield* one.use((it) => it.copies)).usb!;
     assert.include(problem, "Is its disk connected?");
     assert.isAbove(until!, next.until);
     // `machine remove` makes new keys, and says nothing about that disk.
     if (REAL === undefined) yield* one.use((it) => it.replaceKey(null));
-    assert.isTrue((yield* one.use((it) => it.ownCopy))!.nightly);
-    assert.strictEqual(yield* one.use((it) => it.stopCopy), to.folder);
+    assert.strictEqual((yield* one.use((it) => it.ownCopies)).usb!.every, "hour");
+    assert.strictEqual(yield* one.use((it) => it.removeCopy("usb")), to.folder);
     assert.deepStrictEqual(yield* one.use((it) => it.copies), {});
-    assert.isUndefined(yield* one.use((it) => it.ownCopy));
+    assert.deepStrictEqual(yield* one.use((it) => it.ownCopies), {});
+  }),
+);
+
+it.live.skipIf(REAL !== undefined)("each copy has its own place, time and workspaces, and another machine can take one over", () =>
+  Effect.gen(function* () {
+    const { machine, bucketAt } = world();
+    const [one, two] = [machine("one"), machine("two")];
+    const { saveKey } = yield* one.setup(null);
+    yield* two.setup((yield* one.use((it) => it.invite("two", false))).storage, saveKey);
+    for (const name of ["demo", "site"]) yield* makeWorkspace(one, name);
+    // In this test, both have the name of this computer.
+    fs.writeFileSync(path.join(two.home, "machine.json"), JSON.stringify({ ...two.read("machine.json"), name: "two" }));
+    const [nas, usb] = [{ storage: bucketAt("nas") }, { folder: path.join(folder, "disk") }];
+    const failure = (by: Machine, ...asked: Parameters<WorkspaceMachine.WorkspaceMachine["Service"]["copy"]>) => Effect.map(Effect.flip(by.use((it) => it.copy(...asked))), ({ message }) => message);
+    assert.strictEqual(yield* failure(one, "nas"), "There is no copy named nas. You have none.");
+    assert.strictEqual(yield* failure(one, "nas", { to: nas, only: ["demo", "dmeo"] }), "There is no workspace named dmeo. You have: demo, site.");
+    yield* one.use((it) => it.copy("nas", { to: nas, every: "hour", only: ["demo"] }));
+    yield* one.use((it) => it.copy("usb", { to: usb }));
+    const inNas = inFolder(path.join(folder, "nas/b/home"));
+    assert.deepStrictEqual([textIn(inNas, "workspaces/demo.json") !== undefined, textIn(inNas, "workspaces/site.json")], [true, undefined]);
+    const about = Effect.map(one.use((it) => it.copies), (all) => Object.entries(all).map(([name, { by, every, only }]) => [name, by === "two" ? by : "one", every, only]));
+    assert.deepStrictEqual(yield* about, [["nas", "one", "hour", ["demo"]], ["usb", "one", "night", undefined]]);
+    // One change leaves the other choices as they are, and also counts if the copy fails.
+    yield* one.use((it) => it.copy("usb", { every: "never" }));
+    yield* one.use((it) => it.copy("nas", { only: null }));
+    assert.deepStrictEqual(yield* about, [["nas", "one", "hour", undefined], ["usb", "one", "never", undefined]]);
+
+    // While it is being made, a change is kept too.
+    const done = yield* Effect.promise(() => acquireLock(path.join(one.home, "copies/nas.json")));
+    assert.strictEqual(yield* failure(one, "nas"), "This machine makes that copy now already. Try again when it is done.");
+    assert.include(yield* failure(one, "nas", { only: ["site"] }), "Your change is kept");
+    done();
+    assert.deepInclude(yield* one.use((it) => it.copy("nas")), { workspaces: 1, problem: null, only: ["site"] });
+    yield* one.use((it) => it.copy("nas", { only: null }));
+    // A name or a place that is in use already.
+    assert.include(yield* failure(one, "usb", { to: { folder: path.join(folder, "other") } }), `usb is the copy in ${usb.folder} already`);
+    assert.include(yield* failure(one, "again", { to: nas }), "b at nas.example.com has the copy nas already.");
+    assert.include(yield* failure(two, "nas"), "makes the copy nas. Run this there.");
+    assert.include((yield* Effect.flip(two.use((it) => it.removeCopy("nas")))).message, "makes the copy nas. Run this there.");
+    // The disk now hangs on the other machine.
+    yield* one.use((it) => it.copy("usb", { every: "hour" }));
+    yield* two.use((it) => it.copy("usb", { to: usb }));
+    assert.deepStrictEqual(yield* about, [["nas", "one", "hour", undefined], ["usb", "two", "hour", undefined]]);
+    assert.strictEqual(yield* failure(one, "usb"), "two makes the copy usb. Run this there.");
+    assert.deepStrictEqual(Object.keys(yield* one.use((it) => it.ownCopies)), ["nas"]);
+    yield* one.use((it) => it.forgetMachine("two"));
+    assert.deepStrictEqual(Object.keys(yield* one.use((it) => it.copies)), ["nas"]);
+
+    // Whoever can only write in the storage cannot end a copy, also not by making the list unreadable.
+    const list = Object.fromEntries(Object.entries(yield* one.use((it) => it.copies)).map(([name, state]) => [name, { ...state, by: "two" }]));
+    const { files } = yield* recordsAt(one);
+    yield* files.write("settings/copies.json", bytesOf(JSON.stringify(list)));
+    assert.isNull((yield* one.use((it) => it.copy("nas"))).problem);
+    yield* files.remove("settings/copies.json");
+    yield* one.use((it) => it.copy("nas"));
+    assert.deepStrictEqual(yield* about, [["nas", "one", "hour", undefined]]);
   }),
 );
 
@@ -577,9 +634,9 @@ it.live.skipIf(REAL !== undefined)("a disk that cannot keep a storage is refused
     const one = world().machine("one");
     yield* one.setup(null);
     fs.mkdirSync(path.join(folder, "usb"));
-    const { message } = yield* Effect.flip(one.use((it) => it.copy({ folder: path.join(folder, "usb", "roamspace") }, true)));
+    const { message } = yield* Effect.flip(one.use((it) => it.copy("second", { to: { folder: path.join(folder, "usb", "roamspace") } })));
     assert.include(message, "as with exFAT and FAT. Use one with ext4 or btrfs.");
-    assert.isUndefined(yield* one.use((it) => it.ownCopy));
+    assert.deepStrictEqual(yield* one.use((it) => it.ownCopies), {});
   }),
 );
 
@@ -591,7 +648,7 @@ for (const how of ["moved", "linked"]) it.live.skipIf(REAL !== undefined)(`after
     yield* makeWorkspace(one, "demo");
     yield* two.setup((yield* one.use((it) => it.invite("two", false))).storage, saveKey);
     const place = path.join(folder, "roamspace");
-    yield* two.use((it) => it.copy({ folder: place }, true));
+    yield* two.use((it) => it.copy("second", { to: { folder: place } }));
     // While the storage works, nothing takes its place by accident.
     const mine = path.join(two.home, "storage");
     const take = () => (how === "moved" ? fs.renameSync(place, mine) : fs.symlinkSync(place, mine));
@@ -604,11 +661,11 @@ for (const how of ["moved", "linked"]) it.live.skipIf(REAL !== undefined)(`after
     take();
     const done = yield* two.setup(null, saveKey);
     assert.deepStrictEqual([done.keeps, done.wasCopy], [mine, true]);
-    assert.isUndefined(yield* two.use((it) => it.ownCopy));
+    assert.deepStrictEqual(yield* two.use((it) => it.ownCopies), {});
     assert.deepStrictEqual(yield* two.use((it) => it.copies), {});
     assert.deepStrictEqual(yield* (yield* recordsAt(two)).names, ["demo"]);
     const keys = two.read("storage/keys.json");
-    if (how === "linked") assert.include((yield* Effect.flip(two.use((it) => it.copy({ folder: place }, false)))).message, "is the storage itself");
+    if (how === "linked") assert.include((yield* Effect.flip(two.use((it) => it.copy("second", { to: { folder: place }, every: "never" })))).message, "is the storage itself");
     assert.deepStrictEqual(two.read("storage/keys.json"), keys);
     // The one that is back gets the new place, and stops its own.
     one.mine.isOn = true;
@@ -625,7 +682,7 @@ for (const how of ["deleted", "emptied"]) it.live.skipIf(REAL !== undefined)(`af
     const [one, bucket, copy] = [machine("one"), bucketAt("s3"), bucketAt("copy")];
     yield* one.setup(bucket);
     yield* makeWorkspace(one, "demo");
-    yield* one.use((it) => it.copy({ storage: copy }, false));
+    yield* one.use((it) => it.copy("second", { to: { storage: copy }, every: "never" }));
     assert.include((yield* Effect.flip(one.setup(copy))).message, "still works");
     fs.rmSync(path.join(folder, "s3/b"), { recursive: true });
     if (how === "emptied") fs.mkdirSync(path.join(folder, "s3/b"));
@@ -643,8 +700,8 @@ it.live.skipIf(REAL !== undefined)("after a loss, a bucket with the copy becomes
     const invite = yield* one.use((it) => it.invite("two", false));
     for (const other of [two, three]) yield* other.setup(invite.storage, saveKey);
     const bucket = bucketAt("s3");
-    yield* two.use((it) => it.copy({ storage: bucket }, true));
-    yield* three.use((it) => it.copy({ folder: path.join(folder, "roamspace") }, false));
+    yield* two.use((it) => it.copy("second", { to: { storage: bucket } }));
+    yield* three.use((it) => it.copy("third", { to: { folder: path.join(folder, "roamspace") }, every: "never" }));
     assert.include((yield* Effect.flip(three.setup(bucket))).message, "still works");
     assert.include((yield* Effect.flip(three.setup(bucketAt("other")))).message, "is not a copy of it. Nothing changed.");
 
@@ -657,16 +714,16 @@ it.live.skipIf(REAL !== undefined)("after a loss, a bucket with the copy becomes
     const records = yield* recordsAt(three);
     const { record, etag } = (yield* records.read("demo"))!;
     assert.isTrue(yield* records.write("demo", { ...record, epoch: 7 }, etag));
-    assert.include((yield* Effect.flip(two.use((it) => it.copy(undefined, false)))).message, "or is one that is in use");
+    assert.include((yield* Effect.flip(two.use((it) => it.copy("second")))).message, "or is one that is in use");
     assert.strictEqual((yield* records.read("demo"))!.record.epoch, 7);
     const told = yield* two.setup(bucket);
     assert.isTrue(told.wasCopy);
-    assert.isUndefined(yield* two.use((it) => it.ownCopy));
+    assert.deepStrictEqual(yield* two.use((it) => it.ownCopies), {});
     // The first one gets the bucket, and its own storage stops.
     yield* one.setup(bucket);
     assert.isFalse(one.mine.isOn);
     // From a bucket to a folder is the same.
-    yield* three.use((it) => it.copy({ folder: path.join(folder, "next") }, false));
+    yield* three.use((it) => it.copy("second", { to: { folder: path.join(folder, "next") }, every: "never" }));
     assert.include(textIn(inFolder(path.join(folder, "next")), "keys.json"), "roamspace-");
   }),
 );
@@ -696,8 +753,8 @@ it.live.skipIf(REAL !== undefined)("the storage moves to a bucket, to another ma
     yield* makeWorkspace(one, "site");
     /** The one that a machine makes each night goes on in the same place, wherever the storage is. */
     const second = path.join(folder, "second");
-    const copyAgain = (by: Machine) => Effect.map(by.use((it) => it.copy(undefined, false)), ({ problem }) => problem);
-    yield* two.use((it) => it.copy({ folder: second }, true));
+    const copyAgain = (by: Machine) => Effect.map(by.use((it) => it.copy("second")), ({ problem }) => problem);
+    yield* two.use((it) => it.copy("second", { to: { folder: second } }));
     const first = yield* recordsAt(one);
     const site = (yield* first.read("site"))!;
     yield* first.write("site", { ...site.record, state: "deleted", snapshot: null }, site.etag);
@@ -720,7 +777,7 @@ it.live.skipIf(REAL !== undefined)("the storage moves to a bucket, to another ma
     assert.deepInclude(yield* move(two, null), { old: null, bucket: "b at s3.example.com" });
     assert.deepStrictEqual([two.mine.isOn, two.isServed(), yield* statesAt(two)], [true, true, all]);
     assert.isNull(yield* copyAgain(two));
-    const acts: ReadonlyArray<Effect.Effect<unknown, Error>> = [start(off), start(off, { create: { image: "i:1" } }), off.use((it) => it.copy({ folder: path.join(folder, "copy") }, false)), move(off, bucketAt("other"))];
+    const acts: ReadonlyArray<Effect.Effect<unknown, Error>> = [start(off), start(off, { create: { image: "i:1" } }), off.use((it) => it.copy("second", { to: { folder: path.join(folder, "copy") }, every: "never" })), move(off, bucketAt("other"))];
     for (const act of acts)
       assert.include((yield* Effect.flip(act)).message, `Your storage is at ${os.hostname()} now. Run \`roamspace machine add\``);
     assert.deepStrictEqual(yield* statesAt(off), ["demo moved", "site deleted"]);

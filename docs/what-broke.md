@@ -29,7 +29,7 @@ Nothing takes over by itself, because a silent machine may still be working. Is 
 
 **What is gone:** work after the last save, `/tmp`, and Docker's images and containers.
 
-**What else did it do?** If it made the second copy, [make one](guide.md#a-second-copy) on another machine. If it rented at Hetzner or
+**What else did it do?** If it made a copy, `roamspace machine remove` names that. [Make it](guide.md#a-second-copy) on another machine. If it rented at Hetzner or
 DigitalOcean, delete that machine on their website, or it goes on costing money.
 
 **Will it never come back?** Once its workspaces run elsewhere, run `roamspace machine remove <machine>` on the machine that has the storage,
@@ -48,7 +48,7 @@ Is its machine only off, or is its disk not mounted? Then solve that. Until then
 
 ### Use the second copy
 
-`roamspace status` says where it is, on the machine that made it. **Does the machine that had the storage still run?** Then first set the old
+`roamspace status` says where each copy is and until when, on the machine that made it. Choose the newest one that has all. **Does the machine that had the storage still run?** Then first set the old
 one aside there:
 
 ```sh
@@ -74,7 +74,7 @@ roamspace setup --storage bucket.json
 
 1. Run `roamspace machine add <machine>` for each of your others.
 2. [Continue the workspaces](#a-machine-is-lost) of the machine that broke.
-3. [Make a new second copy](guide.md#a-second-copy).
+3. [Make a new copy](guide.md#a-second-copy).
 
 **Did someone else change your bucket?** Then also saved logins, budgets or the record of a workspace can be wrong in the copy. In `older/` in the copy are those files as they were, in a folder for each day of the
 last week. Before you use the copy:
@@ -184,7 +184,7 @@ and [remove roamspace](guide.md#remove-roamspace). Then do step 2, and erase its
 | Devices of T3 Code | **Settings → Sharing & access** |
 | Its SSH key | Take it out of `~/.ssh/authorized_keys` on your other machines |
 | The key of a cloud provider, if it could rent | At the provider. Then `roamspace cloud add` |
-| The key of the bucket with the second copy, if it made that | At the provider. Then `roamspace storage copy --storage <file>` |
+| The key of the bucket with a copy, if it made that | At the provider. Then `roamspace storage add <name> --storage <file>` on the machine that makes it now |
 
 **Did it have the storage or a second copy?** Then it has the saves of all your workspaces, and the key that opens them. So replace the
 sign-ins of all of them. The save key itself stays the same: without the storage's new keys, nobody can get your newer saves with it.

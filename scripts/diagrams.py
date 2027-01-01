@@ -311,15 +311,17 @@ def feature_docker():
 
 
 def feature_copy():
-    f = Fig("feature-copy", 235, "Keep a second copy of all saves",
-            "Your workspaces were saved in your storage on my-server, and each night all of it was copied to another disk, another machine or a bucket. Then my-server broke. The second copy becomes the storage, and your workspaces go on from there.")
-    f.host("Your machines", 16.5, 16.5, 206.5, 162.5); f.card("Your workspaces", "demo, site", 32.5, 56.5, 190.5, 142.5, "space")
-    f.host("my-server", 265.5, 16.5, 454.5, 162.5, "lost"); f.card("Your storage", "Broke with it", 281.5, 56.5, 438.5, 142.5, "off")
+    f = Fig("feature-copy", 269, "Keep copies of your saves",
+            "Your workspaces were saved in your storage on my-server. All of it was copied each night to the copy nas, and only the workspace demo each hour to the copy usb. Then my-server broke. The copy nas becomes the storage, and your workspaces go on from there.")
+    f.host("Your machines", 16.5, 16.5, 206.5, 210.5); f.card("Your workspaces", "demo, site", 32.5, 88.5, 190.5, cls="space")
+    f.host("my-server", 265.5, 16.5, 454.5, 210.5, "lost"); f.card("Your storage", "Broke with it", 281.5, 88.5, 438.5, cls="off")
     f.cross(430, 37)
-    f.host("Another disk or machine", 513.5, 16.5, 703.5, 162.5); f.card("Second copy", "Made each night", 529.5, 56.5, 687.5, 142.5, "space")
-    f.line((191.5, 99.5), (280.5, 99.5), cls="later"); f.word("saved", 236, 107)
-    f.line((439.5, 99.5), (528.5, 99.5), cls="later"); f.word("copied", 484, 107)
-    f.line((608.5, 143.5), (608.5, 202.5), (111.5, 202.5), (111.5, 143.5)); f.word("becomes the storage", 360, 210)
+    f.host("Other disks, or buckets", 533.5, 16.5, 703.5, 210.5)
+    f.card("usb", "demo, each hour", 549.5, 50.5, 687.5, cls="next"); f.card("nas", "All, each night", 549.5, 130.5, 687.5, cls="space")
+    f.line((191.5, 120.5), (280.5, 120.5), cls="later"); f.word("saved", 236, 128)
+    f.line((439.5, 108.5), (494.5, 108.5), (494.5, 82.5), (548.5, 82.5), cls="later"); f.word("copied", 494, 76)
+    f.line((439.5, 132.5), (494.5, 132.5), (494.5, 162.5), (548.5, 162.5), cls="later"); f.word("copied", 494, 169, "down")
+    f.line((618.5, 195.5), (618.5, 240.5), (111.5, 240.5), (111.5, 153.5)); f.word("becomes the storage", 360, 248)
     f.save()
 
 

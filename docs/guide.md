@@ -35,7 +35,7 @@ roamspace create demo
 - **With API keys,** put them in `agents.env`, one per line, such as `ANTHROPIC_API_KEY=…`. All workspaces on this
   machine get them. With a subscription, leave out `--login agents.env`.
 - **This machine now keeps the saves of all your workspaces.** So choose one that is always on, and
-  [keep a second copy](#a-second-copy). Or [use an S3 bucket](#an-s3-bucket-instead).
+  [keep a copy](#a-second-copy). Or [use an S3 bucket](#an-s3-bucket-instead).
 - **Is this machine on your tailnet,** and do your agents or projects use addresses that only exist there? Then add
   `--dns 100.100.100.100 --dns 1.1.1.1` to `setup`.
 
@@ -55,7 +55,7 @@ everything in `~/.roamspace/storage`. The saves in it are encrypted.
 | --- | --- | --- |
 | **You need** | Nothing else for one machine. For more, Tailscale on all of them, with [HTTPS](https://tailscale.com/docs/how-to/set-up-https-certificates) | An account with a provider, or your own S3 server |
 | **While it is off** | Running work goes on. Saves, starts and moves wait | The same |
-| **If that machine breaks** | You need [a second copy](#a-second-copy), or all saves are gone | The saves are safe |
+| **If that machine breaks** | You need [a copy](#a-second-copy), or all saves are gone | The saves are safe |
 | **Rented machines and `roamspace relay`** | Only [with an address on the internet](#an-address-on-the-internet), or on your tailnet | They work |
 
 How large is it? Look with `du -sh ~/.roamspace/storage`. [Which old saves stay](#delete-old-saves) is your choice.
@@ -65,23 +65,31 @@ not allow that, roamspace shows the command to run.
 
 ### A second copy
 
-![Your workspaces were saved in your storage on my-server, and all of it was copied each night to another disk or machine. When my-server breaks, the second copy becomes the storage.](images/feature-copy.svg)
+![Your workspaces were saved in your storage on my-server. All of it was copied each night to nas, and only the workspace demo each hour to usb. When my-server breaks, the copy nas becomes the storage.](images/feature-copy.svg)
 
-Run this on the machine that has the disk for it. That can be another disk, or better another machine:
+A copy can be on another disk, or better on another machine or in a bucket. Run this on the machine that has to make it, and give each copy a name:
 
 ```sh
-roamspace storage copy --to /mnt/disk/roamspace --nightly
+roamspace storage add nas --to /mnt/disk/roamspace          # all, now and then every night at 3:00
+roamspace storage add cloud --storage bucket.json           # one more, in an empty S3 bucket
+roamspace storage copy cloud --every hour --only demo       # what and when from now on, and make it now
 ```
 
-- **It gets everything from the storage,** wherever that is, and then every night at 3:00 only what is new. Work and saves go on
-  meanwhile.
-- **`roamspace status` shows on each machine** until when the copy has the work of each workspace, and why there is no newer one. If it is
+| | |
+| --- | --- |
+| **Where is everything?** | `roamspace storage`, on any machine |
+| **When** | `--every hour`, `night` or `never`. With `never`, only when you run `roamspace storage copy nas` |
+| **What** | `--only demo --only site`, or `--only all`. Settings and saved logins always go along |
+| **End it** | `roamspace storage remove nas`. The files stay |
+| **Another machine makes it,** or the bucket has a new key | The same `add` again, with the same name and place |
+
+- **It gets everything from the storage,** wherever that is, and after that only what is new. Work and saves go on meanwhile. Was the machine off? Then it
+  makes the copy once it is back.
+- **`roamspace status` shows on each machine** until when each copy has the work of each workspace, and why there is no newer one. If one is
   late or fails, your agents tell you too.
-- **In a bucket instead?** Use `--storage bucket.json` with [an empty one](#an-s3-bucket-instead).
 - **The disk needs ext4 or btrfs.** Most USB sticks have exFAT or FAT, which cannot keep it.
 - **It follows the storage, a week later.** What you delete, or someone else with the key of your bucket, stays in the copy for a week. So use
-  another key for a copy in a bucket. After that week, it is gone there too.
-- **Now, and once more:** `roamspace storage copy`. **End it:** `roamspace storage copy --off`, which leaves the files.
+  another key for a copy in a bucket. After that week, it is gone there too, and so is a workspace that you leave out with `--only`.
 
 You need [the save key](#set-up-the-first-machine) to use the copy, and it is not in it. So keep that somewhere else too.
 
@@ -1073,14 +1081,14 @@ workspace, and names the machine where `roamspace status` has the details. It do
 
 - **a machine was silent for 25 minutes**, and it has a workspace, lends, or keeps the storage. It can be off, or its service does not run;
 - **a machine has an older roamspace** that does not say how it is. Update it, or look there;
-- **all saves are only on one of your machines**, without [a second copy](#a-second-copy).
+- **all saves are only on one of your machines**, without [a copy](#a-second-copy).
 
 **Or ask an agent:** "is all well with roamspace?" In a workspace, `roamspace status` shows the same of all workspaces and machines, without folders and
 costs. So you can look from your phone. `roamspace update --all` works there too, [with your yes](updates.md). All other commands of `roamspace` only work on the machine
 itself.
 
 `doctor` checks this machine, each disk that roamspace uses, and the workspaces on it. Before `setup`, it says what the machine still needs. It changes nothing, and says what to do
-about each problem. Agents can run `workspace-doctor`. If saves or the second copy fail, the last save is more than 45 minutes old, or the disk has less than
+about each problem. Agents can run `workspace-doctor`. If saves or a copy fail, the last save is more than 45 minutes old, or the disk has less than
 10 GB left, each agent hears that at the start of a session, and one of them tells you. After 4 hours you hear it again, or sooner if
 it gets worse. The same goes for the last two weeks before Tailscale wants a new sign-in.
 If the memory was full or the machine is overloaded, an agent hears that after its next command, and that heavy work

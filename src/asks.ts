@@ -235,7 +235,7 @@ export const makeAsks = (root: string) => {
         }
       }),
     /**
-     * Which roamspace runs this workspace, for `image/news.sh`, how its last save went, and what is wrong with the second copy, for
+     * Which roamspace runs this workspace, for `image/news.sh`, how its last save went, and what is wrong with the copies, for
      * `image/health.sh`, and how its Docker is, for `image/doctor.sh` and `image/docker.sh`: `off`, `starting`, `ready`, or else
      * what is wrong. And in which folder T3 Code is, for `image/t3.sh`: empty for the one that the workspace started with.
      */

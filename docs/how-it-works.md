@@ -22,6 +22,7 @@ roamspace itself runs [on your first machine](guide.md#your-own-storage), or one
 | **The last commands and answers** of a `roamspace relay` session | Yes, with a secret of that session |
 | **Who runs which workspace**, and from which image | No. But nobody can [choose another image](#security) there |
 | **What you chose for all machines**: budgets, with what agents rented, which old saves to keep, and where messages for your phone go | Yes, with a key made from the save key |
+| **Which copies there are**, where, and how each one goes. Never the key of their place | Yes, in the same way |
 | **Machines that lend**, how busy they are, who uses them and how to reach them | Yes, in the same way |
 | **What each machine says of itself**: its version, which workspaces or extra machines have a problem, what restarts soon, and how many threads hold that up | No |
 | **Which version all machines have to get**, once you asked for an update | No |
@@ -177,6 +178,10 @@ After [a lost machine](what-broke.md#a-machine-is-lost), two more rules hold for
   with a record that says that a workspace was deleted. In `gone.json`, the copy keeps since when each file is gone. Small files change at once, such as your saved logins, budgets and
   the record of a workspace. How they were before, is in `older/<date>/` for a week. Are the saves of a workspace
   made anew, with other keys? Then the copy waits a week with the new ones, because both together could not be read, and `roamspace status` says so.
+- **Each copy has one machine that makes it,** and only that one has the key of its place. `settings/copies.json` in your storage says which, so that all machines can show how it goes. It is encrypted, so whoever has
+  only your bucket cannot stop a copy. If that machine is off,
+  no other one takes over by itself.
+- **A workspace that is left out** with `--only` goes from the copy like a deleted one: after a week, first its record and then its saves.
 - **A folder is served by the same small S3 server,** only while the copy runs, and with a new key each time. A machine that you removed never has that.
 - **Nobody writes over a storage that is in use.** A copy says of itself what it is a copy of, and `setup` ends that when it becomes the storage.
 - **`roamspace storage move` is such a copy, and then a switch.** Before the last round, the old storage says where the new one is, and each
@@ -414,7 +419,7 @@ Some details:
 | **A container on a machine that lends** | Run any command, and use that machine's network | See that machine's own files, or reach other containers directly |
 | **A rented machine and its provider** | See the projects sent there, with their Git history, and what commands print | Open your saves, or get your sign-ins |
 | **An agent, with `roamspace relay`** | Ask for commands on the machine where you started it. They have all the rights of your account there. [What you asked for can run by itself](#commands-where-only-you-can-log-in), if you chose that | Run anything else without your approval, or see output that you keep |
-| **Someone with only your bucket**, such as its provider, or who found its key | See what is not encrypted [in the table above](#the-parts), and delete, hold back or put back an older version of anything there. [A second copy](#the-second-copy) still has it for a week | Open your saves, logins and keys, choose what a workspace or a machine that lends starts, change your budgets and other choices, or get a project that goes to one of your machines |
+| **Someone with only your bucket**, such as its provider, or who found its key | See what is not encrypted [in the table above](#the-parts), and delete, hold back or put back an older version of anything there. [A copy](#the-second-copy) still has it for a week | Open your saves, logins and keys, choose what a workspace or a machine that lends starts, change your budgets and other choices, or get a project that goes to one of your machines |
 | **A device on your tailnet** | Reach every port in a workspace that is on Tailscale, such as T3 Code, a dev server or a screen | Use T3 Code before you pair it, or see a screen without its password. With `connect --ssh`, the rules of your tailnet say who can log in, and that person is root there |
 
 **Keep in mind:**
