@@ -856,7 +856,7 @@ the phone itself, you can also pinch to zoom, hold for a right click, and hold a
 it on your own device. In T3 Code, press Ctrl+C once more instead. That needs a real keyboard, so on a phone, open the address in its browser.
 
 **To watch several agents:** `roamspace screens demo` shows the address of the main screen, a page with all screens of the
-workspace, live. New ones appear by themselves. Press one to open it. It also shows the address of each screen.
+workspace, live. Each has the name of its thread, and new ones appear by themselves. Press one to open it. The command also shows the address of each screen.
 
 | | |
 | --- | --- |

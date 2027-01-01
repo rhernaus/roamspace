@@ -128,6 +128,12 @@ knows() { inside sh -c "cat /proc/[0-9]*/environ 2> /dev/null | tr '\\0' '\\n' |
 for _ in $(seq 600); do knows && break; sleep 0.5; done # The agent itself starts a little later.
 knows || fail "an agent knows its thread"
 ok "an agent knows its thread"
+# As the tools for its screen have it.
+sessions() { inside sh -c "cat /proc/[0-9]*/environ 2> /dev/null | tr '\\0' '\\n' | sed -n 's/^CLAUDE_CODE_SESSION_ID=//p' | sort -u"; }
+titled() { for its in $(sessions); do probe title "$its" && return; done; false; }
+for _ in $(seq 600); do titled && break; sleep 0.5; done
+titled || fail "the title of the thread of a session can be read"
+ok "the title of the thread of a session can be read"
 probe parent || fail "a thread says which one delegated it"
 # How it makes one. The ID has the encoded ID of the call in it.
 inside sh -c "tr '\n' ' ' < /opt/roamspace/t3/t3 | grep -qaE 'relationshipToParent:[[:space:]]*[\"\`]subagent[\"\`]'" || fail "T3 Code still marks a delegated thread"

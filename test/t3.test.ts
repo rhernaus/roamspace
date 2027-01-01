@@ -217,6 +217,10 @@ it("the news knows which sessions the user does not read", () => {
   for (const one of [`\${${T3.THREAD}:-} = ${T3.DELEGATED}*`, `\${CLAUDE_CODE_ENTRYPOINT:-}:\${${T3.THREAD}:-} = ${T3.CLAUDE}: `, `"thread_source":"${T3.DELEGATED_CODEX}"`]) assert.include(news, one);
 });
 
+it("the screens ask for the title of a thread in the same words", () => {
+  assert.include(fs.readFileSync("image/screens.py", "utf8"), `TITLE_OF_SESSION = """${T3.TITLE_OF_SESSION}"""`);
+});
+
 it("the doctor and the check with a real T3 Code ask for the same address", () => {
   for (const file of ["image/doctor.sh", "test/compat.sh"]) assert.include(fs.readFileSync(file, "utf8"), T3.ABOUT);
 });

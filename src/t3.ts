@@ -250,6 +250,10 @@ const titleOf = (title: unknown) => {
   const signs = [...String(title ?? "").replace(/[\p{C}\p{Zl}\p{Zp}]+/gu, " ").trim()];
   return signs.length > LONGEST_TITLE ? `${signs.slice(0, LONGEST_TITLE - 1).join("")}…` : signs.join("");
 };
+/** The title of the thread that has this session of Claude Code, Codex or OpenCode. `image/screens.py` asks for it in these words. */
+export const TITLE_OF_SESSION = `SELECT thread.title FROM orchestration_v2_projection_provider_threads AS its
+JOIN orchestration_v2_projection_threads AS thread USING (thread_id)
+WHERE json_extract(its.payload_json, '$.nativeThreadRef.nativeId') = ? ORDER BY its.updated_at DESC LIMIT 1`;
 /** Without the turn that runs in `but`: whoever asks from there ends it. */
 export function readWork(db: DatabaseSync, but?: string): Work {
   const [runs, threads] = ["orchestration_v2_projection_runs", "orchestration_v2_projection_threads"] as const;
