@@ -43,7 +43,7 @@ const isReady = (pid: number) => {
   }
 };
 const envOf = (thread?: string) => {
-  const { T3CODE_THREAD_ID: _, ...env } = process.env;
+  const { T3CODE_THREAD_ID: _, OPENCODE_SESSION_ID: __, ...env } = process.env;
   return { ...env, AWAY_ASKS: folder, ...(thread === undefined ? {} : { T3CODE_THREAD_ID: thread }) };
 };
 /** A program of this thread, or of none. `above` is the command line of what started it. Without that, whoever started it is gone. */
@@ -102,6 +102,20 @@ it("leaves the tools for the screen of the same agent alone", async () => {
   assert.strictEqual(status, 1);
   assert.include(errors, `(${child.pid}) of roamspace`);
   assert.isTrue(isThere(child.pid!));
+});
+
+it("knows the sessions of OpenCode, which have no ID of a thread", async () => {
+  const sessionOf = async (session: string) => {
+    const child = spawn(at(name), ["300"], { env: { ...envOf(), OPENCODE_SESSION_ID: session }, stdio: "ignore" });
+    started.push(child.pid!);
+    await until(() => isReady(child.pid!));
+    return child.pid!;
+  };
+  const [mine, other, thread] = [await sessionOf("ses_1"), await sessionOf("ses_2"), await start("one")];
+  const { stderr, status } = spawnSync(at("pkill"), [name], { env: { ...envOf(), OPENCODE_SESSION_ID: "ses_1" }, encoding: "utf8" });
+  assert.strictEqual(status, 0, stderr);
+  await until(() => !isThere(mine));
+  assert.deepStrictEqual([other, thread].map(isThere), [true, true]);
 });
 
 it("a command that has the name in it does not end itself", async () => {

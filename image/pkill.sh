@@ -42,13 +42,19 @@ fi
 parent() { local stat; read -r stat < "/proc/$1/stat" && stat=${stat##*) } && stat=${stat#* } && echo "${stat%% *}"; } 2> /dev/null
 declare -A own
 for ((pid = $$; pid > 1; pid = $(parent "$pid" || echo 0))); do own[$pid]=1; done
+# T3 Code gives OpenCode no ID of the thread, and opencode.js gives it one of the session.
+thread() { { tr '\0' '\n' < "/proc/$1/environ"; } 2> /dev/null | sed -n 's/^\(T3CODE_THREAD_ID\|OPENCODE_SESSION_ID\)=\(.*\)/\1 \2/p' | sort -r | head -n 1; }
+unit() { { sed -n 's|^0::.*/\([^/]*\.service\)$|\1|p' "/proc/$1/cgroup"; } 2> /dev/null; }
+mine=$(thread $$) job=$(unit $$)
 # Whose it is. Nothing if it may stop.
 whose() {
   local pid=$1 thread unit command
   # The tools of an agent for its screen. Without them, it has to begin anew.
   [[ $({ tr '\0' ' ' < "/proc/$pid/cmdline"; } 2> /dev/null) != */bin/screens\ * ]] || { echo "roamspace"; return; }
-  thread=$({ tr '\0' '\n' < "/proc/$pid/environ"; } 2> /dev/null | sed -n 's/^T3CODE_THREAD_ID=//p' | head -n 1)
-  if [ -n "$thread" ]; then [ "$thread" = "${T3CODE_THREAD_ID:-}" ] || echo "another thread"; return; fi
+  thread=$(thread "$pid") unit=$(unit "$pid")
+  if [ -n "$thread" ]; then [ "$thread" = "$mine" ] || echo "another thread"; return; fi
+  # A long job has no ID. What it started itself, it can stop.
+  [ -z "$unit" ] || [ "$unit" != "$job" ] || return
   for (( ; pid > 0; pid = $(parent "$pid" || echo 0))); do
     command=$({ tr '\0' ' ' < "/proc/$pid/cmdline"; } 2> /dev/null)
     case $command in
@@ -59,7 +65,6 @@ whose() {
       *"/opt/roamspace/"*) [ "$pid" = 1 ] && [ "$1" != 1 ] || { echo "roamspace"; return; } ;;
     esac
   done
-  unit=$(sed -n 's|^0::.*/\([^/]*\.service\)$|\1|p' "/proc/$1/cgroup" 2> /dev/null)
   [ -z "$unit" ] || echo "the service $unit"
 }
 stop=() left=()
