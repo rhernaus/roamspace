@@ -228,6 +228,31 @@ def feature_screens():
     f.save()
 
 
+def feature_watch():
+    f = Fig("feature-watch", 351, "Watch all agents on one page",
+            "The main screen is a page with the screens of all agents in the workspace demo, live: a desktop app, a website, a form and a terminal. You press Screen 2, and it opens in full, where you can use its mouse and keyboard.")
+    def screen(x, y, w, what):
+        """A small picture of a screen, in the shape of a real one: 8 by 5, as in main.html."""
+        k = w / 160
+        f.o.append(f'  <rect x="{x:g}" y="{y:g}" width="{w:g}" height="{w * 5 / 8:g}" rx="6" class="host"/>')
+        for a, b, c, d, *cls in {
+            "app": [(10, 10, 36, 80), (54, 10, 96, 80)],
+            "site": [(10, 10, 140, 12), (10, 30, 64, 60), (82, 30, 68, 34), (82, 72, 36, 18, "full")],
+            "form": [(32, 14, 96, 12), (32, 34, 96, 12), (32, 54, 96, 12), (32, 74, 40, 12, "full")],
+            "terminal": [(10, 12 + 16 * i, part, 7) for i, part in enumerate((64, 98, 46, 82, 30))],
+        }[what]:
+            f.o.append(f'  <rect x="{x + a * k:g}" y="{y + b * k:g}" width="{c * k:g}" height="{d * k:g}" rx="2" class="{cls[0] if cls else "empty"}"/>')
+    f.host("Main screen of demo", 16.5, 16.5, 392.5, 334.5, "space")
+    for i, (what, name) in enumerate((("app", "Fix the login"), ("site", "Add a shop"), ("form", "Try the form"), ("terminal", "Run the tests"))):
+        x, y = 32.5 + 176 * (i % 2), 52.5 + 137 * (i // 2)
+        f.o.append(f'  <rect x="{x}" y="{y}" width="168" height="129" rx="10" class="{"space" if i == 1 else "card"}"/>')
+        f.text("note", x + 10, y + 18, f"Screen {i + 1}, {name}"); screen(x + 8, y + 26, 152, what)
+    f.host("Screen 2, Add a shop", 463.5, 16.5, 703.5, 251.5); screen(479.5, 52.5, 208, "site")
+    f.text("note", 479.5, 212, "You can use its mouse"); f.text("note", 479.5, 231, "and keyboard too")
+    f.line((377.5, 117.5), (462.5, 117.5)); f.word("opens", 427, 117.5)
+    f.save()
+
+
 def feature_detach():
     f = Fig("feature-detach", 248, "Let a long command go on in the background",
             "An agent starts the tests on my-server with away --detach. The tests go on there for 40 minutes, also after the agent's turn has ended. Later, the agent gets all the output with away --wait.")
@@ -656,7 +681,7 @@ def broke():
     f.save()
 
 
-overview(); feature_move(); feature_restore(); feature_several(); feature_lend(); feature_rent(); feature_screens(); feature_relay()
+overview(); feature_move(); feature_restore(); feature_several(); feature_lend(); feature_rent(); feature_screens(); feature_watch(); feature_relay()
 feature_detach(); feature_back(); feature_docker(); feature_copy(); feature_links()
 setup(); moving(); saves(); machines(); files()
 parts(); owner(); move(); lost(); broke(); command(); agents(); rented(); relay()
