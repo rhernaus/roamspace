@@ -64,6 +64,8 @@ whose() {
   if [ -n "$thread" ]; then [ "$thread" = "$mine" ] || echo "another thread"; return; fi
   # A long job has no ID. What it started itself, it can stop.
   [ -z "$unit" ] || [ "$unit" != "$job" ] || return
+  # A job has fewer rights than an agent, so it cannot see whose program that is.
+  head -c 1 "/proc/$pid/environ" > /dev/null 2>&1 || { echo "another program"; return; }
   for (( ; pid > 0; pid = $(parent "$pid" || echo 0))); do
     command=$({ tr '\0' ' ' < "/proc/$pid/cmdline"; } 2> /dev/null)
     case $command in
