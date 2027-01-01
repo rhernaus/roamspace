@@ -80,7 +80,7 @@ roamspace setup --storage bucket.json
 last week. Before you use the copy:
 
 1. Put the ones from before the change back in their place, such as `older/2027-01-05/secrets.json` to `secrets.json`.
-2. In each folder `saves-…/index/` of the copy, delete the files that came since the change. One bad file there makes all saves of a workspace unreadable. Those from before the change are
+2. In the folders `index/` and `snapshots/` of each `saves-…/` of the copy, delete the files that came since the change. One bad file there can make all saves of a workspace unreadable. Those from before the change are
    still there, and are enough for the saves from before it.
 
 **The copy is older than your work.** A workspace on another machine goes on and saves again. One that you created, moved or restarted
