@@ -2004,6 +2004,28 @@ it.effect(
     }).pipe(Effect.scoped, provide),
 );
 
+it.effect("as long as a deletion is not done, its folder for large files is known", () =>
+  atEveryStep((at, when) =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const world = yield* makeWorld;
+        const a = world.machine("a");
+        const folder = `${yield* fs.makeTempDirectoryScoped()}/large`;
+        yield* a.start({ create: { image, local: folder } });
+        yield* a.save;
+        const crashed = yield* world.crashing(at, when, a.remove());
+        if (yield* fs.exists(`${a.disk}/${NAME}/lease.json`)) {
+          assert.strictEqual(yield* a.localFolder, folder, `step ${at} ${when}`);
+          yield* a.remove();
+        }
+        assert.isUndefined(yield* a.localFolder, "it is done");
+        return crashed;
+      }),
+    ),
+  ).pipe(provide),
+);
+
 it.effect("repeating an interrupted deletion never reaches a newer workspace", () =>
   Effect.gen(function* () {
     // Old files of a workspace deleted elsewhere, or the deletion of the workspace itself.

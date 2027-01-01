@@ -59,6 +59,8 @@ const Lease = Schema.Struct({
   kept: Schema.Array(Schema.String),
   /** The workspace whose deletion began here. The name can belong to a newer one before it ends. */
   deleting: Schema.NullOr(Schema.String),
+  /** The folder that it had at `/state/local`, while that deletion is not done: a repeated one asks about it again. */
+  local: Schema.optionalKey(Schema.String),
 });
 type Lease = typeof Lease.Type;
 
@@ -1531,6 +1533,7 @@ const make = Effect.fn("WorkspaceHost.make")(function* (options: {
     }
     // Not earlier: no save has it, and until here the workspace can go on.
     yield* containers.forgetDocker(lease.id);
+    const folder = localIn(lease);
     const nothing = yield* keep(name, {
       id: lease.id,
       phase: "released",
@@ -1539,6 +1542,7 @@ const make = Effect.fn("WorkspaceHost.make")(function* (options: {
       saved: [],
       kept: [],
       deleting: plan.workspace,
+      ...(folder === undefined ? {} : { local: folder }),
     });
     // One by one, because that is how subvolumes go at once.
     yield* removeUnused(name, nothing);
@@ -1575,8 +1579,9 @@ const make = Effect.fn("WorkspaceHost.make")(function* (options: {
     );
   });
 
+  const localIn = (lease: Lease | undefined) => (lease?.current == null ? lease?.local : lease.current.local);
   const localFolder = Effect.fn("WorkspaceHost.localFolder")(function* (name: string) {
-    const folder = (yield* readLease(name))?.current?.local;
+    const folder = localIn(yield* readLease(name));
     return folder !== undefined && (yield* local(fs.exists(folder))) ? folder : undefined;
   });
 
