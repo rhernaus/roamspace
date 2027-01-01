@@ -225,20 +225,19 @@ export const copyStorage = Effect.fn("copying.copyStorage")(function* (input: {
     gone.set(key, since);
     return until - since >= GRACE_MS;
   };
-  /** A folder that was set up anew has another config, and its files cannot be read beside the older ones. */
-  const mustBeSame = Effect.fnUntraced(function* (folder: string) {
+  /**
+   * A folder that was set up anew has another config, and its files cannot be read beside the older ones. Read only once, because it can change
+   * during the copy. `config` is what the copy does not have yet.
+   */
+  const configOf = Effect.fnUntraced(function* (folder: string) {
     const key = `${folder}config`;
-    const [now, before] = [yield* here(from.files.read(key)), yield* there(to.read(key))];
-    if (now === undefined || before === undefined || Buffer.from(now).equals(before)) return true;
-    if (isOver(key)) return false;
+    const [config, before] = [yield* here(from.files.read(key)), yield* there(to.read(key))];
+    if (config === undefined || (before !== undefined && Buffer.from(config).equals(before))) return { isSame: true };
+    if (before === undefined) return { isSame: true, config };
+    if (isOver(key)) return { isSame: false, config };
     return yield* refuse(
       `its saves in the storage were made anew. This copy keeps the older ones until ${new Date(gone.get(key)! + GRACE_MS).toISOString().slice(0, 10)}, and then takes the new ones. Did you do that yourself? To take them now, delete ${folder} in the copy`,
     );
-  });
-
-  const copyRaw = Effect.fnUntraced(function* (key: string) {
-    const bytes = yield* here(from.files.read(key));
-    if (bytes !== undefined) yield* there(to.write(key, bytes));
   });
   const dayOf = (at: number) => new Date(at).toISOString().slice(0, 10);
   /** Keeps what was there. Of more in one day, the first. */
@@ -287,7 +286,7 @@ export const copyStorage = Effect.fn("copying.copyStorage")(function* (input: {
         why = "the storage does not have its last save";
         continue;
       }
-      const isSame = yield* mustBeSame(folder);
+      const { isSame, config } = yield* configOf(folder);
       const have = yield* listIn(to, folder, there);
       const missing = missingIn(wanted, have);
       let isWhole = true;
@@ -303,7 +302,7 @@ export const copyStorage = Effect.fn("copying.copyStorage")(function* (input: {
       const removeOver = Effect.forEach(LAST_FIRST, (part) => Effect.forEach(over.filter((key) => partOf(key) === part), (key) => there(to.remove(key)), { ...AT_ONCE, discard: true }), { discard: true });
       // After a stop halfway, the older config says that this is not done.
       if (!isSame) yield* removeOver;
-      yield* copyRaw(`${folder}config`);
+      if (config !== undefined) yield* there(to.write(`${folder}config`, config));
       // One that names no save waits too, for as long as the save of the one in the copy is there.
       const at = `workspaces/${name}.json`;
       const isLess = isKept && record !== undefined && (record.state === "deleted" || record.snapshot === null);

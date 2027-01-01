@@ -327,6 +327,22 @@ it.effect("whoever changes only the small files in the bucket takes nothing from
   }),
 );
 
+it.effect("a config that changes during the copy does not get in", () =>
+  Effect.gen(function* () {
+    const { from, to, demo } = begun();
+    yield* copy(from, to);
+    const key = `saves-${DEMO}/config`;
+    const config = textIn(from, key);
+    for (let at = 0; ; at += 1) {
+      demo.save();
+      from.set(key, bytesOf(config!));
+      const done = yield* atStep(from, to, at, (ask) => Effect.andThen(Effect.sync(() => from.set(key, bytesOf("garbage"))), ask));
+      assert.strictEqual(textIn(to, key), config, `${at}`);
+      if (done === undefined) return assert.isAbove(at, 30);
+    }
+  }),
+);
+
 it.effect("a damaged file never gets in the copy, and only holds up its own workspace", () =>
   Effect.gen(function* () {
     const { from, to, demo, site } = begun();
