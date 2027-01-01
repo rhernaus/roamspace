@@ -362,7 +362,7 @@ Agents are root in the container, and nothing on your machine:
   managed by your organization, and does not offer to keep passwords itself: each program in the workspace could read those. It talks over a
   socket, because Tailscale would pass on a port.
 - **The main screen** is a page of the same service, with a password of its own. It gets the passwords of all others, so whoever has its
-  address can open all of them.
+  address can open all of them. The names of the threads come from T3 Code's database, which the service only reads.
 - **The page to watch it** has [noVNC](https://novnc.com), and comes from the same service, on port 5910. It passes
   everything on to the X server, which checks the password. While you click or type there, and for 10 seconds after, the
   agent's tools refuse to do so. For longer pauses, agents are told to look at who has control in T3 Code. This is not a
