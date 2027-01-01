@@ -872,6 +872,8 @@ workspace, live. New ones appear by themselves. Press one to open it. It also sh
 
 Save a login once, and agents sign in to that website by themselves, also at night. They never see the password.
 
+![You save a login once. An agent in the workspace demo asks roamspace to sign in. roamspace fills the login in, in the browser on the agent's screen, and only on the right website. The agent does not see the password.](images/feature-sign-in.svg)
+
 **In the chat,** also on your phone. Say "Save my login for shop.example", and fill in the card: user name, password, and the secret for codes if
 the site uses an app for those. That is the text beside the QR code, and not a code of six digits. The login is then for this workspace.
 
@@ -881,8 +883,8 @@ the site uses an app for those. That is the text beside the QR code, and not a c
 roamspace secret add shop --site shop.example --for demo
 ```
 
-From then on, an agent that finds the page to sign in runs `workspace-sign-in`. roamspace looks which site is really in front, fills in the login,
-and sends it. Does the next page want a code? It makes that too.
+From then on, an agent that finds the page to sign in runs `workspace-sign-in`. Does the next page want a code? roamspace makes that too.
+[All steps, and where the login is kept](how-it-works.md#logins-and-keys-for-agents)
 
 | | |
 | --- | --- |
@@ -905,8 +907,11 @@ agents of the workspace can use that account. An account with few rights is the 
 
 ## Give agents a key for one command
 
-For an API key, a token or a small file that commands need, such as `stripe`, `git push` or a test. Save it once, in the chat with "Save my key for
-Stripe", or in a terminal on any of your machines:
+For an API key, a token or a small file that commands need, such as `stripe`, `git push` or a test.
+
+![An agent in the workspace demo runs a command. roamspace gives the key to that one command. What it prints goes back to the agent, with the key hidden. The key is in none of the files of your project.](images/feature-key.svg)
+
+Save it once, in the chat with "Save my key for Stripe", or in a terminal on any of your machines:
 
 ```sh
 roamspace secret add stripe --env STRIPE_API_KEY --for demo
@@ -919,8 +924,7 @@ An agent then gives it to one command at a time:
 workspace-secret stripe -- stripe customers list
 ```
 
-- **It is in no file of your project,** no `.env`, no save and no chat. What the command prints goes through a filter that hides it. A bad package that
-  searches your files does not find it.
+- **A bad package that searches your files does not find it.** It is also in no save and no chat.
 - **To replace it,** `roamspace secret change stripe`, or `roamspace secret change cloud --file key.json` for a file. That is once, for all workspaces that have it.
 - **It does not stop an agent that was misled:** a command can send the key somewhere else. So make a key that can do little, such as a restricted key of
   Stripe, or a token for one repository.

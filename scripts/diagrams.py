@@ -324,6 +324,34 @@ def feature_relay():
     f.save()
 
 
+def feature_sign_in():
+    f = Fig("feature-sign-in", 235, "Let agents sign in for you",
+            "You save a login once, on a card in the chat or in a terminal. When an agent in the workspace demo has to sign in to shop.example, it asks roamspace. roamspace looks which website is in front in the browser, and fills the login in there, only if it is the right one. The agent does not see the password.")
+    f.host("Workspace demo", 16.5, 16.5, 262.5, 218.5, "space")
+    f.card("Agent", "Does not see the password", 32.5, 56.5, 246.5); f.card("Browser", "shop.example, signed in", 32.5, 138.5, 246.5, cls="next")
+    f.card("roamspace", "Keeps your logins", 340.5, 56.5, 508.5, 202.5)
+    f.text("good", 354, 167, "Only on the right"); f.text("good", 354, 186, "website")
+    f.card("You", "On a card in", 601.5, 56.5, 703.5, 138.5); f.text("note", 615, 121, "the chat")
+    f.line((600.5, 88.5), (509.5, 88.5)); f.word("save once", 557, 96)
+    f.line((247.5, 88.5), (339.5, 88.5)); f.word("asks", 301, 96)
+    f.line((339.5, 170.5), (247.5, 170.5)); f.word("fills in", 301, 178)
+    f.save()
+
+
+def feature_key():
+    f = Fig("feature-key", 289, "Give agents a key for one command",
+            "An agent in the workspace demo runs a command with workspace-secret. roamspace gives the key that you saved to that one command. What the command prints goes back to the agent through a filter, which hides the key. The files of your project do not have the key.")
+    f.host("Workspace demo", 16.5, 16.5, 494.5, 272.5, "space")
+    f.card("Agent", "Does not get the key", 32.5, 56.5, 196.5, 174.5)
+    f.card("One command", "Gets the key", 284.5, 56.5, 478.5, 174.5, "next"); f.text("code", 298, 148, "stripe customers list")
+    f.card("Your project", "The key is in none of its files, and in no .env", 32.5, 192.5, 478.5, cls="off")
+    f.card("roamspace", "Keeps your keys", 569.5, 56.5, 703.5, 174.5)
+    f.line((197.5, 88.5), (283.5, 88.5)); f.word("runs", 240, 96)
+    f.line((283.5, 142.5), (197.5, 142.5)); f.word("prints", 240, 150); f.text("note", 240, 162, "Key hidden", ' text-anchor="middle"')
+    f.line((568.5, 88.5), (479.5, 88.5)); f.word("gives key", 532, 96)
+    f.save()
+
+
 def parts():
     f = Fig("parts", 765, "The parts of roamspace",
             "Your devices reach a workspace through T3 Connect or Tailscale. The workspace is a container on one of your machines, with an unmodified T3 Code server and one disk. The disk holds all threads, your code, the agents' own sessions, the keys and address, and the whole system. It is saved and moves as a whole. Caches are not saved. Beside it run a Docker helper and the roamspace service, which works with your storage. The bucket holds the ownership records, the saves, the workspace image, the budgets, and the list of machines that lend. Heavy commands can run on an extra machine, on a copy of the project.")
@@ -625,6 +653,29 @@ def relay():
     f.save()
 
 
+def secrets():
+    f = Fig("secrets", 555, "How agents use what you saved",
+            "You save a login or a key once. roamspace encrypts it, with a key made from your save key, and keeps it in your storage. Later, an agent asks for it. For a login, roamspace checks which website is in front in the browser, and fills the login in there, or a code that it makes. For a passkey, it signs for the website, and the private key does not go to the workspace. A key for commands goes to one command only.")
+    f.card("You", "A card, or a terminal", 16.5, 56.5, 184.5)
+    f.host("Your storage", 16.5, 180.5, 184.5, 300.5); f.card("secrets.json", "Encrypted", 28.5, 220.5, 172.5)
+    f.host("Your machine", 264.5, 16.5, 703.5, 426.5)
+    f.card("roamspace", "Has the save key", 280.5, 56.5, 420.5, 410.5)
+    f.host("Workspace", 518.5, 56.5, 691.5, 410.5, "space")
+    f.card("Agent", "Only asks", 530.5, 92.5, 679.5)
+    f.card("Browser", "On its screen", 530.5, 170.5, 679.5, 320.5, "next")
+    f.text("good", 544, 255, "Login"); f.text("good", 544, 305, "Passkey")
+    f.card("One command", "Gets the key", 530.5, 334.5, 679.5, cls="next")
+    f.line((185.5, 88.5), (279.5, 88.5)); f.step(1, 224.5, 88.5, "save")
+    f.line((279.5, 252.5), (173.5, 252.5)); f.step(2, 224.5, 252.5, "encrypts")
+    f.line((529.5, 124.5), (421.5, 124.5)); f.step(3, 469.5, 124.5, "asks")
+    for n, y, word in (("4a", 200.5, "checks"), ("5a", 250.5, "fills in"), ("4b", 300.5, "signs"), ("4c", 366.5, "gives key")):
+        f.line((421.5, y), (529.5, y)); f.step(n, 469.5, y, word)
+    f.steps(16.5, 456, [(1, "You save a login or a key"), (2, "Encrypts it, and keeps it in your storage"), (3, "The agent asks for it")])
+    f.steps(340, 456, [("4a", "Login: checks which website is in front"), ("5a", "Fills it in there, or a code that it makes"),
+                       ("4b", "Passkey: signs for the website, and keeps the key"), ("4c", "Key: gives it to that one command only")])
+    f.save()
+
+
 def broke():
     f = Fig("what-broke", 521, "What to do after something broke",
             "Four things can have happened. A machine is lost: if it did not keep the storage, continue its workspaces on another machine. If it did, or if only the storage is lost, use the second copy, and then continue the workspaces of the lost machine. Without a second copy, copy your work out of the workspaces that still run. All machines are lost: with the save key, and a second copy or an S3 bucket, start again on a new machine. Without those, only what is elsewhere is left, such as in Git. A machine is stolen or sold: take its access away.")
@@ -657,6 +708,6 @@ def broke():
 
 
 overview(); feature_move(); feature_restore(); feature_several(); feature_lend(); feature_rent(); feature_screens(); feature_relay()
-feature_detach(); feature_back(); feature_docker(); feature_copy(); feature_links()
+feature_detach(); feature_back(); feature_docker(); feature_copy(); feature_links(); feature_sign_in(); feature_key()
 setup(); moving(); saves(); machines(); files()
-parts(); owner(); move(); lost(); broke(); command(); agents(); rented(); relay()
+parts(); owner(); move(); lost(); broke(); command(); agents(); rented(); relay(); secrets()
