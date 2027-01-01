@@ -17,7 +17,7 @@ const THREAD = process.env.T3CODE_THREAD_ID;
 const USAGE = `Usage: away [--on <machine>] [--send <path>]... [--back <path>]... [--env <name>]... [--detach] <command>
        away --wait <id> [--minutes <n>] | --stop <id>
        away --status | --stop [<machine>] | --rent [<size>] [--hours <n>] [--another]
-       away --relay [--minutes <n>] --why <reason> <command> | --relay [--minutes <n>] --wait
+       away --relay [--minutes <n>] --why <reason> <command> | --relay [--minutes <n>] --wait [<number>]
 
 Runs a command on another machine of the owner, or here if this workspace uses none. It gets a copy of this Git project.
 Without --on, a project stays on the machine that it used last, because what commands installed or made is there.
@@ -79,12 +79,15 @@ If there is none, or packages change, install them there with: away <install com
                  They read all of it on a small screen. So put what belongs together in one short command, and keep what it
                  prints short, such as with \`tail -n 20\`.
                  Such as: away --relay --why "see which disk is full" 'df -h'
-                 All threads share it, for one command at a time. If another thread is first, yours waits up to 40 seconds,
-                 or longer with --minutes. If it still was not sent, this says so: then send it again
+                 Up to 4 commands run at the same time, of all threads together. So start what does not depend on each other
+                 at once, each with its own \`away --relay\`. Never do that with two that change the same thing. If 4 are
+                 busy, yours waits up to 40 seconds, or longer with --minutes. If it still was not sent, this says so: then
+                 send it again
   --minutes <n>  wait so long for the answer, from 1 to 60, if your own tool lets a command run that long. Without it,
                  this waits for a minute and a half
-  --wait         wait on for the answer to the last one of this thread, or see it again. The exit code is that of the
-                 command, or 75 if there is no answer`;
+  --wait <number>
+                 wait on for the answer to this command of this thread, or see it again. Without a number, it is about the
+                 last one. The exit code is that of the command, or 75 if there is no answer`;
 
 /** Where the service on the owner's machine answers questions. */
 const ASKS = process.env.AWAY_ASKS ?? "/run/away";
@@ -212,13 +215,17 @@ const parseRelay = ([flag, ...rest]) => {
   const given = {};
   while (rest[0]?.startsWith("--")) {
     const [option, value] = rest.shift().split(/=(.*)/su);
-    if (option === "--wait" && value === undefined) given.wait = true;
+    if (option === "--wait") {
+      given.wait = true;
+      given.number = value ?? (/^\d+$/u.test(rest[0] ?? "") ? rest.shift() : undefined);
+      if (given.number !== undefined && !/^[1-9]\d{0,5}$/u.test(given.number)) throw new Failure("--wait needs the number of a command, such as 4.");
+    }
     else if (option === "--why" || option === "--minutes") given[option.slice(2)] = (value ?? rest.shift() ?? "").trim();
     else throw new Failure(USAGE);
   }
-  const { wait, why, minutes } = given;
+  const { wait, number, why, minutes } = given;
   const patience = patienceOf(minutes);
-  if (wait && why === undefined && rest.length === 0) return { patience, question: THREAD && { thread: THREAD } };
+  if (wait && why === undefined && rest.length === 0) return { patience, question: { ...(THREAD && { thread: THREAD }), ...(number && { number: Number(number) }) } };
   if (wait || !why || rest.length !== 1) throw new Failure(USAGE);
   const command = rest[0].replace(/\n+$/u, "");
   // Only what the user sees exactly as it is.
@@ -525,7 +532,7 @@ const relay = async ({ patience, question }) => {
       if (state !== "working") {
         // The user has to hear about it first. Whoever waits for that says nothing.
         if (waits && !waits.tellUser && Date.now() < until) return { next: { step: waits.step } };
-        // Another thread was first.
+        // Others were first.
         if (again && Date.now() < until) return { next: asked };
         throw new Failure(text ?? "that did not work.");
       }

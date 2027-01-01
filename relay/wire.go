@@ -16,12 +16,13 @@ import (
 	"os"
 	"os/exec"
 	"regexp"
+	"strconv"
 	"strings"
 	"syscall"
 )
 
-// Messages go through two links of a storage bucket: one to read the command, and one to write the answer. Each is
-// `<number> <hmac>`, and then the encrypted text. The other side is src/relay.ts.
+// Messages go through two links of a storage bucket: one to read the commands, and one to write the answers. Each message is
+// `<number> <hmac>`, and then a line with the encrypted text. The other side is src/relay.ts.
 type wire struct {
 	id, secret, in, out string
 	jobs                chan job
@@ -79,13 +80,30 @@ func (w *wire) pack(n int, what string, output []byte) []byte {
 	return fmt.Appendf(nil, "%d %s\n%s\n", n, w.mac("out", n, body), body)
 }
 
+// numbers are those of the messages in an object, which can have several after each other.
+func numbers(message []byte) map[int]bool {
+	all := map[int]bool{}
+	for i, l := range strings.Split(string(message), "\n") {
+		first, _, _ := strings.Cut(l, " ")
+		if n, err := strconv.Atoi(first); err == nil && i%2 == 0 {
+			all[n] = true
+		}
+	}
+	return all
+}
+
+// unpack opens the one with this number.
 func (w *wire) unpack(side string, n int, message []byte) (string, error) {
-	first, body, _ := strings.Cut(string(message), "\n")
-	number, mac, _ := strings.Cut(first, " ")
-	if number != fmt.Sprint(n) {
+	lines := append(strings.Split(string(message), "\n"), "")
+	mac, body := "", ""
+	for i := 0; i+1 < len(lines) && mac == ""; i += 2 {
+		if rest, ok := strings.CutPrefix(lines[i], fmt.Sprint(n, " ")); ok {
+			mac, body = rest, lines[i+1]
+		}
+	}
+	if mac == "" {
 		return "", errOther
 	}
-	body = strings.ReplaceAll(body, "\n", "")
 	if !hmac.Equal([]byte(mac), []byte(w.mac(side, n, body))) {
 		return "", errForged
 	}
@@ -142,7 +160,7 @@ func web(link string, message []byte, seconds int) (string, []byte) {
 		return "000", nil
 	}
 	defer config.Close()
-	args := []string{"-sS", "--max-time", fmt.Sprint(seconds), "--max-filesize", "100000", "--proto", "=https", "-w", "%{http_code}", "-K", "/dev/fd/3"}
+	args := []string{"-sS", "--max-time", fmt.Sprint(seconds), "--max-filesize", "200000", "--proto", "=https", "-w", "%{http_code}", "-K", "/dev/fd/3"}
 	if message != nil {
 		args = append(args, "-X", "PUT", "-H", "content-type:", "--data-binary", "@-")
 	} else {

@@ -652,8 +652,8 @@ If you make it stricter, it stays like that. Google's own rule `default-allow-ss
 
 ## Run commands where only you can log in
 
-For a machine that your workspace cannot reach, such as a server behind a jump host. Agents ask for one command at a
-time. A second AI compares it with what you asked in the chat.
+For a machine that your workspace cannot reach, such as a server behind a jump host. Agents ask for commands, and up
+to 4 run at the same time. A second AI compares each with what you asked in the chat.
 
 ![Seven steps: the agent asks roamspace for one command. roamspace uploads it to your storage, with what a second AI says about it. The relay program, which you started on the other machine, fetches it. It runs if you asked for it, or if you allow it. The relay program sends the output, by itself or if you say so. roamspace reads the answer, and tells the agent.](images/relay.svg)
 
@@ -682,7 +682,7 @@ storage and to the provider of your agent.
 
 4. **Tell** an agent in `demo` what you want done there. It knows `away --relay`.
 
-While it waits or runs something, you see one line for each command, and the chosen one below it. A `!` is at output that can hold a
+While it waits or runs something, you see one line for each command, with a timer if it runs, and the chosen one below it. A `!` is at output that can hold a
 secret, and a red or yellow number is a command with a high or medium risk:
 
 ```text
@@ -723,6 +723,8 @@ You asked  Find out why the disk is full. Change nothing yet.
 
 In a window of less than 34 rows or 80 columns, there are no boxes, so that a script has more room.
 
+**You get one question at a time.** The bar at the top says how many more wait, and what runs in the meantime.
+
 You do not have to watch it. If a question there is open for 20 seconds, the agent tells you in the chat, also when it
 is about output.
 
@@ -735,7 +737,7 @@ is about output.
 | `x`, or `x only the last 20 lines please` | Keeps the output. The agent only hears the exit code, and why |
 | `n`, or `n first make a copy` | Refuses it. The agent hears why |
 | `/disk` | Searches in what is there. In the list, it searches all commands and their output |
-| `q`, while it waits, or at the question about a command | Ends the session |
+| `q`, while it waits, or at the question about a command | Ends the session, if nothing else runs or has output for you |
 
 | Press | What it does |
 | --- | --- |
@@ -746,7 +748,7 @@ is about output.
 | Esc | Goes back. At a question, you can look at the list first, and go back to the question |
 | Shift+Tab | Goes to the next permissions, for the next commands. A question that is there stays |
 | `p`, in the list while it waits | Shows all permissions |
-| Ctrl-C, while a command runs | Ends the command. From then on, the permissions are Supervised |
+| Ctrl-C, while a command runs | Ends it. Do more run? Then it ends the one that you chose in the list. From then on, the permissions are Supervised |
 | `?` | Shows all keys |
 
 `roamspace relay demo` shows what was asked, what the second AI said, and what you decided.
@@ -764,8 +766,9 @@ is about output.
   messages. Did you choose none, or one of another provider? Or does it give no answer? Then it is Claude Sonnet, and without Claude Code the model that Codex
   takes by itself.
 - **With Auto, output with a `!` waits for you.** That mark is a guess: it misses some secrets, and those go to the agent. With Full access, all output goes.
-- **All threads of the workspace share it**, for one command at a time. The command of another thread waits for its turn, and each
-  thread only gets the answers to its own commands. They do share your account there, with its files and settings.
+- **All threads of the workspace share it**, for up to 4 commands at a time. A fifth waits for its turn, and each
+  thread only gets the answers to its own commands. They do share your account there, with its files and settings. So two threads can
+  change the same thing at the same moment, as in two terminals.
 - **A command has no terminal**, so `sudo` works only without a password. It ends after 120 seconds. For more, first run
   `export RELAY_LIMIT=600` there. Of more than 50,000 bytes of output, only the first 20,000 and the last 30,000 are kept.
 - **Behind a web proxy**, first run `export https_proxy=http://proxy:3128` there. The
@@ -785,7 +788,7 @@ is about output.
 - **What it is:** one program, `roamspace-relay`, that a user starts in a terminal. It installs nothing, needs no root, and ends with the terminal.
 - **What it does:** it reads commands from one HTTPS address, which it shows first, and writes the answers there, with the `curl` of that machine.
   The commands run with `bash`, with the rights of that user. Its log has each command, and who allowed it.
-- **Its source** is in [`relay/`](https://github.com/rhernaus/roamspace/tree/main/relay): about 2,600 lines of Go, and one module of the Go project itself for the terminal.
+- **Its source** is in [`relay/`](https://github.com/rhernaus/roamspace/tree/main/relay): about 2,900 lines of Go, and one module of the Go project itself for the terminal.
 - **To check it,** build it from the source of the same version, with [Go](https://go.dev/doc/install). The checksum has to be the one in the line that the user pastes:
 
   ```sh
