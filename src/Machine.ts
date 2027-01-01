@@ -967,11 +967,10 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
     withLogin: boolean,
   ) {
     const { machine } = yield* configured;
-    yield* Effect.mapError(settle, failed("Could not read the settings in your storage."));
     const { address, ...storage } = yield* shareStorage;
     const read = (file: string) =>
       fs.readFileString(file).pipe(Effect.mapError(failed(`Could not read ${file}.`)));
-    return {
+    const made = {
       storage: address === undefined ? storage : { ...storage, endpoint: address },
       saveKey: yield* read(files.saveKey),
       login: withLogin ? yield* Effect.tap(read(files.login), refuseSubscription) : null,
@@ -984,6 +983,9 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
         ),
       ],
     };
+    // So that the other machine need not believe what is not encrypted.
+    yield* Effect.mapError(settle, failed("Could not read the settings in your storage."));
+    return made;
   });
 
   const addPeer = Effect.fn("WorkspaceMachine.addPeer")(function* (
