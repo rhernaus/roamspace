@@ -136,6 +136,20 @@ Only the newest versions are here. [The page of each release](https://github.com
 
 <a id="to-0210"></a><a id="to-0200"></a><a id="to-0190"></a><a id="to-0180"></a>**From before 0.25.0?** Read [the notes for older versions](older-versions.md) too.
 
+### 0.34.0
+
+**You have to do**
+
+- Nothing.
+
+**New**
+
+- **[Another storage for one workspace](guide.md#another-storage-for-one-workspace):** `roamspace storage primary nas site` lets only `site` save in the bucket `nas`, while it runs. The two places keep copies of each other, so you can go back,
+  also [if that bucket is lost](what-broke.md#the-storage-of-one-workspace-is-lost).
+- **After a lost storage, newer files stay on the machine that has them,** also if the workspace went on elsewhere for a long time and then comes back. `roamspace list` there says where they are.
+- **A new workspace no longer says "Checking its saves did not finish",** because the weekly check now waits for its first save.
+- **An agent that cannot rent hears why,** if nobody outside reaches your storage. And `roamspace doctor` also looks at the disk of the storage.
+
 ### 0.33.0
 
 **You have to do**
@@ -156,19 +170,3 @@ Only the newest versions are here. [The page of each release](https://github.com
   runs is saved in a new storage by itself.
 - **[Is everything lost?](what-broke.md#everything-is-lost)** `roamspace setup --to <folder> --save-key <file>` uses a copy on a disk where it is.
 - **Who can write in your bucket cannot change the list of your copies.** It is encrypted with your save key now.
-
-### 0.32.0
-
-**You have to do**
-
-- Nothing. Your budgets, the address for messages and which old saves to keep are taken over by themselves.
-- **Do you have [a second copy](guide.md#a-second-copy)?** It needs some more room: what went from the storage in the last week stays in it.
-- **Is the second copy in a bucket?** Give that a key of its own, which the storage does not have. Only then does the copy help if someone gets the key of your storage.
-
-**New**
-
-- **Who can write in your bucket cannot change your settings:** budgets for agents, the address for messages on your phone, and which old saves to keep. They are [encrypted](how-it-works.md#the-parts) with your save key now.
-- **The second copy keeps for a week what goes from the storage.** So whoever deletes saves there, or says that a workspace was deleted, does not reach the copy before you notice. The saved logins, settings and records
-  from before a change are in `older/` for a week. [What to do if someone else changed your bucket](what-broke.md#use-the-second-copy)
-- **Agents do not stop each other by mistake.** In a workspace, [`pkill` and `killall`](guide.md#what-agents-can-change) only stop what the same agent started. They leave alone what other agents, T3 Code and roamspace
-  run, and say so. With `--all`, they are the ordinary ones.
