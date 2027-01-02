@@ -270,10 +270,15 @@ export function readWork(db: DatabaseSync, but?: string): Work {
   };
 }
 
+/** So begins the row that T3 Code writes at each start, with the last event number before it. */
+const RUN = "event-log-run:";
 /**
  * Continues the event numbers from `next` and marks every earlier one as pruned. T3 Code cannot
  * tell that a device's position comes from another copy (pingdotgg/t3code#63536), but it answers
  * a pruned position with a full snapshot.
+ *
+ * Since 0.1.19 (pingdotgg/t3code#71188) it counts in memory. It then goes on from the highest number in the rows of its
+ * starts, and answers each position from before its last start with a full snapshot. Older ones use the other two.
  */
 export function startHistoryAt(db: DatabaseSync, minimum: number, now: string): void {
   const table = "orchestration_events";
@@ -282,13 +287,15 @@ export function startHistoryAt(db: DatabaseSync, minimum: number, now: string): 
   db.exec("BEGIN IMMEDIATE");
   db.prepare("DELETE FROM sqlite_sequence WHERE name = ?").run(table);
   db.prepare("INSERT INTO sqlite_sequence (name, seq) VALUES (?, ?)").run(table, next);
-  db.prepare(
+  const mark = db.prepare(
     `INSERT INTO orchestration_v2_projection_metadata
        (projection_name, schema_version, last_sequence, updated_at)
-     VALUES ('event-log-pruned-through', 2, ?, ?)
+     VALUES (?, ?, ?, ?)
      ON CONFLICT(projection_name) DO UPDATE SET
        last_sequence = excluded.last_sequence, updated_at = excluded.updated_at`,
-  ).run(next, now);
+  );
+  mark.run("event-log-pruned-through", 2, next, now);
+  mark.run(`${RUN}roamspace-${next}`, 1, next, now);
   db.exec("COMMIT");
 }
 
