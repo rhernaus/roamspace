@@ -619,6 +619,8 @@ const make = Effect.fn("WorkspaceSaves.make")(function* (options: {
       // Also without any: an earlier attempt may have stopped before this.
       yield* restic(operation, { workspace }, ["prune", "--quiet", "--max-repack-size", MOST_REPACKED], limits);
     },
+    // A new workspace has none until its first save is done.
+    Effect.catch((error) => (error.missing === true ? Effect.void : Effect.fail(error))),
   );
 
   const check: WorkspaceSaves["Service"]["check"] = Effect.fn("WorkspaceSaves.check")(function* (workspace, part) {

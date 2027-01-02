@@ -890,7 +890,7 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
       // Only on a machine that never had these saves. A new key could not open them, and would be in the way of the right one.
       if (storedKey === undefined && invite.saveKey === null && own !== undefined && kept !== undefined)
         return yield* new WorkspaceSetupError({
-          detail: `The saves in ${files.ownStorage} only open with their own save key. Put it in a file, and try again with \`--save-key <file>\`.`,
+          detail: `The saves in ${folder ?? files.ownStorage} only open with their own save key. Put it in a file, and try again with \`--save-key <file>\`.`,
         });
       const isNew = invite.rented !== true && named !== undefined && !isSame;
       const places = isNew ? yield* placesAt(named, invite.storage === null ? (folder ?? files.ownStorage) : undefined) : undefined;
@@ -1589,6 +1589,7 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
    */
   const tellLeft = Effect.gen(function* () {
     const left = (yield* load(files.left, Left)) ?? {};
+    const told: Array<string> = [];
     for (const [name, one] of Object.entries(left)) {
       const { storage } = yield* configured;
       const now = yield* Clock.currentTimeMillis;
@@ -1621,16 +1622,17 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
         yield* writePlaces(old.files, { from: [...new Set([...from, idOf(storage)])], copy: { until } });
         if (isOwn || one.storage.own !== true) yield* addOld(name, isOwn ? { folder: files.ownStorage } : { storage: one.storage }, until);
         yield* isOwn ? store(files.left, Left, { ...(yield* load(files.left, Left)), [name]: { ...one, isTold: true } }) : forget;
-        yield* Effect.logInfo("What was the storage says where it is now, and is a copy from now on", { name });
+        told.push(name);
       }).pipe(Effect.ignore);
     }
+    return told;
   });
 
   /** Goes to where the storage is now, if another machine gave it another place. Or ends what was cut off here. */
   const follow = Effect.gen(function* () {
     const own = Object.entries(yield* ownCopies).find(([, { becomesPrimary }]) => becomesPrimary === true);
     if (own !== undefined) return yield* makePrimary(own[0]);
-    yield* tellLeft;
+    for (const name of yield* tellLeft) yield* Effect.logInfo("What was the storage says where it is now, and is a copy from now on", { name });
     const saveKey = yield* saveKeyText;
     const { storage } = yield* configured;
     let to = storage;

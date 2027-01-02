@@ -2411,9 +2411,11 @@ const storageRemoveCommand = Command.make("remove", { ...homeFlag, name: copyNam
 );
 
 /** The machines that would not follow: those with an older version, and those that never said theirs. */
-const mustFollow = Effect.fnUntraced(function* (machine: WorkspaceMachine.WorkspaceMachine["Service"]) {
-  const [{ here, machines, missing }, said] = [yield* machine.known, yield* machine.said];
-  if (missing !== null) return yield* usage(`Nothing changed. ${missing}`);
+const mustFollow = Effect.fnUntraced(function* (machine: WorkspaceMachine.WorkspaceMachine["Service"], copy: string) {
+  const noAnswer = (detail: string) => usage(`Nothing changed. ${detail}\nIs your storage gone for good? Then go on with what ${copy} has: roamspace storage primary ${copy} --lost`);
+  const { here, machines, missing } = yield* machine.known;
+  if (missing !== null) return yield* noAnswer(missing);
+  const said = yield* Effect.catch(machine.said, ({ message }) => noAnswer(message));
   const late = [...new Set([...machines.map(({ name }) => name), ...Object.keys(said)])].filter((name) => name !== here && (said[name] === undefined || isNewer(version, said[name].version)));
   if (late.length === 0) return;
   const one = late.length === 1;
@@ -2464,7 +2466,7 @@ const storagePrimaryCommand = Command.make("primary", {
           );
         }
         yield* machine.ownCopy(name);
-        yield* mustFollow(machine);
+        yield* mustFollow(machine, name);
         if (!(yield* confirm(`All is copied to ${name}. Then all your machines use that, and ${before.name} becomes its nightly copy. Your workspaces go on. Go on?`, flags.yes))) return;
         yield* machine.ensureService;
         // Most of it, while saves go on.

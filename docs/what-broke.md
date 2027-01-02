@@ -43,8 +43,9 @@ them](guide.md#make-room-on-a-machine). It can take some minutes if [it had the 
 Is its machine only off, or is its disk not mounted? Then solve that. Until then, work goes on, and saves wait.
 
 **Does only the disk of that machine still work?** Its `~/.roamspace/storage` is newer than any copy. Copy that folder to
-another machine with `cp -a`, such as to `/mnt/disk/roamspace`, and run `roamspace setup --to /mnt/disk/roamspace` there. Then run `roamspace machine add
-<machine>` there for each of your others, and [continue the workspaces](#a-machine-is-lost) of the machine that broke.
+another machine, such as to `/mnt/disk/roamspace`, with `cp -a`, or over the network with `rsync -aX`. Other ways, such as `scp`, leave out
+attributes of the files that it needs. Run `roamspace setup --to /mnt/disk/roamspace` there, and `roamspace machine add <machine>` for each of
+your others. Then [continue the workspaces](#a-machine-is-lost) of the machine that broke.
 
 ### Use the second copy
 
