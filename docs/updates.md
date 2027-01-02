@@ -136,6 +136,27 @@ Only the newest versions are here. [The page of each release](https://github.com
 
 <a id="to-0210"></a><a id="to-0200"></a><a id="to-0190"></a><a id="to-0180"></a>**From before 0.25.0?** Read [the notes for older versions](older-versions.md) too.
 
+### 0.33.0
+
+**You have to do**
+
+- Nothing. If you have a second copy, it goes on by itself in the same place, and nothing is uploaded again. It gets the name of its bucket, or `copy-<machine>` if it is in a folder.
+- **Until all your machines have this version,** they do not see each other's copies in `roamspace status`.
+- **Do you use `roamspace storage copy` or `roamspace storage move` in a script?** These commands are different now:
+  - `roamspace storage copy --to <folder> --nightly` is `roamspace storage add <name> --to <folder>`.
+  - `roamspace storage copy` is `roamspace storage copy <name>`, and with `--off` it is `roamspace storage remove <name>`.
+  - `roamspace storage move` is `roamspace storage add <name>` with the new place, and then `roamspace storage primary <name>`.
+
+**New**
+
+- **[As many copies of your saves as you want](guide.md#a-second-copy),** each with its own name, place, time and workspaces. `roamspace storage` shows where everything is.
+- **[Move the storage while your workspaces run](guide.md#move-the-storage):** `roamspace storage primary <name>` makes a copy the storage. Your other machines follow by themselves, and what was the storage becomes a copy. So
+  you can go back.
+- **[Is the storage lost?](what-broke.md#the-storage-is-lost)** One command goes on with a copy: `roamspace storage primary <name> --lost`. What runs keeps all its work, also if the copy is older. Without any copy, what
+  runs is saved in a new storage by itself.
+- **[Is everything lost?](what-broke.md#everything-is-lost)** `roamspace setup --to <folder> --save-key <file>` uses a copy on a disk where it is.
+- **Who can write in your bucket cannot change the list of your copies.** It is encrypted with your save key now.
+
 ### 0.32.0
 
 **You have to do**
@@ -151,25 +172,3 @@ Only the newest versions are here. [The page of each release](https://github.com
   from before a change are in `older/` for a week. [What to do if someone else changed your bucket](what-broke.md#use-the-second-copy)
 - **Agents do not stop each other by mistake.** In a workspace, [`pkill` and `killall`](guide.md#what-agents-can-change) only stop what the same agent started. They leave alone what other agents, T3 Code and roamspace
   run, and say so. With `--all`, they are the ordinary ones.
-
-### 0.31.0
-
-**You have to do**
-
-- **Update all your machines soon, most of all if your storage is a bucket at a provider.** This version closes security holes. Nobody reported that someone used them.
-- **Commands on [a machine that lends](guide.md#lend-your-own-machines) are cut off once by this update.** So let long ones end first. The next command gets a new container by itself.
-- **Do you use [your own image](guide.md#your-own-image), and is such a workspace released now?** Another machine then asks you to name the image once more, when it starts there. All
-  others need nothing.
-- **Could someone else have the key of your bucket?** Make a new one at your provider, and give it to your machines with `roamspace setup --storage <file>`.
-
-**New**
-
-- **Who can write in your bucket cannot choose what runs on your machines.** Before, they could name another image for a workspace, which then had all its files and sign-ins at the next start. Or they could
-  let `away` send a project to a machine of theirs. Now an image needs a code that only your save key makes, and the list of machines that lend is encrypted. [What is still
-  open there](how-it-works.md#security)
-- **An agent cannot stop the service for your other workspaces.** With a strange thread database, it could keep the service busy for days, and then nothing was saved.
-- **You approve it when an agent changes a login or key that another workspace uses too.** You get a card in the chat.
-- **The relay shows a script without colors if it cannot be sure what is a comment or a text.** Before, a command could look like one of those.
-- **`roamspace doctor` and `roamspace screens` leave out signs that your terminal would act on,** because an agent can change what a workspace prints.
-- **[The screens of agents](guide.md#screens-for-agents) have the name of their thread.**
-- **Signing in works on more websites,** such as the one of Red Hat, where the field for the user name counted as one for a code.
