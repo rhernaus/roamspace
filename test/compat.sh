@@ -166,7 +166,7 @@ protocol=$(inside curl -sS "$server/.well-known/t3/environment" | node -pe 'JSON
 shell() {
   inside curl -sSf -H "authorization: Bearer $1" -H "x-t3-orchestration-protocol: $protocol" "$server/api/orchestration/shell${2:-}"
 }
-head=$(shell "$(token)" | node -pe 'JSON.parse(require("fs").readFileSync(0)).snapshotSequence')
+read -r head log <<< "$(shell "$(token)" | node -pe 'const its = JSON.parse(require("fs").readFileSync(0)); `${its.snapshotSequence} ${its.eventLogId}`')"
 [ "$head" -gt 0 ] || fail "the server tells its position"
 shell "$(token)" "?resumeFrom=$head" | grep -q '"resumable":true' || fail "a current position resumes"
 ok "a device resumes from the server's own position"
@@ -226,11 +226,13 @@ for agent in "claude @anthropic-ai/claude-code" "codex @openai/codex" "opencode 
 done
 ok "T3 Code can update the agents"
 inside t3 project add /state/workspaces --title Second > /dev/null
-# The lost copy went on past the save, so its devices hold later positions than the save has.
-for position in $((head - 1)) $((head + 50)); do
-  shell "$(token)" "?resumeFrom=$position" | grep -q '"snapshotSequence"' || fail "position $position gets a full snapshot"
-done
 probe renumbered || fail "a continued copy starts its own event numbers"
+# The lost copy went on past the save, so its devices hold later positions than the save has. Newer ones also say from which start of T3 Code.
+for position in $((head - 1)) $((head + 50)); do
+  for from in "" "&eventLogId=$log"; do
+    shell "$(token)" "?resumeFrom=$position$from" | grep -q '"snapshotSequence"' || fail "position $position$from gets a full snapshot"
+  done
+done
 ok "after a takeover, devices of the lost copy get a full snapshot"
 
 inside t3 connect --help | grep -q -- --for || fail "t3 connect --for exists"

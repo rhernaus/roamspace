@@ -2327,7 +2327,10 @@ it.effect("a continued copy numbers its events past every other copy's, and forg
     const append = () =>
       Number(db.prepare("INSERT INTO orchestration_events (note) VALUES ('c')").run().lastInsertRowid);
     const pruned = () =>
-      db.prepare("SELECT last_sequence FROM orchestration_v2_projection_metadata").get()?.last_sequence;
+      db.prepare("SELECT last_sequence FROM orchestration_v2_projection_metadata WHERE projection_name = 'event-log-pruned-through'").get()?.last_sequence;
+    // Since 0.1.19, T3 Code goes on from the highest of these.
+    const started = () =>
+      db.prepare("SELECT max(last_sequence) AS last FROM orchestration_v2_projection_metadata WHERE projection_name LIKE 'event-log-run:%'").get()?.last;
 
     const lost = append();
     let highest = lost;
@@ -2335,6 +2338,7 @@ it.effect("a continued copy numbers its events past every other copy's, and forg
       yield* contents.separateHistory(state, epoch);
       // Pruned through a number no copy has used, so any older position gets a full snapshot.
       assert.isAbove(Number(pruned()), highest);
+      assert.strictEqual(started(), pruned());
       const next = append();
       assert.strictEqual(next, Number(pruned()) + 1);
       highest = next;
