@@ -2988,6 +2988,8 @@ it.effect("only the machine that has a workspace checks its saves, and not while
       const [a, b] = [world.machine("a"), world.machine("b")];
       yield* a.start({ create: { image } });
       const { workspace } = [...world.objects.values()][0]!.record;
+      assert.strictEqual(yield* a.check, "later", "before its first save");
+      yield* a.save;
       assert.deepStrictEqual(yield* a.check, { damage: null });
       assert.strictEqual(yield* b.check, "elsewhere");
       world.setBusy(1);

@@ -1478,7 +1478,8 @@ const make = Effect.fn("WorkspaceHost.make")(function* (options: {
     if (stored === null) return "later";
     const lease = yield* readLease(name);
     if (!exists(stored) || !owns(stored, lease) || stored.record.state !== "active") return "elsewhere";
-    if ((yield* runs(name)).busy > 0) return "later";
+    // Its first save can still be on its way.
+    if (stored.record.snapshot === null || (yield* runs(name)).busy > 0) return "later";
     const { workspace } = stored.record;
     const found = yield* saves.check(stored.record, part);
     return { damage: found === null ? null : `${WorkspaceSaves.savesPrefix(workspace).slice(0, -1)}: ${found}` };
