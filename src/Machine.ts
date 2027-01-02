@@ -1818,7 +1818,13 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
       return "Your storage cannot be reached from the internet. See Your own storage in the guide. If you just turned that on, try again in a few minutes.";
     return !isOff
       ? "Tailscale Funnel is on for your storage, but it does not answer from the internet yet. That can take 10 minutes. Try again then."
-      : `Your storage cannot be reached from the internet. To change that, run:\n  sudo ${serveCommand("funnel", portOf(address), own.port).join(" ")}`;
+      : `Your storage cannot be reached from the internet. To change that, run this on ${NodeOS.hostname()}:\n  sudo ${serveCommand("funnel", portOf(address), own.port).join(" ")}`;
+  });
+
+  /** Why no provider can be used now, or null. A rented machine could not say that it is ready, and would cost money until it ends. */
+  const cannotReport = Effect.match(notPublic, {
+    onSuccess: (problem) => (problem === null ? null : `A rented machine has to report to your storage. ${problem}`),
+    onFailure: ({ message }) => message,
   });
 
   const cloudOf = Effect.fn("WorkspaceMachine.cloudOf")(function* (name: string) {
@@ -1949,6 +1955,7 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
   const budgetAt: WorkspaceMachine["Service"]["budgets"] = Effect.gen(function* () {
     const budgets = budgetsOf(yield* built);
     const added = (yield* load(files.clouds, Clouds)) ?? {};
+    const silence = Object.keys(added).length === 0 ? null : yield* cannotReport;
     const all = yield* Effect.forEach(
       Object.keys(CLOUDS),
       (cloud) =>
@@ -1959,7 +1966,7 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
           const market = yield* Effect.result(Effect.flatMap(cloudOf(cloud), (one) => one.offers));
           return [
             market._tag === "Success"
-              ? { ...known, cloud, market: market.success, problem: null }
+              ? { ...known, cloud, market: market.success, problem: silence }
               : { ...known, cloud, market: null, problem: market.failure.message },
           ];
         }),
@@ -2139,9 +2146,8 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
       const { name } = input;
       const refuse = (detail: string) => new WorkspaceSetupError({ detail });
       const cloudName = yield* cloudNamed(input.cloud);
-      // It could not say that it is ready, and would cost money until it ends.
-      const problem = cloudName === OWN ? null : yield* notPublic;
-      if (problem !== null) return yield* refuse(`A rented machine has to report to your storage. ${problem}`);
+      const problem = cloudName === OWN ? null : yield* cannotReport;
+      if (problem !== null) return yield* refuse(problem);
       // After that, because it can have given the storage its address.
       const ports = yield* built;
       const workspaces = Context.get(ports, WorkspaceHost.WorkspaceHost);
@@ -2905,6 +2911,7 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
       getting: new Set(),
       stops: new Map(),
       budgets: budgetsOf(ports),
+      cannotReport,
       approvals: makeApprovals(),
       chat: (name, thread) => workspaces.chat(name, thread, 1000),
       burst,
@@ -3076,8 +3083,10 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
     // Images, and what containers write outside their workspace, can be on another disk.
     const store = yield* says(engine!, ...prefix, "info", "-f", isDocker ? "{{.DockerRootDir}}" : "{{.Store.GraphRoot}}");
     const { disk } = yield* contents;
-    const disks = new Map<string, { at: string; free: number; has: Array<"workspaces" | "images" | "settings"> }>();
-    for (const [folder, what] of [[there(files.workspaces), "workspaces"], [store, "images"], [there(root), "settings"]] as const) {
+    const disks = new Map<string, { at: string; free: number; has: Array<"workspaces" | "images" | "settings" | "storage"> }>();
+    // It can be a link to another disk.
+    const keeps = enrolled !== undefined && (yield* keptHere) !== undefined;
+    for (const [folder, what] of [[there(files.workspaces), "workspaces"], [store, "images"], [there(root), "settings"], [keeps ? there(files.ownStorage) : "", "storage"]] as const) {
       if (folder === "") continue;
       const found = yield* Effect.option(disk(folder));
       if (found._tag === "None") continue; // this user may not look there
@@ -3106,7 +3115,7 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
       silence,
       service: enrolled === undefined ? undefined : yield* succeeds(["systemctl", "--user", "is-active", SERVICE]),
       storage:
-        enrolled === undefined || (yield* keptHere) === undefined ? undefined : yield* succeeds(["systemctl", "--user", "is-active", STORAGE_SERVICE]),
+        keeps ? yield* succeeds(["systemctl", "--user", "is-active", STORAGE_SERVICE]) : undefined,
       watches: numberIn("/proc/sys/fs/inotify/max_user_watches"),
       instances: numberIn("/proc/sys/fs/inotify/max_user_instances"),
       // Docker's own daemon divides them.

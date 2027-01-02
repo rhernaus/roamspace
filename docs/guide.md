@@ -56,7 +56,8 @@ everything in `~/.roamspace/storage`. The saves in it are encrypted.
 | **You need** | Nothing else for one machine. For more, Tailscale on all of them, with [HTTPS](https://tailscale.com/docs/how-to/set-up-https-certificates) | An account with a provider, or your own S3 server |
 | **While it is off** | Running work goes on. Saves, starts and moves wait | The same |
 | **If that machine breaks** | You need [a copy](#a-second-copy), or all saves are gone | The saves are safe |
-| **Rented machines and `roamspace relay`** | Only [with an address on the internet](#an-address-on-the-internet), or on your tailnet | They work |
+| **Rented machines** | Only [with an address on the internet](#an-address-on-the-internet) | They work |
+| **`roamspace relay`** | Only with that address, or if the other machine is on your tailnet | It works |
 
 How large is it? Look with `du -sh ~/.roamspace/storage`. [Which old saves stay](#delete-old-saves) is your choice.
 
@@ -579,7 +580,9 @@ small reads and 45,000 small writes in your bucket each month, if you use one.
 
 ### Rent a machine
 
-This needs a key of a cloud provider. The key stays on this machine, so run this on each one that may rent:
+This needs a key of a cloud provider. Is [your storage](#your-own-storage) on your own machine, and not in a bucket? Then it also needs
+[an address on the internet](#an-address-on-the-internet), because a rented machine reports there. The key stays on this machine, so run this on
+each one that may rent:
 
 ```sh
 roamspace cloud add boat --key boat.key

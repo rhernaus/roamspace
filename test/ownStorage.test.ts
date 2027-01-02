@@ -242,6 +242,25 @@ it.live.skipIf(REAL !== undefined)("only a new setup begins with a choice of old
   }),
 );
 
+it.live.skipIf(REAL !== undefined)("roamspace doctor looks at the disk of the storage, where that is, and a provider cannot be used while nobody outside reaches it", () =>
+  Effect.gen(function* () {
+    const { machine } = world();
+    const [one, two] = [machine("one"), machine("two")];
+    const { saveKey } = yield* one.setup(null);
+    yield* two.setup((yield* one.use((it) => it.invite("two", false))).storage, saveKey);
+    const has = (it: typeof one) => Effect.map(it.use(({ facts }) => facts), ({ disks }) => disks.flatMap((disk) => disk.has));
+    assert.include(yield* has(one), "storage");
+    assert.notInclude(yield* has(two), "storage");
+
+    fs.writeFileSync(path.join(one.home, "clouds.json"), JSON.stringify({ hetzner: { key: "k", region: "fsn1" } }));
+    const asked = { name: "demo", cloud: "hetzner", size: "cx22", hours: 1, idleMinutes: 15, tell: () => Effect.void };
+    assert.match(
+      (yield* Effect.flip(one.use((it) => it.burst(asked)))).message,
+      /^A rented machine has to report to your storage\. Your storage cannot be reached from the internet\. To change that, run this on \S+:\n {2}sudo tailscale funnel --bg --https=\d+ http:\/\/127\.0\.0\.1:\d+$/u,
+    );
+  }),
+);
+
 it.live("without a bucket, the first machine keeps the storage itself, and only it can reach that", () =>
   Effect.gen(function* () {
     const { machine } = world();
