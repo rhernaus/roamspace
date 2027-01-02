@@ -2454,6 +2454,49 @@ it.effect.each([
   ).pipe(provide),
 );
 
+it.effect("newer work that its owner deleted is not named again when the workspace comes back", () =>
+  Effect.gen(function* () {
+    const world = yield* makeWorld;
+    const [a, b] = [world.machine("a"), world.machine("b")];
+    yield* a.start({ create: { image } });
+    yield* a.save;
+    const copy = world.objects.get(NAME)!;
+    yield* a.write("newer");
+    yield* a.release;
+    world.objects.set(NAME, copy);
+    yield* b.start({ continueFromLastSave: true });
+    for (const text of ["one", "two", "three"]) yield* Effect.andThen(b.write(text), b.save);
+    assert.lengthOf((yield* a.status).kept, 1);
+    yield* a.removeCopies((yield* a.copies).copies);
+    yield* b.release;
+    yield* a.start();
+    assert.deepStrictEqual([(yield* a.status).kept, (yield* a.copies).copies], [[], []]);
+    assert.strictEqual(yield* a.work, "one\ntwo\nthree\n");
+  }).pipe(Effect.scoped, provide),
+);
+
+it.effect("a start that breaks off after a release calls nothing unsaved", () =>
+  atEveryStep((at, when) =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const label = `step ${at} ${when}`;
+        const world = yield* makeWorld;
+        const [a, b] = [world.machine("a"), world.machine("b")];
+        yield* b.start({ create: { image } });
+        yield* b.release;
+        yield* a.start();
+        yield* a.write("one");
+        yield* a.release;
+        const crashed = yield* world.crashing(at, when, a.start());
+        assert.deepStrictEqual((yield* a.status).kept, [], label);
+        yield* a.start();
+        assert.deepStrictEqual([yield* a.work, (yield* a.status).kept], ["one\n", []], label);
+        return crashed;
+      }),
+    ),
+  ).pipe(provide),
+);
+
 it.effect("after any number of moves, no old copy is called unsaved", () =>
   Effect.gen(function* () {
     const world = yield* makeWorld;

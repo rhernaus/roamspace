@@ -538,8 +538,10 @@ const make = Effect.fn("WorkspaceHost.make")(function* (options: {
    * As `isOlder`, and then another machine went on from there. Its saves can be more than the ones here by now, and still not have the work
    * here: whoever goes on from this copy begins with all its saves, so a lower number after its claim is from an older storage.
    */
-  const isPassed = ({ before = [], counts = [] }: WorkspaceRecords.WorkspaceRecord, { current, saves = 0 }: Lease) => {
-    const at = current === null ? -1 : before.lastIndexOf(current.claim);
+  const isPassed = ({ claim, before = [], counts = [] }: WorkspaceRecords.WorkspaceRecord, { current, saves = 0 }: Lease) => {
+    // Nobody came after it.
+    if (current === null || current.claim === claim) return false;
+    const at = before.lastIndexOf(current.claim);
     // Without its claim, all of them are from after it, or the storage never heard of it.
     return counts.slice(at < 0 ? 0 : Math.max(0, at - before.length + counts.length)).some((count) => count < saves);
   };
@@ -1065,13 +1067,15 @@ const make = Effect.fn("WorkspaceHost.make")(function* (options: {
             return { continuedFrom: null };
           }
           const isBehind = isOlder(record, lease);
-          const mine = (isBehind || isPassed(record, lease)) && lease.phase !== "running" && lease.current?.workspace === record.workspace ? lease.current : undefined;
+          const newest = (isBehind || isPassed(record, lease)) && lease.phase !== "running" && lease.current?.workspace === record.workspace ? lease.current : undefined;
           // Did someone go on from the older one already? Then that was the choice, and the files here only stay.
-          if (isBehind && mine !== undefined && input.continueFromLastSave !== true)
+          if (isBehind && newest !== undefined && input.continueFromLastSave !== true)
             return yield* refuse(
               "owned-elsewhere",
-              `The storage has an older state of ${name} than this machine. The newest files can be here, in ${homeDir(name, mine)}, or on a machine that ran it later. If no other machine has it, continue from the last save (${untilOf(record)}) with --continue-from-last-save. These files then stay here.`,
+              `The storage has an older state of ${name} than this machine. The newest files can be here, in ${homeDir(name, newest)}, or on a machine that ran it later. If no other machine has it, continue from the last save (${untilOf(record)}) with --continue-from-last-save. These files then stay here.`,
             );
+          // Its owner can have deleted them, with `--old-copies`.
+          const mine = newest !== undefined && (yield* local(fs.exists(stateDir(name, newest.state)))) ? newest : undefined;
           if (record.state === "active" && !owned && input.continueFromLastSave !== true)
             return yield* refuse(
               "owned-elsewhere",
