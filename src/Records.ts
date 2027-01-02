@@ -35,8 +35,11 @@ const IMAGE = /^\w[\w.:/@+-]*$/u;
 
 /** Who may run a workspace. Exactly one conditional write wins each change. */
 export const WorkspaceRecord = Schema.Struct({
-  /** 2 since each workspace has a disk of its own. A roamspace from before that cannot read it, and so never starts it empty. */
-  version: Schema.Literals([1, 2]),
+  /**
+   * 2 since each workspace has a disk of its own. A roamspace from before that cannot read it, and so never starts it empty. 3 with `storage`,
+   * so that one from before 0.34.0 never looks for the saves in the wrong place.
+   */
+  version: Schema.Literals([1, 2, 3]),
   /** Made once, by `create`. A deleted name can be used again, its old copies and saves cannot. */
   workspace: plain(/^[0-9a-f-]{36}$/u),
   epoch: Schema.Int,
@@ -64,6 +67,8 @@ export const WorkspaceRecord = Schema.Struct({
   snapshot: Schema.NullOr(plain(/^[0-9a-f]{64}$/u)),
   /** The save has the work until then. Before 0.19.0, it was when the upload was done. */
   savedAt: Schema.NullOr(Schema.String),
+  /** Where its saves are, by the name of that place: see `makePrimaries` in src/copying.ts. Without this, they are beside this record. */
+  storage: Schema.optionalKey(PlaceName),
   /** How many saves were published. Missing in a record of before 0.18.0. */
   saves: Schema.optionalKey(Schema.Int),
   /** The last claims before this one. So a machine knows whether an older copy of the storage is from before what it runs. */
@@ -76,6 +81,9 @@ export const WorkspaceRecord = Schema.Struct({
 /** Stricter than what a record can have, for what someone types: after a colon comes a port or a version. */
 export const isImage = (image: string) => IMAGE.test(image) && !/:(?!\w)/u.test(image);
 export type WorkspaceRecord = typeof WorkspaceRecord.Type;
+/** The same workspace, with its saves in another place. */
+export const placedIn = ({ storage: _, ...record }: WorkspaceRecord, storage: string | undefined): WorkspaceRecord =>
+  storage === undefined ? { ...record, version: 2 } : { ...record, version: 3, storage };
 
 /**
  * Says that someone with the save key chose this image for this workspace. All that a workspace has is open to the programs of its image, and

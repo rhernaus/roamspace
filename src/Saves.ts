@@ -13,7 +13,7 @@ import * as ProcessRunner from "./ProcessRunner.ts";
 import * as WorkspaceContainers from "./Containers.ts";
 import { step } from "./steps.ts";
 import { installTool } from "./tool.ts";
-import { WorkspaceStorage } from "./Records.ts";
+import { type WorkspaceRecord, WorkspaceStorage } from "./Records.ts";
 import type { Keep } from "./thinning.ts";
 
 export class SaveError extends Schema.TaggedError<SaveError>()("SaveError", {
@@ -48,13 +48,16 @@ export interface Entry {
   readonly changed: string;
 }
 
+/** Of which workspace, and in which place: a record says both. */
+export type Whose = Pick<WorkspaceRecord, "workspace" | "storage">;
+
 export class WorkspaceSaves extends Context.Service<
   WorkspaceSaves,
   {
     /** Uploads a directory that does not change meanwhile. */
     readonly backup: (input: {
       readonly name: string;
-      readonly workspace: string;
+      readonly of: Whose;
       readonly directory: string;
       /** The save before it, to compare with. */
       readonly parent: string | null;
@@ -67,23 +70,23 @@ export class WorkspaceSaves extends Context.Service<
     }) => Effect.Effect<string, SaveError>;
     /** Makes `directory` as the save is, whatever is in it. Only what differs is downloaded. Tells whether it is a whole disk now. */
     readonly restore: (
-      workspace: string,
+      of: Whose,
       snapshot: string,
       directory: string,
     ) => Effect.Effect<boolean, SaveError>;
     /** Its saves, the oldest first. Without the copies of files that changed meanwhile, which older versions made. */
-    readonly all: (workspace: string) => Effect.Effect<ReadonlyArray<Save>, SaveError>;
+    readonly all: (of: Whose) => Effect.Effect<ReadonlyArray<Save>, SaveError>;
     /** What these saves have at `file`, a path in the workspace. A save without it is not in the answer. */
     readonly find: (
-      workspace: string,
+      of: Whose,
       saves: ReadonlyArray<Save>,
       file: string,
     ) => Effect.Effect<ReadonlyMap<string, Entry>, SaveError>;
     /** Writes the names of all that is in a save to `target`: a line of JSON for each, packed with gzip. A folder comes before what is in it. */
-    readonly list: (workspace: string, save: Save, target: string) => Effect.Effect<void, SaveError>;
+    readonly list: (of: Whose, save: Save, target: string) => Effect.Effect<void, SaveError>;
     /** How much room `bring` needs there, in bytes. Null is all of the save, for `restore` over a snapshot of `directory`. */
     readonly weigh: (
-      workspace: string,
+      of: Whose,
       save: Save,
       file: string | ReadonlyArray<string> | null,
       directory: string,
@@ -92,28 +95,28 @@ export class WorkspaceSaves extends Context.Service<
      * How much room all of a save needs, whatever is there already. That is quick: the save tells it. It counts each hard link as a file,
      * and symbolic links not at all, because they need almost nothing. Undefined if the save does not tell.
      */
-    readonly most: (workspace: string, snapshot: string) => Effect.Effect<number | undefined, SaveError>;
+    readonly most: (of: Whose, snapshot: string) => Effect.Effect<number | undefined, SaveError>;
     /** Puts one file or folder of a save in `directory`, which is empty, under its own name. Several come with the folders above them. */
     readonly bring: (
-      workspace: string,
+      of: Whose,
       save: Save,
       file: string | ReadonlyArray<string>,
       directory: string,
     ) => Effect.Effect<void, SaveError>;
     /** The old saves that `keep` does not need. Never one of `always`. */
     readonly surplus: (
-      workspace: string,
+      of: Whose,
       keep: Keep,
       always: ReadonlyArray<string | null>,
     ) => Effect.Effect<ReadonlyArray<string>, SaveError>;
     /** Waits until nothing keeps this machine from saving. */
-    readonly free: (workspace: string) => Effect.Effect<void, SaveError>;
+    readonly free: (of: Whose) => Effect.Effect<void, SaveError>;
     /** Deletes these saves, and then what no other save uses. Until that is done, nothing can be saved. */
-    readonly thin: (workspace: string, snapshots: ReadonlyArray<string>) => Effect.Effect<void, SaveError>;
+    readonly thin: (of: Whose, snapshots: ReadonlyArray<string>) => Effect.Effect<void, SaveError>;
     /** What is damaged in its saves, or null. Of the data, it reads one of `CHECK_PARTS` parts, counted from 0. Saves go on meanwhile. */
-    readonly check: (workspace: string, part: number) => Effect.Effect<string | null, SaveError>;
+    readonly check: (of: Whose, part: number) => Effect.Effect<string | null, SaveError>;
     /** Removes all its saves. Other saves in the repository that was shared wait for it. */
-    readonly remove: (workspace: string) => Effect.Effect<void, SaveError>;
+    readonly remove: (of: Whose) => Effect.Effect<void, SaveError>;
     /** The bucket's copy of a workspace image, if it has one. */
     readonly findImage: (tag: string) => Effect.Effect<string | undefined, SaveError>;
     /** Feeds that copy to the engine's `load` command. */
@@ -218,7 +221,9 @@ const MISSING = 10;
 const LOCKED = 11;
 
 /** Which repository: the one that proves the save key, or a workspace's own. In the first, all workspaces had their saves before 0.3.0. */
-type Repository = "shared" | "images" | { readonly workspace: string };
+type Repository = "shared" | "images" | Whose;
+/** The same save can be in more than one place. */
+const inPlace = ({ storage = "" }: Whose, what: string) => `${storage} ${what}`;
 
 const Listed = Schema.Struct({
   id: Schema.String,
@@ -291,6 +296,8 @@ export const surplusOf = (saves: ReadonlyArray<Save>, keep: Keep, now: number): 
 
 const make = Effect.fn("WorkspaceSaves.make")(function* (options: {
   readonly storage: WorkspaceStorage;
+  /** The place with this name, for a workspace that has its saves there. */
+  readonly primary: (name: string) => Effect.Effect<WorkspaceStorage, { readonly message: string }>;
   readonly keyFile: string;
   /** A rented machine has no saves, only images. */
   readonly rented: boolean;
@@ -328,6 +335,7 @@ const make = Effect.fn("WorkspaceSaves.make")(function* (options: {
           password = images.key;
         } else password = imagesKey(password);
       } else if (repository !== "shared") {
+        if (repository.storage !== undefined) storage = yield* options.primary(repository.storage);
         folder = savesPrefix(repository.workspace).slice(0, -1);
         password = workspaceKey(password, repository.workspace);
       }
@@ -422,7 +430,8 @@ const make = Effect.fn("WorkspaceSaves.make")(function* (options: {
     if (result.code !== 0)
       return yield* new SaveError({
         operation,
-        detail: describeErrors(result.stderr),
+        // The storage of all works, so nothing else says which place this is about.
+        detail: `${typeof repository !== "string" && repository.storage !== undefined ? `in ${repository.storage}: ` : ""}${describeErrors(result.stderr)}`,
         missing: result.code === MISSING,
       });
     return result.stdout;
@@ -456,28 +465,30 @@ const make = Effect.fn("WorkspaceSaves.make")(function* (options: {
   // A save never changes. "Not there" is asked again, because it can come from another machine.
   const known = new Map<string, { readonly whole: boolean; readonly bytes?: number | undefined }>();
   /** Whether it has a whole disk, and how large it is. Undefined if it is not there. */
-  const lookAt = Effect.fn("WorkspaceSaves.lookAt")(function* (workspace: string, snapshot: string) {
+  const lookAt = Effect.fn("WorkspaceSaves.lookAt")(function* (of: Whose, snapshot: string) {
+    const key = inPlace(of, snapshot);
     // Of one that is gone, restic only says that it could not load it. The list of all saves tells that from other trouble.
-    const [found] = known.has(snapshot)
+    const [found] = known.has(key)
       ? []
-      : yield* list({ workspace }, ["--", snapshot]).pipe(
-          Effect.catch(() => Effect.map(list({ workspace }, []), (all) => all.filter(({ id }) => id === snapshot))),
+      : yield* list(of, ["--", snapshot]).pipe(
+          Effect.catch(() => Effect.map(list(of, []), (all) => all.filter(({ id }) => id === snapshot))),
         );
-    if (found !== undefined) known.set(snapshot, { whole: found.tags?.includes(WHOLE) === true, bytes: found.summary?.total_bytes_processed });
-    return known.get(snapshot);
+    if (found !== undefined) known.set(key, { whole: found.tags?.includes(WHOLE) === true, bytes: found.summary?.total_bytes_processed });
+    return known.get(key);
   });
   const backup: WorkspaceSaves["Service"]["backup"] = Effect.fn("WorkspaceSaves.backup")(
-    function* ({ name, workspace, directory, parent: before, whole, at, note }) {
-      if (!opened.has(workspace)) {
-        yield* open({ workspace });
-        opened.add(workspace);
+    function* ({ name, of, directory, parent: before, whole, at, note }) {
+      const { workspace } = of;
+      if (!opened.has(inPlace(of, workspace))) {
+        yield* open(of);
+        opened.add(inPlace(of, workspace));
       }
       // One that is gone counts for nothing, such as after the owner set damaged saves aside. Restic would stop.
-      const last = before === null ? undefined : yield* lookAt(workspace, before);
+      const last = before === null ? undefined : yield* lookAt(of, before);
       const parent = last === undefined ? null : before;
       const output = yield* restic(
         "save",
-        { workspace },
+        of,
         [
           "backup",
           "--json",
@@ -504,24 +515,24 @@ const make = Effect.fn("WorkspaceSaves.make")(function* (options: {
       const saved = summary.snapshot_id || parent;
       if (saved === null)
         return yield* new SaveError({ operation: "save", detail: "restic named no save" });
-      known.set(saved, { whole });
+      known.set(inPlace(of, saved), { whole });
       return saved;
     },
   );
 
   const restore = Effect.fn("WorkspaceSaves.restore")(function* (
-    workspace: string,
+    of: Whose,
     snapshot: string,
     directory: string,
   ) {
-    const whole = (yield* lookAt(workspace, snapshot))?.whole;
+    const whole = (yield* lookAt(of, snapshot))?.whole;
     if (whole === undefined)
       return yield* new SaveError({
         operation: "restore",
         detail: `save ${shortId(snapshot)} was not found in the storage. Try again. If it is from before roamspace 0.3.0, first start the workspace with 0.21.0, and wait until it is saved.`,
       });
     // A machine that was lost while it deleted old saves left a lock behind.
-    yield* restic("restore", { workspace }, ["restore", "--json", "--no-lock", "--delete", "--target", directory, "--", snapshot], { asRoot: whole, step: { text: "Getting the save" } });
+    yield* restic("restore", of, ["restore", "--json", "--no-lock", "--delete", "--target", directory, "--", snapshot], { asRoot: whole, step: { text: "Getting the save" } });
     return whole;
   });
 
@@ -534,11 +545,11 @@ const make = Effect.fn("WorkspaceSaves.make")(function* (options: {
       })
       .filter(({ at }) => !Number.isNaN(at))
       .sort((a, b) => a.at - b.at);
-  const all: WorkspaceSaves["Service"]["all"] = Effect.fn("WorkspaceSaves.all")(function* (workspace) {
-    return dated((yield* list({ workspace }, ["--tag", workspace])).filter((one) => !isLive(one)));
+  const all: WorkspaceSaves["Service"]["all"] = Effect.fn("WorkspaceSaves.all")(function* (of) {
+    return dated((yield* list(of, ["--tag", of.workspace])).filter((one) => !isLive(one)));
   });
   const find: WorkspaceSaves["Service"]["find"] = Effect.fn("WorkspaceSaves.find")(
-    function* (workspace, saves, file) {
+    function* (of, saves, file) {
       const found = new Map<string, Entry>();
       const places = new Set(saves.flatMap((save) => placeIn(save, file) ?? []));
       if (places.size === 0) return found;
@@ -552,7 +563,7 @@ const make = Effect.fn("WorkspaceSaves.make")(function* (options: {
       };
       const output = yield* restic(
         "look in the saves of",
-        { workspace },
+        of,
         ["find", "--no-lock", "-l", ...saves.flatMap(({ id }) => ["-s", id]), "--", ...[...places].map(escape)],
         { timeout: "5 minutes", env: { TZ: "UTC" }, lines: (line) => FOUND_IN.test(line) || entryOf(line) !== undefined },
       );
@@ -566,8 +577,8 @@ const make = Effect.fn("WorkspaceSaves.make")(function* (options: {
       return found;
     },
   );
-  const listNames: WorkspaceSaves["Service"]["list"] = (workspace, save, target) =>
-    Effect.asVoid(restic("look in the saves of", { workspace }, ["ls", "--no-lock", "--json", "--", save.id], { timeout: "30 minutes", into: target }));
+  const listNames: WorkspaceSaves["Service"]["list"] = (of, save, target) =>
+    Effect.asVoid(restic("look in the saves of", of, ["ls", "--no-lock", "--json", "--", save.id], { timeout: "30 minutes", into: target }));
   /** One item of a save, without the folders above it. Or several, with those. Null is all of it. */
   const only = (save: Save, file: string | ReadonlyArray<string> | null) => {
     if (file === null) return ["--no-lock", "--", save.id];
@@ -577,31 +588,31 @@ const make = Effect.fn("WorkspaceSaves.make")(function* (options: {
     return ["--no-lock", "--include", `/${escape(path.basename(place))}`, "--", `${save.id}:${path.dirname(place)}`];
   };
   const weigh: WorkspaceSaves["Service"]["weigh"] = Effect.fn("WorkspaceSaves.weigh")(
-    function* (workspace, save, file, directory) {
+    function* (of, save, file, directory) {
       const operation = "measure what to restore of";
       // It does not count what is there already, so this has to be where it goes.
       const args = ["restore", "--dry-run", "--json", "--target", directory, ...only(save, file)];
       // Over an old copy, it reads all of that to compare.
-      const output = yield* restic(operation, { workspace }, args, { timeout: file === null ? "12 hours" : "30 minutes", asRoot: save.whole });
+      const output = yield* restic(operation, of, args, { timeout: file === null ? "12 hours" : "30 minutes", asRoot: save.whole });
       const { total_bytes = 0, total_files = 0, files_skipped = 0 } = yield* parse(operation, restored(output.trim().split("\n").at(-1)));
       // An empty file takes room too, and one that is the same gets its rights and dates again, which a snapshot then no longer shares.
       return total_bytes + (total_files + files_skipped) * ENTRY;
     },
   );
-  const most: WorkspaceSaves["Service"]["most"] = Effect.fn("WorkspaceSaves.most")(function* (workspace, snapshot) {
-    const [found] = yield* list({ workspace }, ["--", snapshot]);
+  const most: WorkspaceSaves["Service"]["most"] = Effect.fn("WorkspaceSaves.most")(function* (of, snapshot) {
+    const [found] = yield* list(of, ["--", snapshot]);
     const { total_bytes_processed: bytes, total_files_processed: files, dirs_new = 0, dirs_changed = 0, dirs_unmodified = 0 } = found?.summary ?? {};
     return bytes === undefined || files === undefined ? undefined : bytes + (files + dirs_new + dirs_changed + dirs_unmodified) * ENTRY;
   });
   const bring: WorkspaceSaves["Service"]["bring"] = Effect.fn("WorkspaceSaves.bring")(
-    function* (workspace, save, file, directory) {
-      yield* restic("restore from", { workspace }, ["restore", "--quiet", "--target", directory, ...only(save, file)], { timeout: "30 minutes", asRoot: save.whole });
+    function* (of, save, file, directory) {
+      yield* restic("restore from", of, ["restore", "--quiet", "--target", directory, ...only(save, file)], { timeout: "30 minutes", asRoot: save.whole });
     },
   );
 
   const surplus: WorkspaceSaves["Service"]["surplus"] = Effect.fn("WorkspaceSaves.surplus")(
-    function* (workspace, keep, always) {
-      const listed = yield* list({ workspace }, ["--tag", workspace]);
+    function* (of, keep, always) {
+      const listed = yield* list(of, ["--tag", of.workspace]);
       const saves = dated(listed.filter((one) => !isLive(one)));
       const now = yield* Clock.currentTimeMillis;
       const old = dated(listed.filter(isLive)).filter(({ at }) => now - at > LIVE_MS);
@@ -609,24 +620,24 @@ const make = Effect.fn("WorkspaceSaves.make")(function* (options: {
     },
   );
   // Restic asks for a lock before it shows this.
-  const free = (workspace: string) => Effect.asVoid(open({ workspace }));
+  const free = (of: Whose) => Effect.asVoid(open(of));
   const thin: WorkspaceSaves["Service"]["thin"] = Effect.fn("WorkspaceSaves.thin")(
-    function* (workspace, snapshots) {
+    function* (of, snapshots) {
       const operation = "delete old saves of";
       const limits = { timeout: "30 minutes", env: { GOMAXPROCS: "2" } } as const;
       for (let i = 0; i < snapshots.length; i += 500)
-        yield* restic(operation, { workspace }, ["forget", "--quiet", "--", ...snapshots.slice(i, i + 500)], limits);
+        yield* restic(operation, of, ["forget", "--quiet", "--", ...snapshots.slice(i, i + 500)], limits);
       // Also without any: an earlier attempt may have stopped before this.
-      yield* restic(operation, { workspace }, ["prune", "--quiet", "--max-repack-size", MOST_REPACKED], limits);
+      yield* restic(operation, of, ["prune", "--quiet", "--max-repack-size", MOST_REPACKED], limits);
     },
     // A new workspace has none until its first save is done.
     Effect.catch((error) => (error.missing === true ? Effect.void : Effect.fail(error))),
   );
 
-  const check: WorkspaceSaves["Service"]["check"] = Effect.fn("WorkspaceSaves.check")(function* (workspace, part) {
+  const check: WorkspaceSaves["Service"]["check"] = Effect.fn("WorkspaceSaves.check")(function* (of, part) {
     // Its own lock would hold up each save. Without one, new saves do no harm: it first looks which saves there are.
     const args = ["check", "--no-lock", "--quiet", `--read-data-subset=${part + 1}/${CHECK_PARTS}`];
-    const look = restic("check the saves of", { workspace }, args, { env: { GOMAXPROCS: "2" } }).pipe(
+    const look = restic("check the saves of", of, args, { env: { GOMAXPROCS: "2" } }).pipe(
       Effect.as(null),
       Effect.catch((error) => (error.detail.includes("repository contains errors") ? Effect.succeed(error.detail.split("\n")[0]!) : Effect.fail(error))),
     );
@@ -634,12 +645,12 @@ const make = Effect.fn("WorkspaceSaves.make")(function* (options: {
     return (yield* look) === null ? null : yield* look;
   });
 
-  const remove = Effect.fn("WorkspaceSaves.remove")(function* (workspace: string) {
+  const remove = Effect.fn("WorkspaceSaves.remove")(function* (of: Whose) {
     const operation = "delete the saves of";
     // The name is not enough: a newer workspace can have it.
-    const forget = ["forget", "--quiet", "--tag", workspace, "--unsafe-allow-remove-all"];
+    const forget = ["forget", "--quiet", "--tag", of.workspace, "--unsafe-allow-remove-all"];
     // The older ones can still be there.
-    for (const repository of [{ workspace }, "shared"] as const)
+    for (const repository of [of, "shared"] as const)
       yield* Effect.gen(function* () {
         yield* restic(operation, repository, forget);
         // Also without saves: an earlier attempt may have stopped before this.

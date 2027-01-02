@@ -7,7 +7,8 @@ import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as TestClock from "effect/testing/TestClock";
 
-import { copyStorage, type Every, GONE, GRACE_DAYS, isDue, OLDER, PLACES } from "../src/copying.ts";
+import { copyBack, copyStorage, type Every, GONE, GRACE_DAYS, isDue, makePrimaries, OLDER, PLACES, switchPlace, takePrimariesAlong } from "../src/copying.ts";
+import { StorageUnavailableError } from "../src/Records.ts";
 import { bytesOf, type Objects, recordsOn, textIn } from "./storage.ts";
 
 const DEMO = "00000000-0000-4000-8000-00000000000d";
@@ -451,5 +452,188 @@ it.effect("whoever changes the record of a workspace that is left out takes noth
     yield* copy(from, to, { only: ["demo"] });
     assert.deepStrictEqual([demos(), textIn(to, "workspaces/site.json")], [all, undefined]);
     mustBeWhole(to, "after the week");
+  }),
+);
+
+/** The record of a workspace, and what it says of where its saves are. */
+const recordIn = (objects: Objects, name: string) => JSON.parse(textIn(objects, `workspaces/${name}.json`)!);
+const change = (objects: Objects, name: string, to: object) => objects.set(`workspaces/${name}.json`, bytesOf(JSON.stringify({ ...recordIn(objects, name), ...to })));
+/** Two places, of which `to` is a copy named nas. */
+const placed = () => {
+  const both = begun();
+  type Around = <A>(ask: Effect.Effect<A>) => Effect.Effect<A>;
+  const move = (name: string, storage: string | undefined, around?: Around) =>
+    switchPlace({ records: recordsOn(both.from, around), name, storage, filesOf: (one) => Effect.succeed(recordsOn(one === undefined ? both.from : both.to, around).files) });
+  return {
+    ...both,
+    move,
+    nightly: (more: Partial<Parameters<typeof copyStorage>[0]> = {}) => copy(both.from, both.to, { name: "nas", ...more }),
+    back: (only?: ReadonlyArray<string>) => copyBack({ records: recordsOn(both.from), place: recordsOn(both.to).files, name: "nas", only }),
+  };
+};
+const keysIn = (objects: Objects, workspace: string) => [...objects.keys()].filter((key) => key.startsWith(`saves-${workspace}/`)).sort();
+
+it.effect("a workspace that gets another place for its saves has its last save there at any moment, and a stop changes nothing or all", () =>
+  Effect.gen(function* () {
+    for (const way of ["there", "back"])
+      for (let at = 0; ; at += 1) {
+        const { from, to, move } = placed();
+        if (way === "back") yield* move("demo", "nas");
+        const [before, after, place] = way === "there" ? [undefined, "nas", to] : ["nas", undefined, from];
+        let steps = 0;
+        const stop = <A>(ask: Effect.Effect<A>): Effect.Effect<A> => Effect.suspend(() => ((steps += 1) - 1 === at ? Effect.interrupt : ask));
+        const done = yield* Effect.exit(move("demo", after, stop));
+        const { storage, version } = recordIn(from, "demo");
+        assert.deepStrictEqual([storage, version], storage === before ? [before, before === undefined ? 2 : 3] : [after, after === undefined ? 2 : 3]);
+        mustBeWhole(storage === undefined ? from : new Map([...to.keys(), "workspaces/demo.json"].map((key) => [key, (key.startsWith("workspaces/") ? from : to).get(key)!])), `${way}, stopped at ${at}`);
+        if (steps <= at) {
+          assert.isTrue(Exit.isSuccess(done));
+          break;
+        }
+        // The same command again ends it.
+        yield* move("demo", after);
+        assert.strictEqual(recordIn(from, "demo").storage, after);
+        assert.isDefined(place.get(`saves-${DEMO}/snapshots/${recordIn(from, "demo").snapshot}`));
+      }
+  }),
+);
+
+it.effect("a save at any moment of a switch is in the new place too, or the switch takes it along", () =>
+  Effect.gen(function* () {
+    for (let at = 0; ; at += 1) {
+      const { from, to, demo, move } = placed();
+      let steps = 0;
+      const during = <A>(ask: Effect.Effect<A>): Effect.Effect<A> =>
+        Effect.suspend(() => {
+          // After the switch, `publish` in src/Host.ts refuses it.
+          if ((steps += 1) - 1 === at && recordIn(from, "demo").storage === undefined) demo.save();
+          return ask;
+        });
+      yield* move("demo", "nas", during);
+      const { storage, snapshot } = recordIn(from, "demo");
+      assert.strictEqual(storage, "nas", `a save at ${at}`);
+      assert.isDefined(to.get(`saves-${DEMO}/snapshots/${snapshot}`), `a save at ${at}`);
+      if (steps <= at) break;
+    }
+  }),
+);
+
+it.effect("a place that has the saves of a workspace for itself keeps them, whatever the copy to it is for, and the storage of all gets them back", () =>
+  Effect.gen(function* () {
+    const { from, to, site, move, nightly, back } = placed();
+    yield* nightly();
+    yield* move("demo", "nas");
+    // From now on, it is saved there.
+    const theirs = saves(to, "demo", DEMO);
+    const saveThere = () => {
+      theirs.save("2027-01-03T02:00:00.000Z");
+      const { snapshot, savedAt } = recordIn(to, "demo");
+      change(from, "demo", { snapshot, savedAt });
+    };
+    saveThere();
+    site.save();
+    for (const only of [undefined, ["site"]]) {
+      const has = keysIn(to, DEMO);
+      assert.deepStrictEqual((yield* nightly({ only })).problems, []);
+      yield* week;
+      yield* nightly({ only });
+      assert.deepStrictEqual(keysIn(to, DEMO), has);
+    }
+    // For when the storage of all is lost: there, its saves are beside its record.
+    assert.notProperty(recordIn(to, "demo"), "storage");
+    assert.strictEqual(recordIn(to, "demo").version, 2);
+    mustBeWhole(to, "the copy");
+
+    assert.deepStrictEqual(yield* back(), { back: { demo: Date.parse("2027-01-03T02:00:00.000Z") }, problems: [] });
+    assert.isDefined(from.get(`saves-${DEMO}/snapshots/${recordIn(from, "demo").snapshot}`));
+    assert.strictEqual(recordIn(from, "demo").storage, "nas");
+    // Left out, the old ones go a week later, and nothing of the other workspace does.
+    const others = keysIn(from, SITE);
+    yield* back(["site"]);
+    assert.isAbove(keysIn(from, DEMO).length, 1);
+    yield* week;
+    yield* back(["site"]);
+    assert.deepStrictEqual(keysIn(from, DEMO), [`saves-${DEMO}/config`]);
+    assert.deepStrictEqual(keysIn(from, SITE), others);
+    // And it can still go back.
+    yield* move("demo", undefined);
+    mustBeWhole(from, "after the way back");
+  }),
+);
+
+it.effect("what someone deletes in the own place of a workspace stays in the storage of all for a week", () =>
+  Effect.gen(function* () {
+    const { from, to, move, back } = placed();
+    yield* move("demo", "nas");
+    yield* back();
+    const has = keysIn(from, DEMO);
+    for (const key of keysIn(to, DEMO)) to.delete(key);
+    assert.deepStrictEqual((yield* back()).problems, ["demo: the storage does not have its last save"]);
+    yield* week;
+    yield* back();
+    assert.deepStrictEqual(keysIn(from, DEMO), has);
+    // The owner deleted it.
+    change(from, "demo", { state: "deleted", snapshot: null });
+    yield* back();
+    assert.deepStrictEqual(keysIn(from, DEMO), has);
+    yield* week;
+    yield* back();
+    assert.deepStrictEqual(keysIn(from, DEMO), [`saves-${DEMO}/config`]);
+  }),
+);
+
+it.effect("the copy of a workspace that goes back to the storage of all meanwhile deletes nothing there", () =>
+  Effect.gen(function* () {
+    const { from, to, move, back } = placed();
+    yield* move("demo", "nas");
+    yield* back();
+    for (const isDuring of [true, false]) {
+      // The same file as before went from that place, and a week passed.
+      const old = `saves-${DEMO}/data/aa/${"a".repeat(64)}`;
+      from.set(old, new Uint8Array(1));
+      yield* back();
+      yield* week;
+      const { files } = recordsOn(to);
+      const all = (folder: string) => Effect.tap(files.all(folder), () => Effect.sync(() => void (isDuring && change(from, "demo", { storage: undefined }))));
+      yield* copyBack({ records: recordsOn(from), place: { ...files, all }, name: "nas" });
+      assert.strictEqual(from.get(old) !== undefined, isDuring);
+      change(from, "demo", { storage: "nas" });
+    }
+  }),
+);
+
+it.effect("a third place gets a workspace from where its saves are, and one place that does not answer holds up no other workspace", () =>
+  Effect.gen(function* () {
+    const { from, to, move, site } = placed();
+    yield* move("demo", "nas");
+    for (const key of keysIn(from, DEMO)) from.delete(key);
+    const third: Objects = new Map<string, Uint8Array>();
+    const nas = recordsOn(to).files;
+    yield* copy(from, third, { name: "usb", primary: () => Effect.succeed(nas) });
+    assert.deepStrictEqual(keysIn(third, DEMO), keysIn(to, DEMO));
+    assert.strictEqual(recordIn(third, "demo").storage, "nas");
+    site.save();
+    const silent = new StorageUnavailableError({ detail: "no answer", rejected: false });
+    const { problems } = yield* copy(from, third, { name: "usb", primary: () => Effect.succeed({ ...nas, top: Effect.fail(silent) }) });
+    assert.deepStrictEqual([problems.length, problems[0]!.startsWith("demo: Cannot reach")], [1, true]);
+    assert.strictEqual(recordIn(third, "site").snapshot, recordIn(from, "site").snapshot);
+    assert.deepStrictEqual(keysIn(third, DEMO), keysIn(to, DEMO));
+  }),
+);
+
+it.effect("the keys of other places need the save key and the key of the storage, and a new key of that takes them along once", () =>
+  Effect.gen(function* () {
+    const objects: Objects = new Map<string, Uint8Array>();
+    const storage = (secretAccessKey: string) => ({ endpoint: "https://s3.example.com", bucket: "b", prefix: "home", region: "r", accessKeyId: "id", secretAccessKey });
+    const list = (saveKey: string, secret: string) => makePrimaries(recordsOn(objects), Effect.succeed(saveKey), storage(secret));
+    const nas = { ...storage("of nas"), endpoint: "https://nas.example.com" };
+    yield* list("key", "one").change((all) => Effect.succeed({ ...all, nas }));
+    assert.deepStrictEqual(yield* list("key", "one").read, { nas });
+    assert.notInclude(textIn(objects, "settings/primaries.json"), "of nas");
+    for (const other of [list("other", "one"), list("key", "two")]) assert.deepStrictEqual(yield* other.read, {});
+    // Each machine does this, one after the other.
+    for (const _ of [1, 2]) yield* takePrimariesAlong(recordsOn(objects), Effect.succeed("key"), storage("one"), storage("two"));
+    assert.deepStrictEqual(yield* list("key", "two").read, { nas });
+    assert.deepStrictEqual(yield* list("key", "one").read, {});
   }),
 );

@@ -35,7 +35,7 @@ You run `roamspace` on a machine itself. Only `roamspace status` and `roamspace 
 | `roamspace storage add nas --to <folder>` | [Keeps a copy](guide.md#a-second-copy) at one more place, each night | The one that has to make it, such as the one with the disk |
 | `roamspace storage copy nas` | [Makes it now](guide.md#a-second-copy), or changes what is in it and when | The one that makes it |
 | `roamspace storage remove nas` | [Ends it](guide.md#a-second-copy), and leaves the files | The one that makes it |
-| `roamspace storage primary nas` | [Makes this copy the storage](guide.md#move-the-storage), also [after a loss](guide.md#use-the-second-copy) with `--lost` | The one that makes the copy |
+| `roamspace storage primary nas` | [Makes this copy the storage](guide.md#move-the-storage), or with names behind it, [only for those workspaces](guide.md#another-storage-for-one-workspace). Also [after a loss](guide.md#use-the-second-copy) with `--lost` | The one that makes the copy |
 | `roamspace secret add shop --site shop.example --for demo` | [Saves a login](guide.md#let-agents-sign-in-for-you), so that agents sign in without you, or [a key](guide.md#give-agents-a-key-for-one-command) for their commands | Any, once for all of them |
 | `roamspace secret list` | [Shows what is saved](guide.md#let-agents-sign-in-for-you), without passwords and keys | Any |
 | `roamspace secret change shop` | [Changes one](guide.md#let-agents-sign-in-for-you) | Any |
