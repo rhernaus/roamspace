@@ -1056,6 +1056,10 @@ it.live.skipIf(REAL !== undefined)("one workspace has its saves in another bucke
     const made = yield* one.use((it) => it.copy("nas"));
     assert.deepStrictEqual([made.problem, made.only, made.back], [null, ["site", "demo"], { demo: Date.parse(SECOND!) }]);
     assert.deepStrictEqual((yield* two.use((it) => it.copies)).nas!.back, { demo: Date.parse(SECOND!) });
+    // Left out, the storage of all has no copy of it that counts.
+    assert.deepStrictEqual((yield* one.use((it) => it.copy("nas", { only: ["site"] }))).back, {});
+    assert.deepStrictEqual((yield* two.use((it) => it.copies)).nas!.back, {});
+    yield* one.use((it) => it.copy("nas", { only: ["site", "demo"] }));
     assert.isNull((yield* one.use((it) => it.copy("usb"))).problem);
     assert.include((yield* Effect.flip(one.use((it) => it.removeCopy("nas")))).message, "nas has the saves of demo, so it has to stay. To give it another place first: roamspace storage primary b demo");
 

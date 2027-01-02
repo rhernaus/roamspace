@@ -23,9 +23,9 @@ roamspace itself runs [on your first machine](guide.md#your-own-storage), or one
 | **Who runs which workspace**, and from which image | No. But nobody can [choose another image](#security) there |
 | **What you chose for all machines**: budgets, with what agents rented, which old saves to keep, and where messages for your phone go | Yes, with a key made from the save key |
 | **Which copies there are**, where, and how each one goes. Never the key of their place | Yes, in the same way |
-| **Other buckets where a workspace saves**, with their keys | Yes, with the save key and the key of your storage together |
 | **In a storage that is not used anymore**: where the new one is, with its key | Yes, in the same way |
 | **Machines that lend**, how busy they are, who uses them and how to reach them | Yes, in the same way |
+| **Other buckets where a workspace saves**, with their keys | Yes, with the save key and the key of your storage together |
 | **What each machine says of itself**: its version, which workspaces or extra machines have a problem, what restarts soon, and how many threads hold that up | No |
 | **Which version all machines have to get**, once you asked for an update | No |
 

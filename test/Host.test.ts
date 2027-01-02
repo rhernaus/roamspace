@@ -3167,8 +3167,9 @@ it.effect("whatever happens while a workspace gets another place for its saves, 
           moves += 1;
           // Only what was on its way to the old place has to be done again.
           if (Exit.isFailure(acted)) assert.match(String(Cause.squash(acted.cause)), /claimed demo first|changed hands before this save|went to another storage during this one/u, label);
-          const { storage, version, state, machine } = world.objects.get(NAME)!.record;
+          const { storage, version, state, machine, snapshot } = world.objects.get(NAME)!.record;
           assert.deepStrictEqual([storage, version], ["nas", 3], label);
+          assert.include(world.snapshots.get(snapshot!)!.places ?? [], "nas", label);
           const owner = machine === "a" ? a : b;
           if (state === "active") yield* owner.supervise;
           else yield* owner.start();

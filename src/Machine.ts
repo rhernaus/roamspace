@@ -54,6 +54,7 @@ import {
   forgetMove,
   idOf,
   isDue,
+  isInCopy,
   isMoved,
   isSamePlace,
   makeCopies,
@@ -1538,8 +1539,10 @@ const make = Effect.fn("WorkspaceMachine.make")(function* (options: { readonly h
     );
     const copied = yield* work;
     const { problems, saved } = copied;
-    const back = { ...(yield* ownCopies)[name]?.state.back, ...copied.back };
-    yield* tell({ saved, ...(Object.keys(back).length === 0 ? {} : { back }), ...(problems.length === 0 ? { until: copied.until, problem: null } : { problem: problems.join(" ") }) });
+    const known = (yield* ownCopies)[name]?.state;
+    // One that failed still has what was there. One that is left out now goes from there.
+    const back = { ...Object.fromEntries(Object.entries(known?.back ?? {}).filter(([workspace]) => isInCopy(known!, workspace))), ...copied.back };
+    yield* tell({ saved, ...(known?.back === undefined && Object.keys(back).length === 0 ? {} : { back }), ...(problems.length === 0 ? { until: copied.until, problem: null } : { problem: problems.join(" ") }) });
     const now = (yield* ownCopies)[name]?.state;
     return { ...copied, back, ...(now ?? { place: placeOf(to!), every: "never" as const, by: machine.name }), until: copied.until, problem: problems.length === 0 ? null : problems.join(" ") };
   });

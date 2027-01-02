@@ -582,6 +582,26 @@ it.effect("what someone deletes in the own place of a workspace stays in the sto
   }),
 );
 
+it.effect("the copy of a workspace that goes back to the storage of all meanwhile deletes nothing there", () =>
+  Effect.gen(function* () {
+    const { from, to, move, back } = placed();
+    yield* move("demo", "nas");
+    yield* back();
+    for (const isDuring of [true, false]) {
+      // The same file as before went from that place, and a week passed.
+      const old = `saves-${DEMO}/data/aa/${"a".repeat(64)}`;
+      from.set(old, new Uint8Array(1));
+      yield* back();
+      yield* week;
+      const { files } = recordsOn(to);
+      const all = (folder: string) => Effect.tap(files.all(folder), () => Effect.sync(() => void (isDuring && change(from, "demo", { storage: undefined }))));
+      yield* copyBack({ records: recordsOn(from), place: { ...files, all }, name: "nas" });
+      assert.strictEqual(from.get(old) !== undefined, isDuring);
+      change(from, "demo", { storage: "nas" });
+    }
+  }),
+);
+
 it.effect("a third place gets a workspace from where its saves are, and one place that does not answer holds up no other workspace", () =>
   Effect.gen(function* () {
     const { from, to, move, site } = placed();
