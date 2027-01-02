@@ -104,6 +104,8 @@ export interface AgentPorts {
   /** The owner's other machines that lend. */
   readonly own: Effect.Effect<ReadonlyArray<Offer>, Trouble>;
   readonly budgets: Pick<Budgets, "read" | "total">;
+  /** Why no provider can be used now, or null. */
+  readonly cannotReport: Effect.Effect<string | null>;
   readonly approvals: Approvals;
   /** The last messages of a thread. */
   readonly chat: (name: string, thread: string) => Effect.Effect<ReadonlyArray<Said>, Trouble>;
@@ -360,6 +362,9 @@ export const answerAsk = Effect.fn("agents.answerAsk")(function* (
   const chosen = allowed.find(({ policy }) => policy.sizes.includes(size)) ?? (allowed.length === 1 ? allowed[0] : undefined);
   if (mine === undefined && chosen === undefined)
     return yield* refuse(`The owner allows only these sizes: ${allowed.flatMap(({ cloud, policy }) => policy.sizes.map((one) => `${one} (${cloud})`)).join(", ")}.`);
+  // Before the user has to approve anything.
+  const silence = chosen === undefined ? null : yield* ports.cannotReport;
+  if (silence !== null) return yield* refuse(silence);
   const market = chosen === undefined ? undefined : yield* marketOf(chosen.cloud);
   const { thread } = question;
   const chat =

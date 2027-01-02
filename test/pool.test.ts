@@ -198,6 +198,7 @@ const makeWorld = (crash?: { readonly side: Side; readonly at: number; readonly 
       machine: "home",
       workspaces,
       relay: () => Effect.succeed(undefined),
+      cannotReport: Effect.succeed(null),
       rentals: all,
       getting: new Set(),
       stops: new Map(),

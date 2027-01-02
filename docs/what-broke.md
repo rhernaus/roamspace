@@ -66,7 +66,7 @@ It says what the copy has, and asks. Then it tells your other machines, and says
 | A workspace that | Has |
 | --- | --- |
 | **runs on a machine that you still have** | All its work. It goes on, and is saved again |
-| **was released after the copy was made** | The work until the copy. What is newer is still on the machine where it ran last: `roamspace list` there says where |
+| **was released after the copy was made** | The work until the copy. What is newer is still on the machine where it ran last: `roamspace list` there says where. It stays there until you delete it, also if the workspace comes back |
 | **ran on the machine that broke** | The work until the copy |
 
 **Is the machine that made the copy gone too?** With a copy in a bucket, run `roamspace setup --storage bucket.json` on any of your others, with the file for that bucket.

@@ -535,6 +535,16 @@ const make = Effect.fn("WorkspaceHost.make")(function* (options: {
     (record.state === "active" && lease.phase === "released" && lease.current?.claim === record.claim);
 
   /**
+   * As `isOlder`, and then another machine went on from there. Its saves can be more than the ones here by now, and still not have the work
+   * here: whoever goes on from this copy begins with all its saves, so a lower number after its claim is from an older storage.
+   */
+  const isPassed = ({ before = [], counts = [] }: WorkspaceRecords.WorkspaceRecord, { current, saves = 0 }: Lease) => {
+    const at = current === null ? -1 : before.lastIndexOf(current.claim);
+    // Without its claim, all of them are from after it, or the storage never heard of it.
+    return counts.slice(at < 0 ? 0 : Math.max(0, at - before.length + counts.length)).some((count) => count < saves);
+  };
+
+  /**
    * What `lease` still names here without a need: the copies that it kept, and the last one, if this machine lost the workspace or
    * released it to another. `without` goes on naming that last one, so that a new workspace with this name gets nothing of its Docker.
    */
@@ -542,19 +552,22 @@ const make = Effect.fn("WorkspaceHost.make")(function* (options: {
     const { current, kept, phase } = lease;
     const isLost = current !== null && lease.pending.length === 0 && !owns(stored, lease);
     const last = isLost && (yield* local(fs.exists(stateDir(name, current.state)))) ? current : undefined;
+    const isReleased = phase === "released" && last?.workspace === stored.record.workspace;
+    const isNewest = isReleased && (isOlder(stored.record, lease) || isPassed(stored.record, lease));
     const isSaved =
-      phase === "released" &&
-      last?.workspace === stored.record.workspace &&
+      isReleased &&
       // Before 0.18.0, no save had the folder `cache`.
       last.disk === true &&
       stored.record.snapshot !== null &&
       !kept.includes(last.state) &&
-      !isOlder(stored.record, lease);
+      !isNewest;
     const copies = [...new Set([...kept, ...(last === undefined ? [] : [last.state])])].map(
       (state): OldCopy => ({ directory: stateDir(name, state), saved: isSaved && state === last.state }),
     );
     const without: Lease = { ...lease, kept: [], ...(isLost ? { phase: "released" } : {}) };
-    return { copies, without, isLost };
+    /** With work that no save has, as far as this machine can tell. */
+    const unsaved = [...new Set([...kept, ...(isNewest ? [last.state] : [])])].map((state) => stateDir(name, state));
+    return { copies, without, isLost, unsaved };
   });
 
   /** False if they are gone, such as with a disk that is not mounted or a backup that left them out. */
@@ -777,7 +790,12 @@ const make = Effect.fn("WorkspaceHost.make")(function* (options: {
       snapshot: base.snapshot,
       savedAt: base.savedAt,
       ...(base.saves === undefined ? {} : { saves: base.saves }),
-      ...(stored === undefined ? {} : { before: [...(stored.record.before ?? []), stored.record.claim].slice(-MOST_BEFORE) }),
+      ...(stored === undefined
+        ? {}
+        : {
+            before: [...(stored.record.before ?? []), stored.record.claim].slice(-MOST_BEFORE),
+            counts: [...(stored.record.counts ?? []), stored.record.saves ?? 0].slice(-MOST_BEFORE),
+          }),
     };
     // Again: getting an image can take minutes.
     yield* mustBeInUse;
@@ -1046,8 +1064,10 @@ const make = Effect.fn("WorkspaceHost.make")(function* (options: {
             yield* claim(name, lease, lease.current!, stored, record, { ready, wanted });
             return { continuedFrom: null };
           }
-          const mine = isOlder(record, lease) && lease.phase !== "running" && lease.current?.workspace === record.workspace ? lease.current : undefined;
-          if (mine !== undefined && input.continueFromLastSave !== true)
+          const isBehind = isOlder(record, lease);
+          const mine = (isBehind || isPassed(record, lease)) && lease.phase !== "running" && lease.current?.workspace === record.workspace ? lease.current : undefined;
+          // Did someone go on from the older one already? Then that was the choice, and the files here only stay.
+          if (isBehind && mine !== undefined && input.continueFromLastSave !== true)
             return yield* refuse(
               "owned-elsewhere",
               `The storage has an older state of ${name} than this machine. The newest files can be here, in ${homeDir(name, mine)}, or on a machine that ran it later. If no other machine has it, continue from the last save (${untilOf(record)}) with --continue-from-last-save. These files then stay here.`,
@@ -1698,12 +1718,12 @@ const make = Effect.fn("WorkspaceHost.make")(function* (options: {
         ? ("absent" as const)
         : yield* Effect.orElseSucceed(containers.status(lease.id), () => "unknown" as const);
     const { claim: _claim, ...record } = stored?.record ?? { claim: "" };
+    const here = lease === undefined || !exists(stored) ? undefined : yield* copiesOf(name, lease, stored);
     return {
       name,
       phase: lease?.phase ?? "idle",
-      kept: (lease?.kept ?? []).map((state) => stateDir(name, state)),
-      old:
-        lease === undefined || !exists(stored) ? [] : (yield* copiesOf(name, lease, stored)).copies.flatMap(({ directory, saved }) => (saved ? [directory] : [])),
+      kept: here?.unsaved ?? (lease?.kept ?? []).map((state) => stateDir(name, state)),
+      old: (here?.copies ?? []).flatMap(({ directory, saved }) => (saved ? [directory] : [])),
       container,
       record:
         answer._tag === "Failure"
