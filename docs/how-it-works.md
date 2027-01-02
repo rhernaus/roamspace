@@ -180,8 +180,7 @@ After [a lost machine](what-broke.md#a-machine-is-lost), two more rules hold for
   the record of a workspace. How they were before, is in `older/<date>/` for a week. Are the saves of a workspace
   made anew, with other keys? Then the copy waits a week with the new ones, because both together could not be read, and `roamspace status` says so.
 - **Each copy has one machine that makes it,** and only that one has the key of its place. `settings/copies.json` in your storage says which, so that all machines can show how it goes. It is encrypted, so whoever has
-  only your bucket cannot stop a copy. If that machine is off,
-  no other one takes over by itself.
+  only your bucket cannot change that list. If that machine is off, no other one takes over by itself.
 - **A workspace that is left out** with `--only` goes from the copy like a deleted one: after a week, first its record and then its saves.
 - **A folder is served by the same small S3 server,** only while the copy runs, and with a new key each time. A machine that you removed never has that.
 - **Nobody writes over a storage that is in use.** A copy says of itself what it is a copy of, and `setup` ends that when it becomes the storage.
