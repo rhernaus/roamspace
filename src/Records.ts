@@ -68,6 +68,8 @@ export const WorkspaceRecord = Schema.Struct({
   saves: Schema.optionalKey(Schema.Int),
   /** The last claims before this one. So a machine knows whether an older copy of the storage is from before what it runs. */
   before: Schema.optionalKey(Schema.Array(Schema.NonEmptyString)),
+  /** How many saves each of the last of those had when the next one came. The last is of the last claim. Not there before 0.34.0. */
+  counts: Schema.optionalKey(Schema.Array(Schema.Int)),
   /** When the whole storage went to another place. Nobody reads it: it only changes the record, so that what someone writes over an older one fails. */
   closed: Schema.optionalKey(Schema.Finite),
 });

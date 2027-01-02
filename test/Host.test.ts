@@ -2401,6 +2401,120 @@ it.effect("files from an older backup never pass for the newest, also after the 
   }).pipe(Effect.scoped, provide),
 );
 
+it.effect.each([
+  ["while it ran there", true],
+  ["before it came there", false],
+] as const)("work from after the copy that replaced a lost storage stays on the machine that released it, also after many saves elsewhere: a copy from %s", ([, isRunning]) =>
+  atEveryStep((at, when) =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const label = `step ${at} ${when}`;
+        const fs = yield* FileSystem.FileSystem;
+        const world = yield* makeWorld;
+        const [a, b, c] = [world.machine("a"), world.machine("b"), world.machine("c")];
+        yield* c.start({ create: { image } });
+        yield* c.write("one");
+        yield* c.release;
+        let copy = world.objects.get(NAME)!;
+        yield* a.start();
+        if (isRunning) copy = world.objects.get(NAME)!;
+        yield* a.write("newer");
+        yield* a.save;
+        yield* a.release;
+        const [state] = yield* statesOf(a);
+        const newest = `${a.disk}/${NAME}/states/${state}`;
+        assert.deepStrictEqual((yield* a.status).kept, [], label);
+
+        world.objects.set(NAME, copy);
+        assert.deepStrictEqual([(yield* a.status).kept, (yield* a.status).old], [[newest], []], label);
+        assert.include((yield* Effect.flip(a.start())).message, "The newest files can be here", label);
+        yield* b.start({ continueFromLastSave: true });
+        for (const text of ["two", "three", "four"]) {
+          yield* b.write(text);
+          yield* b.save;
+          assert.deepStrictEqual([(yield* a.status).kept, (yield* a.status).old], [[newest], []], label);
+          assert.deepStrictEqual((yield* a.copies).copies, [{ directory: newest, saved: false }], label);
+        }
+        // What was released before the copy is all in there.
+        assert.lengthOf((yield* c.status).old, 1, label);
+        assert.deepStrictEqual((yield* c.status).kept, [], label);
+
+        // It comes back, beside those files.
+        yield* b.release;
+        const crashed = yield* world.crashing(at, when, a.start());
+        yield* a.supervise;
+        yield* a.start();
+        yield* a.save;
+        assert.strictEqual(yield* a.work, "one\ntwo\nthree\nfour\n", label);
+        assert.deepStrictEqual((yield* a.status).kept, [newest], label);
+        assert.strictEqual(yield* fs.readFileString(`${newest}/state/work.txt`), "one\nnewer\n", label);
+        return crashed;
+      }),
+    ),
+  ).pipe(provide),
+);
+
+it.effect("newer work that its owner deleted is not named again when the workspace comes back", () =>
+  Effect.gen(function* () {
+    const world = yield* makeWorld;
+    const [a, b] = [world.machine("a"), world.machine("b")];
+    yield* a.start({ create: { image } });
+    yield* a.save;
+    const copy = world.objects.get(NAME)!;
+    yield* a.write("newer");
+    yield* a.release;
+    world.objects.set(NAME, copy);
+    yield* b.start({ continueFromLastSave: true });
+    for (const text of ["one", "two", "three"]) yield* Effect.andThen(b.write(text), b.save);
+    assert.lengthOf((yield* a.status).kept, 1);
+    yield* a.removeCopies((yield* a.copies).copies);
+    yield* b.release;
+    yield* a.start();
+    assert.deepStrictEqual([(yield* a.status).kept, (yield* a.copies).copies], [[], []]);
+    assert.strictEqual(yield* a.work, "one\ntwo\nthree\n");
+  }).pipe(Effect.scoped, provide),
+);
+
+it.effect("a start that breaks off after a release calls nothing unsaved", () =>
+  atEveryStep((at, when) =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const label = `step ${at} ${when}`;
+        const world = yield* makeWorld;
+        const [a, b] = [world.machine("a"), world.machine("b")];
+        yield* b.start({ create: { image } });
+        yield* b.release;
+        yield* a.start();
+        yield* a.write("one");
+        yield* a.release;
+        const crashed = yield* world.crashing(at, when, a.start());
+        assert.deepStrictEqual((yield* a.status).kept, [], label);
+        yield* a.start();
+        assert.deepStrictEqual([yield* a.work, (yield* a.status).kept], ["one\n", []], label);
+        return crashed;
+      }),
+    ),
+  ).pipe(provide),
+);
+
+it.effect("after any number of moves, no old copy is called unsaved", () =>
+  Effect.gen(function* () {
+    const world = yield* makeWorld;
+    const machines = [world.machine("a"), world.machine("b"), world.machine("c")];
+    yield* machines[0]!.start({ create: { image } });
+    for (let turn = 0; turn < 24; turn++) {
+      const here = machines[turn % 3]!;
+      if (turn > 0) yield* here.start();
+      yield* here.write(`${turn}`);
+      if (turn % 2 === 0) yield* here.save;
+      if (turn % 4 === 0) yield* here.start({ restart: true });
+      for (const one of machines) assert.deepStrictEqual((yield* one.status).kept, [], `turn ${turn}`);
+      if (turn > 1) assert.lengthOf((yield* machines[(turn + 1) % 3]!.status).old, 1, `turn ${turn}`);
+      yield* here.release;
+    }
+  }).pipe(Effect.scoped, provide),
+);
+
 it.effect("storage that went back to an older copy keeps the newest work running, and learns it with the next save", () =>
   atEveryStep((at, when) =>
     Effect.scoped(

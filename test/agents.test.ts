@@ -84,6 +84,8 @@ const makeWorld = (crashAt = 0, after = false) => {
     slowFiles: undefined as Duration.Input | undefined,
     /** Called when the budget is written. */
     onBudget: () => {},
+    /** Why a rented machine could not report. */
+    silence: null as string | null,
     /** What `burst` checks before the rental has a file. */
     slowStart: undefined as Duration.Input | undefined,
     /** Called when the provider has made a machine, and when a rental gets its file. */
@@ -218,6 +220,7 @@ const makeWorld = (crashAt = 0, after = false) => {
       chat: () => Effect.sync(() => world.chat),
       own: Effect.sync(() => world.own),
       budgets,
+      cannotReport: Effect.sync(() => world.silence),
       stop: (rental) => stop(ports, rental),
       isOpen: ({ machine }) => Effect.sync(() => world.doors.has(machine)),
       // What `burst` in src/Machine.ts does.
@@ -1158,6 +1161,11 @@ it.effect("above a budget or the maximum, only the user can say yes, and once", 
       yield* service.ask({ ...RENT, size: "big" });
       assert.include(last(world).text, "only for an agent in a thread");
       assert.include(last(world).text, "T3CODE_THREAD_ID is not set");
+      // Then the user has nothing to approve, and the agent hears what to do.
+      world.silence = "A rented machine has to report to your storage.";
+      yield* service.ask(ask);
+      assert.deepInclude(last(world), { state: "refused", text: world.silence });
+      world.silence = null;
       yield* service.ask(ask);
       assert.strictEqual(last(world).state, "refused");
       assert.include(last(world).text, isTotal ? "for all providers together" : "left of the budget");

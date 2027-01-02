@@ -46,7 +46,7 @@ export interface Facts extends Needs {
   readonly instances: number;
   readonly controllers: string;
   /** Each once, also if more of this is on the same one. */
-  readonly disks: ReadonlyArray<{ readonly at: string; readonly free: number; readonly has: ReadonlyArray<"workspaces" | "images" | "settings"> }>;
+  readonly disks: ReadonlyArray<{ readonly at: string; readonly free: number; readonly has: ReadonlyArray<"workspaces" | "images" | "settings" | "storage"> }>;
   /** Whether the file with the workspaces has direct I/O. Undefined if they are not in a file. */
   readonly direct?: boolean | undefined;
   readonly freeMemory: number;
@@ -149,7 +149,8 @@ export const judge = (facts: Facts): ReadonlyArray<Finding> => {
       if (free < 5 * GB) return bad("fail", about, has.includes("workspaces") ? "Work in the workspaces, and saves, can fail. Make room." : "Saves and new images can fail. Make room.");
       if (free >= 20 * GB) return ok(about);
       if (has.includes("images")) return bad("warn", about, "A new image needs about 15 GB for a moment.");
-      return has.includes("workspaces") ? bad("warn", about, "Each workspace has a system of about 5 GB, and grows with its work.") : ok(about);
+      if (has.includes("workspaces")) return bad("warn", about, "Each workspace has a system of about 5 GB, and grows with its work.");
+      return has.includes("storage") ? bad("warn", about, "All saves go there, and nothing is saved anymore once it is full.") : ok(about);
     }),
     ...(facts.direct === undefined
       ? []

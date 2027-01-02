@@ -46,7 +46,8 @@ machine](docs/guide.md#what-goes-along) · [Long commands in the background](doc
 
 This works in the same way: `away --on rented-large pnpm test`. Agents can rent only after you give them a budget. The
 provider sees the projects that go there, and nothing goes there without that name. Agents can rent from
-[Boat](https://boat.dev), AWS and Google Cloud. You can also rent from Hetzner and DigitalOcean yourself.
+[Boat](https://boat.dev), AWS and Google Cloud. You can also rent from Hetzner and DigitalOcean yourself. Without an S3 bucket, your
+storage first needs [an address on the internet](docs/guide.md#an-address-on-the-internet).
 
 ```sh
 # Once

@@ -37,6 +37,7 @@ it("finds nothing on a good machine, and each problem on another", () => {
     // Only the full one of two, by its name.
     [{ disks: [{ at: "/btrfs", free: 2 * GB, has: ["workspaces"] }, { at: "/", free: 90 * GB, has: ["images", "settings"] }] }, "fail", "disk at /btrfs, with workspaces: 2 GB free"],
     [{ disks: [{ at: "/btrfs", free: 12 * GB, has: ["workspaces"] }] }, "warn", "about 5 GB"],
+    [{ disks: [{ at: "/", free: 90 * GB, has: ["workspaces", "images", "settings"] }, { at: "/mnt/disk", free: 12 * GB, has: ["storage"] }] }, "warn", "disk at /mnt/disk, with storage: 12 GB free"],
     [{ direct: false }, "warn", "sudo udevadm trigger --settle --sysname-match='loop*'"],
     [{ freeMemory: 1 * GB }, "warn", "burst"],
     [{ clock: -400 }, "fail", "set-ntp"],
