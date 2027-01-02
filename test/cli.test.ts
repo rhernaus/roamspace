@@ -926,7 +926,7 @@ it.live("a copy becomes the storage once all machines can follow, and after a lo
     set("archive", "attic-pc", "active");
     assert.include(yield* storage("add", "nas", "--storage", at("next.json"), "--only", "lab"), "has all saves of 1 workspace");
 
-    assert.strictEqual(yield* storage("primary", "b"), "b is the storage already, in b at s3.example.com.");
+    assert.strictEqual(yield* storage("primary", "b"), "b is the storage of all already, in b at s3.example.com.\nFor a workspace that has its saves in another place: roamspace storage primary b <workspace>");
     assert.include(yield* storage("primary", "nas"), "refused: Not a terminal, so nothing changed. Confirm with --yes.");
     assert.include(yield* storage("primary", "usb", "--yes"), "refused: There is no copy named usb. You have: nas.");
     const everyone = { "my-server": {}, "office-pc": {}, "old-pc": {}, "attic-pc": {} };
@@ -946,7 +946,7 @@ it.live("a copy becomes the storage once all machines can follow, and after a lo
     put("new.json", JSON.stringify({ ...next, accessKeyId: "id-2", secretAccessKey: "secret-2" }));
     assert.include(
       yield* run(["machine", "remove", "office-pc", "--yes", "--storage", at("new.json")], { bucket }),
-      "office-pc knows the key of the copy b in b at s3.example.com too, because that was your storage. Make a new one at your provider, delete the old one, and run on ",
+      "office-pc can know the key of b in b at s3.example.com too, because that was your storage. Make a new one at your provider, and run on ",
     );
 
     // That one breaks.
@@ -959,6 +959,58 @@ it.live("a copy becomes the storage once all machines can follow, and after a lo
     assert.match(lost, /^nas does not answer, or is empty\. b in b at s3\.example\.com has all until .*:\n {2}archive: work until .*\n {2}demo: work until .*\n {2}lab: work until /u);
     for (const line of ["✓ b is the storage now.", "✓ my-server uses it too.", "✗ old-pc does not know that yet: old-pc does not answer", "Does nas work again later? Then it hears that b took its place."]) assert.include(lost, line);
     assert.strictEqual(JSON.parse(NodeFS.readFileSync(at("home/storage.json"), "utf8")).bucket, "b");
+  }),
+);
+
+it.live("one workspace gets another bucket for its saves, the lists say where all are, and a removed machine can know that key too", () =>
+  Effect.gen(function* () {
+    services();
+    const objects = machines("/b/p");
+    program("bin/podman", `case "$*" in ps*) printf 'roamspace-c\\trunning\\n' ;; esac`);
+    const bucket = bucketOf(objects);
+    const storage = (...args: string[]) => run(["storage", ...args], { bucket });
+    const now = JSON.parse(NodeFS.readFileSync(at("home/storage.json"), "utf8"));
+    put("nas.json", JSON.stringify({ ...now, endpoint: "https://nas.example.com", bucket: "n" }));
+    const text = "a save";
+    const snapshot = createHash("sha256").update(text).digest("hex");
+    for (const name of ["demo", "lab", "archive"]) {
+      const record = JSON.parse(objects.get(`/b/p/workspaces/${name}.json`)!);
+      objects.set(`/b/p/saves-${record.workspace}/snapshots/${snapshot}`, text);
+      objects.set(`/b/p/workspaces/${name}.json`, JSON.stringify({ ...record, version: 2, snapshot, savedAt: "2027-01-01T10:00:00.000Z" }));
+    }
+    yield* storage("add", "nas", "--storage", at("nas.json"));
+    const everyone = { "my-server": {}, "office-pc": {}, "old-pc": {}, "attic-pc": {} };
+    saying(objects, { ...everyone, "office-pc": { version: "0.0.1" } });
+    assert.include(yield* storage("primary", "nas", "demo"), `refused: Nothing changed, because office-pc does not have roamspace ${version} yet, and cannot work with a workspace that has a place of its own. Update it`);
+    saying(objects, everyone);
+    assert.include(yield* storage("primary", "nas", "dmeo"), "refused: Nothing changed. There is no workspace named dmeo.");
+    const shown = yield* storage("primary", "nas", "demo", "lab");
+    assert.match(shown, /✓ demo has its saves in nas from now on\.\n(?:.*\n)*✓ lab has its saves in nas from now on\.\nb keeps a copy of them, which this machine makes each night\. To go back: roamspace storage primary b demo lab$/u);
+    assert.match(
+      yield* storage(),
+      /^Storage b: in b at s3\.example\.com, with .*\. For the saves of archive\nStorage nas: in n at nas\.example\.com\. For the saves of demo, lab\nCopy nas: all until .*, each night, by home-pc in n at nas\.example\.com\nCopy in b: demo until 1 Jan 2027, .*, lab until 1 Jan 2027, .*, each night, by home-pc$/u,
+    );
+    const status = yield* run(["status"], { bucket });
+    assert.match(status, /^ {2}last save: work until 1 Jan 2027, .*, in nas\n {2}copies: b until 1 Jan 2027, /mu);
+    assert.include(yield* storage("remove", "nas"), "refused: nas has the saves of demo, lab, so it has to stay. To give them another place first: roamspace storage primary b demo lab");
+    assert.include(yield* storage("primary", "b", "--lost"), "\nFor a workspace that has its saves in another place: roamspace storage primary b <workspace> --lost");
+
+    assert.include(yield* storage("primary", "b", "demo", "--lost"), "refused: Not a terminal, so nothing changed. Confirm with --yes.");
+    assert.include(yield* storage("primary", "b", "demo", "--lost", "--yes"), "refused: Nothing changed. nas works, and has the last save of demo. To use b from now on, without losing anything: roamspace storage primary b demo");
+
+    // All go to one place again, and nas is the storage of all.
+    saying(objects, { ...everyone, "home-pc": {} });
+    assert.include(yield* storage("primary", "nas", "--yes"), "✓ nas is the storage now.");
+    assert.match(yield* storage(), /^Storage nas: in n at nas\.example\.com, with .*[^.]\nCopy b: all until /u);
+    const back = yield* storage("primary", "b", "demo");
+    assert.include(back, "✓ demo has its saves in b from now on.");
+    assert.match(yield* storage(), /^Storage nas: .*\. For the saves of archive, lab\nStorage b: in b at s3\.example\.com\. For the saves of demo\n/u);
+
+    put("new.json", JSON.stringify({ ...now, endpoint: "https://nas.example.com", bucket: "n", accessKeyId: "id-2", secretAccessKey: "secret-2" }));
+    const removed = yield* run(["machine", "remove", "office-pc", "--yes", "--storage", at("new.json")], { bucket });
+    assert.include(removed, "office-pc can know the key of b in b at s3.example.com too, because workspaces have or had their saves there. Make a new one at your provider, and run on ");
+    assert.include(removed, ":\n  roamspace storage add b --storage <file>\nThen delete the old one.");
+    assert.notInclude(removed, "the key of nas");
   }),
 );
 

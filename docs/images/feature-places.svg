@@ -1,0 +1,65 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="720" height="335" viewBox="0 0 720 335" role="img" aria-labelledby="title desc">
+  <title id="title">Another storage for one workspace</title>
+  <desc id="desc">The workspace demo saves in r2, which is the storage. That also has who runs what, and your logins and settings. The workspace site saves in nas, another bucket. Each night, the saves of demo are copied to nas, and those of site to r2.</desc>
+  <style>
+    text { font-family: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", system-ui, sans-serif; fill: #f5f5f5; }
+    .label { font-size: 16px; font-weight: 600; }
+    .note { font-size: 13px; fill: #a3a3a3; }
+    .word { font-size: 13px; font-weight: 600; fill: #d4d4d4; }
+    .no { font-size: 13px; font-weight: 600; fill: #f87171; }
+    .name { fill: #f5f5f5; font-weight: 600; }
+    .num { font-size: 12px; font-weight: 600; text-anchor: middle; }
+    .code { font-size: 12.5px; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; fill: #d4d4d4; }
+    .good { font-size: 13px; font-weight: 600; fill: #2dd4bf; }
+    .paid { font-size: 13px; font-weight: 600; fill: #fbbf24; }
+    .card { fill: #141414; stroke: #3a3a3a; }
+    .space { fill: #10201d; stroke: #2dd4bf; }
+    .next { fill: #080808; stroke: #2dd4bf; stroke-dasharray: 4 4; }
+    .off { fill: #080808; stroke: #3a3a3a; stroke-dasharray: 4 4; }
+    .host { fill: #080808; stroke: #2a2a2a; }
+    .lost { fill: #080808; stroke: #4a4a4a; stroke-dasharray: 4 4; }
+    .money { fill: #1c1608; stroke: #fbbf24; stroke-dasharray: 4 4; }
+    .step { fill: #000; stroke: #737373; }
+    .empty { fill: #262626; }
+    .full { fill: #2dd4bf; }
+    .busy { fill: #f87171; }
+    .spent { fill: #fbbf24; }
+    .dot { fill: #2dd4bf; }
+    .go { fill: none; stroke: #2dd4bf; stroke-width: 2.5; stroke-linecap: round; }
+    .bad { fill: none; stroke: #f87171; stroke-width: 2.5; stroke-linecap: round; }
+    .line { fill: none; stroke: #737373; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
+    .later { fill: none; stroke: #737373; stroke-width: 1.5; stroke-dasharray: 4 5; stroke-linecap: round; }
+  </style>
+  <rect width="720" height="335" rx="16" fill="#000"/>
+  <rect x="16.5" y="16.5" width="210" height="302" rx="14" class="host"/>
+  <text x="32.5" y="41" class="note">Your machines</text>
+  <rect x="32.5" y="76.5" width="178" height="64" rx="10" class="space"/>
+  <text x="46" y="102.5" class="label">demo</text>
+  <text x="46" y="122.5" class="note">A workspace</text>
+  <rect x="32.5" y="232.5" width="178" height="64" rx="10" class="space"/>
+  <text x="46" y="258.5" class="label">site</text>
+  <text x="46" y="278.5" class="note">A workspace</text>
+  <rect x="383.5" y="16.5" width="320" height="132" rx="10" class="space"/>
+  <text x="397" y="42.5" class="label">r2, the storage</text>
+  <text x="397" y="62.5" class="note">Of all but site</text>
+  <text x="397" y="88.5" class="note"><tspan class="name">demo</tspan>  its saves</text>
+  <text x="397" y="110.5" class="note"><tspan class="name">site</tspan>  a copy</text>
+  <text x="397" y="132.5" class="note"><tspan class="name">all</tspan>  who runs what, logins, settings</text>
+  <rect x="383.5" y="208.5" width="320" height="110" rx="10" class="space"/>
+  <text x="397" y="234.5" class="label">nas, another bucket</text>
+  <text x="397" y="254.5" class="note">Of site</text>
+  <text x="397" y="280.5" class="note"><tspan class="name">site</tspan>  its saves</text>
+  <text x="397" y="302.5" class="note"><tspan class="name">demo</tspan>  a copy</text>
+  <path d="M211.5 108.5 L382.5 108.5" class="line"/>
+  <path d="M377 103 L382.5 108.5 L377 114" class="line"/>
+  <text x="305" y="92.5" class="word" text-anchor="middle">saves</text>
+  <path d="M211.5 264.5 L382.5 264.5" class="line"/>
+  <path d="M377 259 L382.5 264.5 L377 270" class="line"/>
+  <text x="305" y="248.5" class="word" text-anchor="middle">saves</text>
+  <path d="M483.5 149.5 L483.5 207.5" class="later"/>
+  <path d="M478 202 L483.5 207.5 L489 202" class="line"/>
+  <text x="466.5" y="183.5" class="word" text-anchor="end">copied</text>
+  <path d="M603.5 207.5 L603.5 149.5" class="later"/>
+  <path d="M609 155 L603.5 149.5 L598 155" class="line"/>
+  <text x="620.5" y="183.5" class="word" text-anchor="start">copied</text>
+</svg>

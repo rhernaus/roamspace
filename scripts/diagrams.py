@@ -339,6 +339,20 @@ def feature_primary():
     f.save()
 
 
+def feature_places():
+    f = Fig("feature-places", 335, "Another storage for one workspace",
+            "The workspace demo saves in r2, which is the storage. That also has who runs what, and your logins and settings. The workspace site saves in nas, another bucket. Each night, the saves of demo are copied to nas, and those of site to r2.")
+    f.host("Your machines", 16.5, 16.5, 226.5, 318.5)
+    f.card("demo", "A workspace", 32.5, 76.5, 210.5, cls="space"); f.card("site", "A workspace", 32.5, 232.5, 210.5, cls="space")
+    f.part("r2, the storage", "Of all but site", 383.5, 16.5, 703.5, [("demo", "its saves"), ("site", "a copy"), ("all", "who runs what, logins, settings")], "space")
+    f.part("nas, another bucket", "Of site", 383.5, 208.5, 703.5, [("site", "its saves"), ("demo", "a copy")], "space")
+    f.line((211.5, 108.5), (382.5, 108.5)); f.word("saves", 305, 108.5)
+    f.line((211.5, 264.5), (382.5, 264.5)); f.word("saves", 305, 264.5)
+    f.line((483.5, 149.5), (483.5, 207.5), cls="later"); f.word("copied", 483.5, 179, "left")
+    f.line((603.5, 207.5), (603.5, 149.5), cls="later"); f.word("copied", 603.5, 179, "right")
+    f.save()
+
+
 def feature_links():
     f = Fig("feature-links", 239, "Open what an agent makes, on your phone",
             "In the workspace demo, an agent made a website and runs it on port 3000. It sends you a link in the chat. You open the link on your phone, over your own tailnet, and see the website live.")
@@ -767,6 +781,6 @@ def broke():
 
 
 overview(); feature_move(); feature_restore(); feature_several(); feature_lend(); feature_rent(); feature_screens(); feature_watch(); feature_relay()
-feature_detach(); feature_back(); feature_docker(); feature_copy(); feature_primary(); feature_links(); feature_sign_in(); feature_key()
+feature_detach(); feature_back(); feature_docker(); feature_copy(); feature_primary(); feature_places(); feature_links(); feature_sign_in(); feature_key()
 setup(); moving(); saves(); machines(); files()
 parts(); owner(); move(); lost(); broke(); command(); agents(); rented(); relay(); secrets(); primary()

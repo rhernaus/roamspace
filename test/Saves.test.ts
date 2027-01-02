@@ -54,6 +54,10 @@ const makeSaves = (repositories: Map<string, Set<string>>, rented = false) =>
         accessKeyId: "id",
         secretAccessKey: "secret",
       },
+      primary: (name) =>
+        name === "nas"
+          ? Effect.succeed({ endpoint: "https://nas.example.com", bucket: "n", prefix: "home", region: "auto", accessKeyId: "nas", secretAccessKey: "other" })
+          : Effect.fail({ message: `There is no key of ${name}.` }),
       keyFile: `${directory}/key`,
       rented,
       imagesFile: `${directory}/images.json`,
@@ -72,7 +76,7 @@ const makeSaves = (repositories: Map<string, Set<string>>, rented = false) =>
     return { saves, calls, directory, onTheWay, fail: (...said: string[]) => void troubles.push(...said) };
   });
 
-const input = { name: "demo", workspace: "w1", directory: "/", whole: true, at: Date.parse("2026-12-27T12:00:00.250Z") } as const;
+const input = { name: "demo", of: { workspace: "w1" }, directory: "/", whole: true, at: Date.parse("2026-12-27T12:00:00.250Z") } as const;
 
 it.effect("a workspace has its saves in a place of its own, and one from before 0.3.0 says what to do", () =>
   Effect.scoped(
@@ -80,7 +84,7 @@ it.effect("a workspace has its saves in a place of its own, and one from before 
       const repositories = new Map([["saves", new Set([OLD])]]);
       const { saves, calls } = yield* makeSaves(repositories);
       // The first ones were all in one place.
-      assert.include((yield* Effect.flip(saves.restore("w1", OLD, "/target"))).message, "save aaaaaaaa was not found in the storage. Try again. If it is from before roamspace 0.3.0, first start the workspace with 0.21.0");
+      assert.include((yield* Effect.flip(saves.restore({ workspace: "w1" }, OLD, "/target"))).message, "save aaaaaaaa was not found in the storage. Try again. If it is from before roamspace 0.3.0, first start the workspace with 0.21.0");
       assert.isFalse(calls.some(({ args }) => args[0] === "restore"));
 
       // Restic fails on an earlier save that is not there, such as after the owner set damaged saves aside.
@@ -95,15 +99,32 @@ it.effect("a workspace has its saves in a place of its own, and one from before 
 
       yield* saves.backup({ ...input, parent: NEW });
       assert.strictEqual(calls.at(-1)!.args[calls.at(-1)!.args.indexOf("--parent") + 1], NEW);
-      assert.isTrue(yield* saves.restore("w1", NEW, "/target"));
+      assert.isTrue(yield* saves.restore({ workspace: "w1" }, NEW, "/target"));
       assert.deepInclude(calls.at(-1), { repository: "saves-w1", asRoot: true });
 
       calls.length = 0;
-      yield* saves.remove("w1");
+      yield* saves.remove({ workspace: "w1" });
       assert.deepStrictEqual([...new Set(calls.map(({ repository }) => repository))], [
         "saves-w1",
         "saves",
       ]);
+    }),
+  ).pipe(Effect.provide(NodeServices.layer)),
+);
+
+it.effect("a workspace with another place has its saves there, with the key of that place, and none of them passes for one in the storage of all", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const { saves, calls } = yield* makeSaves(new Map([["saves-w1", new Set<string>()]]));
+      const of = { workspace: "w1", storage: "nas" };
+      yield* saves.backup({ ...input, of, parent: null });
+      assert.deepInclude(calls.at(-1)!.env, { RESTIC_REPOSITORY: "s3:https://nas.example.com/n/home/saves-w1", AWS_ACCESS_KEY_ID: "nas", AWS_SECRET_ACCESS_KEY: "other", RESTIC_PASSWORD: WorkspaceSaves.workspaceKey("owner", "w1") });
+      calls.length = 0;
+      yield* saves.backup({ ...input, parent: null });
+      // It looks there too if there are saves, and does not take the other ones for these.
+      assert.deepStrictEqual(calls.map(({ args }) => args[0]), ["cat", "backup"]);
+      for (const { env } of calls) assert.strictEqual(env.RESTIC_REPOSITORY, "s3:https://s3.example.com/b/home/saves-w1");
+      assert.include((yield* Effect.flip(saves.all({ workspace: "w1", storage: "usb" }))).message, "There is no key of usb.");
     }),
   ).pipe(Effect.provide(NodeServices.layer)),
 );
@@ -131,7 +152,7 @@ it.effect("a save leaves nothing out, but for the cache of a workspace that stil
       assert.deepStrictEqual([excluded(), calls.at(-1)!.asRoot], [[], true]);
       yield* saves.backup({ ...input, directory: "/w", parent: null, whole: false });
       assert.deepStrictEqual(excluded(), ["--exclude=/w/cache"]);
-      assert.isFalse(yield* saves.restore("w1", NEW, "/target"));
+      assert.isFalse(yield* saves.restore({ workspace: "w1" }, NEW, "/target"));
     }),
   ).pipe(Effect.provide(NodeServices.layer)),
 );
@@ -166,19 +187,19 @@ it.effect("a check takes no lock, reads one part, and tells damage from a check 
   Effect.scoped(
     Effect.gen(function* () {
       const { saves, calls, fail } = yield* makeSaves(new Map([["saves-w1", new Set([OLD])]]));
-      assert.isNull(yield* saves.check("w1", 25));
+      assert.isNull(yield* saves.check({ workspace: "w1" }, 25));
       assert.deepStrictEqual([calls.at(-1)!.args, calls.at(-1)!.repository], [["check", "--no-lock", "--quiet", "--read-data-subset=26/26"], "saves-w1"]);
       const damage = "pack 12: does not exist\n\nThe repository is damaged\nFatal: repository contains errors\n";
       const offline = "Fatal: unable to open repository: connection refused\n";
       fail(damage, damage);
-      assert.strictEqual(yield* saves.check("w1", 0), "pack 12: does not exist");
+      assert.strictEqual(yield* saves.check({ workspace: "w1" }, 0), "pack 12: does not exist");
       fail(offline);
-      assert.include((yield* Effect.flip(saves.check("w1", 0))).message, "connection refused");
+      assert.include((yield* Effect.flip(saves.check({ workspace: "w1" }, 0))).message, "connection refused");
       // The connection was lost halfway, and is still gone, or came back.
       fail(damage, offline);
-      assert.include((yield* Effect.flip(saves.check("w1", 0))).message, "connection refused");
+      assert.include((yield* Effect.flip(saves.check({ workspace: "w1" }, 0))).message, "connection refused");
       fail(damage);
-      assert.isNull(yield* saves.check("w1", 0));
+      assert.isNull(yield* saves.check({ workspace: "w1" }, 0));
     }),
   ).pipe(Effect.provide(NodeServices.layer)),
 );
@@ -207,7 +228,7 @@ it.effect("whoever waits hears how far a save and its way back are, and the serv
       assert.deepStrictEqual(heard.splice(0), ["Saving demo…", "Saving demo… 10%", "Saving demo… 30%", "Saving demo… 90%"]);
       assert.strictEqual(calls.at(-1)!.env.RESTIC_PROGRESS_FPS, "1");
       onTheWay.splice(0, 4, '{"message_type":"status","percent_done":0.5329,"total_files":4,"total_bytes":419430400,"bytes_restored":223525174}');
-      yield* listen(saves.restore("w1", OLD, "/target"));
+      yield* listen(saves.restore({ workspace: "w1" }, OLD, "/target"));
       assert.deepStrictEqual(heard.splice(0), ["Getting the save…", "Getting the save… 50%"]);
 
       yield* saves.backup({ ...input, parent: OLD });

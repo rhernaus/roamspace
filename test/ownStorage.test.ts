@@ -136,6 +136,13 @@ const world = () => {
         const store = { ...copy, data };
         return Effect.andThen(Effect.sync(() => copies.push(store)), Effect.never).pipe(Effect.onInterrupt(() => Effect.sync(() => void (store.isOn = false))));
       }
+      // The saves that are there, the oldest first.
+      if (input.command.includes("restic-") && input.args.includes("snapshots")) {
+        const [, origin, at] = /^s3:(https:\/\/[^/]+)\/(.*)$/u.exec(input.env!.RESTIC_REPOSITORY!)!;
+        const its = path.join(tailnet.get(origin!)!.data, at!, "snapshots");
+        const times = fs.existsSync(its) ? fs.readdirSync(its).map((id) => ({ id, time: fs.readFileSync(path.join(its, id), "utf8").split(" ")[0] })) : [];
+        return done(0, JSON.stringify(times.sort((a, b) => a.time!.localeCompare(b.time!))));
+      }
       if (input.command === "docker" && input.args[0] === "create") return done(0, "id");
       if (input.command === "docker" && input.args[0] === "cp") {
         const [from, to] = [path.basename(input.args[1]!), input.args[2]!];
@@ -198,7 +205,7 @@ const world = () => {
     const objects = () => inFolder(path.join(mine.data, read("storage/keys.json").bucket));
     return { web, home, unit, ran, engines, service, use, setup, read, mine, objects, isServed: () => served !== undefined };
   };
-  return { machine, bucketAt, cut };
+  return { machine, bucketAt, cut, tailnet };
 };
 
 it.live("setup changes from Docker to Podman, but not while a workspace runs with Docker", () =>
@@ -1006,3 +1013,124 @@ for (const to of ["a bucket", "another disk here", "a folder on another machine"
       assert.isAbove(undone, 1);
     }),
   );
+
+/** One more save of this workspace, in the place where its record says that they are. */
+const saveAgain = Effect.fnUntraced(function* (one: Machine, name: string, time: string) {
+  const records = yield* recordsAt(one);
+  const { record, etag } = (yield* records.read(name))!;
+  const text = `${time} ${NodeCryptoCore.randomUUID()}`;
+  const id = NodeCryptoCore.createHash("sha256").update(text).digest("hex");
+  const place = record.storage === undefined ? one.read("storage.json") : one.read(`copies/${record.storage}.json`).to.storage;
+  const { files } = yield* WorkspaceRecords.pipe(Effect.provide(recordsOf(place).pipe(Layer.provide(Layer.mergeAll(NodeCrypto.layer, one.web)))));
+  yield* files.write(`saves-${record.workspace}/snapshots/${id}`, bytesOf(text));
+  assert.isTrue(yield* records.write(name, { ...record, snapshot: id, savedAt: time, saves: (record.saves ?? 0) + 1 }, etag));
+  return id;
+});
+const [FIRST, SECOND, THIRD] = ["2027-01-01T10:00:00.000Z", "2027-01-01T11:00:00.000Z", "2027-01-01T12:00:00.000Z"];
+
+it.live.skipIf(REAL !== undefined)("one workspace has its saves in another bucket than the others, goes back, and goes on if that bucket is lost", () =>
+  Effect.gen(function* () {
+    const { machine, bucketAt, tailnet } = world();
+    const [one, two, main, bucket] = [machine("one"), machine("two"), bucketAt("main"), bucketAt("nas")];
+    const { saveKey } = yield* one.setup(main);
+    yield* two.setup((yield* one.use((it) => it.invite("two", false))).storage, saveKey);
+    for (const name of ["demo", "site"]) yield* makeWorkspace(one, name);
+    const first = yield* saveAgain(one, "demo", FIRST!);
+    const recordOf = (name: string) => Effect.flatMap(recordsAt(one), ({ read }) => Effect.map(read(name), (stored) => stored!.record));
+
+    // Only a bucket that this machine copies to.
+    yield* one.use((it) => it.copy("usb", { to: { folder: path.join(folder, "usb-disk") }, every: "never" }));
+    yield* one.use((it) => it.copy("nas", { to: { storage: bucket }, only: ["site"] }));
+    assert.deepStrictEqual(yield* two.use((it) => it.primaries), {});
+    assert.include((yield* Effect.flip(one.use((it) => it.moveSaves("usb", "demo")))).message, "only a bucket can have the saves of one workspace");
+    assert.include((yield* Effect.flip(two.use((it) => it.moveSaves("nas", "demo")))).message, "makes the copy nas. Run this there.");
+    assert.include((yield* Effect.flip(one.use((it) => it.moveSaves("nas", "none")))).message, "There is no workspace named none.");
+
+    yield* one.use((it) => it.moveSaves("nas", "demo"));
+    assert.deepInclude(yield* recordOf("demo"), { storage: "nas", version: 3, snapshot: first });
+    assert.notProperty(yield* recordOf("site"), "storage");
+    // All machines can read the key now, and none has it in a file.
+    assert.deepStrictEqual(Object.keys(yield* two.use((it) => it.primaries)), ["nas"]);
+    for (const file of fs.readdirSync(two.home, { recursive: true, withFileTypes: true })) if (file.isFile()) assert.notInclude(fs.readFileSync(path.join(file.parentPath, file.name), "utf8"), "nas.example.com", file.name);
+    const second = yield* saveAgain(one, "demo", SECOND!);
+    const made = yield* one.use((it) => it.copy("nas"));
+    assert.deepStrictEqual([made.problem, made.only, made.back], [null, ["site", "demo"], { demo: Date.parse(SECOND!) }]);
+    assert.deepStrictEqual((yield* two.use((it) => it.copies)).nas!.back, { demo: Date.parse(SECOND!) });
+    assert.isNull((yield* one.use((it) => it.copy("usb"))).problem);
+    assert.include((yield* Effect.flip(one.use((it) => it.removeCopy("nas")))).message, "nas has the saves of demo, so it has to stay. To give it another place first: roamspace storage primary b demo");
+
+    // A new key for either of the two reaches the other machine.
+    tailnet.get(bucket.endpoint)!.secret = "new";
+    yield* one.use((it) => it.copy("nas", { to: { storage: { ...bucket, secretAccessKey: "new" } } }));
+    tailnet.get(main.endpoint)!.secret = "newer";
+    yield* one.use((it) => it.replaceKey({ ...main, secretAccessKey: "newer" }));
+    yield* two.setup({ ...main, secretAccessKey: "newer" }, saveKey);
+    for (const by of [one, two]) assert.deepStrictEqual(Object.keys(yield* by.use((it) => it.primaries)), ["nas"]);
+
+    // While it works, nothing goes back to older work.
+    const refused = yield* Effect.flip(two.use((it) => it.goOnIn("b", "demo")));
+    assert.include(refused.message, "nas works, and has the last save of demo.");
+    const third = yield* saveAgain(one, "demo", THIRD!);
+    tailnet.get(bucket.endpoint)!.isOn = false;
+    assert.strictEqual(yield* two.use((it) => it.lastSaveIn("b", "demo")), Date.parse(SECOND!));
+    const { saves } = yield* recordOf("demo");
+    // Any machine can do it, because the storage of all has the copy.
+    yield* two.use((it) => it.goOnIn("b", "demo"));
+    assert.deepInclude(yield* recordOf("demo"), { version: 2, snapshot: second, savedAt: SECOND!, saves: saves! - 1 });
+    assert.notProperty(yield* recordOf("demo"), "storage");
+    assert.include((yield* Effect.flip(two.use((it) => it.goOnIn("b", "demo")))).message, "demo has its saves in b already.");
+
+    // It works again, and is a copy like any other. There and back without a loss.
+    tailnet.get(bucket.endpoint)!.isOn = true;
+    yield* one.use((it) => it.moveSaves("nas", "demo"));
+    const last = yield* saveAgain(one, "demo", "2027-01-01T13:00:00.000Z");
+    yield* two.use((it) => it.moveSaves("b", "demo"));
+    assert.deepInclude(yield* recordOf("demo"), { version: 2, snapshot: last });
+    assert.isTrue(fs.existsSync(path.join(folder, "main/b/home", `saves-${(yield* recordOf("demo")).workspace}`, "snapshots", last)));
+    yield* one.use((it) => it.removeCopy("nas"));
+    assert.deepStrictEqual(yield* two.use((it) => it.primaries), {});
+    assert.notStrictEqual(third, last);
+  }),
+);
+
+it.live.skipIf(REAL !== undefined)("the storage of all goes to a bucket that has a workspace for itself, also after a loss, and a third place stays what it is", () =>
+  Effect.gen(function* () {
+    for (const isLost of [false, true]) {
+      const { machine, bucketAt, tailnet } = world();
+      const at = (name: string) => `${name}-${isLost}`;
+      const [one, two, main, nas, third] = [machine(at("one")), machine(at("two")), bucketAt(at("main")), bucketAt(at("nas")), bucketAt(at("third"))];
+      const { saveKey } = yield* one.setup({ ...main, name: "r2" });
+      yield* two.setup((yield* one.use((it) => it.invite("two", false))).storage, saveKey);
+      for (const name of ["demo", "shop", "site"]) {
+        yield* makeWorkspace(one, name);
+        yield* saveAgain(one, name, FIRST!);
+      }
+      for (const [name, storage] of [["nas", nas], ["third", third]] as const) yield* one.use((it) => it.copy(name, { to: { storage } }));
+      yield* one.use((it) => it.moveSaves("nas", "demo"));
+      yield* one.use((it) => it.moveSaves("third", "shop"));
+      yield* saveAgain(one, "demo", SECOND!);
+      yield* saveAgain(one, "shop", SECOND!);
+      assert.isNull((yield* one.use((it) => it.copy("nas"))).problem);
+      if (isLost) {
+        tailnet.get(main.endpoint)!.isOn = false;
+        yield* one.use((it) => it.replaceLost("nas"));
+        yield* two.setup(one.read("storage.json"), saveKey);
+      } else {
+        yield* primary(one, "nas");
+        yield* follow(two);
+      }
+      for (const by of [one, two]) {
+        const records = yield* recordsAt(by);
+        assert.strictEqual(by.read("storage.json").endpoint, nas.endpoint);
+        for (const [name, storage] of [["demo", undefined], ["site", undefined], ["shop", "third"]] as const) {
+          const { record } = (yield* records.read(name))!;
+          assert.strictEqual(record.storage, storage, name);
+          const bucket = storage === undefined ? at("nas") : at("third");
+          assert.isTrue(fs.existsSync(path.join(folder, bucket, "b/home", `saves-${record.workspace}`, "snapshots", record.snapshot!)), name);
+        }
+        assert.include(Object.keys(yield* by.use((it) => it.primaries)), "third");
+      }
+      assert.isNull((yield* one.use((it) => it.copy("third"))).problem);
+    }
+  }),
+);

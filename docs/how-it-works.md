@@ -23,6 +23,7 @@ roamspace itself runs [on your first machine](guide.md#your-own-storage), or one
 | **Who runs which workspace**, and from which image | No. But nobody can [choose another image](#security) there |
 | **What you chose for all machines**: budgets, with what agents rented, which old saves to keep, and where messages for your phone go | Yes, with a key made from the save key |
 | **Which copies there are**, where, and how each one goes. Never the key of their place | Yes, in the same way |
+| **Other buckets where a workspace saves**, with their keys | Yes, with the save key and the key of your storage together |
 | **In a storage that is not used anymore**: where the new one is, with its key | Yes, in the same way |
 | **Machines that lend**, how busy they are, who uses them and how to reach them | Yes, in the same way |
 | **What each machine says of itself**: its version, which workspaces or extra machines have a problem, what restarts soon, and how many threads hold that up | No |
@@ -205,6 +206,17 @@ After [a lost machine](what-broke.md#a-machine-is-lost), two more rules hold for
 - **Did you continue that workspace on another machine?** Then the record names a start that the old one does not know. So that one stops, and keeps its files.
 - **The old storage can come back,** such as with its machine. The machine that made the switch tries each minute to say there where the storage is now. So who still uses the old one
   follows within some minutes. Then it is a copy.
+
+### Another storage for one workspace
+
+- **One storage is the main one.** It has the record of each workspace, which names the place of its saves if that is another one. So there is one place that decides who runs what, and it
+  never has to agree with a second one.
+- **The switch is one write of that record.** Before it, the new place gets all saves. The bucket refuses the write if the record changed meanwhile, such as with a newer save. Then that is copied too.
+  A save that was busy during the switch fails, and the next one goes to the new place.
+- **A machine reads the key when it needs it,** and writes it nowhere. Only the save key and the key of your storage together open that list. After `roamspace machine remove`, your storage has another
+  key, so the machine that you removed cannot open the newer list, also not in a copy.
+- **The machine that makes the copy copies both ways:** to that place what others save in the storage, and back what is saved in that place. So only that machine has both to do, and each workspace is in two places.
+- **After a loss** of that place, the record gets the last save of the copy, and a lower count of saves. So a machine that runs the workspace sees that its own files are newer, and goes on with those.
 
 ### Going back to an older save
 

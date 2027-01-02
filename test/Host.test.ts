@@ -3,6 +3,7 @@ import * as NodeSqlite from "node:sqlite";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
+import * as Cause from "effect/Cause";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Clock from "effect/Clock";
 import type * as Duration from "effect/Duration";
@@ -16,7 +17,7 @@ import * as TestClock from "effect/testing/TestClock";
 import * as ProcessRunner from "../src/ProcessRunner.ts";
 import * as WorkspaceContainers from "../src/Containers.ts";
 import * as WorkspaceContents from "../src/Contents.ts";
-import { closeStorage, forgetMove } from "../src/copying.ts";
+import { closeStorage, forgetMove, switchPlace } from "../src/copying.ts";
 import * as WorkspaceHost from "../src/Host.ts";
 import { isSaveDue } from "../src/Machine.ts";
 import * as WorkspaceRecords from "../src/Records.ts";
@@ -33,7 +34,8 @@ const makeWorld = Effect.gen(function* () {
   const directory = yield* fs.makeTempDirectoryScoped();
   yield* fs.writeFileString(path.join(directory, "key"), "the save key\n");
   const objects = new Map<string, WorkspaceRecords.StoredRecord>();
-  const snapshots = new Map<string, { workspace: string; work: string; whole?: boolean; note?: string | undefined }>();
+  const snapshots = new Map<string, { workspace: string; work: string; whole?: boolean; note?: string | undefined; /** The other places that have it. */ places?: Array<string | undefined> }>();
+  const isIn = (storage: string | undefined, id: string) => (snapshots.get(id)?.places ?? [undefined]).includes(storage);
   const containers = new Map<string, { directory: string; status: "running" | "paused"; devices?: boolean | undefined; local?: string | undefined; timeZone?: string | undefined; t3?: string }>();
   let backups = 0;
   let messageDuringStop = false;
@@ -287,11 +289,11 @@ const makeWorld = Effect.gen(function* () {
               backups += 1;
               uploads.push({ directory: input.directory, whole: input.whole, at: input.at });
               const id = String(backups).padStart(64, "0");
-              snapshots.set(id, { workspace: input.workspace, work, whole: input.whole, note: input.note });
+              snapshots.set(id, { workspace: input.of.workspace, work, whole: input.whole, note: input.note, places: [input.of.storage] });
               return id;
             }).pipe(Effect.tap(() => meanwhileUploading)),
           ),
-        restore: (_workspace, snapshot, target) =>
+        restore: ({ storage }, snapshot, target) =>
           external(
             Effect.andThen(
               Effect.gen(function* () {
@@ -303,6 +305,7 @@ const makeWorld = Effect.gen(function* () {
               }),
               Effect.orDie(
                 Effect.gen(function* () {
+                  assert.isTrue(isIn(storage, snapshot), "the place has that save");
                   const { work, whole = true } = snapshots.get(snapshot)!;
                   if (whole) yield* fs.makeDirectory(path.join(target, "system/etc"), { recursive: true });
                   if (whole) yield* fs.makeDirectory(path.join(target, "state"));
@@ -312,10 +315,10 @@ const makeWorld = Effect.gen(function* () {
               ),
             ),
           ),
-        all: (workspace) =>
+        all: ({ workspace, storage }) =>
           external(
             Effect.sync(() =>
-              [...snapshots].flatMap(([id, save]) => (save.workspace === workspace ? [{ id, at: Number(id), whole: save.whole ?? true }] : [])),
+              [...snapshots].flatMap(([id, save]) => (save.workspace === workspace && isIn(storage, id) ? [{ id, at: Number(id), whole: save.whole ?? true }] : [])),
             ),
           ),
         // A file is there if the work has its name on a line of its own. Its version is how much work there is.
@@ -338,7 +341,7 @@ const makeWorld = Effect.gen(function* () {
         bring: (_workspace, { id }, _file, target) =>
           external(Effect.orDie(fs.writeFileString(path.join(target, "brought"), snapshots.get(id)!.work))),
         // The most that a setting could ever delete.
-        surplus: (workspace, _keep, always) =>
+        surplus: ({ workspace }, _keep, always) =>
           external(
             Effect.sync(() => meanwhile()).pipe(Effect.map(() =>
               [...snapshots].flatMap(([id, save]) =>
@@ -353,8 +356,8 @@ const makeWorld = Effect.gen(function* () {
               for (const id of ids) snapshots.delete(id);
             }),
           ),
-        check: (workspace, part) => Effect.sync(() => (checks.push(`${workspace} ${part}`), damage)),
-        remove: (workspace) =>
+        check: ({ workspace }, part) => Effect.sync(() => (checks.push(`${workspace} ${part}`), damage)),
+        remove: ({ workspace }) =>
           external(
             Effect.sync(() => {
               for (const [id, save] of snapshots)
@@ -474,6 +477,18 @@ const makeWorld = Effect.gen(function* () {
       /** What `roamspace storage primary` does with the old storage, and how it undoes that. */
       close: closeStorage(records, { endpoint: "https://new.example.com", bucket: "b", prefix: "home", region: "r", accessKeyId: "id", secretAccessKey: "s" }, "key"),
       open: forgetMove(records),
+      /** What `roamspace storage primary` does for one workspace. Whoever asks for what the one place has, finds that in the other one too. */
+      move: (to: string | undefined) =>
+        switchPlace({
+          ...{ records, name: NAME, storage: to },
+          filesOf: (storage) =>
+            Effect.sync(() => {
+              for (const [id, save] of snapshots) if (isIn(storage, id)) save.places = [...new Set([...(save.places ?? [undefined]), to])];
+              const all = (folder: string) =>
+                external(Effect.sync(() => (folder.endsWith("/snapshots/") ? [...snapshots.keys()].flatMap((id) => (isIn(storage, id) ? [{ key: `${folder}${id}`, size: 1 }] : [])) : [])));
+              return { ...records.files, all };
+            }),
+        }),
       save: use((host) => host.save(NAME)),
       /** By one service, which stays, with this much time before each. */
       saves: (...pauses: ReadonlyArray<Duration.Input>) => use((host) => Effect.forEach(pauses, (pause) => Effect.andThen(TestClock.adjust(pause), host.save(NAME)))),
@@ -3124,5 +3139,77 @@ it.effect("after a loss of the storage, one that someone continued from the copy
       // What was only on the old one stays there.
       assert.lengthOf((yield* a.status).kept, 1, first);
     }
+  }).pipe(Effect.scoped, provide),
+);
+
+it.effect("whatever happens while a workspace gets another place for its saves, its work is where its record says, and it can go on anywhere", () =>
+  Effect.gen(function* () {
+    const acts = ["a takeover", "a save", "a release"] as const;
+    for (const what of acts) {
+      let moves = 0;
+      for (const first of ["the switch", "the other"])
+        for (let at = 0; ; at += 1) {
+          const label = `${what}, ${first}, at ${at}`;
+          const world = yield* makeWorld;
+          const [a, b, c] = [world.machine("a"), world.machine("b"), world.machine("c")];
+          yield* a.start({ create: { image } });
+          yield* a.write("one");
+          yield* a.save;
+          yield* a.supervise;
+          yield* a.write("two");
+          const act: Effect.Effect<unknown, unknown> = { "a takeover": b.start({ continueFromLastSave: true }), "a save": a.save, "a release": a.release }[what];
+          let other: Exit.Exit<unknown, unknown> | undefined;
+          const inside = (one: Effect.Effect<unknown, unknown>) => Effect.map(Effect.exit(one), (exit) => void (other = exit));
+          const done = yield* first === "the switch" ? world.during(at, a.move("nas"), inside(act)) : world.during(at, act, inside(a.move("nas")));
+          if (done === undefined) break;
+          const [moved, acted] = first === "the switch" ? [done, other!] : [other!, done];
+          assert.isTrue(Exit.isSuccess(moved), label);
+          moves += 1;
+          // Only what was on its way to the old place has to be done again.
+          if (Exit.isFailure(acted)) assert.match(String(Cause.squash(acted.cause)), /claimed demo first|changed hands before this save|went to another storage during this one/u, label);
+          const { storage, version, state, machine } = world.objects.get(NAME)!.record;
+          assert.deepStrictEqual([storage, version], ["nas", 3], label);
+          const owner = machine === "a" ? a : b;
+          if (state === "active") yield* owner.supervise;
+          else yield* owner.start();
+          const work = what === "a takeover" && machine === "b" ? "one\n" : "one\ntwo\n";
+          assert.strictEqual(yield* owner.work, work, label);
+          yield* owner.release;
+          yield* c.start();
+          assert.strictEqual(yield* c.work, work, label);
+        }
+      assert.isAbove(moves, 0, what);
+    }
+  }).pipe(Effect.scoped, provide),
+);
+
+it.effect("after a loss of the own place of a workspace, it goes on with all its work, and the next save repairs the rest", () =>
+  Effect.gen(function* () {
+    const world = yield* makeWorld;
+    const [a, b] = [world.machine("a"), world.machine("b")];
+    yield* a.start({ create: { image } });
+    yield* a.write("one");
+    const { id } = yield* a.save;
+    yield* a.move("nas");
+    yield* a.write("two");
+    yield* a.save;
+    // The storage of all only has the first one. This is what `goOnIn` in src/Machine.ts writes.
+    const goOn = () => {
+      const { record } = world.objects.get(NAME)!;
+      const older = WorkspaceRecords.placedIn({ ...record, snapshot: id, saves: record.saves! - 1 }, undefined);
+      world.objects.set(NAME, { record: older, etag: JSON.stringify(older) });
+    };
+    goOn();
+    assert.strictEqual(yield* a.supervise, "running");
+    yield* a.save;
+    yield* a.release;
+    yield* b.start();
+    assert.strictEqual(yield* b.work, "one\ntwo\n");
+    // Does nobody run it? Then the machine with the newer files says so.
+    yield* b.move("nas");
+    yield* b.write("three");
+    yield* b.release;
+    goOn();
+    assert.include((yield* Effect.flip(b.start())).message, "The storage has an older state of demo than this machine.");
   }).pipe(Effect.scoped, provide),
 );

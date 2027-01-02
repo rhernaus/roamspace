@@ -79,6 +79,17 @@ In `older/` in the copy are those files as they were, in a folder for each day o
 2. In the folders `index/` and `snapshots/` of each `saves-…/` of the copy, delete the files that came since the change. One bad file there can make all saves of a workspace unreadable. Those from before the change are
    still there, and are enough for the saves from before it.
 
+### The storage of one workspace is lost
+
+Did only [the bucket of one workspace](guide.md#another-storage-for-one-workspace) go? Your storage has a copy of its saves. With `r2` as the name of your storage, run this on any machine:
+
+```sh
+roamspace storage primary r2 site --lost
+```
+
+It says until when that copy has its work, and asks. Does `site` run now? Then it goes on with all its work, and is saved in `r2`. If not, it starts with the work until the copy.
+Then run `roamspace storage remove nas` on the machine that made that copy.
+
 ### The old machine comes back
 
 It starts its old copies, with its old storage. Within some minutes, it hears where the storage is now, and goes there. Did you continue a workspace elsewhere? Then it
@@ -164,7 +175,7 @@ and [remove roamspace](guide.md#remove-roamspace). Then do step 2, and erase its
 | Devices of T3 Code | **Settings → Sharing & access** |
 | Its SSH key | Take it out of `~/.ssh/authorized_keys` on your other machines |
 | The key of a cloud provider, if it could rent | At the provider. Then `roamspace cloud add` |
-| The key of the bucket with a copy, if it made that | At the provider. Then `roamspace storage add <name> --storage <file>` on the machine that makes it now |
+| The key of the bucket with a copy, if it made that, or if [a workspace saves there](guide.md#another-storage-for-one-workspace) | At the provider. Then `roamspace storage add <name> --storage <file>` on the machine that makes it now |
 
 **Did it have the storage or a second copy?** Then it has the saves of all your workspaces, and the key that opens them. So replace the
 sign-ins of all of them. The save key itself stays the same: without the storage's new keys, nobody can get your newer saves with it. Is there a copy that was the storage once? Then that

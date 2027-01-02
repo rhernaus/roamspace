@@ -516,7 +516,8 @@ const make = Effect.fn("WorkspaceHost.make")(function* (options: {
     yield* mustBeInUse;
     const known = stored?.record.workspace === last.workspace ? stored.record : undefined;
     const { saves: count, ...rest } = last;
-    const record = { ...rest, snapshot: known?.snapshot ?? null, savedAt: known?.savedAt ?? null, ...(known?.saves === undefined ? {} : { saves: known.saves }) };
+    // Its saves are where that copy has them, which can be another place than before.
+    const record = WorkspaceRecords.placedIn({ ...rest, snapshot: known?.snapshot ?? null, savedAt: known?.savedAt ?? null, ...(known?.saves === undefined ? {} : { saves: known.saves }) }, known?.storage);
     const saves = lease.saves ?? count;
     const next = yield* keep(name, { ...lease, saved: [...lease.saved, ...(record.snapshot === null ? [] : [record.snapshot])], ...(saves === undefined ? {} : { saves }) });
     if (!(yield* records.write(name, record, stored?.etag ?? null))) return undefined;
@@ -735,7 +736,7 @@ const make = Effect.fn("WorkspaceHost.make")(function* (options: {
     stored: WorkspaceRecords.StoredRecord | undefined,
     base: Pick<
       WorkspaceRecords.WorkspaceRecord,
-      "workspace" | "image" | "imageCode" | "docker" | "devices" | "local" | "timeZone" | "snapshot" | "savedAt" | "saves"
+      "workspace" | "image" | "imageCode" | "docker" | "devices" | "local" | "timeZone" | "snapshot" | "savedAt" | "saves" | "storage"
     >,
     { ready, instead, wanted }: { readonly ready?: string | undefined; readonly instead?: string | undefined; readonly wanted?: string | undefined } = {},
   ) {
@@ -760,7 +761,7 @@ const make = Effect.fn("WorkspaceHost.make")(function* (options: {
     const made = instead ?? (from.disk === true ? undefined : from.state);
     const mine = { claim: yield* uuid, workspace, state, from: base.snapshot, disk: true, docker: base.docker !== false, ...(made === undefined ? {} : { made }), ...(folder === undefined ? {} : { local: folder }) };
     const waiting = yield* keep(name, { ...lease, pending: [...lease.pending, mine] });
-    const record: WorkspaceRecords.WorkspaceRecord = {
+    const record = WorkspaceRecords.placedIn({
       version: 2,
       workspace,
       epoch:
@@ -778,7 +779,7 @@ const make = Effect.fn("WorkspaceHost.make")(function* (options: {
       savedAt: base.savedAt,
       ...(base.saves === undefined ? {} : { saves: base.saves }),
       ...(stored === undefined ? {} : { before: [...(stored.record.before ?? []), stored.record.claim].slice(-MOST_BEFORE) }),
-    };
+    }, base.storage);
     // Again: getting an image can take minutes.
     yield* mustBeInUse;
     if (!(yield* records.write(name, record, stored?.etag ?? null)))
@@ -880,7 +881,7 @@ const make = Effect.fn("WorkspaceHost.make")(function* (options: {
     { note, hint, interrupt = false }: { readonly note?: string; readonly hint?: Hints; readonly interrupt?: boolean | undefined } = {},
   ) {
     // Old saves can be on their way out for minutes. The workspace goes on meanwhile.
-    yield* saves.free(stored.record.workspace);
+    yield* saves.free(stored.record);
     yield* mustHaveFiles(name, lease, stored);
     // If it died during a turn and cannot start here again, that turn never ends.
     if (!interrupt && ["running", "paused"].includes(yield* containers.status(lease.id))) yield* stopIdle(name, lease, hint);
@@ -889,14 +890,14 @@ const make = Effect.fn("WorkspaceHost.make")(function* (options: {
     const at = yield* Clock.currentTimeMillis;
     const id = yield* saves.backup({
       name,
-      workspace: stored.record.workspace,
+      of: stored.record,
       directory: stateDir(name, lease.current!.state),
       parent: stored.record.snapshot,
       whole: lease.current!.disk === true,
       at,
       note,
     });
-    return { id, lease: yield* publish(name, state, { id, at }, stored.record.claim) };
+    return { id, lease: yield* publish(name, state, { id, at }, stored.record) };
   });
 
   /**
@@ -911,13 +912,13 @@ const make = Effect.fn("WorkspaceHost.make")(function* (options: {
   });
 
   /** Makes a directory with the files of a save. `over` is a disk that is much like it: see `nearest`. */
-  const restore = Effect.fn("WorkspaceHost.restore")(function* (name: string, lease: Lease, workspace: string, save: string, over?: string) {
+  const restore = Effect.fn("WorkspaceHost.restore")(function* (name: string, lease: Lease, of: WorkspaceSaves.Whose, save: string, over?: string) {
     yield* removeUnused(name, lease);
     const make = (first: (target: string) => Effect.Effect<void, WorkspaceContents.WorkspaceContentsError>) =>
       Effect.gen(function* () {
         const state = yield* uuid;
         const target = stateDir(name, state);
-        const disk = yield* Effect.andThen(changeStates(name, first(target)), saves.restore(workspace, save, target)).pipe(
+        const disk = yield* Effect.andThen(changeStates(name, first(target)), saves.restore(of, save, target)).pipe(
           Effect.onError(() => forget(name, state)),
         );
         return { state, disk };
@@ -1092,7 +1093,7 @@ const make = Effect.fn("WorkspaceHost.make")(function* (options: {
           if (!owned || back !== undefined) {
             // One from before 0.18.0 has no system.
             const over = back?.whole === false ? undefined : yield* nearest(name, lease, record.workspace);
-            const made = (from = yield* restore(name, lease, record.workspace, record.snapshot!, over));
+            const made = (from = yield* restore(name, lease, record, record.snapshot!, over));
             const home = homeDir(name, made);
             yield* Effect.gen(function* () {
               yield* contents.check(home);
@@ -1206,15 +1207,17 @@ const make = Effect.fn("WorkspaceHost.make")(function* (options: {
     name: string,
     state: "active" | "saved",
     { id: snapshot, at }: Saved,
-    /** The claim whose files were saved. */
-    from: string,
+    /** The claim whose files were saved, and where. */
+    from: Pick<WorkspaceRecords.WorkspaceRecord, "claim" | "storage">,
   ) {
     const savedAt = new Date(at).toISOString();
     const { stored, lease } = yield* owned(name);
     // Higher than both, also if the storage went back.
     const count = Math.max(stored.record.saves ?? 0, lease.saves ?? 0) + 1;
     const changed = refuse("claimed-first", `${name} changed hands before this save finished.`);
-    if (stored.record.claim !== from || stored.record.state !== "active") return yield* changed;
+    if (stored.record.claim !== from.claim || stored.record.state !== "active") return yield* changed;
+    // Someone gave it another place meanwhile, which does not have this save.
+    if (stored.record.storage !== from.storage) return yield* refuse("claimed-first", `The saves of ${name} went to another storage during this one. The next save goes there.`);
     const noted = yield* keep(name, { ...lease, saved: [...new Set([...lease.saved, snapshot])] });
     // The first save after an update from 0.30.0 adds the code, so that other machines take the image too. A wrong image stops no save.
     const chosen = yield* Effect.orElseSucceed(mustBeChosen(name, stored.record), () => ({}));
@@ -1266,12 +1269,12 @@ const make = Effect.fn("WorkspaceHost.make")(function* (options: {
     );
     // Not under the lock: a slow upload must not delay the ownership check.
     const id = yield* saves
-      .backup({ name, workspace: record.workspace, directory: stage, parent: record.snapshot, whole, at, note })
+      .backup({ name, of: record, directory: stage, parent: record.snapshot, whole, at, note })
       .pipe(Effect.ensuring(Effect.ignore(discard(stage))));
     yield* exclusively(
       name,
       Effect.gen(function* () {
-        const lease = yield* publish(name, "active", { id, at }, record.claim);
+        const lease = yield* publish(name, "active", { id, at }, record);
         // Now a save has the new disk, so what it was made from can go. Not later: a restart could have made another one then,
         // which this lease does not know.
         yield* Effect.ignore(removeUnused(name, lease));
@@ -1293,7 +1296,7 @@ const make = Effect.fn("WorkspaceHost.make")(function* (options: {
 
   /** The newest of these saves, the oldest first, that has it. Mostly that is one of the last few. */
   const newestWith = Effect.fn("WorkspaceHost.newestWith")(function* (
-    workspace: string,
+    of: WorkspaceSaves.Whose,
     from: ReadonlyArray<WorkspaceSaves.Save>,
     file: string,
   ) {
@@ -1302,7 +1305,7 @@ const make = Effect.fn("WorkspaceHost.make")(function* (options: {
     for (let count = 1; left.length > 0; count = Math.min(count * 4, 64)) {
       const some = left.slice(-count);
       left = left.slice(0, -count);
-      const found = yield* saves.find(workspace, some, file);
+      const found = yield* saves.find(of, some, file);
       const save = some.findLast(({ id }) => found.has(id));
       if (save !== undefined) return { ...save, ...found.get(save.id)! };
     }
@@ -1311,14 +1314,14 @@ const make = Effect.fn("WorkspaceHost.make")(function* (options: {
 
   const history: WorkspaceHost["Service"]["history"] = Effect.fn("WorkspaceHost.history")(
     function* (name, file) {
-      const { workspace } = (yield* existing(name)).record;
-      const all = yield* saves.all(workspace);
+      const { record } = yield* existing(name);
+      const all = yield* saves.all(record);
       const some = all.slice(-MOST_SEARCHED);
       const hasOlder = some.length < all.length;
       if (file === undefined) return { saves: all, versions: [], hasOlder: false };
-      const newest = yield* newestWith(workspace, some, file);
+      const newest = yield* newestWith(record, some, file);
       if (newest?.kind !== "file") return { saves: all, newest, versions: [], hasOlder };
-      const found = yield* saves.find(workspace, some, file);
+      const found = yield* saves.find(record, some, file);
       const versions: Array<WorkspaceSaves.Save & WorkspaceSaves.Entry> = [];
       let last: string | undefined;
       for (const save of some) {
@@ -1336,13 +1339,13 @@ const make = Effect.fn("WorkspaceHost.make")(function* (options: {
     name: string,
     { save, before = Infinity }: { readonly save?: string | undefined; readonly before?: number | undefined },
   ) {
-    const { workspace } = (yield* existing(name)).record;
-    const all = (yield* saves.all(workspace)).filter(({ at }) => at <= before);
+    const { record } = yield* existing(name);
+    const all = (yield* saves.all(record)).filter(({ at }) => at <= before);
     const chosen = save === undefined ? all.slice(-MOST_SEARCHED) : all.filter(({ id }) => id.startsWith(save));
     if (save !== undefined && chosen.length !== 1)
       return yield* refuse("missing", `${name} has no save ${save}. It may be deleted by now.`);
     if (chosen.length === 0) return yield* refuse("missing", `${name} has no save ${before === Infinity ? "yet" : "from before that time"}.`);
-    return { workspace, chosen };
+    return { record, chosen };
   });
 
   const pick: WorkspaceHost["Service"]["pick"] = (name, which) => Effect.map(choose(name, which), ({ chosen }) => chosen.at(-1)!);
@@ -1354,19 +1357,19 @@ const make = Effect.fn("WorkspaceHost.make")(function* (options: {
     const lease = yield* readLease(name);
     const over = lease && (yield* nearest(name, settled(lease, stored), workspace));
     // Nothing makes that other folder, so there all of it counts.
-    return yield* saves.weigh(workspace, yield* pick(name, { save: snapshot }), null, over ?? path.join(options.directory, ".none"));
+    return yield* saves.weigh(stored.record, yield* pick(name, { save: snapshot }), null, over ?? path.join(options.directory, ".none"));
   });
 
   const weighMost: WorkspaceHost["Service"]["weighMost"] = Effect.fn("WorkspaceHost.weighMost")(function* (name) {
-    const { workspace, snapshot } = (yield* existing(name)).record;
-    return snapshot === null ? 0 : yield* saves.most(workspace, snapshot);
+    const { record } = yield* existing(name);
+    return record.snapshot === null ? 0 : yield* saves.most(record, record.snapshot);
   });
 
   const names: WorkspaceHost["Service"]["names"] = Effect.fn("WorkspaceHost.names")(function* ({ name, target, ...which }) {
-    const { workspace, chosen } = yield* choose(name, which);
+    const { record, chosen } = yield* choose(name, which);
     const found = chosen.at(-1)!;
     if (!found.whole) return yield* refuse("missing", "That save is from before 0.18.0, and only has /state. Get a folder of it with: workspace-restore --save <id> <path>");
-    yield* saves.list(workspace, found, target);
+    yield* saves.list(record, found, target);
     return found;
   });
 
@@ -1374,9 +1377,9 @@ const make = Effect.fn("WorkspaceHost.make")(function* (options: {
   const copying = yield* Semaphore.make(1);
   const bring: WorkspaceHost["Service"]["bring"] = Effect.fn("WorkspaceHost.bring")(
     function* ({ name, file, save, before, directory, for: whom }) {
-      const { workspace, chosen } = yield* choose(name, { save, before });
+      const { record, chosen } = yield* choose(name, { save, before });
       const found =
-        typeof file === "string" ? yield* newestWith(workspace, chosen, file) : { ...chosen.at(-1)!, kind: "folder" as const, size: 0, changed: "" };
+        typeof file === "string" ? yield* newestWith(record, chosen, file) : { ...chosen.at(-1)!, kind: "folder" as const, size: 0, changed: "" };
       if (found === undefined)
         return yield* refuse(
           "missing",
@@ -1385,7 +1388,7 @@ const make = Effect.fn("WorkspaceHost.make")(function* (options: {
       return yield* copying.withPermits(1)(
         Effect.gen(function* () {
           // Of a file, the search told it already, and restic takes seconds to look again.
-          const bytes = found.kind === "file" ? found.size + WorkspaceSaves.ENTRY : yield* saves.weigh(workspace, found, file, directory);
+          const bytes = found.kind === "file" ? found.size + WorkspaceSaves.ENTRY : yield* saves.weigh(record, found, file, directory);
           // The agent then copies it to the disk of the workspace, which can be this one.
           const disks = yield* Effect.forEach(whom === "workspace" ? [directory, options.directory] : [directory], contents.disk);
           for (const { id, at, free } of disks) {
@@ -1396,7 +1399,7 @@ const make = Effect.fn("WorkspaceHost.make")(function* (options: {
                 `The disk at ${at} has no room for it: ${typeof file === "string" ? file : "what is gone"} needs ${WorkspaceSaves.sizeOf(needed)} there${needed > bytes ? ", because it is copied once more" : ""}, and only ${WorkspaceSaves.sizeOf(free)} are free. Restore a part of it.`,
               );
           }
-          yield* saves.bring(workspace, found, file, directory);
+          yield* saves.bring(record, found, file, directory);
           if (whom === "owner") yield* containers.own(directory);
           return found;
         }),
@@ -1412,8 +1415,8 @@ const make = Effect.fn("WorkspaceHost.make")(function* (options: {
   const weighKeep: WorkspaceHost["Service"]["weighKeep"] = Effect.fn("WorkspaceHost.weighKeep")(
     function* (name, keep) {
       const { record } = yield* existing(name);
-      const all = yield* saves.all(record.workspace);
-      const surplus = new Set(yield* saves.surplus(record.workspace, keep, needed(record, yield* readLease(name))));
+      const all = yield* saves.all(record);
+      const surplus = new Set(yield* saves.surplus(record, keep, needed(record, yield* readLease(name))));
       return { saves: all.length, surplus: all.filter(({ id }) => surplus.has(id)).length };
     },
   );
@@ -1434,16 +1437,15 @@ const make = Effect.fn("WorkspaceHost.make")(function* (options: {
       Effect.gen(function* () {
         const before = yield* thinnable(name);
         if (before === undefined) return undefined;
-        const { workspace } = before.record;
-        const surplus = yield* saves.surplus(workspace, keep, before.needed);
+        const surplus = yield* saves.surplus(before.record, keep, before.needed);
         // Another machine can have taken over meanwhile, and made a save with a clock that is behind.
         const now = yield* thinnable(name);
         if (now === undefined || now.record.claim !== before.record.claim) return undefined;
-        return { workspace, surplus };
+        return { record: before.record, surplus };
       }),
     );
     if (chosen === undefined) return null;
-    yield* saves.thin(chosen.workspace, chosen.surplus);
+    yield* saves.thin(chosen.record, chosen.surplus);
     return chosen.surplus.length;
   });
 
@@ -1454,7 +1456,7 @@ const make = Effect.fn("WorkspaceHost.make")(function* (options: {
     if (!exists(stored) || !owns(stored, lease) || stored.record.state !== "active") return "elsewhere";
     if ((yield* runs(name)).busy > 0) return "later";
     const { workspace } = stored.record;
-    const found = yield* saves.check(workspace, part);
+    const found = yield* saves.check(stored.record, part);
     return { damage: found === null ? null : `${WorkspaceSaves.savesPrefix(workspace).slice(0, -1)}: ${found}` };
   });
 
@@ -1533,12 +1535,12 @@ const make = Effect.fn("WorkspaceHost.make")(function* (options: {
   const remove: WorkspaceHost["Service"]["remove"] = Effect.fn("WorkspaceHost.remove")(
     function* (input) {
       const { name } = input;
-      const { scope, workspace } = yield* exclusively(name, stopAndMark(input)).pipe(
+      const { scope, workspace, record } = yield* exclusively(name, stopAndMark(input)).pipe(
         Effect.tapError(() => Effect.ignore(supervise(name))),
       );
       if (scope !== "files") {
         // Not under the lock: other workspaces' saves can hold this up.
-        yield* saves.remove(workspace);
+        yield* saves.remove(record);
         const stored = yield* records.read(name);
         if (stored?.record.workspace === workspace && stored.record.state === "deleting")
           yield* records.write(name, { ...stored.record, state: "deleted" }, stored.etag);

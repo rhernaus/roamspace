@@ -124,6 +124,25 @@ roamspace storage primary nas
   [Tailscale](#your-own-storage) for that.
 - **A session of `roamspace relay`** has to be started again.
 
+### Another storage for one workspace
+
+![Your workspaces demo and site. demo saves in r2, the storage, which also has who runs what, your logins and settings. site saves in nas, another bucket. Each night, demo is copied to nas and site to r2.](images/feature-places.svg)
+
+One workspace can save in another bucket than all others, such as one with more room, or close to the machine that runs it. First [make a copy](#a-second-copy) in that
+bucket. Then, on the same machine:
+
+```sh
+roamspace storage add nas --storage nas.json --only site    # without --only, it also has a copy of all others
+roamspace storage primary nas site                          # site saves in nas from now on. More than one name is fine
+```
+
+- **Nothing stops.** It copies the saves first. Did a new save come meanwhile? Then it copies that too.
+- **The two keep copies of each other.** When this machine makes the copy `nas`, it also copies the saves of `site` to your storage. `roamspace status` shows until when.
+- **All else stays in your storage:** who runs which workspace, logins, settings and images. So that has to answer too before a workspace can start or move.
+- **It has to be a bucket,** because each of your machines has to reach it, also when the others are off. They get its key by themselves. All need the same version of roamspace.
+- **To go back,** name your storage: `roamspace storage primary r2 site`. `roamspace storage` shows its name.
+- **Is that bucket lost?** [Go on with the copy](what-broke.md#the-storage-of-one-workspace-is-lost).
+
 ### An address on the internet
 
 Machines that are not on your tailnet can only reach the storage with this, on the machine that keeps it:

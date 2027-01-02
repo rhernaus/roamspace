@@ -75,6 +75,7 @@ describe.skipIf(IMAGE === undefined || DISK === undefined || RESTIC === undefine
     ).pipe(Layer.provide(containers));
     const saves = WorkspaceSaves.layer({
       storage: { endpoint: "https://s3.invalid", bucket: "b", prefix: "p", region: "auto", accessKeyId: "i", secretAccessKey: "s" },
+      primary: () => Effect.die("not used"),
       keyFile: path.join(root, "key"),
       rented: false,
       imagesFile: "",
